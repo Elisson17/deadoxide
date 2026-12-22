@@ -44,7 +44,7 @@
 //! METHOD LISTS (2026-12-21, branch fix/playable): every class's `methods` replaced by those of the 42.23 Windows luaexpose
 //! measurement (the file still had 42.21's: IsoObject.canUnplug, ItemContainer.getItem, ... were nil to the Lua). The
 //! statics and the global functions are as before.
-//! HAND-SPLICED (2026-12-22): the classes of tools/lua_expose_classes.d/timed-actions.txt, doors.txt and character-window.txt from the same measurement.
+//! HAND-SPLICED (2026-12-22): the classes of tools/lua_expose_classes.d/timed-actions.txt, doors.txt, character-window.txt and forage-init.txt from the same measurement.
 //! Regenerate the whole file from a macOS measurement with the current CLASSES list before adding a class.
 #![allow(clippy::all)]
 //! HAND-SPLICED (2026-12-10): ResourceLocation, ItemVisual and ClothingItem are from the Windows luaexpose
@@ -57,7 +57,7 @@ use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 293] = [
+pub static JAVA_CLASSES: [JavaClass; 298] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -353,10 +353,15 @@ pub static JAVA_CLASSES: [JavaClass; 293] = [
     JavaClass { name: "zombie.pathfind.PathFindBehavior2$BehaviorResult", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.BodyDamage.Thermoregulator", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.BodyDamage.Thermoregulator$ThermalNode", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.iso.IsoMetaGrid", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.iso.IsoPuddles", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.iso.IsoPuddles$PuddlesFloat", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "java.lang.ThreadLocal$SuppliedThreadLocal", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.core.opengl.SharedVertexBufferObjects", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 259] = [
+pub static CLASSES: [Exposed; 263] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -2169,6 +2174,34 @@ pub static CLASSES: [Exposed; 259] = [
         has_metatable: true,
         statics: &[("class", S::Class), ("new", S::Method(2))],
         methods: &[("getName", 1), ("getDistToCore", 1), ("getSkinCelcius", 1), ("getSkinSurface", 1), ("getCelcius", 1), ("isCore", 1), ("getClothingWetness", 1), ("getBodyResponse", 1), ("getSecondaryDelta", 1), ("getBodyWetnessUI", 1), ("getInsulationUI", 1), ("getHeatDeltaUI", 1), ("getWindresist", 1), ("getPrimaryDelta", 1), ("getBodyWetness", 1), ("getSecondaryDeltaUI", 1), ("getHeatDelta", 1), ("hasDownstream", 1), ("getWindresistUI", 1), ("hasUpstream", 1), ("getClothingWetnessUI", 1), ("getPrimaryDeltaUI", 1), ("getBodyResponseUI", 1), ("getSkinCelciusUI", 1), ("getInsulation", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 137,
+        global: Some("HashSet"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("newHashSet", S::Method(1)), ("new", S::Method(4))],
+        methods: &[("remove", 1), ("size", 1), ("clone", 1), ("clear", 1), ("isEmpty", 1), ("add", 1), ("toArray", 3), ("iterator", 1), ("contains", 1), ("spliterator", 1), ("equals", 1), ("hashCode", 1), ("removeAll", 1), ("toString", 1), ("addAll", 1), ("retainAll", 1), ("containsAll", 1), ("getClass", 1), ("stream", 1), ("removeIf", 1), ("parallelStream", 1), ("forEach", 1)],
+    },
+    Exposed {
+        class: 293,
+        global: Some("IsoMetaGrid"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("ANY_Z", S::Object(124, "")), ("TL_Location", S::Object(296, "")), ("IDEAL_MAX_ZONE_SIZE", S::Object(124, "")), ("new", S::Method(1))],
+        methods: &[("load", 3), ("save", 2), ("removeRoomsFromAdjacentCells", 2), ("getHeight", 1), ("getCell", 1), ("getZoneAt", 1), ("getRoomAt", 1), ("registerAnimalZone", 3), ("getMetaGridFromTile", 1), ("registerWorldGenZone", 1), ("registerVehiclesZone", 1), ("registerGeometryZone", 2), ("addCellToSave", 1), ("countRoomsIntersecting", 1), ("getChunkDataFromTile", 1), ("getCellOrCreate", 1), ("getCellDataAbs", 1), ("getZoneWithBoundsAndType", 1), ("saveCellsToSaveBufferMap", 1), ("getRemovedBuildings", 1), ("getBuildingAtRelax", 1), ("getRoomDefByID", 1), ("CreateStep1", 1), ("RemoveFromMeta", 1), ("CreateStep2", 1), ("registerZoneNoOverlap", 1), ("checkVehiclesZones", 1), ("removeZonesForLotDirectory", 1), ("processZones", 1), ("registerMannequinZone", 1), ("registerRoomTone", 1), ("isZoneAbove", 1), ("saveToSaveBufferMap", 1), ("getBuildingAt", 2), ("getCurrentCellData", 1), ("getRandomRoomBetweenRange", 1), ("saveToBufferMap", 1), ("hasCellData", 1), ("getRandomRoomNotInRange", 1), ("setCellData", 1), ("saveAnimalZones", 1), ("getCurrentChunkData", 1), ("loadAnimalZones", 1), ("getRandomIndoorCoord", 1), ("Create", 1), ("addRoomsToAdjacentCells", 2), ("getLotDirectories", 1), ("getBuildingsIntersecting", 2), ("getCellData", 1), ("getRoomByID", 1), ("getZones", 1), ("hasCell", 1), ("getZonesIntersecting", 2), ("getVehicleZoneAt", 1), ("getEmptyOutsideAt", 1), ("getAssociatedBuildingAt", 1), ("getRoomsIntersecting", 2), ("getChunkData", 1), ("isValidSquare", 1), ("getBuildings", 1), ("registerZone", 3), ("addZone", 1), ("removeZone", 1), ("setCell", 1), ("savePart", 1), ("AddToMeta", 1), ("saveZone", 1), ("wasLoaded", 1), ("loadCells", 1), ("loadZone", 1), ("getMinY", 1), ("getMaxX", 1), ("getMaxY", 1), ("getMinX", 1), ("isChunkLoaded", 1), ("gridY", 1), ("gridX", 1), ("getWidth", 1), ("Dispose", 1), ("countNearbyBuildingsRooms", 1), ("isValidChunk", 1), ("getZonesAt", 2), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 294,
+        global: Some("IsoPuddles"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("getInstance", S::Method(1)), ("leakingPuddlesInTheRoom", S::Bool(false)), ("VBOs", S::Object(297, "")), ("BOOL_MAX", S::Object(124, "")), ("FLOAT_RAIN", S::Object(124, "")), ("FLOAT_WETGROUND", S::Object(124, "")), ("FLOAT_MUDDYPUDDLES", S::Object(124, "")), ("FLOAT_PUDDLESSIZE", S::Object(124, "")), ("FLOAT_RAININTENSITY", S::Object(124, "")), ("FLOAT_MAX", S::Object(124, "")), ("new", S::Method(1)), ("PuddlesFloat", S::Nested("zombie.iso.IsoPuddles$PuddlesFloat"))],
+        methods: &[("update", 1), ("getShaderEnable", 1), ("getPuddlesFloat", 1), ("getFloatMax", 1), ("render", 1), ("getPuddlesSize", 1), ("applyPuddlesQuality", 1), ("getBoolMax", 1), ("puddlesGeometry", 1), ("freeHMTextureBuffer", 1), ("applyNetworkUpdate", 1), ("getShaderOffset", 1), ("clearThreadData", 1), ("puddlesProjection", 1), ("shouldRenderPuddles", 1), ("getHMTexture", 1), ("getMuddyPuddlesFinalValue", 1), ("getShaderTime", 1), ("updateHMTextureBuffer", 1), ("getPuddlesSizeFinalValue", 1), ("renderToChunkTexture", 1), ("getShaderOffsetMain", 1), ("getWetGroundFinalValue", 1), ("getRainIntensity", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 295,
+        global: Some("PuddlesFloat"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("getName", 1), ("init", 1), ("getID", 1), ("getMin", 1), ("getMax", 1), ("addFinalValue", 1), ("addFinalValueForMax", 1), ("setEnableAdmin", 1), ("setAdminValue", 1), ("setFinalValue", 1), ("isEnableAdmin", 1), ("getAdminValue", 1), ("getFinalValue", 1), ("interpolateFinalValue", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
     },
 ];
 

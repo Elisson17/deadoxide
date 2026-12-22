@@ -31,6 +31,7 @@ pub mod world;
 pub use classes::AlarmState;
 pub use firearm::WeaponState;
 pub use food::FoodState;
+pub(crate) use tables::map_definition_ids;
 pub use world::{LootMedia, LootParent, LootSurroundings, LootWorld, MoveableSprite};
 
 /// The generator the rolls draw from (`Rand.rand`, a `RandStandard` in the game; a seeded `java.util.Random` here).

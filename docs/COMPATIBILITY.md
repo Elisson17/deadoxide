@@ -3875,9 +3875,8 @@ The Info, Skills, Health, Protection and Temperature tabs run the game's own Lua
   `ScriptManager.LoadedAfterLua` (vanilla scripts hold nothing it acts on); `WorldDictionary.setIsNewGame`;
   `suppressLuaCallbacks`; `OnPreDistributionMerge`, `OnDistributionMerge`, `OnPostDistributionMerge`, `OnLoadedMapZones` and
   `OnLoadedTileDefinitions` now run the game's Lua handlers.
-- NOT PORTED: foraging. `forageSystem.init`, the one vanilla handler of `OnLoadedMapZones`, now starts and stops with a
-  printed Lua error at `StringSandboxOption.getSplitCSVList`; after it come `Item.getObsolete`, `getIcon`,
-  `getIconsForTexture`, `getActualWeight`, `instanceItem` for any item (only menu clothing today) and IsoMetaGrid's bounds.
+- CORRECTED: `forageSystem.init`, the one vanilla handler of `OnLoadedMapZones`, stopped here at `getSplitCSVList`; it now runs
+  to its end ("Foraging definitions" below).
 - CORRECTED: after a load, Lua's `getGameTime()` kept a new game's clock; it now has the save's (`map_t.bin`). `luabody` did not
   see it, as its probe left that file out too; the probe now loads it (`hours 2.04550` on both sides, was 2.0).
 - No effect in single player, checked in the Java: `NetChecksum.comparer.beginCompare` (`LuaManager.finishChecksum` returns before it),
@@ -3896,3 +3895,28 @@ The Info, Skills, Health, Protection and Temperature tabs run the game's own Lua
 - Checks: loadingsteps, gameloading, gamestates, luaboot, worldinit, vehicles, vehload, gametime, climate, newgamesave, luagame, luaitems,
   luabody, luasprites, luadoors and msstartup identical; engine tests pass but the path-dependent golden `msstartup` in a worktree. The new-game
   test asserts that none of these steps is still reported. Not checked: the client window, and the `zomboid-client` / `zomboid-scene` build.
+
+### Foraging definitions (2026-12-22, Windows)
+
+- `Foraging/forageSystem.lua`'s `init` runs to its end when a game loads; `menu_session`'s new-game test asserts no Lua error on
+  the way and a filled loot table.
+- Measured: `sh tools/oracle.sh forageinit`, 160635 lines identical to the original game's Java and Lua on one save, both
+  generators on the same seeds: `skillDefs`, `catDefs`, `zoneDefs`, `itemDefs` and `lootTable` in `pairs` order, the time values,
+  the meta grid's bounds, then for each foraged type its script's getters, `instanceItem`'s full type and texture, and after each
+  item the next numbers of RandStandard and RandLua (so the draws of every one of these items, OnCreate included).
+- Ported for it: `StringSandboxOption.getSplitCSVList`; `HashSet.contains/size/isEmpty`; `Item.getObsolete/getIcon/
+  getIconsForTexture/getActualWeight` and the foraging fields; `ScriptManager.getItem`; `instanceItem(String)` of any script with
+  `InventoryItem.getTexture`; `getWorld():getMetaGrid()`'s bounds; `getPuddlesManager():getPuddlesSize()`; `GameTime.getMonth/
+  getTimeOfDay`; `ClimateManager.getSeason`; `Texture.getName`.
+- CORRECTED: a radio's creation drew a flatpack colour for a sprite-grid `WorldObjectSprite`; `Radio.ReadFromWorldSprite` draws
+  nothing. The menu's `instanceItem` skipped the draws of palette, colour, OnCreate and id; a garment now makes them all.
+- NOT PORTED: the rest of such an item (condition, uses, name, what OnCreate writes besides the texture): a method that reads it
+  says so in the Lua error. `instanceItem` of a `Moveables.<sprite>` type, of an ItemKey, and of a script with an `ItemConfig`.
+  `ClimateManager.getSeason` once a climate day exists (none does while the game loads).
+- NOT WIRED: ZomboidRadio's channels (neither side registers any in the case): in a real load a radio draws one more number for
+  each channel in its range.
+- UNKNOWN: the iteration order and text of a Java `HashSet` handed to Lua (vanilla Lua only asks `contains`); other saves,
+  sandbox options, mods; foraging in play (icons, zones, search mode).
+- Checks: forageinit, itemcreate, chunkload, chunkloot, loot, worldinit, loadingsteps, gametime, luagame, luaboot, luaitems, luabody,
+  luasprites, menuscreens, msstartup and newgamesave identical; `luadoors` skipped (its save is not here). Engine tests pass but the
+  goldens that print the repo path (`luagame`, `msstartup`) in a worktree. Not checked: the client window, `zomboid-client`'s build.

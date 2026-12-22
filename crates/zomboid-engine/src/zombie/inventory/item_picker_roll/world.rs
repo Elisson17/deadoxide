@@ -4,9 +4,9 @@
 //! run as a standalone `ItemPickerJava` does.
 use super::*;
 use crate::zombie::core::tile_property_alias_map::TilePropertyAliasMap;
-use crate::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager;
+use crate::zombie::iso::sprite::iso_sprite_manager::{IsoSpriteManager, SpriteRef};
 use crate::zombie::population_spawn::loot_zombie_intensity;
-use crate::zombie::scripting::logic::item_code_on_create::{on_create, OnCreateItem};
+use crate::zombie::scripting::logic::item_code_on_create::{on_create, subjects, OnCreateItem};
 
 /// zombie.radio.media.RecordedMedia as `init` leaves it: its `indexes`, and per category the media that can spawn.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -107,6 +107,24 @@ pub struct MoveableSprite {
     pub flatpack: bool,
 }
 
+impl MoveableSprite {
+    /// The sprite `r`, `None` without `IsMoveAble`.
+    pub fn of(sm: &IsoSpriteManager, alias: &TilePropertyAliasMap, r: SpriteRef) -> Option<Self> {
+        let spr = sm.sprite(r);
+        let p = &spr.properties;
+        if !p.has_str(alias, "IsMoveAble") {
+            return None;
+        }
+        let weight = match p.get(alias, "PickUpWeight") {
+            // an unreadable number throws inside `ReadFromWorldSprite`, which then changed nothing
+            Some(w) => parse_float(w)? / 10.0,
+            None => 1.0,
+        };
+        let flatpack = !p.has_str(alias, "CustomItem") && spr.sprite_grid.is_some();
+        Some(MoveableSprite { weight, flatpack })
+    }
+}
+
 /// The registries of the running game (all empty headless).
 #[derive(Clone, Debug, Default)]
 pub struct LootWorld {
@@ -130,20 +148,7 @@ impl LootWorld {
         self.moveable_sprites = sm
             .named_map
             .iter()
-            .filter_map(|(name, r)| {
-                let spr = sm.sprite(*r);
-                let p = &spr.properties;
-                if !p.has_str(alias, "IsMoveAble") {
-                    return None;
-                }
-                let weight = match p.get(alias, "PickUpWeight") {
-                    // an unreadable number throws inside `ReadFromWorldSprite`, which then changed nothing
-                    Some(w) => parse_float(w)? / 10.0,
-                    None => 1.0,
-                };
-                let flatpack = !p.has_str(alias, "CustomItem") && spr.sprite_grid.is_some();
-                Some((name.clone(), MoveableSprite { weight, flatpack }))
-            })
+            .filter_map(|(name, r)| Some((name.clone(), MoveableSprite::of(sm, alias, *r)?)))
             .collect();
     }
 }
@@ -214,21 +219,15 @@ impl<R: JavaRandom> LootRoller<'_, R> {
         else {
             return Ok(());
         };
-        let subjects = |param: &str| -> Vec<String> {
-            let v = script_complex(script, param).map(java::trim).unwrap_or("");
-            let list = v.split(';').filter(|s| !s.is_empty());
-            list.map(|s| s.strip_prefix("base:").unwrap_or(s).to_string())
-                .collect()
-        };
         let item = OnCreateItem {
             has_tag: &|t| has_tag(script, t),
             literature: class == ItemType::Literature,
-            book_subjects: subjects("book_subject"),
-            magazine_subjects: subjects("magazine_subject"),
+            book_subjects: subjects(script, "book_subject"),
+            magazine_subjects: subjects(script, "magazine_subject"),
             names,
             year: 1993 + self.sandbox.get_int("StartYear").unwrap_or(1) - 1,
         };
-        on_create(java::trim(function), &item, &mut self.rand)
+        on_create(java::trim(function), &item, &mut self.rand).map(drop)
     }
 
     /// What `container.getParent()` accepts: `IsoObject.isItemAllowedInContainer` (a mannequin's; a washer or dryer takes

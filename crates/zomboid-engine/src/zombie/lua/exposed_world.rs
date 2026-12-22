@@ -121,6 +121,8 @@ pub fn global(name: &str) -> Option<Imp> {
         "getContainerOverlays" => |s, _, cf, _| ret(cf, the(s, "zombie.iso.ContainerOverlays")),
         "getTextManager" => |s, _, cf, _| ret(cf, the(s, "zombie.ui.TextManager")),
         "getWorld" => |s, _, cf, _| ret(cf, the(s, "zombie.iso.IsoWorld")),
+        // LuaManager.GlobalObject.getPuddlesManager: `IsoPuddles.getInstance()`
+        "getPuddlesManager" => |s, _, cf, _| ret(cf, the(s, "zombie.iso.IsoPuddles")),
         _ => return None,
     })
 }
@@ -396,11 +398,29 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 }
             })
         },
+        ("zombie.iso.IsoWorld", "getMetaGrid") => {
+            |s, _, cf, _| ret(cf, the(s, "zombie.iso.IsoMetaGrid"))
+        }
+        ("zombie.iso.IsoMetaGrid", "getMinX") => |s, _, cf, _| ret_int(cf, meta_grid_bounds(s)[0]),
+        ("zombie.iso.IsoMetaGrid", "getMinY") => |s, _, cf, _| ret_int(cf, meta_grid_bounds(s)[1]),
+        ("zombie.iso.IsoMetaGrid", "getMaxX") => |s, _, cf, _| ret_int(cf, meta_grid_bounds(s)[2]),
+        ("zombie.iso.IsoMetaGrid", "getMaxY") => |s, _, cf, _| ret_int(cf, meta_grid_bounds(s)[3]),
+        // IsoPuddles.getPuddlesSize: `puddlesSize.getFinalValue()`
+        ("zombie.iso.IsoPuddles", "getPuddlesSize") => |s, _, cf, _| {
+            let v = super::loading_host::iso_puddles(s).climate_floats[3].final_value;
+            super::exposed_methods::ret_float(cf, v)
+        },
         ("zombie.iso.IsoWorld", "getRandomizedWorldBase") => {
             |s, _, cf, _| ret(cf, the(s, "zombie.randomizedWorld.RandomizedWorldBase"))
         }
         _ => return None,
     })
+}
+
+/// IsoWorld.instance.metaGrid's minX, minY, maxX and maxY (the field initialisers before CreateStep1).
+fn meta_grid_bounds(s: &JavaStatics) -> [i32; 4] {
+    let unset = [10_000_000, 10_000_000, -10_000_000, -10_000_000];
+    s.state.meta_grid_bounds.get().unwrap_or(unset)
 }
 
 /// One of RandomizedWorldBase's `ArrayList<String> getXClutter()`: the static list `field`, one per class.

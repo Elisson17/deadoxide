@@ -1033,10 +1033,15 @@ fn new_game_enters_rosewood_with_the_customized_character() {
         "{:?}",
         session.boot_errors
     );
-    // the loading steps' events ran their Lua handlers: only forageSystem.init (OnLoadedMapZones) stops, at the first
-    // Java method it needs and the port lacks
-    assert_eq!(session.boot_errors.len(), 1, "{:?}", session.boot_errors);
-    assert!(session.boot_errors[0].starts_with("OnLoadedMapZones: not ported: "));
+    // the loading steps' events ran their Lua handlers, forageSystem.init (OnLoadedMapZones) to its end
+    assert!(session.boot_errors.is_empty(), "{:?}", session.boot_errors);
+    session
+        .run_lua(
+            "local zones = 0
+         for _ in pairs(forageSystem.lootTable) do zones = zones + 1 end
+         if not forageSystem.isInitialised or zones == 0 then error('no loot table') end",
+        )
+        .expect("forageSystem.init filled the loot table");
     let reported = &session.loading.not_ported;
     for member in [
         "network.NetChecksum.comparer.beginCompare",
