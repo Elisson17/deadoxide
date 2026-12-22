@@ -5,7 +5,7 @@
 use std::rc::{Rc, Weak};
 
 use super::exposed_methods::{
-    hash, npe, ret, ret_bool, this, type_error, ud, want_args, ArrayListObject,
+    hash, npe, ret, ret_bool, ret_float, this, type_error, ud, want_args, ArrayListObject,
 };
 use super::exposed_player::IsoPlayerObject;
 use super::exposer::{class_named, Fail, Imp, JavaObject};
@@ -17,6 +17,7 @@ pub const CHARACTER_TRAITS: &str = "zombie.characters.traits.CharacterTraits";
 pub const SURVIVOR_DESC: &str = "zombie.characters.SurvivorDesc";
 pub const SAFETY: &str = "zombie.characters.Safety";
 pub const BODY_DAMAGE: &str = "zombie.characters.BodyDamage.BodyDamage";
+pub const NUTRITION: &str = "zombie.characters.BodyDamage.Nutrition";
 const BODY_PART: &str = "zombie.characters.BodyDamage.BodyPart";
 const BODY_PART_TYPE: &str = "zombie.characters.BodyDamage.BodyPartType";
 const CHARACTER_TRAIT: &str = "zombie.scripting.objects.CharacterTrait";
@@ -111,8 +112,34 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         BODY_DAMAGE => body_damage_method(name),
         BODY_PART => body_part_method(name),
         SAFETY => safety_method(name),
+        NUTRITION => nutrition_method(name),
         _ => None,
     }
+}
+
+/// zombie.characters.BodyDamage.Nutrition of the loaded player. The simulated player's changes to it do not reach
+/// the session (SimulatedPlayerState does not carry it).
+fn nutrition_method(name: &str) -> Option<Imp> {
+    macro_rules! read {
+        ($cf:expr, $n:expr, $v:ident, $e:expr) => {{
+            want_args($n, true, 0)?;
+            let p = owner($cf, NUTRITION)?;
+            let player = p.player.borrow();
+            let $v = &player.nutrition;
+            $e
+        }};
+    }
+    Some(match name {
+        "getWeight" => |_, _, cf, n| read!(cf, n, v, ret(cf, Object::Number(v.weight))),
+        "getCalories" => |_, _, cf, n| read!(cf, n, v, ret_float(cf, v.calories)),
+        "getProteins" => |_, _, cf, n| read!(cf, n, v, ret_float(cf, v.proteins)),
+        "getLipids" => |_, _, cf, n| read!(cf, n, v, ret_float(cf, v.lipids)),
+        "getCarbohydrates" => |_, _, cf, n| read!(cf, n, v, ret_float(cf, v.carbohydrates)),
+        "isIncWeight" => |_, _, cf, n| read!(cf, n, v, ret_bool(cf, v.inc_weight)),
+        "isIncWeightLot" => |_, _, cf, n| read!(cf, n, v, ret_bool(cf, v.inc_weight_lot)),
+        "isDecWeight" => |_, _, cf, n| read!(cf, n, v, ret_bool(cf, v.dec_weight)),
+        _ => return None,
+    })
 }
 
 /// The static methods this module owns.

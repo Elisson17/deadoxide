@@ -102,6 +102,43 @@ fn a_door_opened_in_a_new_world_is_saved() {
     remove(&save);
 }
 
+/// Every square of the loaded chunks -> its room id and vision matrix.
+fn squares(scene: &Scene) -> BTreeMap<(i32, i32, i32), (i64, i32)> {
+    let state = scene.state.as_ref().expect("state");
+    let chunks = state.chunks.iter();
+    chunks
+        .flat_map(|c| {
+            (c.get_min_level()..=c.get_max_level()).flat_map(|z| c.get_squares_for_level(z))
+        })
+        .flatten()
+        .map(|q| ((q.x, q.y, q.z), (q.room_id, q.vision_matrix)))
+        .collect()
+}
+
+/// A save leaves out the empty squares: the load makes them again, or the upper floors are dark.
+#[test]
+fn a_loaded_world_has_the_squares_of_the_new_one() {
+    let Some((root, save)) = new_world("persist-squares") else {
+        return;
+    };
+    let scene = load(&root, &save);
+    let made = squares(&scene);
+    assert!(made.keys().any(|k| k.2 > 0));
+    drop(scene);
+    let loaded = squares(&load(&root, &save));
+    let differ: Vec<_> = made
+        .iter()
+        .filter(|(k, v)| loaded.get(k) != Some(v))
+        .collect();
+    assert!(
+        differ.is_empty(),
+        "{} differ: {:?}",
+        differ.len(),
+        &differ[..differ.len().min(5)]
+    );
+    remove(&save);
+}
+
 /// Every container in the loaded chunks: (square, object, container) -> its saved bytes.
 fn containers(scene: &Scene) -> BTreeMap<(i32, i32, i32, usize, usize), Vec<u8>> {
     let mut found = BTreeMap::new();

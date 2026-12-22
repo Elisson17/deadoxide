@@ -185,7 +185,8 @@ pub struct DesktopPlayer {
 /// The files the player is made from: the loading screen reads them ahead, the animation set on another thread.
 pub struct PlayerFiles {
     pub fs: ZomboidFileSystem,
-    pub animation_set: zomboid_engine::zombie::core::skinnedmodel::advancedanimation::animation_set::AnimationSet,
+    pub animation_set:
+        zomboid_engine::zombie::core::skinnedmodel::advancedanimation::animation_set::AnimationSet,
 }
 
 impl PlayerFiles {
@@ -443,6 +444,8 @@ impl DesktopPlayer {
             player.fitness = saved.fitness.clone();
             player.nutrition = saved.nutrition;
         } else if let Some(character) = character {
+            // IsoWorld.init: the new player's `setDir(IsoDirections.SE)`
+            player.base.set_forward_iso_direction(IsoDirections::SE)?;
             // IsoGameCharacter.applyTraits: initial levels, XP and descriptor boosts
             player.initialize_starting_perks(&character.trait_xp)?;
         } else {
@@ -569,9 +572,10 @@ impl DesktopPlayer {
                     .world
                     .scripts;
                 let scripts = Scripts::new_with_clothing(manager, root)?;
-                let mut inventory = zomboid_engine::zombie::characters::player_inventory::PlayerInventory::new(
-                    i64::from(rng.next(i32::MAX)),
-                );
+                let mut inventory =
+                    zomboid_engine::zombie::characters::player_inventory::PlayerInventory::new(
+                        i64::from(rng.next(i32::MAX)),
+                    );
                 let outfit_root = inventory.root;
                 let worn = inventory.with_world(
                     &scripts,
@@ -981,7 +985,9 @@ impl DesktopPlayer {
         Ok(PlayerFrameTime::from_game_time(&time, 1.0 / TICK_HZ))
     }
 
-    pub(crate) fn inventory_sandbox(&self) -> &zomboid_engine::zombie::sandbox_options::SandboxOptions {
+    pub(crate) fn inventory_sandbox(
+        &self,
+    ) -> &zomboid_engine::zombie::sandbox_options::SandboxOptions {
         self.assets.inventory_sandbox()
     }
 

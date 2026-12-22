@@ -1013,6 +1013,15 @@ fn load_region_from_save_internal(
                             ch
                         }
                     };
+                    // WorldStreamer.DoChunkAlways: a save leaves out the empty squares around objects;
+                    // without them the light and the sight stop there.
+                    let rand = &mut *ctx.rand;
+                    ch.load_in_world_streamer_thread(
+                        ctx.sprites,
+                        ctx.meta_grid,
+                        ctx.alias,
+                        &mut |n| rand.next(n),
+                    );
                     // ServerMap.ServerCell.RecalcAll2: the post-processors require loaded
                     // neighbours, and freshly created squares inherit this state.
                     ch.set_loaded();
@@ -2760,6 +2769,14 @@ impl Scene {
                         generated_chunk.population_new = true;
                         generated_chunk
                     };
+                    // WorldStreamer.DoChunkAlways, as in `load_region_from_save_internal`
+                    let rand = &mut *ctx.rand;
+                    chunk.load_in_world_streamer_thread(
+                        ctx.sprites,
+                        ctx.meta_grid,
+                        ctx.alias,
+                        &mut |n| rand.next(n),
+                    );
                     chunk.set_loaded();
                     additions.push(chunk);
                 }

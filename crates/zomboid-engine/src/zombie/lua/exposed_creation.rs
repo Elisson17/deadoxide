@@ -395,7 +395,11 @@ fn with_visual<T>(
     let desc = owner
         .as_any()
         .downcast_ref::<super::exposed_boot::SurvivorDescObject>()
-        .ok_or_else(npe)?;
+        .ok_or_else(|| {
+            visual_fail(VisualFail::NotPorted(
+                "not ported: this HumanVisual method of an IsoPlayer".into(),
+            ))
+        })?;
     let colors = hair_common_colors(s);
     let client = s.state.client.borrow().clone();
     let sh = client.as_ref().and_then(|c| c.shared.get());
@@ -463,7 +467,8 @@ fn set_visual_color(
     Ok(0)
 }
 
-/// HumanVisual's instance methods (on a SurvivorDesc's visual).
+/// HumanVisual's instance methods on a SurvivorDesc's visual; on an IsoPlayer's (`baseVisual`) only getHairModel and
+/// getBeardModel (the others NOT PORTED: an error).
 pub fn human_visual_method(name: &str) -> Option<Imp> {
     Some(match name {
         "getSkinTextureIndex" => |s, _, cf, n| {
@@ -564,6 +569,14 @@ pub fn human_visual_method(name: &str) -> Option<Imp> {
         },
         "getHairModel" => |s, _, cf, n| {
             want_args(n, true, 0)?;
+            let owner = with_this!(cf, HumanVisualObject, v, v.owner.clone());
+            if let Some(p) = owner
+                .as_any()
+                .downcast_ref::<super::exposed_player::IsoPlayerObject>()
+            {
+                let m = p.player.borrow().character.visual.hair_model.clone();
+                return ret_str(cf, m.as_deref());
+            }
             let m = with_visual(s, cf, |v, female, rng, refs| {
                 v.get_hair_model(female, rng, refs)
             })?;
@@ -571,6 +584,14 @@ pub fn human_visual_method(name: &str) -> Option<Imp> {
         },
         "getBeardModel" => |s, _, cf, n| {
             want_args(n, true, 0)?;
+            let owner = with_this!(cf, HumanVisualObject, v, v.owner.clone());
+            if let Some(p) = owner
+                .as_any()
+                .downcast_ref::<super::exposed_player::IsoPlayerObject>()
+            {
+                let m = p.player.borrow().character.visual.beard_model.clone();
+                return ret_str(cf, m.as_deref());
+            }
             let m = with_visual(s, cf, |v, female, rng, refs| {
                 v.get_beard_model(female, rng, refs)
             })?;

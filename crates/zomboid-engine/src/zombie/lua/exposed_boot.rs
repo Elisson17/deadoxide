@@ -243,6 +243,54 @@ fn menu_body_location(cf: &FrameRef, i: i32) -> Result<ResourceLocation, Fail> {
     ResourceLocation::of(&id).map_err(|_| npe())
 }
 
+/// zombie.inventory.ItemContainer.AddItem(String) on a character's inventory
+/// (zombie::characters::iso_survivor::add_item); the (String, float) overload is not ported, AddItem(InventoryItem) is
+/// `exposed_item_container`'s.
+pub(super) fn add_item_of_type(s: &Rc<JavaStatics>, cf: &FrameRef, n: i32) -> Result<i32, Fail> {
+    let client = s.state.client.borrow().clone();
+    let (Some(client), 2, Object::String(_)) = (client, n, cf.get(1)) else {
+        return Err(Fail::Lua(Throwable::runtime(
+            "not ported: ItemContainer.AddItem with these arguments or without a client's startup",
+        )));
+    };
+    let item_type = string_arg(cf, 1)?.ok_or_else(npe)?;
+    let me = this::<ItemContainerObject>(cf)?;
+    let me = me
+        .as_any()
+        .downcast_ref::<ItemContainerObject>()
+        .ok_or_else(npe)?;
+    let item = add_item(
+        &client,
+        &mut client.rand_standard.borrow_mut(),
+        &mut s.state.outfit_rng.borrow_mut(),
+        &me.inventory,
+        &item_type,
+    )
+    .map_err(|e| Fail::Lua(Throwable::runtime(e)))?;
+    match item {
+        Some(i) => ret(cf, ud(Rc::new(InventoryItemObject(i)))),
+        None => ret(cf, Object::Nil),
+    }
+}
+
+/// zombie.scripting.objects.ItemBodyLocation.get: the registry's own object (a Lua table key), null when absent.
+pub(super) fn body_location_object(s: &JavaStatics, location: &ResourceLocation) -> Object {
+    const CLASS: &str = "zombie.scripting.objects.ItemBodyLocation";
+    let spec = CLASSES
+        .iter()
+        .find(|spec| JAVA_CLASSES[usize::from(spec.class)].name == CLASS);
+    for (field, value) in spec.map_or(&[][..], |spec| spec.statics) {
+        if let Static::Object(class, registered) = value {
+            if JAVA_CLASSES[usize::from(*class)].name == CLASS
+                && ResourceLocation::of(registered).ok().as_ref() == Some(location)
+            {
+                return s.field(CLASS, field);
+            }
+        }
+    }
+    Object::Nil
+}
+
 /// The ResourceLocation of a body location's id object (an ItemBodyLocation registry entry), as menu_body_location.
 fn location_object_id(o: &Object) -> Option<ResourceLocation> {
     let Object::Userdata(u) = o else {
@@ -1037,25 +1085,7 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
             want_args(n, false, 1)?;
             let id = resource_location_id(cf, 0)?;
             let location = ResourceLocation::of(&id).map_err(Throwable::runtime)?;
-            let Some(spec) = CLASSES.iter().find(|spec| {
-                JAVA_CLASSES[usize::from(spec.class)].name
-                    == "zombie.scripting.objects.ItemBodyLocation"
-            }) else {
-                return ret(cf, Object::Nil);
-            };
-            for (field, value) in spec.statics {
-                if let Static::Object(class, registered) = value {
-                    if *class == spec.class
-                        && ResourceLocation::of(registered).ok().as_ref() == Some(&location)
-                    {
-                        return ret(
-                            cf,
-                            s.field("zombie.scripting.objects.ItemBodyLocation", field),
-                        );
-                    }
-                }
-            }
-            ret(cf, Object::Nil)
+            ret(cf, body_location_object(s, &location))
         },
         // Core.getTileScale: the static `tileScale`, which GameWindow.enter sets to `getOptionTexture2x() ? 2 : 1`;
         // its port (zombie::game_window::ClientStartup::enter) loads the 2x packs, so 2 (the initialiser too)
@@ -1147,17 +1177,27 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
         // zombie.core.math.PZMath.radToDeg(float)
         ("zombie.core.math.PZMath", "radToDeg") => |_, _, cf, n| {
             static_args(n, 1)?;
-            ret_float(cf, crate::zombie::core::math::pz_math::rad_to_deg(float_arg(cf, 0)?))
+            ret_float(
+                cf,
+                crate::zombie::core::math::pz_math::rad_to_deg(float_arg(cf, 0)?),
+            )
         },
         // zombie.core.math.PZMath.ceil(float), its only overload
         ("zombie.core.math.PZMath", "ceil") => |_, _, cf, n| {
             static_args(n, 1)?;
-            ret_float(cf, crate::zombie::core::math::pz_math::ceil(float_arg(cf, 0)?))
+            ret_float(
+                cf,
+                crate::zombie::core::math::pz_math::ceil(float_arg(cf, 0)?),
+            )
         },
         // zombie.core.math.PZMath.min / max with 2 to 5 numbers: the float overload of that arity (the int ones
         // are sorted after it, as for `clamp` above), folded from the right as the Java does
-        ("zombie.core.math.PZMath", "min") => |_, _, cf, n| pz_min_max(cf, n, crate::zombie::core::math::pz_math::min),
-        ("zombie.core.math.PZMath", "max") => |_, _, cf, n| pz_min_max(cf, n, crate::zombie::core::math::pz_math::max),
+        ("zombie.core.math.PZMath", "min") => {
+            |_, _, cf, n| pz_min_max(cf, n, crate::zombie::core::math::pz_math::min)
+        }
+        ("zombie.core.math.PZMath", "max") => {
+            |_, _, cf, n| pz_min_max(cf, n, crate::zombie::core::math::pz_math::max)
+        }
         ("zombie.characters.traits.ObservationFactory", "addObservation") => |s, _, cf, n| {
             static_args(n, 3)?;
             let (ty, name, desc) = (string_arg(cf, 0)?, string_arg(cf, 1)?, string_arg(cf, 2)?);
@@ -2006,34 +2046,6 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 .ok_or_else(npe)?;
             ret(cf, ud(me.inventory.clone()))
         },
-        // ItemContainer.AddItem(String) on a character's inventory (zombie::characters::iso_survivor::add_item); the
-        // AddItem(InventoryItem) and (String, float) overloads are not ported.
-        ("zombie.inventory.ItemContainer", "AddItem") => |s, _, cf, n| {
-            let client = s.state.client.borrow().clone();
-            let (Some(client), 2, Object::String(_)) = (client, n, cf.get(1)) else {
-                return Err(Fail::Lua(Throwable::runtime(
-                    "not ported: ItemContainer.AddItem with these arguments or without a client's startup",
-                )));
-            };
-            let item_type = string_arg(cf, 1)?.ok_or_else(npe)?;
-            let me = this::<ItemContainerObject>(cf)?;
-            let me = me
-                .as_any()
-                .downcast_ref::<ItemContainerObject>()
-                .ok_or_else(npe)?;
-            let item = add_item(
-                &client,
-                &mut client.rand_standard.borrow_mut(),
-                &mut s.state.outfit_rng.borrow_mut(),
-                &me.inventory,
-                &item_type,
-            )
-            .map_err(|e| Fail::Lua(Throwable::runtime(e)))?;
-            match item {
-                Some(i) => ret(cf, ud(Rc::new(InventoryItemObject(i)))),
-                None => ret(cf, Object::Nil),
-            }
-        },
         // zombie.core.Color.set(Color) / set(float, float, float) / set(float, float, float, float): returns this
         ("zombie.core.Color", "set") => |_, _, cf, n| {
             let me = this::<ColorObject>(cf)?;
@@ -2104,7 +2116,10 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             g *= delta;
             b *= delta;
             a *= delta;
-            let d = dest.as_any().downcast_ref::<ColorObject>().ok_or_else(npe)?;
+            let d = dest
+                .as_any()
+                .downcast_ref::<ColorObject>()
+                .ok_or_else(npe)?;
             let mut d = d.0.borrow_mut();
             d.r = this.r + r;
             d.g = this.g + g;

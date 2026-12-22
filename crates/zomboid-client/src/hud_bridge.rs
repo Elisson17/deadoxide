@@ -517,7 +517,14 @@ pub fn draw_hud_overlay(
     let mut hud = LiveHud::new(device, queue, format, root, save_dir, opts);
     let snap = hud.snapshot_from_desktop(real_player, clock, climate);
     // zombie.ui.Clock (the original's, not an imitation) over the scene, only with a worn watch
-    crate::clock_overlay::draw(device, queue, view, size, root, &ingame_status(real_player, clock, climate));
+    crate::clock_overlay::draw(
+        device,
+        queue,
+        view,
+        size,
+        root,
+        &ingame_status(real_player, clock, climate),
+    );
     if opts.show_minimap || opts.show_worldmap {
         hud.populate_minimap(scene, real_player, snap.player.x, snap.player.y);
     }
@@ -622,5 +629,8 @@ pub fn ingame_status(
         month: i32::from(c.month),
         air_temperature: climate.map_or(0.0, |cl| cl.manager.get_temperature()),
         worn_clock,
+        climate: climate.map_or_else(Default::default, |cl| {
+            zomboid_engine::zombie::lua::exposed_game_time::ClimateReading::of(&cl.manager)
+        }),
     }
 }

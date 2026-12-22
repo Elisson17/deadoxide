@@ -743,7 +743,7 @@ fn zoom_levels_set(s: &Rc<JavaStatics>, cf: &FrameRef, n: i32, field: &'static s
 }
 
 /// The key name a `String` / `KeybindId` overload takes: the string, or the KeybindId's id (`getId()`); None for nil.
-fn key_name_arg(cf: &FrameRef, i: i32) -> Result<Option<String>, Fail> {
+pub(super) fn key_name_arg(cf: &FrameRef, i: i32) -> Result<Option<String>, Fail> {
     match cf.get(i) {
         Object::Nil => Ok(None),
         Object::String(_) => string_arg(cf, i),

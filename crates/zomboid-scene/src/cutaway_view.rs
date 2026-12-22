@@ -53,6 +53,7 @@ use zomboid_engine::zombie::vispoly::visibility_polygon2::{
     calculate_visibility_polygon_new, ChunkLevelData, MapBounds, ShadowInput, SquareFacts,
 };
 
+use crate::object_alpha::{AlphaFrame, ObjectAlphas};
 use crate::scene::Scene;
 
 /// Chunks around the player's chunk that are copied into the window (the chunks within `ON_SCREEN` of it are "on screen").
@@ -60,7 +61,7 @@ const WINDOW_RADIUS: i32 = 4;
 const ON_SCREEN_RADIUS: i32 = 2;
 /// The frame size FrameState wants (only the chunk-dirty test reads it).
 const OFFSCREEN: (i32, i32) = (1920, 1080);
-const TILE_SCALE: i32 = 2;
+pub(crate) const TILE_SCALE: i32 = 2;
 
 /// The player as the cutaway reads it.
 #[derive(Clone, Copy, Debug)]
@@ -104,6 +105,8 @@ pub struct CutawayFrame {
     /// objects of drawn squares that are not drawn: the fascias of hidden squares (`shouldHideFascia`) and the raised
     /// floors of the player's level in such a building (`shouldHideElevatedFloor`)
     pub hidden_objects: BTreeSet<(i32, i32, i32, u32)>,
+    /// the objects drawn translucent (`FBORenderCell.calculateObjectTargetAlpha` below 1; 0 is not drawn)
+    pub alphas: ObjectAlphas,
 }
 
 impl CutawayFrame {
@@ -131,6 +134,10 @@ impl CutawayFrame {
                 .symmetric_difference(&other.hidden_objects)
                 .map(|k| chunk(k.0, k.1)),
         );
+        for (a, b) in [(self, other), (other, self)] {
+            let changed = a.alphas.iter().filter(|(k, v)| b.alphas.get(k) != Some(v));
+            out.extend(changed.map(|(k, _)| chunk(k.0, k.1)));
+        }
         out.sort_unstable();
         out.dedup();
         out
@@ -1105,6 +1112,7 @@ impl CutawayView {
 
         let mut next = CutawayFrame::default();
         let mut flagged_squares: Vec<Sq> = Vec::new();
+        let mut roofs: Vec<Sq> = Vec::new();
         // what FBORenderCell does not draw of the levels from the player's up (below ground only the player's level and
         // the ones under it are drawn at all)
         if fz >= 0 {
@@ -1156,6 +1164,17 @@ impl CutawayView {
             );
             for z in zmin..=zmax {
                 for q in e.st.chunks[i].get_squares_for_level(z).iter().flatten() {
+                    let roof = |o: &IsoObject| {
+                        matches!(
+                            tile_type(&e, o),
+                            IsoObjectType::WestRoofB
+                                | IsoObjectType::WestRoofM
+                                | IsoObjectType::WestRoofT
+                        )
+                    };
+                    if z == fz && q.room.is_none() && q.objects.iter().any(roof) {
+                        roofs.push((q.x, q.y, q.z));
+                    }
                     let f = q.get_player_cutaway_flag(0, time_ms, true);
                     if f != 0 {
                         next.flagged.insert((q.x, q.y, q.z), f);
@@ -1183,6 +1202,14 @@ impl CutawayView {
             };
             wall_cutaways(&e, square, fz, vis, &mut next);
         }
+        next.alphas = AlphaFrame {
+            e: &e,
+            cut: &p.cut,
+            light: self.light_map.as_deref(),
+            atlas: &scene.atlas,
+            player: (player.x, player.y, player.z),
+        }
+        .run(&next.flagged, &roofs);
         let changed = next.changed_chunks(&self.last);
         self.last = next;
         changed
@@ -1412,17 +1439,17 @@ fn prepare(
     p
 }
 
-fn has_flag(e: &Env, o: &IsoObject, f: IsoFlagType) -> bool {
+pub(crate) fn has_flag(e: &Env, o: &IsoObject, f: IsoFlagType) -> bool {
     o.sprite.is_some_and(|s| e.sm.sprite(s).properties.has(f))
 }
 
-fn tile_type(e: &Env, o: &IsoObject) -> IsoObjectType {
+pub(crate) fn tile_type(e: &Env, o: &IsoObject) -> IsoObjectType {
     o.sprite
         .map_or(IsoObjectType::MAX, |s| e.sm.sprite(s).tile_type)
 }
 
 /// zombie.iso.IsoGridSquare.isWindowOrWindowFrame. NOT PORTED: an IsoThumpable that is a window (player-built).
-fn is_window_or_window_frame(e: &Env, o: &IsoObject, north: bool) -> bool {
+pub(crate) fn is_window_or_window_frame(e: &Env, o: &IsoObject, north: bool) -> bool {
     if o.sprite.is_none() {
         return false;
     }

@@ -3671,3 +3671,27 @@ and the old session are dropped on their own turns; the scene presents a black f
   boots through the parts. No oracle case boots the menu session.
 - Open: the fade itself (`ScreenFader`) is not drawn; the total time is unchanged (the parts take as long as before).
 - UNKNOWN: slower machines; the original's own exit time.
+
+### The six blockers of the side-by-side report (2026-12-21, Windows, branch fix/playable)
+
+Found by playing the same steps in the original and the port. Each cause is read in the code; the results are seen in the real
+client at 1280x720 (EN, muted), one or two runs each. No oracle case covers the drawing or the loot window.
+
+| Report | Cause | Now |
+|---|---|---|
+| Continue: black world | a save leaves out empty squares and the load did not make them again | the load makes them (`load_in_world_streamer_thread`); world, house and character drawn |
+| new character has no items | the UI's player was never given the inventory the world scene saves | `SavedWorldFollow` reads `players.db` back once written: 7 items, 1.11/12 |
+| loot window only shows the floor | the UI's chunks were read once, and calls it makes were missing (`canUnplug`, `isOutside`, `getClimateMoon`...) | the 3x3 chunks around the player are read again when their file changes: drawer and shelves listed |
+| doors and furniture as black shadows | every object was drawn opaque | `object_alpha.rs`: `FBORenderCell.calculateObjectTargetAlpha` |
+| windows do not open on hover, one stuck open | mouse and pin state of the session | open on hover, collapse again |
+| hotbar with 1 slot or none | made from an undressed player | 3 slots in a new game and on Continue |
+
+- The method lists of `exposed_table.rs` were still those of 42.21; now 42.23's as measured by `luaexpose`. The global function list is not refreshed.
+- A crash fixed on the way: walking could stop the client (`world_depth.rs`, index out of bounds) when the cutaway hid a roof piece.
+- PLACEHOLDER: the opacity jumps to its target (no fade); barricades do not take the alpha of what they bar; client global objects
+  (campfires, traps...) hold no objects; `fillContainer` and `triggerMusicIntensityEvent` do nothing in the session.
+- Open: trees in front of the character stay opaque (`IsoTree.fadeAlpha`, the stencil of `FBORenderTrees`); the inventory preload error;
+  `ErosionMain.getInstance` and `IsoSpriteManager.instance` at OnGameStart; a `BufferUnderflowException` logged once when a save the port wrote is loaded.
+- UNKNOWN: moving items in the windows, food, doors and options in this build; the opacities against a picture of the original at the same position.
+- Checks: luagame, msstartup, newgamesave, cutaway, cutawaymask, gameloading, ingame, luaboot, luaclient, menudraw, menuinput, chunkload and
+  loadingqueue identical to the original; engine, scene and client tests pass but the two path-dependent goldens (`luagame`, `msstartup`) in a worktree.

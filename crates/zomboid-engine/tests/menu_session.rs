@@ -1140,10 +1140,32 @@ fn escape_opens_and_closes_the_pause_menu() {
     let _ = std::fs::remove_dir_all(&cache);
 }
 
+/// The state the world scene would hand over for the session's own player.
+fn simulated(s: &MenuSession) -> zomboid_engine::zombie::lua::session_player::SimulatedPlayerState {
+    use zomboid_engine::zombie::lua::session_player::SimulatedPlayerState;
+    let p = s.world_load.player0.clone().expect("players[0]");
+    let ip = p.player.borrow();
+    let c = &ip.character;
+    SimulatedPlayerState {
+        stats: c.stats.clone(),
+        body_damage: c.body_damage.clone(),
+        traits: c.traits.clone(),
+        xp: c.xp.clone(),
+        moodles: Default::default(),
+        position: (c.moving.x, c.moving.y, c.moving.z),
+        dir: c.moving.dir,
+        asleep: c.asleep,
+        max_weight: 12,
+        sneaking: c.sneaking,
+        player_moving: true,
+        running: true,
+        sprinting: false,
+    }
+}
+
 #[test]
 fn the_session_player_follows_the_simulated_player() {
     use zomboid_engine::zombie::characters::stats::CharacterStat;
-    use zomboid_engine::zombie::lua::session_player::SimulatedPlayerState;
     let root = std::env::var_os("PZ_ROOT").map_or_else(
         || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."),
         std::path::PathBuf::from,
@@ -1165,26 +1187,8 @@ fn the_session_player_follows_the_simulated_player() {
         s.frame(false).expect("queue, then loading");
     }
     // the simulated player: the saved one, one tile east, hurt and tired
-    let mut live = {
-        let p = s.world_load.player0.clone().expect("players[0]");
-        let ip = p.player.borrow();
-        let c = &ip.character;
-        SimulatedPlayerState {
-            stats: c.stats.clone(),
-            body_damage: c.body_damage.clone(),
-            traits: c.traits.clone(),
-            xp: c.xp.clone(),
-            moodles: Default::default(),
-            position: (c.moving.x + 1.0, c.moving.y, c.moving.z),
-            dir: c.moving.dir,
-            asleep: c.asleep,
-            max_weight: 12,
-            sneaking: c.sneaking,
-            player_moving: true,
-            running: true,
-            sprinting: false,
-        }
-    };
+    let mut live = simulated(&s);
+    live.position.0 += 1.0;
     live.body_damage.overall_body_health = 42.0;
     live.stats.set(CharacterStat::Endurance, 0.25);
     let (x, y, z) = live.position;
@@ -1334,6 +1338,62 @@ fn inventory_windows_draw_and_the_pause_menu_dims_the_world() {
         "getPlayerLoot(0).inventoryPane:prerender()",
         "getPlayerHotbar(0):prerender(); getPlayerHotbar(0):render()",
     ] {
+        s.run_lua(lua).expect(lua);
+    }
+    // beside a filled container the loot window opens on it; away from every container only the floor is left. The
+    // chunk files are read again on the way (follow_saved_world)
+    s.run_lua(
+        "local p = getPlayer() local full, bare
+         for dx = -12, 12 do for dy = -12, 12 do
+           local x, y = p:getX() + dx, p:getY() + dy
+           local n, items = 0, 0
+           for ax = -1, 1 do for ay = -1, 1 do
+             local sq = getCell():getGridSquare(x + ax, y + ay, 0)
+             for i = 1, sq and sq:getObjects():size() or 0 do
+               local o = sq:getObjects():get(i - 1)
+               for c = 1, o:getContainerCount() do
+                 n = n + 1
+                 if ax == 0 and ay == 0 then items = items + o:getContainerByIndex(c - 1):getItems():size() end
+               end
+             end
+           end end
+           if items > 0 then full = full or {x, y} end
+           if n == 0 and getCell():getGridSquare(x, y, 0) then bare = bare or {x, y} end
+         end end
+         print('@' .. full[1] .. ' ' .. full[2] .. ' ' .. bare[1] .. ' ' .. bare[2])",
+    )
+    .expect("a filled container near the saved player");
+    let at: Vec<f32> = {
+        let line =
+            s.lm.thread
+                .out
+                .lines()
+                .rev()
+                .find_map(|l| l.strip_prefix('@'));
+        let numbers = line.expect("printed").split(' ');
+        numbers.map(|n| n.parse().expect("a number")).collect()
+    };
+    let mut live = simulated(&s);
+    for (x, y, lua) in [
+        (
+            at[0],
+            at[1],
+            "local l = getPlayerLoot(0) l:refreshBackpacks() assert(#l.backpacks > 1) \
+             assert(l.inventoryPane.inventory:getType() ~= 'floor') local n = 0 \
+             for _, b in ipairs(l.backpacks) do n = n + b.inventory:getItems():size() end assert(n > 0)",
+        ),
+        (
+            at[2],
+            at[3],
+            "local l = getPlayerLoot(0) l:refreshBackpacks() assert(#l.backpacks == 1) \
+             assert(l.inventoryPane.inventory:getType() == 'floor')",
+        ),
+    ] {
+        live.position = (x, y, 0.0);
+        s.sync_player(&live).expect("sync");
+        for _ in 0..80 {
+            s.follow_saved_world().expect("the chunk files");
+        }
         s.run_lua(lua).expect(lua);
     }
     press(&mut s, &[1]);
