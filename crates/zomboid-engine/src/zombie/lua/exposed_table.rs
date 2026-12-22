@@ -44,7 +44,7 @@
 //! METHOD LISTS (2026-12-21, branch fix/playable): every class's `methods` replaced by those of the 42.23 Windows luaexpose
 //! measurement (the file still had 42.21's: IsoObject.canUnplug, ItemContainer.getItem, ... were nil to the Lua). The
 //! statics and the global functions are as before.
-//! HAND-SPLICED (2026-12-22): the classes of tools/lua_expose_classes.d/timed-actions.txt from the same measurement.
+//! HAND-SPLICED (2026-12-22): the classes of tools/lua_expose_classes.d/timed-actions.txt, doors.txt and character-window.txt from the same measurement.
 //! Regenerate the whole file from a macOS measurement with the current CLASSES list before adding a class.
 #![allow(clippy::all)]
 //! HAND-SPLICED (2026-12-10): ResourceLocation, ItemVisual and ClothingItem are from the Windows luaexpose
@@ -57,7 +57,7 @@ use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 291] = [
+pub static JAVA_CLASSES: [JavaClass; 293] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -351,10 +351,12 @@ pub static JAVA_CLASSES: [JavaClass; 291] = [
     JavaClass { name: "zombie.iso.areas.IsoBuilding", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.pathfind.PathFindBehavior2", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.pathfind.PathFindBehavior2$BehaviorResult", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.characters.BodyDamage.Thermoregulator", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.characters.BodyDamage.Thermoregulator$ThermalNode", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 257] = [
+pub static CLASSES: [Exposed; 259] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -2153,6 +2155,20 @@ pub static CLASSES: [Exposed; 257] = [
         has_metatable: true,
         statics: &[("class", S::Class), ("values", S::Method(1)), ("valueOf", S::Method(2)), ("Working", S::Enum(290, "Working", 0)), ("Failed", S::Enum(290, "Failed", 1)), ("Succeeded", S::Enum(290, "Succeeded", 2))],
         methods: &[("name", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("compareTo", 2), ("describeConstable", 1), ("getDeclaringClass", 1), ("ordinal", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 291,
+        global: Some("Thermoregulator"),
+        has_metatable: true,
+        statics: &[("ThermalNode", S::Nested("zombie.characters.BodyDamage.Thermoregulator$ThermalNode")), ("class", S::Class), ("getSkinCelciusFavorable", S::Method(1)), ("getSkinCelciusMin", S::Method(1)), ("getSkinCelciusMax", S::Method(1)), ("setSimulationMultiplier", S::Method(1)), ("THERMAL_COLD_DAMAGE_MOD", S::Object(126, "")), ("new", S::Method(1))],
+        methods: &[("reset", 1), ("update", 1), ("load", 1), ("save", 1), ("getNode", 1), ("getMetabolicRateIncMultiplier", 1), ("getCoreHeatExpandMultiplier", 1), ("getMetabolicRateDecMultiplier", 1), ("getCoreHeatContractMultiplier", 1), ("getCombatModifier", 1), ("getMovementModifier", 1), ("setMetabolicTarget", 2), ("getFatigueMultiplier", 1), ("getFluidsMultiplier", 1), ("getEnergy", 1), ("getTimedActionTimeModifier", 1), ("getCatchAColdDelta", 1), ("getMetabolicTarget", 1), ("thermalChevronUp", 1), ("getSimulationMultiplier", 1), ("getNodeForType", 1), ("getMetabolicRate", 1), ("getCoreTemperature", 1), ("getSkinCelciusMultiplier", 1), ("getEnergyMultiplier", 1), ("getBodyHeatDelta", 1), ("getExternalAirTemperature", 1), ("getThermalDamage", 1), ("getCoreRateOfChange", 1), ("getDefaultMultiplier", 1), ("getNodeSize", 1), ("getHeatGeneration", 1), ("getTemperatureAirAndWind", 1), ("getDbg_totalHeat", 1), ("getHeatGenerationUI", 1), ("getCoreTemperatureUI", 1), ("getBodyHeatMultiplier", 1), ("getCoreCelcius", 1), ("getDbg_primTotal", 1), ("getDbg_totalHeatRaw", 1), ("getSetPoint", 1), ("getDbg_secTotal", 1), ("getBodyFluids", 1), ("getMetabolicRateReal", 1), ("getCoreHeatDelta", 1), ("getTemperatureAir", 1), ("getNodeForBloodType", 1), ("thermalChevronCount", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 292,
+        global: Some("ThermalNode"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(2))],
+        methods: &[("getName", 1), ("getDistToCore", 1), ("getSkinCelcius", 1), ("getSkinSurface", 1), ("getCelcius", 1), ("isCore", 1), ("getClothingWetness", 1), ("getBodyResponse", 1), ("getSecondaryDelta", 1), ("getBodyWetnessUI", 1), ("getInsulationUI", 1), ("getHeatDeltaUI", 1), ("getWindresist", 1), ("getPrimaryDelta", 1), ("getBodyWetness", 1), ("getSecondaryDeltaUI", 1), ("getHeatDelta", 1), ("hasDownstream", 1), ("getWindresistUI", 1), ("hasUpstream", 1), ("getClothingWetnessUI", 1), ("getPrimaryDeltaUI", 1), ("getBodyResponseUI", 1), ("getSkinCelciusUI", 1), ("getInsulation", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
     },
 ];
 

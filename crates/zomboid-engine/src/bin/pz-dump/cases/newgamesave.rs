@@ -544,6 +544,7 @@ fn newgamesave(scratch: &Path, source: &Path, source_db: &Path) -> Result<String
             mortality: 0,
             injury_severity: 0,
         },
+        &mut zomboid_engine::zombie::characters::iso_player::load_rand(),
     )?;
     let bytes = player.save(&dictionary)?;
     let _ = write!(out, "player blob-empty {} ", bytes.len());
@@ -581,6 +582,7 @@ fn newgamesave(scratch: &Path, source: &Path, source_db: &Path) -> Result<String
             mortality: 0,
             injury_severity: 0,
         },
+        &mut zomboid_engine::zombie::characters::iso_player::load_rand(),
     )?;
     let bytes = player.save(&dictionary)?;
     let _ = write!(out, "player blob-plain {} ", bytes.len());

@@ -43,6 +43,9 @@ fn luaitems(root: &Path, scratch: &str, save: &Path, script: &Path) -> Result<St
     if s.loading.game.unexpected_error {
         return Err("the save did not load".into());
     }
+    if s.world_load.player0.is_none() {
+        return Err(format!("the player did not load: {:?}", s.world_load.logged));
+    }
     s.run_lua(EMIT)?;
     let result = s.run_lua(&script);
     let table = KahluaTableImpl::rawget(&s.lm.env, &Object::str("luaitemsOut"));
@@ -65,7 +68,10 @@ fn luaitems(root: &Path, scratch: &str, save: &Path, script: &Path) -> Result<St
 pub fn route(a: &[String]) -> Option<Result<String, String>> {
     match a {
         [_, case, root, scratch, save, script]
-            if matches!(case.as_str(), "luaitems" | "luasprites" | "luadoors") =>
+            if matches!(
+                case.as_str(),
+                "luaitems" | "luasprites" | "luadoors" | "luabody"
+            ) =>
         {
             Some(luaitems(
                 Path::new(root),

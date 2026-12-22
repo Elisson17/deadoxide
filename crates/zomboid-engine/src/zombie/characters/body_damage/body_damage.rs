@@ -396,17 +396,18 @@ impl BodyDamage {
     /// zombie.characters.BodyDamage.BodyDamage.load over a fresh BodyDamage (17 new parts), then
     /// `setBodyPartsLastState`, `loadMainFields` and the thermoregulator. `sleeping_pills_taken` is the player's
     /// (`getDamageFromPills`).
-    pub fn load(
+    pub fn load<R: JavaRandom>(
         b: &mut ByteBuffer,
         world_version: i32,
         sb: &BodySandbox,
+        rand: &mut RandAbstract<R>,
         sleeping_pills_taken: i32,
     ) -> Result<Self, String> {
         let mut parts: Vec<BodyPart> = (0..body_part_type::MAX as i32).map(BodyPart::new).collect();
         for p in &mut parts {
-            p.set_cut(b.get()? != 0)?;
-            p.set_bitten(b.get()? != 0, sb)?;
-            p.set_scratched(b.get()? != 0)?;
+            // the draws of one setter do not depend on the bytes the next ones read
+            let wounds = (b.get()? != 0, b.get()? != 0, b.get()? != 0);
+            p.load_wounds(wounds, sb, rand);
             p.set_bandaged(b.get()? != 0, 0.0);
             p.set_bleeding(b.get()? != 0);
             p.set_deep_wounded(b.get()? != 0);
@@ -438,7 +439,7 @@ impl BodyDamage {
             if p.splint {
                 p.splint_factor = b.get_float()?;
             }
-            p.set_have_bullet(b.get()? != 0, sb)?;
+            p.load_have_bullet(b.get()? != 0, sb, rand);
             p.burn_time = b.get_float()?;
             p.set_need_burn_wash(b.get()? != 0);
             p.last_time_burn_wash = b.get_float()?;

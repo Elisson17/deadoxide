@@ -683,8 +683,9 @@ impl Session<'_> {
             .map(|s| &s.scripts);
         let tables = self.load.chunk_tables.clone();
         let tables = tables.borrow();
-        let loaded = match (tables.as_ref(), scripts) {
-            (Some(Ok(t)), Some(scripts)) => {
+        let rand = client.as_ref().map(|c| &c.rand_standard);
+        let loaded = match (tables.as_ref(), scripts, rand) {
+            (Some(Ok(t)), Some(scripts), Some(rand)) => {
                 let mut items = InventoryItemFactory::new(
                     &t.dictionary,
                     scripts,
@@ -699,6 +700,7 @@ impl Session<'_> {
                     &items,
                     &t.dictionary,
                     &body_sandbox,
+                    &mut *rand.borrow_mut(),
                 )
             }
             _ => Err(

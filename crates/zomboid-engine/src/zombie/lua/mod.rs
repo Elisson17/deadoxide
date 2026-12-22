@@ -2,6 +2,7 @@
 mod container_items;
 mod container_search;
 pub mod event;
+pub mod exposed_body;
 pub mod exposed_boot;
 pub mod exposed_calendar;
 pub mod exposed_character;

@@ -18,7 +18,7 @@ pub const SURVIVOR_DESC: &str = "zombie.characters.SurvivorDesc";
 pub const SAFETY: &str = "zombie.characters.Safety";
 pub const BODY_DAMAGE: &str = "zombie.characters.BodyDamage.BodyDamage";
 pub const NUTRITION: &str = "zombie.characters.BodyDamage.Nutrition";
-const BODY_PART: &str = "zombie.characters.BodyDamage.BodyPart";
+pub const BODY_PART: &str = "zombie.characters.BodyDamage.BodyPart";
 const BODY_PART_TYPE: &str = "zombie.characters.BodyDamage.BodyPartType";
 const CHARACTER_TRAIT: &str = "zombie.scripting.objects.CharacterTrait";
 
@@ -49,7 +49,7 @@ pub fn part(cf: &FrameRef, p: &IsoPlayerObject, class: &'static str) -> super::e
 }
 
 /// The one Lua value of the `index`th object of `class` the character holds.
-fn part_object(p: &IsoPlayerObject, class: &'static str, index: usize) -> Object {
+pub(super) fn part_object(p: &IsoPlayerObject, class: &'static str, index: usize) -> Object {
     let o = p
         .parts
         .borrow_mut()
@@ -229,7 +229,7 @@ fn body_part_type(s: &Rc<super::exposer::JavaStatics>, i: usize) -> Object {
 }
 
 /// A BodyPartType argument's ordinal (null: NullPointerException).
-fn body_part_type_arg(o: &Object) -> Result<usize, Fail> {
+pub(super) fn body_part_type_arg(o: &Object) -> Result<usize, Fail> {
     match o {
         Object::Userdata(u) if u.class().name == BODY_PART_TYPE => u
             .as_any()
@@ -242,7 +242,10 @@ fn body_part_type_arg(o: &Object) -> Result<usize, Fail> {
 }
 
 /// The receiver's owner and index, when the receiver is a PartObject of `class`.
-fn owner_index(cf: &FrameRef, class: &str) -> Result<(Rc<IsoPlayerObject>, usize), Fail> {
+pub(super) fn owner_index(
+    cf: &FrameRef,
+    class: &str,
+) -> Result<(Rc<IsoPlayerObject>, usize), Fail> {
     let u = this::<PartObject>(cf)?;
     let o = u.as_any().downcast_ref::<PartObject>().ok_or_else(npe)?;
     if o.class != class {
@@ -521,6 +524,18 @@ fn xp_for_level(
     }
 }
 
+/// A PerkFactory.Perk's `xp<level>`, an int.
+fn perk_xp(
+    s: &Rc<super::exposer::JavaStatics>,
+    cf: &FrameRef,
+    n: i32,
+    level: i32,
+) -> super::exposer::Ret {
+    want_args(n, true, 0)?;
+    let v = with_perk(s, cf, |_, p| xp_for_level(p, level))?;
+    super::exposed_methods::ret_int(cf, v as i32)
+}
+
 fn perk_method(name: &str) -> Option<Imp> {
     use super::exposed_methods::{int_arg, ret_float, ret_str};
     Some(match name {
@@ -555,6 +570,17 @@ fn perk_method(name: &str) -> Option<Imp> {
             let v = with_perk(s, cf, |_, p| p.is_some_and(|p| p.passiv))?;
             ret_bool(cf, v)
         },
+        // PerkFactory.Perk.getXp1..getXp10: the XP of each level
+        "getXp1" => |s, _, cf, n| perk_xp(s, cf, n, 1),
+        "getXp2" => |s, _, cf, n| perk_xp(s, cf, n, 2),
+        "getXp3" => |s, _, cf, n| perk_xp(s, cf, n, 3),
+        "getXp4" => |s, _, cf, n| perk_xp(s, cf, n, 4),
+        "getXp5" => |s, _, cf, n| perk_xp(s, cf, n, 5),
+        "getXp6" => |s, _, cf, n| perk_xp(s, cf, n, 6),
+        "getXp7" => |s, _, cf, n| perk_xp(s, cf, n, 7),
+        "getXp8" => |s, _, cf, n| perk_xp(s, cf, n, 8),
+        "getXp9" => |s, _, cf, n| perk_xp(s, cf, n, 9),
+        "getXp10" => |s, _, cf, n| perk_xp(s, cf, n, 10),
         // PerkFactory.Perk.getXpForLevel(int)
         "getXpForLevel" => |s, _, cf, n| {
             want_args(n, true, 1)?;

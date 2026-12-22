@@ -401,6 +401,23 @@ fn not_ported(what: &str) -> Fail {
     })
 }
 
+/// The receiver IsoPlayer.
+pub(super) fn player_receiver(cf: &FrameRef) -> Result<Rc<IsoPlayerObject>, Fail> {
+    let u = me(cf)?;
+    let p = u.as_any().downcast_ref::<IsoPlayerObject>();
+    p.and_then(|p| p.inventory.owner.upgrade()).ok_or_else(npe)
+}
+
+/// IsoObject.getModData: `table`, a new table when there is none (the saved one, loaded with the player)
+pub(super) fn mod_data(p: &IsoPlayerObject) -> crate::se::krka::kahlua::vm::object::TableRef {
+    let mut live = p.mod_data.borrow_mut();
+    let saved = || match &p.player.borrow().character.moving.table {
+        Some(t) => t.to_live(),
+        None => crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl::new_ref(),
+    };
+    live.get_or_insert_with(saved).clone()
+}
+
 macro_rules! player {
     ($cf:expr, $p:ident, $body:expr) => {{
         let u = me($cf)?;
@@ -701,25 +718,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         // IsoObject.getModData: `table`, a new table when there is none (the saved one, loaded with the player)
         "getModData" => |_, _, cf, n| {
             want_args(n, true, 0)?;
-            player!(cf, p, {
-                let t = p
-                    .mod_data
-                    .borrow_mut()
-                    .get_or_insert_with(|| {
-                        p.player
-                            .borrow()
-                            .character
-                            .moving
-                            .table
-                            .as_ref()
-                            .map_or_else(
-                                crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl::new_ref,
-                                |t| t.to_live(),
-                            )
-                    })
-                    .clone();
-                ret(cf, Object::Table(t))
-            })
+            player!(cf, p, ret(cf, Object::Table(mod_data(p))))
         },
         // IsoObject.hasModData: `table != null && !table.isEmpty()`
         "hasModData" => |_, _, cf, n| {

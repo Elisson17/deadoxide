@@ -1,7 +1,5 @@
 //! zombie.characters.BodyDamage.BodyPart: the wound, bandage and infection state of one body part, with the setters
-//! `BodyDamage.load` calls in their original order and side effects. Setters that draw from the global `Rand` (a new
-//! cut, scratch or bite, removing stitches or a bullet) return `not ported:`; the saved values overwrite what they
-//! would draw, but the draws themselves cannot be reproduced.
+//! `BodyDamage.load` calls in their original order, side effects and `Rand` draws.
 use super::body_part_type;
 use crate::java;
 use crate::java::JavaRandom;
@@ -375,34 +373,6 @@ impl BodyPart {
         }
     }
 
-    /// zombie.characters.BodyDamage.BodyPart.setCut (boolean, boolean)
-    pub fn set_cut(&mut self, cut: bool) -> R {
-        self.cut = cut;
-        if !cut {
-            self.set_bleeding(false);
-            Ok(())
-        } else {
-            Err(not_ported("BodyPart.setCut(true): Rand cut time"))
-        }
-    }
-
-    /// zombie.characters.BodyDamage.BodyPart.SetBitten
-    pub fn set_bitten(&mut self, bitten: bool, sb: &BodySandbox) -> R {
-        self.bitten = bitten;
-        if bitten {
-            return Err(not_ported("BodyPart.SetBitten(true): Rand bite time"));
-        }
-        if sb.transmission != 4 {
-            self.is_infected = true;
-            self.is_fake_infected = false;
-        }
-        if self.is_infected && sb.mortality == 7 {
-            self.is_infected = false;
-            self.is_fake_infected = true;
-        }
-        self.generate_bleeding(sb)
-    }
-
     /// zombie.characters.BodyDamage.BodyPart.setScratched (boolean, boolean)
     pub fn set_scratched(&mut self, scratched: bool) -> R {
         self.scratched = scratched;
@@ -539,18 +509,54 @@ impl BodyPart {
         }
     }
 
-    /// zombie.characters.BodyDamage.BodyPart.setHaveBullet (with doctor level 0)
-    pub fn set_have_bullet(&mut self, have_bullet: bool, sb: &BodySandbox) -> R {
-        if self.have_bullet && !have_bullet {
-            return Err(not_ported(
-                "BodyPart.setHaveBullet(false) of a part with a bullet: Rand time",
-            ));
-        } else if have_bullet {
-            self.have_bullet = true;
-            self.generate_bleeding(sb)?;
-        }
+    /// zombie.characters.BodyDamage.BodyPart.setHaveBullet, over a part without a bullet
+    pub(super) fn load_have_bullet<R: JavaRandom>(
+        &mut self,
+        have_bullet: bool,
+        sb: &BodySandbox,
+        rand: &mut RandAbstract<R>,
+    ) {
         self.have_bullet = have_bullet;
-        Ok(())
+        if have_bullet {
+            self.generate_bleeding_with_rand(rand, sb.injury_severity);
+        }
+    }
+
+    /// The wound setters BodyDamage.load calls first, `setCut(cut, false)`, `SetBitten(bitten)` and
+    /// `setScratched(scratched, false)`: they draw as for a new wound (of a character whose traits are not loaded yet),
+    /// and the saved times overwrite most of what they set.
+    pub(super) fn load_wounds<R: JavaRandom>(
+        &mut self,
+        (cut, bitten, scratched): (bool, bool, bool),
+        sb: &BodySandbox,
+        rand: &mut RandAbstract<R>,
+    ) {
+        self.cut = cut;
+        if cut {
+            self.zombie_laceration(rand, false, false, *sb);
+        } else {
+            self.set_bleeding(false);
+        }
+        self.bitten = bitten;
+        if bitten {
+            self.zombie_bite(rand, false, false, *sb);
+        } else {
+            if sb.transmission != 4 {
+                self.is_infected = true;
+                self.is_fake_infected = false;
+            }
+            if self.is_infected && sb.mortality == 7 {
+                self.is_infected = false;
+                self.is_fake_infected = true;
+            }
+            self.generate_bleeding_with_rand(rand, sb.injury_severity);
+        }
+        self.scratched = scratched;
+        if scratched {
+            self.zombie_scratch(rand, false, false, *sb);
+        } else {
+            self.set_bleeding(false);
+        }
     }
 
     /// zombie.characters.BodyDamage.BodyPart.setNeedBurnWash
@@ -584,32 +590,6 @@ impl BodyPart {
     /// zombie.characters.BodyDamage.BodyPart.setPlantainFactor: clamped to [0, 100].
     pub fn set_plantain_factor(&mut self, f: f32) {
         self.plantain_factor = pz_math::clamp(f, 0.0, 100.0);
-    }
-
-    /// zombie.characters.BodyDamage.BodyPart.generateBleeding: every wound adds a random share of its time; with no
-    /// wound the time is 0 and no draw happens.
-    pub fn generate_bleeding(&mut self, sb: &BodySandbox) -> R {
-        if self.scratched
-            || self.cut
-            || self.burn_time > 0.0
-            || self.deep_wounded
-            || self.have_glass
-            || self.have_bullet
-            || self.bitten
-        {
-            return Err(not_ported(
-                "BodyPart.generateBleeding of a wounded part: Rand times",
-            ));
-        }
-        let mut bleeding_time = 0.0f32;
-        match sb.injury_severity {
-            1 => bleeding_time *= 0.5,
-            3 => bleeding_time *= 1.5,
-            _ => {}
-        }
-        bleeding_time *= body_part_type::get_bleeding_time_modifyer(self.index);
-        self.set_bleeding_time(bleeding_time);
-        Ok(())
     }
 }
 

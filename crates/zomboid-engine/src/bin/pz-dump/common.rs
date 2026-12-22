@@ -3747,7 +3747,7 @@ pub fn chunksave(root: &Path, save: &Path) -> Result<String, String> {
     // zombie.savefile.PlayerDB: every local player, as PlayerDB.loadPlayer reads it.
     use zomboid_engine::java_nio::ByteBuffer;
     use zomboid_engine::zombie::characters::body_damage::body_part::BodySandbox;
-    use zomboid_engine::zombie::characters::iso_player::{player_db, IsoPlayer};
+    use zomboid_engine::zombie::characters::iso_player::{load_rand, player_db, IsoPlayer};
     let sandbox = zomboid_engine::zombie::sandbox_options::SandboxOptions::new();
     let opt = |n: &str| sandbox.get_int(n).unwrap_or(0);
     let body_sandbox = BodySandbox {
@@ -3774,6 +3774,7 @@ pub fn chunksave(root: &Path, save: &Path) -> Result<String, String> {
             &factory,
             &dictionary,
             &body_sandbox,
+            &mut load_rand(),
         ) {
             Ok(p) => save_dump::player(&mut sb, &dictionary, &p, b.remaining()),
             Err(e) => {

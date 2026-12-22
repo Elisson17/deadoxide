@@ -188,7 +188,7 @@ pub fn frame_step(s: &Rc<JavaStatics>, delta_time_seconds: f64) {
 }
 
 /// Runs `f` on `GameTime.instance`'s state.
-fn with_game_time(s: &Rc<JavaStatics>, f: impl FnOnce(&mut GameTime)) {
+pub(super) fn with_game_time(s: &Rc<JavaStatics>, f: impl FnOnce(&mut GameTime)) {
     if let Object::Userdata(u) = instance(s) {
         if let Some(g) = u.as_any().downcast_ref::<GameTimeObject>() {
             f(&mut g.0.borrow_mut());
@@ -297,6 +297,12 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             want_args(n, true, 0)?;
             let m = with_this!(cf, GameTimeObject, g, g.0.borrow().get_multiplier());
             ret_float(cf, m)
+        },
+        // GameTime.getWorldAgeHours
+        (GAME_TIME, "getWorldAgeHours") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let h = with_this!(cf, GameTimeObject, g, g.0.borrow().get_world_age_hours());
+            ret(cf, Object::Number(h))
         },
         (GAME_TIME, "getTrueMultiplier") => |_, _, cf, n| {
             want_args(n, true, 0)?;

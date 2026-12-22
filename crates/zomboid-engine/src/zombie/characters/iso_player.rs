@@ -13,7 +13,9 @@ use super::player_craft_history::PlayerCraftHistory;
 use super::stats::Stats;
 use super::survivor_desc::SurvivorDesc;
 use super::traits::character_traits::CharacterTraits;
+use crate::java::JavaRandom;
 use crate::java_nio::{read_string, write_string, ByteBuffer, ByteBufferWriter};
+use crate::zombie::core::random::rand_abstract::RandAbstract;
 use crate::zombie::core::skinnedmodel::visual::human_visual::HumanVisual;
 use crate::zombie::inventory::inventory_item::ItemFactory;
 use crate::zombie::inventory::item_container::ItemContainer;
@@ -253,16 +255,17 @@ impl IsoPlayer {
 
     /// zombie.characters.IsoPlayer.load: the serialise flag and object class id, IsoGameCharacter.load, then the
     /// player's fields. The random speech colour (three `Rand` draws) and the sprite/visual refresh are not modelled.
-    pub fn load(
+    pub fn load<R: JavaRandom>(
         b: &mut ByteBuffer,
         world_version: i32,
         factory: &dyn ItemFactory,
         dictionary: &DictionaryData,
         sb: &BodySandbox,
+        rand: &mut RandAbstract<R>,
     ) -> Result<Self, String> {
         let _serialise = b.get()?;
         let _object_id = b.get()?;
-        let mut character = IsoGameCharacter::load(b, world_version, factory, sb)?;
+        let mut character = IsoGameCharacter::load(b, world_version, factory, sb, rand)?;
         let hours_survived = b.get_double()?;
         if character.descriptor.is_none() {
             return Err(
@@ -414,9 +417,14 @@ pub struct PlayerData {
 }
 
 /// zombie.savefile.PlayerDB.SQLPlayerStore, the reading part.
+/// The `Rand` of a load outside a session: it only decides how long a saved bullet wound still bleeds.
+pub fn load_rand() -> RandAbstract<crate::java::Random> {
+    RandAbstract::new(crate::java::Random::new(1))
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub mod player_db {
-    use super::{IsoPlayer, PlayerData};
+    use super::{load_rand, IsoPlayer, PlayerData};
     use crate::zombie::scripting::script_manager::ScriptManager;
     use std::path::Path;
 
@@ -469,6 +477,7 @@ pub mod player_db {
             &factory,
             &dictionary,
             &body,
+            &mut load_rand(),
         )?;
         if row.is_dead {
             player.character.body_damage.overall_body_health = 0.0;

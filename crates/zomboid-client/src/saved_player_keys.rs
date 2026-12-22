@@ -444,6 +444,7 @@ fn parse_player_tail(w: &World<'_>, tail: &[u8]) -> Result<PlayerTail, String> {
             body_damage::BodyDamage, body_part::BodySandbox, fitness::Fitness, nutrition::Nutrition,
         },
         iso_game_character::Xp,
+        iso_player::load_rand,
         player_cheats::PlayerCheats,
         player_craft_history::PlayerCraftHistory,
         stats::Stats,
@@ -482,7 +483,7 @@ fn parse_player_tail(w: &World<'_>, tail: &[u8]) -> Result<PlayerTail, String> {
         mortality: opt("ZombieLore.Mortality")?,
         injury_severity: opt("InjurySeverity")?,
     };
-    BodyDamage::load(&mut b, 249, &sb, 0)?;
+    BodyDamage::load(&mut b, 249, &sb, &mut load_rand(), 0)?;
     let traits = CharacterTraits::load(&mut b)?;
     let xp_at = b.position();
     let xp = Xp::load(&mut b)?;

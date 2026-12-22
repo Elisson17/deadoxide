@@ -472,11 +472,12 @@ impl IsoGameCharacter {
 
     /// zombie.characters.IsoGameCharacter.load (not a zombie, not a debug save). A burning character (`SetOnFire`) is
     /// not ported.
-    pub fn load(
+    pub fn load<R: JavaRandom>(
         b: &mut ByteBuffer,
         world_version: i32,
         factory: &dyn ItemFactory,
         sb: &BodySandbox,
+        rand: &mut RandAbstract<R>,
     ) -> Result<Self, String> {
         let moving = IsoMovingObject::load(b, world_version)?;
         let descriptor = if b.get()? != 0 {
@@ -493,7 +494,7 @@ impl IsoGameCharacter {
         let force_wake_up_time = b.get_float()?;
         let stats = Stats::load(b)?;
         // sleepingPillsTaken of a freshly constructed player
-        let body_damage = BodyDamage::load(b, world_version, sb, 0)?;
+        let body_damage = BodyDamage::load(b, world_version, sb, rand, 0)?;
         let traits = CharacterTraits::load(b)?;
         let xp = Xp::load(b)?;
         let hand = |n: i32| usize::try_from(n).ok().filter(|&i| i < saved_items.len());

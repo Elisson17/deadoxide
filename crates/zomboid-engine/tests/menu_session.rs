@@ -1,4 +1,5 @@
 //! MenuSession's MainScreenState over the player's install: enter, update and exit through the GameStateMachine.
+use std::fmt::Write as _;
 use std::path::Path;
 use zomboid_engine::zombie::core::random::rand_abstract::RandAbstract;
 use zomboid_engine::zombie::inventory::inventory_item_factory::InventoryItemFactory;
@@ -1301,6 +1302,58 @@ fn the_options_screen_changes_the_language() {
 
 /// In a game the inventory window, the loot window and the hotbar draw without an error, and the pause menu dims the
 /// world: MainScreen's black rectangle of half opacity over the whole screen.
+/// Every tab of the character window (ISCharacterInfoWindow) lays itself out, updates and draws with no Lua error.
+#[test]
+fn the_character_window_draws_every_tab() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let Some(real) = real_save(&root).filter(|_| root.join("media/lua").is_dir()) else {
+        eprintln!("skipped: no game install or no save of the real game in profile/Saves/Sandbox");
+        return;
+    };
+    let cache = std::env::temp_dir().join(format!("pz-tabs-{}", std::process::id()));
+    copy_real_save(&real, &cache);
+    let mut s = MenuSession::boot(&root, &cache.to_string_lossy(), 0, true).expect("boot");
+    {
+        let mut game = s.lm.statics.state.game.borrow_mut();
+        game.game_mode = "Sandbox".into();
+        game.game_save_world = "R".into();
+    }
+    s.start_loading();
+    for _ in 0..2104 {
+        s.frame(false).expect("loading");
+    }
+    s.mouse(
+        0,
+        0,
+        [true, false, false, false, false, false, false, false],
+        100,
+    );
+    s.frame(false).expect("click to start");
+    let mut t = 200;
+    s.run_lua("Win = getPlayerInfoPanel(0) Win:setVisible(true) Win:addToUIManager()")
+        .expect("the window");
+    let mut failed = String::new();
+    for tab in ["info", "skills", "health", "protection", "clothingIns"] {
+        s.run_lua(&format!("Win.panel:activateView(xpSystemText.{tab})"))
+            .expect(tab);
+        for i in 0..6 {
+            t += 33;
+            s.make_speed_controls();
+            s.mouse(1, 1, [false; 8], t);
+            s.frame(i % 3 == 0).expect("in game");
+        }
+        for call in ["prerender", "render", "update"] {
+            let lua =
+                format!("local v = Win.panel:getActiveView() if v.{call} then v:{call}() end");
+            if let Err(e) = s.run_lua(&lua) {
+                let _ = writeln!(failed, "{tab} {call}: {e}");
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{failed}");
+    let _ = std::fs::remove_dir_all(&cache);
+}
+
 #[test]
 fn inventory_windows_draw_and_the_pause_menu_dims_the_world() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");

@@ -185,17 +185,19 @@ pub(super) fn call_void(
     Ok(())
 }
 
-/// A debugging aid (not the original's behaviour): with ZRS_LUA_ERRORS set, a failed protected call of the UI
-/// prints its message and Lua stack on stderr.
+/// The failure of a protected call of the UI on stderr with its Lua stack, each distinct one once (a drawing function
+/// fails every frame; the original logs each time, as this does with ZRS_LUA_ERRORS set).
 pub(super) fn report_failure(r: &[Object]) {
-    if !matches!(r.first(), Some(Object::Boolean(true)))
-        && std::env::var_os("ZRS_LUA_ERRORS").is_some()
-    {
-        eprintln!(
-            "UI Lua error: {}\n{}",
-            r.get(1).map(Object::java_to_string).unwrap_or_default(),
-            r.get(2).map(Object::java_to_string).unwrap_or_default()
-        );
+    static SEEN: std::sync::Mutex<std::collections::BTreeSet<String>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    if matches!(r.first(), Some(Object::Boolean(true))) {
+        return;
+    }
+    let text = |i: usize| r.get(i).map(Object::java_to_string).unwrap_or_default();
+    let error = format!("UI Lua error: {}\n{}", text(1), text(2));
+    let new = SEEN.lock().is_ok_and(|mut s| s.insert(error.clone()));
+    if new || std::env::var_os("ZRS_LUA_ERRORS").is_some() {
+        eprintln!("{error}");
     }
 }
 
@@ -342,6 +344,7 @@ live_or_ported!(
     [
         "DrawText",
         "DrawTextCentre",
+        "DrawTexture",
         "DrawTextureColor",
         "DrawTextureScaledCol",
         "DrawTextureScaledAspect",
@@ -1305,6 +1308,16 @@ fn ported_element_method(name: &str) -> Option<Imp> {
             let u = me(cf)?;
             let (tex, [r, g, b]) = super::exposed_inventory_item::item_icon(s, &item)?;
             draw_texture_scaled_aspect(s, &u, tex, [v[0], v[1], v[3], v[4]], [r, g, b, v[2]])?;
+            Ok(0)
+        },
+        // DrawTexture(Texture, double x, y, alpha): the drawing of DrawTextureCol in white. The overload with four
+        // corners is NOT PORTED.
+        "DrawTexture" => |s, _, cf, n| {
+            want_args(n, true, 4)?;
+            let tex = texture_arg(cf, 1)?;
+            let (x, y) = (double_arg(cf, 2)?, double_arg(cf, 3)?);
+            let alpha = double_arg(cf, 4)? as f32;
+            draw_texture_col(s, &me(cf)?, tex, (x, y), [1.0, 1.0, 1.0, alpha])?;
             Ok(0)
         },
         // DrawTextureColor(Texture, double x, y, r, g, b, a): DrawTextureCol with tempcol

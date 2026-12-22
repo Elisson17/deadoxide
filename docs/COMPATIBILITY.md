@@ -3840,3 +3840,21 @@ false or 0 (24 h clock, clock size and format, Celsius, cursor lock included). I
 - NOT PORTED: the driving pan, the controller, the automatic zoom's zombie rule, `isAllowRun`/`isAllowSprint` in the
   input state, BumpFallType there. Still fixed keys: inventory, map, health and vehicle shortcuts of the window.
 - UNKNOWN: the pan and the double tap live, vsync live (the port ran with Fifo), a display larger than the start size.
+
+## Character window (2026-12-22)
+
+The Info, Skills, Health, Protection and Temperature tabs run the game's own Lua over ported getters
+(`exposed_body.rs`: IsoGameCharacter.XP, BodyPart, BodyDamage, Thermoregulator and its nodes, getBodyPartClothingDefense).
+
+- Measured: `sh tools/oracle.sh luabody`, 903 lines identical to the original on a player with a different wound on each
+  body part, six garments (one with patches and a hole, one broken), XP, multipliers and boosts, and random temperatures.
+- Measured live, one run of each game on the same save at 1280x720 (`target/compare/shots`, by eye): the window has the
+  same size on every tab, and Skills, Health and Protection look the same.
+- CORRECTED: a save whose player had an open cut, scratch, bite or bullet wound did not load (`BodyDamage.load`'s setters
+  draw from `Rand`; they answered "not ported", and the session went on without a player). They now draw as the original.
+  The bleeding time of a saved bullet wound is random after a load in the original too, so it is not compared.
+- A failed Lua call of the interface is now printed once on stderr; before it was silent without ZRS_LUA_ERRORS.
+- NOT PORTED: the 3D figure of the Info tab (`UI3DModel.setCharacter`); `LevelPerk`; the treatment menu of the Health tab;
+  `UIElement.DrawTexture` with four corners; the radio and halo texts.
+- NOT PORTED in the world window: `BodyDamage.Update` (ported and compared headless, `body`) is not called there, only
+  its wound part. Body temperature, wetness and colds stay as saved, so the Temperature tab's colours do not move.

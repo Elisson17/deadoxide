@@ -27,6 +27,62 @@ public final class LuaItemsProbe {
         return ((InventoryContainer) c.AddItem(type)).getInventory();
     }
 
+    /** luabody: a different set of injuries on each body part, clothes with holes and patches, XP and temperatures. */
+    static void hurt(IsoPlayer player) throws Exception {
+        java.util.Random r = new java.util.Random(11L);
+        for (var b : player.getBodyDamage().getBodyParts()) {
+            int k = b.getIndex();
+            b.SetHealth(100.0F - r.nextInt(6));
+            if (k % 8 == 1) b.setBiteTime(r.nextFloat() * 20.0F);
+            if (k % 8 == 2) b.setScratchTime(r.nextFloat() * 20.0F);
+            if (k % 8 == 3) b.setCutTime(r.nextFloat() * 20.0F);
+            if (k % 8 == 4) b.setDeepWounded(true);
+            if (k % 8 == 5) b.setFractureTime(r.nextFloat() * 50.0F);
+            if (k % 8 == 6) { b.setBurnTime(r.nextFloat() * 50.0F); b.setLastTimeBurnWash(r.nextFloat() * 9.0F); }
+            if (k % 8 == 7) b.setBleedingTime(r.nextFloat() * 10.0F);
+            if (k > 8) b.setScratched(true, true);
+            if (k > 12) b.setBandaged(true, r.nextFloat() * 10.0F, k > 14, "Base.Bandage");
+            b.setStiffness(r.nextFloat() * 80.0F);
+            b.setAdditionalPain(r.nextFloat() * 30.0F);
+            if (k == 15) { b.setSplint(true, 1.5F); b.setSplintItem("Base.Splint"); }
+        }
+        var heat = player.getBodyDamage().getThermoregulator();
+        for (String f : new String[] {"setPoint", "metabolicRate", "metabolicRateReal", "metabolicTarget", "bodyHeatDelta", "coreHeatDelta"}) {
+            var field = heat.getClass().getDeclaredField(f);
+            field.setAccessible(true);
+            field.setFloat(heat, r.nextFloat() * 5.0F);
+        }
+        for (int i = 0; i < heat.getNodeSize(); i++) {
+            for (String f : new String[] {"celcius", "skinCelcius", "heatDelta", "primaryDelta", "secondaryDelta", "insulation",
+                "windresist", "bodyWetness", "clothingWetness"}) {
+                var field = heat.getNode(i).getClass().getDeclaredField(f);
+                field.setAccessible(true);
+                field.setFloat(heat.getNode(i), f.endsWith("elcius") ? 18.0F + r.nextFloat() * 26.0F : r.nextFloat() * 4.0F - 1.5F);
+            }
+        }
+        int n = 0;
+        for (var perk : zombie.characters.skills.PerkFactory.PerkList) {
+            n++;
+            if (n % 3 == 0) player.getXp().addXpMultiplier(perk, 1.0F + n * 0.25F, 1, 4);
+            if (n % 4 == 0) player.getDescriptor().getXPBoostMap().put(perk, n % 5);
+            if (n % 2 == 0) player.getXp().AddXPNoMultiplier(perk, n * 7.5F);
+        }
+        for (String type : new String[] {"Base.Jacket_Leather", "Base.Trousers_Denim", "Base.Gloves_LeatherGloves", "Base.Shoes_ArmyBoots",
+            "Base.Scarf_White", "Base.Hat_CrashHelmet"}) {
+            var c = (zombie.inventory.types.Clothing) player.getInventory().AddItem(type);
+            player.setWornItem(c.getBodyLocation(), c);
+        }
+        var jacket = (zombie.inventory.types.Clothing) player.getInventory().getFirstType("Jacket_Leather");
+        jacket.getVisual().setHole(zombie.characterTextures.BloodBodyPartType.ForeArm_L);
+        var patches = zombie.inventory.types.Clothing.class.getDeclaredField("patches");
+        patches.setAccessible(true);
+        var map = new java.util.HashMap<Integer, zombie.inventory.types.Clothing.ClothingPatch>();
+        map.put(6, new zombie.inventory.types.Clothing.ClothingPatch(5, 3, false));
+        map.put(5, new zombie.inventory.types.Clothing.ClothingPatch(8, 2, true));
+        patches.set(jacket, map);
+        ((zombie.inventory.types.Clothing) player.getInventory().getFirstType("Gloves_LeatherGloves")).setCondition(0);
+    }
+
     public static void main(String[] args) {
         try {
             run(args);
@@ -65,6 +121,8 @@ public final class LuaItemsProbe {
         burnt.setCooked(true);
         burnt.setBurnt(true);
         ((zombie.inventory.types.Food) inv.AddItem("Base.BerryGeneric1")).setPoisonPower(12);
+
+        if (args[2].contains("luabody")) hurt(player);
 
         ByteBuffer bytes = ByteBuffer.allocate(1 << 20);
         player.save(bytes);
