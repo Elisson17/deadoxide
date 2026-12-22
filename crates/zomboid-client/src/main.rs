@@ -2,6 +2,8 @@
 //! `zomboid-client <root> --menu [--cachedir <dir>] [--shot out.png] [--preview] [--loading]` (see menu.rs; `--preview` lets
 //! the main menu open with the sub-screens not ported yet left empty, not the original's behaviour).
 mod character_renderer;
+mod clock_overlay;
+mod cursor;
 mod desktop_climate;
 mod desktop_inventory;
 mod desktop_player;
@@ -25,8 +27,6 @@ mod player_melee_trace;
 mod player_scene;
 mod player_shove_trace;
 mod saved_player_keys;
-mod clock_overlay;
-mod cursor;
 mod session_ui;
 mod ui_gpu;
 mod zombie_outfit_visual;
@@ -37,6 +37,7 @@ use zomboid_engine::zombie::lua::ui_runtime::MouseEvent as LuaMouseEvent;
 mod byte_cache;
 mod fbo_trace;
 mod frame_profile;
+mod gpu_instance;
 mod gpu_pages;
 mod gpu_profile;
 mod hud_bridge;
@@ -101,6 +102,11 @@ thread_local! {
     static PREFETCH: std::cell::RefCell<Option<PrefetchedStreamer>> = const { std::cell::RefCell::new(None) };
 }
 
+/// The decoded texture pages kept while the world loads (the World Streamer's atlas and the GPU pages read the same
+/// ones), and once it is on screen (a chunk's new pages, of 8 to 16 MiB each, are read twice within moments).
+const DECODED_PAGES_LOADING: usize = 256 << 20;
+const DECODED_PAGES_IN_GAME: usize = 64 << 20;
+
 /// GameLoadingState's world load runs on its own thread in the original, so the world's chunks are being streamed
 /// by the time "click to start" shows. Here the menu session's load is on the main thread and the scene is built
 /// after the click, so the World Streamer worker (the slow, `Send` part: IsoWorld.init, WorldGen, atlas) is started
@@ -109,24 +115,38 @@ thread_local! {
 fn prefetch_world(
     root: &std::path::Path,
     start: &zomboid_engine::zombie::lua::world_init_host::WorldStart,
+    menu_load: &mut zomboid_engine::zombie::lua::world_init_host::WorldLoad,
     loaded: Option<menu::LoadedWorld>,
+    cache_dir: &str,
 ) {
     if std::env::args().any(|a| a == "--no-prefetch") {
         return;
     }
     let player = (start.x, start.y);
-    let decoded_pages = zomboid_content::atlas::SharedDecodedPages::new(256 * 1024 * 1024);
+    let decoded_pages = zomboid_content::atlas::SharedDecodedPages::new(DECODED_PAGES_LOADING);
     let world_metadata = zomboid_engine::zombie::iso::iso_world::SharedWorldMetadata::default();
+    let menu_world = loaded.map(|(scripts, meta_grid)| scene::MenuWorld {
+        scripts: Some(scripts),
+        meta_grid,
+    });
+    // GameLoadingState.run: a new game's GameWindow.save comes before "click to start"; the worker reads that save
+    if let Some(Err(e)) = menu_world.as_ref().map(|w| write_new_game(start, w)) {
+        log::warn!("World Streamer prefetch: {e}");
+        return;
+    }
+    // the menu session keeps its world under the scene's: they share the map headers and the sprites
+    world_metadata.offer_menu(menu_load);
     start_phase("prefetch: spawning World Streamer worker");
-    match AsyncWorldStreamer::spawn_with_menu(
-        root.to_path_buf(),
-        Some(start.save_dir.clone()),
+    match spawn_world_streamer(
+        root,
+        Some(&start.save_dir),
         player,
         DEFAULT_STREAM_RADIUS,
-        false,
-        Some(decoded_pages.clone()),
-        Some(world_metadata.clone()),
-        loaded.map(|(_, grid)| grid),
+        // `--persist-worldgen`, as the scene of a new game has it
+        start.character.is_some(),
+        Some(cache_dir),
+        (Some(decoded_pages.clone()), Some(world_metadata.clone())),
+        menu_world,
     ) {
         Ok(streamer) => PREFETCH.with(|p| {
             *p.borrow_mut() = Some(PrefetchedStreamer {
@@ -142,6 +162,68 @@ fn prefetch_world(
         }),
         Err(e) => log::warn!("World Streamer prefetch: {e}"),
     }
+}
+
+/// The World Streamer worker of a scene: the one that makes, fills and writes the chunks of a new world with
+/// `persist_worldgen`, else one that only reads.
+#[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
+fn spawn_world_streamer(
+    root: &std::path::Path,
+    save: Option<&std::path::Path>,
+    player: (f32, f32),
+    radius: i32,
+    persist_worldgen: bool,
+    cache_dir: Option<&str>,
+    (pages, metadata): (
+        Option<zomboid_content::atlas::SharedDecodedPages>,
+        Option<zomboid_engine::zombie::iso::iso_world::SharedWorldMetadata>,
+    ),
+    menu: Option<scene::MenuWorld>,
+) -> Result<AsyncWorldStreamer, String> {
+    let root = root.to_path_buf();
+    if !persist_worldgen {
+        let save = save.map(std::path::Path::to_path_buf);
+        return AsyncWorldStreamer::spawn_with_menu(
+            root, save, player, radius, false, pages, metadata, menu,
+        );
+    }
+    let save = save.ok_or("missing --save directory")?.to_path_buf();
+    let mut sandbox = zomboid_engine::zombie::sandbox_options::SandboxOptions::new();
+    if let Ok(bytes) = std::fs::read(save.join("map_sand.bin")) {
+        sandbox.load(&bytes)?;
+    }
+    // the clock the scene's world starts with
+    let clock = zomboid_content::save::load_game_time(&save.join("map_t.bin"))
+        .ok()
+        .zip(zomboid_content::sandbox::load_day_length(&save.join("map_sand.bin")).ok())
+        .and_then(|(time, day)| sim::GameClock::from_save(&time, &day));
+    let new_world = zomboid_scene::async_stream::NewWorld {
+        sandbox,
+        clock: DesktopPlayer::inventory_clock(clock.as_ref()),
+        cache_dir: cache_dir.map_or_else(|| save.to_string_lossy().into_owned(), str::to_owned),
+    };
+    AsyncWorldStreamer::spawn_new_world(
+        root, save, player, radius, pages, metadata, menu, new_world,
+    )
+}
+
+/// The first save of a new game (`new_game_save::write_initial`, once); nothing for a loaded one.
+fn write_new_game(
+    start: &zomboid_engine::zombie::lua::world_init_host::WorldStart,
+    world: &scene::MenuWorld,
+) -> Result<(), String> {
+    let Some(character) = &start.character else {
+        return Ok(());
+    };
+    new_game_save::write_initial(
+        &start.save_dir,
+        world,
+        character,
+        (start.x, start.y, start.z),
+        &start.game_map,
+        &start.game_time,
+        start.sandbox_bin.as_deref(),
+    )
 }
 
 /// Whether `prefetch_world` started a worker whose first snapshot is not ready yet (WorldStreamer.isBusy).
@@ -197,8 +279,12 @@ struct PreparingWorld {
     format: wgpu::TextureFormat,
     size: (u32, u32),
     gfx_job: Option<std::thread::JoinHandle<Result<Gfx, String>>>,
-    /// the player's `.X` animations parsed ahead (AnimationClips preparse_x_files)
-    x_preparse: Option<std::thread::JoinHandle<()>>,
+    /// the player's `.X` animations parsed ahead (AnimationClips preparse_x_files), and its other files
+    x_preparse: Option<
+        std::thread::JoinHandle<
+            Option<zomboid_engine::zombie::core::skinnedmodel::advancedanimation::animation_set::AnimationSet>,
+        >,
+    >,
     /// the renderer from `gfx_job`, while the scene's source pages decode (`page_requests`)
     gfx: Option<Gfx>,
     page_requests: Option<Vec<gpu_pages::PageRequest>>,
@@ -268,12 +354,17 @@ fn prepare_world_step(
             .name("x-preparse-start".into())
             .spawn(move || {
                 use zomboid_engine::zombie::core::skinnedmodel::animation::animation_clips;
+                // an error comes again, and is reported, where the player is made
                 let fs =
-                    zomboid_engine::zombie::zomboid_file_system::ZomboidFileSystem::init(&fs_root);
-                if let Ok(job) = fs.and_then(|fs| animation_clips::preparse_x_files(&fs, "Human")) {
+                    zomboid_engine::zombie::zomboid_file_system::ZomboidFileSystem::init(&fs_root)
+                        .ok()?;
+                let job = animation_clips::preparse_x_files(&fs, "Human");
+                let set = zomboid_engine::zombie::characters::player_controller::PlayerLocomotionAssets::load_animation_set(&fs).ok();
+                if let Ok(job) = job {
                     let _ = job.join();
                 }
                 start_phase("prepare: player animations parsed (their thread)");
+                set
             })
             .ok();
         PREPARING.with(|p| {
@@ -324,11 +415,19 @@ fn prepare_world_step(
             Err(anyhow::anyhow!(e))
         };
         // the native player, a stage per frame, once its animations are parsed
-        if app.pending_player.is_some() {
+        if let Some(pending) = &mut app.pending_player {
             if w.x_preparse.as_ref().is_some_and(|j| !j.is_finished()) {
                 return Ok(false);
             }
-            w.x_preparse = None;
+            if let Some(animation_set) = w.x_preparse.take().and_then(|j| j.join().ok().flatten()) {
+                let fs = zomboid_engine::zombie::zomboid_file_system::ZomboidFileSystem::init(
+                    &pending.root,
+                );
+                pending.files = fs
+                    .ok()
+                    .map(|fs| desktop_player::PlayerFiles { fs, animation_set });
+                return Ok(false);
+            }
             if let Err(e) = app.player_step() {
                 return failed(&mut p, e.to_string());
             }
@@ -469,6 +568,8 @@ struct PendingPlayer {
     food_demo: bool,
     diagnostic_zombies: bool,
     no_zombies: bool,
+    /// read ahead on another thread, else by the first stage
+    files: Option<desktop_player::PlayerFiles>,
     /// made by the first stage
     player: Option<DesktopPlayer>,
 }
@@ -483,6 +584,7 @@ impl App {
         let scene = &mut self.scene;
         let world = &mut self.world;
         if pending.player.is_none() {
+            let files = pending.files.take();
             let PendingPlayer {
                 a,
                 root,
@@ -517,6 +619,7 @@ impl App {
                 world.clock.as_ref(),
                 selected_character.as_ref(),
                 saved_source,
+                files,
             )
             .map_err(anyhow::Error::msg)?;
             if let Some(row) = &saved {
@@ -2004,6 +2107,8 @@ fn init_device(
         },
         // the GPU's own limits (as the original's GL context): UI power-of-two textures pass 8192
         required_limits: adapter.limits(),
+        // wgpu's default reserves 128-256 MiB blocks per device, mostly empty here
+        memory_hints: wgpu::MemoryHints::MemoryUsage,
         ..Default::default()
     }))?;
     Ok((adapter, device, queue))
@@ -2027,7 +2132,7 @@ fn screenshot(
     out: &str,
     fbo: bool,
 ) -> anyhow::Result<()> {
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let instance = gpu_instance::new(None);
     let (_a, device, queue) = init_device(&instance, None, false)?;
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let mut gfx = Gfx::new(
@@ -2313,13 +2418,8 @@ struct Live {
     /// Mouse.renderCursorTexture (with the option lockCursorToWindow)
     soft_cursor: Option<cursor::SoftCursor>,
     live_hud: Option<hud_bridge::LiveHud>,
-    live_climate: Option<zomboid_engine::zombie::iso::weather::climate_live::LiveClimate>,
+    sky: LiveSky,
     session_paused: bool,
-    /// `IsoWorld.isHydroPowerOn()` of the loaded world
-    power_grid: bool,
-    climate_rng: zomboid_engine::zombie::core::random::rand_abstract::RandAbstract<
-        zomboid_engine::java::Random,
-    >,
     cursor: [f64; 2],
     /// Right-button press that was not consumed by an original UI widget.
     world_aim_button: bool,
@@ -2409,6 +2509,7 @@ impl StreamPublication {
                 }
                 Completion::Failed(e) => return Err(e.clone()),
             };
+            let mut staged_now = false;
             let depth_ready = match gfx.world_depth.as_mut() {
                 Some(depth) => {
                     let t = std::time::Instant::now();
@@ -2423,6 +2524,7 @@ impl StreamPublication {
                                 scene,
                             )?;
                             self.page_stage_started = true;
+                            staged_now = true;
                             ready
                         }
                     } else {
@@ -2462,6 +2564,10 @@ impl StreamPublication {
             // The old scene and its graphics remain coherent until the
             // actual color and depth data for this snapshot are available.
             if !depth_ready || !color_ready {
+                break;
+            }
+            // staging took this frame's budget: publish on the next one
+            if staged_now && frame_profile::ms(started) >= self.budget_ms {
                 break;
             }
             if let Some(Completion::Prepared(snapshot)) = self.pending.pop_front() {
@@ -2527,7 +2633,7 @@ fn stream_benchmark(
     fbo: bool,
 ) -> anyhow::Result<()> {
     anyhow::ensure!(frames >= 60, "stream benchmark requires at least 60 frames");
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let instance = gpu_instance::new(None);
     let (adapter, device, queue) = init_device(&instance, None, false)?;
     println!("STREAM BENCHMARK GPU {}", adapter.get_info().name);
     let format = wgpu::TextureFormat::Rgba8Unorm;
@@ -2843,6 +2949,10 @@ fn surface_format(caps: &wgpu::SurfaceCapabilities) -> wgpu::TextureFormat {
 /// Lua UI and zombie renderers, the Lua inventory preloaded and the first frame's pipelines warmed. `resumed` makes it
 /// all at once; under the menu's loading screen `prepare_world_step` makes it one stage per frame, before the click.
 struct LiveParts {
+    /// made with the first warmup frame
+    sky: Option<LiveSky>,
+    /// warmup frames drawn
+    warmed: u32,
     format: wgpu::TextureFormat,
     /// the window's size in pixels (the Lua UI's screen and the warmup target)
     size: (u32, u32),
@@ -2850,15 +2960,60 @@ struct LiveParts {
     character_renderer: Option<CharacterRenderer>,
     zombie_renderers: Option<desktop_zombies::ZombieRenderers>,
     inventory_panel: Option<inventory_panel::InventoryPanel>,
+    lua_start: Option<lua_inventory::LuaInventoryStart>,
     lua_inventory: Option<lua_inventory::LuaInventory>,
     lua_ui_renderer: Option<lua_ui_renderer::LuaUiRenderer>,
+    live_hud: Option<hud_bridge::LiveHud>,
     /// the next `live_parts_step` stage
     next: u8,
 }
 
 impl LiveParts {
     fn done(&self) -> bool {
-        self.next >= 3
+        self.next >= 5
+    }
+}
+
+/// The climate and what a frame's light comes from.
+struct LiveSky {
+    climate: Option<zomboid_engine::zombie::iso::weather::climate_live::LiveClimate>,
+    /// `IsoWorld.isHydroPowerOn()` of the loaded world
+    power_grid: bool,
+    rng: zomboid_engine::zombie::core::random::rand_abstract::RandAbstract<
+        zomboid_engine::java::Random,
+    >,
+}
+
+impl LiveSky {
+    /// The light of the next frame drawn.
+    fn light(
+        &mut self,
+        gfx: &mut Gfx,
+        cam: &mut Camera,
+        clock: Option<&zomboid_scene::sim::GameClock>,
+    ) {
+        if let (Some(cl), Some(clk)) = (self.climate.as_mut(), clock) {
+            let _ = desktop_climate::tick_desktop_climate(cl, clk, &mut self.rng);
+            gfx.day_light_strength = Some(cl.sight().daylight);
+            // NightDarkness 3 is the sandbox default (PLACEHOLDER: the save's sandbox is not read here)
+            gfx.light = Some(lighting::climate_light(cl, 3, self.power_grid));
+            // the ported light replaces the global colour proxy below
+            if gfx.lit {
+                cam.light_rgb = [1.0; 3];
+            } else if let Some(rgb) = desktop_climate::exterior_light_proxy(cl, true) {
+                cam.light_rgb = [
+                    (rgb[0] * 1.9).clamp(0.18, 1.0),
+                    (rgb[1] * 1.9).clamp(0.20, 1.0),
+                    (rgb[2] * 1.9).clamp(0.26, 1.0),
+                ];
+            }
+            cam.fog = cl
+                .manager
+                .get_climate_float(
+                    zomboid_engine::zombie::iso::weather::climate_manager::FLOAT_FOG_INTENSITY,
+                )
+                .get_final_value();
+        }
     }
 }
 
@@ -2962,13 +3117,68 @@ impl App {
             character_renderer,
             zombie_renderers: None,
             inventory_panel,
+            lua_start: None,
             lua_inventory: None,
+            live_hud: None,
             lua_ui_renderer,
+            sky: None,
+            warmed: 0,
             next: 0,
         })
     }
 
-    /// One more stage of `parts`: the Lua inventory preload, the zombie visuals, the render warmup.
+    fn live_sky(&self) -> LiveSky {
+        let mut rng = zomboid_engine::zombie::core::random::rand_abstract::RandAbstract::new(
+            zomboid_engine::java::Random::new(12345),
+        );
+        // IsoWorld.isHydroPowerOn: decided once, when the world loads
+        let power_grid = {
+            let mut sb = zomboid_engine::zombie::sandbox_options::SandboxOptions::new();
+            if let Some(bytes) = self
+                .save_dir
+                .as_deref()
+                .and_then(|d| std::fs::read(d.join("map_sand.bin")).ok())
+            {
+                let _ = sb.load(&bytes);
+            }
+            self.world
+                .clock
+                .as_ref()
+                .is_none_or(|c| lighting::power_grid_exists(c, &sb))
+        };
+        let climate =
+            if let (Some(st), Some(clk)) = (self.scene.state.as_ref(), self.world.clock.as_ref()) {
+                let mut sb = zomboid_engine::zombie::sandbox_options::SandboxOptions::new();
+                if let Some(dir) = self.save_dir.as_deref() {
+                    if let Ok(bytes) = std::fs::read(dir.join("map_sand.bin")) {
+                        let _ = sb.load(&bytes);
+                    }
+                }
+                desktop_climate::init_desktop_climate(
+                    &self.root,
+                    st,
+                    Some(clk),
+                    &sb,
+                    self.save_dir.as_deref(),
+                    "Sandbox",
+                    0,
+                    true,
+                    &mut rng,
+                )
+                .ok()
+            } else {
+                None
+            };
+        LiveSky {
+            climate,
+            power_grid,
+            rng,
+        }
+    }
+
+    /// One more stage of `parts`: the Lua inventory preload (two), the zombie visuals, the HUD, the render warmup (a frame
+    /// per step). The window answers the system only between two: a stage must stay well under the 5 s after which
+    /// Windows calls the program not responding, on slower machines too.
     fn live_parts_step(&mut self, parts: &mut LiveParts) -> Result<(), String> {
         let stage = parts.next;
         parts.next += 1;
@@ -2977,20 +3187,28 @@ impl App {
             0 => {
                 // The original UI VM and its first visible resources are initialized
                 // during startup, not in the keyboard callback for opening inventory.
+                if self.real_player.is_some() && parts.lua_ui_renderer.is_some() {
+                    let scripts = self.scene.state.as_ref().map(|s| s.world.scripts.clone());
+                    match lua_inventory::LuaInventoryStart::new(&self.root, parts.size, scripts) {
+                        Ok(start) => parts.lua_start = Some(start),
+                        Err(e) => log::error!("inventory preload: {e}"),
+                    }
+                }
+                start_phase("resumed: lua inventory VM");
+            }
+            1 => {
                 let gfx = &parts.gfx;
-                if let (Some(p), Some(renderer)) =
-                    (&mut self.real_player, &mut parts.lua_ui_renderer)
-                {
+                if let (Some(p), Some(renderer), Some(vm)) = (
+                    &mut self.real_player,
+                    &mut parts.lua_ui_renderer,
+                    parts.lua_start.take(),
+                ) {
                     let start = std::time::Instant::now();
                     let result = (|| -> Result<lua_inventory::LuaInventory, String> {
                         p.refresh_inventory(&self.scene, self.world.clock.as_ref())?;
                         let snapshot =
                             p.inventory_snapshot(&self.scene, self.world.clock.as_ref())?;
-                        let mut ui = lua_inventory::LuaInventory::new(
-                            &self.root,
-                            (width, height),
-                            snapshot,
-                        )?;
+                        let mut ui = vm.finish(snapshot)?;
                         let commands = ui.draw_commands((width, height))?;
                         renderer.prewarm(&gfx.device, &gfx.queue, &commands)?;
                         Ok(ui)
@@ -3008,7 +3226,7 @@ impl App {
                 }
                 start_phase("resumed: lua inventory preload");
             }
-            1 => {
+            2 => {
                 let mut zombie_renderers = self
                     .real_player
                     .as_ref()
@@ -3040,11 +3258,39 @@ impl App {
                 parts.zombie_renderers = zombie_renderers;
                 start_phase("resumed: zombie visuals preload");
             }
+            3 => {
+                if self.hud_opts.enabled {
+                    parts.live_hud = Some(hud_bridge::LiveHud::new(
+                        &parts.gfx.device,
+                        &parts.gfx.queue,
+                        parts.format,
+                        &self.root,
+                        self.save_dir.as_deref(),
+                        self.hud_opts,
+                    ));
+                }
+                start_phase("resumed: HUD");
+            }
             _ => {
                 // Execute the real initial world/model render path before starting
                 // the simulation clock. Pipeline creation alone does not warm lazy
-                // driver compilation, render targets or FBO composition.
-                let warmup = std::time::Instant::now();
+                // driver compilation, render targets or FBO composition. With the light of the game and as many frames
+                // as the chunk textures need, or the first frames in game make them.
+                if parts.sky.is_none() {
+                    let mut sky = self.live_sky();
+                    sky.light(&mut parts.gfx, &mut self.cam, self.world.clock.as_ref());
+                    parts.sky = Some(sky);
+                    // LightingThread (PerformanceSettings.lightingThread, on in the original): the window's lighting passes run on
+                    // their own thread at lightingFps; `--no-lighting-thread` keeps them inline (the mode of `--shot`)
+                    if !std::env::args().any(|a| a == "--no-lighting-thread") {
+                        let fps =
+                            zomboid_engine::zombie::core::performance_settings::PerformanceSettings::default()
+                                .lighting_fps;
+                        if let Err(e) = parts.gfx.cutaway.set_lighting_thread(Some(fps)) {
+                            log::warn!("{e}; lighting stays on the render thread");
+                        }
+                    }
+                }
                 let gfx = &mut parts.gfx;
                 let target = gfx.device.create_texture(&wgpu::TextureDescriptor {
                     label: Some("startup render warmup"),
@@ -3076,33 +3322,39 @@ impl App {
                         self.world.player.z,
                     ));
                 }
-                for _ in 0..2 {
-                    if let (Some(p), Some(renderer)) =
-                        (&self.real_player, &mut parts.character_renderer)
-                    {
-                        gfx.draw_player_sample(
-                            &view,
-                            (width, height),
-                            self.cam,
-                            &self.scene,
-                            &markers,
-                            p,
-                            renderer,
-                            None,
-                            parts.zombie_renderers.as_mut(),
-                        )
-                        .map_err(|e| format!("startup render warmup: {e}"))?;
-                    } else {
-                        gfx.draw(&view, (width, height), self.cam, &markers);
-                    }
-                    gfx.device
-                        .poll(wgpu::PollType::wait_indefinitely())
-                        .map_err(|e| format!("startup GPU warmup: {e}"))?;
+                let builds = |gfx: &Gfx| (gfx.world_depth.as_ref()).map(|d| d.cache_stats().builds);
+                let before = builds(gfx);
+                if let (Some(p), Some(renderer)) =
+                    (&self.real_player, &mut parts.character_renderer)
+                {
+                    gfx.draw_player_sample(
+                        &view,
+                        (width, height),
+                        self.cam,
+                        &self.scene,
+                        &markers,
+                        p,
+                        renderer,
+                        None,
+                        parts.zombie_renderers.as_mut(),
+                    )
+                    .map_err(|e| format!("startup render warmup: {e}"))?;
+                } else {
+                    gfx.draw(&view, (width, height), self.cam, &markers);
                 }
-                println!(
-                    "graphics: initial render pipelines and targets warmed in {:.2}s",
-                    warmup.elapsed().as_secs_f64()
-                );
+                gfx.device
+                    .poll(wgpu::PollType::wait_indefinitely())
+                    .map_err(|e| format!("startup GPU warmup: {e}"))?;
+                parts.warmed += 1;
+                let settled = parts.warmed > 1
+                    && builds(&parts.gfx) == before
+                    && !parts.gfx.cutaway.lighting_busy();
+                // the limit: chunks changing under a view larger than the texture cache could keep it busy
+                if !settled && parts.warmed < 60 {
+                    parts.next = stage;
+                    return Ok(());
+                }
+                println!("graphics: warmed in {} frames", parts.warmed);
                 start_phase("resumed: render warmup");
             }
         }
@@ -3158,7 +3410,7 @@ impl ApplicationHandler for App {
         let prepared = self.prepared_gpu.take();
         let instance = match &prepared {
             Some(p) => p.instance.clone(),
-            None => wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle()),
+            None => gpu_instance::new(Some(&window)),
         };
         let surface = instance.create_surface(window.clone()).unwrap();
         let (adapter, device, queue) = match &prepared {
@@ -3256,19 +3508,16 @@ impl ApplicationHandler for App {
             inventory_panel,
             lua_inventory,
             lua_ui_renderer,
+            live_hud,
+            sky,
             ..
         } = parts;
+        let Some(sky) = sky else {
+            log::error!("world renderer initialization: no climate");
+            el.exit();
+            return;
+        };
         let mut gfx = gfx;
-        // LightingThread (PerformanceSettings.lightingThread, on in the original): the window's lighting passes run on
-        // their own thread at lightingFps; `--no-lighting-thread` keeps them inline (the mode of `--shot`)
-        if !std::env::args().any(|a| a == "--no-lighting-thread") {
-            let fps =
-                zomboid_engine::zombie::core::performance_settings::PerformanceSettings::default()
-                    .lighting_fps;
-            if let Err(e) = gfx.cutaway.set_lighting_thread(Some(fps)) {
-                log::warn!("{e}; lighting stays on the render thread");
-            }
-        }
         if let Some(path) = &self.gpu_profile_path {
             match gpu_profile::GpuProfiler::new(&gfx.device, &gfx.queue, path) {
                 Ok(Some(p)) => {
@@ -3283,60 +3532,6 @@ impl ApplicationHandler for App {
                 }
             }
         }
-        let live_hud = if self.hud_opts.enabled {
-            Some(hud_bridge::LiveHud::new(
-                &gfx.device,
-                &gfx.queue,
-                format,
-                &self.root,
-                self.save_dir.as_deref(),
-                self.hud_opts,
-            ))
-        } else {
-            None
-        };
-        let mut climate_rng =
-            zomboid_engine::zombie::core::random::rand_abstract::RandAbstract::new(
-                zomboid_engine::java::Random::new(12345),
-            );
-        // IsoWorld.isHydroPowerOn: decided once, when the world loads
-        let power_grid = {
-            let mut sb = zomboid_engine::zombie::sandbox_options::SandboxOptions::new();
-            if let Some(bytes) = self
-                .save_dir
-                .as_deref()
-                .and_then(|d| std::fs::read(d.join("map_sand.bin")).ok())
-            {
-                let _ = sb.load(&bytes);
-            }
-            self.world
-                .clock
-                .as_ref()
-                .is_none_or(|c| lighting::power_grid_exists(c, &sb))
-        };
-        let live_climate =
-            if let (Some(st), Some(clk)) = (self.scene.state.as_ref(), self.world.clock.as_ref()) {
-                let mut sb = zomboid_engine::zombie::sandbox_options::SandboxOptions::new();
-                if let Some(dir) = self.save_dir.as_deref() {
-                    if let Ok(bytes) = std::fs::read(dir.join("map_sand.bin")) {
-                        let _ = sb.load(&bytes);
-                    }
-                }
-                desktop_climate::init_desktop_climate(
-                    &self.root,
-                    st,
-                    Some(clk),
-                    &sb,
-                    self.save_dir.as_deref(),
-                    "Sandbox",
-                    0,
-                    true,
-                    &mut climate_rng,
-                )
-                .ok()
-            } else {
-                None
-            };
         let session_ui_layer = self
             .session_ui
             .as_ref()
@@ -3355,10 +3550,8 @@ impl ApplicationHandler for App {
             session_ui_layer,
             soft_cursor,
             live_hud,
-            live_climate,
+            sky,
             session_paused: false,
-            power_grid,
-            climate_rng,
             cursor: [0.0; 2],
             world_aim_button: false,
             world_attack: WorldAttackInput::default(),
@@ -3483,6 +3676,32 @@ impl ApplicationHandler for App {
                 // Core.quit: the menu's flow takes the window back instead of leaving the loop
                 if !TO_MENU.take() {
                     el.exit();
+                    return;
+                }
+                // IngameState.exit's ScreenFader ends on black, which stays while the menu's Lua boots
+                let Some(l) = &self.live else { return };
+                use wgpu::CurrentSurfaceTexture as T;
+                if let T::Success(f) | T::Suboptimal(f) = l.surface.get_current_texture() {
+                    let view = f.texture.create_view(&Default::default());
+                    let mut enc = l.gfx.device.create_command_encoder(&Default::default());
+                    enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("to menu: black"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: &view,
+                            depth_slice: None,
+                            resolve_target: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                                store: wgpu::StoreOp::Store,
+                            },
+                        })],
+                        depth_stencil_attachment: None,
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                        multiview_mask: None,
+                    });
+                    l.gfx.queue.submit([enc.finish()]);
+                    l.gfx.queue.present(f);
                 }
             }
             WindowEvent::Focused(false) => {
@@ -3660,12 +3879,17 @@ impl ApplicationHandler for App {
                                                 if let Some(ui) = &mut l.lua_inventory {
                                                     ui.refresh(snapshot)?;
                                                 } else {
-                                                    l.lua_inventory =
-                                                        Some(lua_inventory::LuaInventory::new(
+                                                    l.lua_inventory = Some(
+                                                        lua_inventory::LuaInventoryStart::new(
                                                             &self.root,
                                                             (l.config.width, l.config.height),
-                                                            snapshot,
-                                                        )?);
+                                                            self.scene
+                                                                .state
+                                                                .as_ref()
+                                                                .map(|s| s.world.scripts.clone()),
+                                                        )
+                                                        .and_then(|vm| vm.finish(snapshot))?,
+                                                    );
                                                 }
                                                 if let Some(ui) = &l.lua_inventory {
                                                     ui.set_modifiers(
@@ -3859,16 +4083,12 @@ impl ApplicationHandler for App {
                 if state == ElementState::Pressed
                     && matches!(button, MouseButton::Left | MouseButton::Right)
                 {
-                    if let Some(hud) = l
-                        .live_hud
-                        .as_mut()
-                        .filter(|_| self.session_ui.is_none())
-                    {
+                    if let Some(hud) = l.live_hud.as_mut().filter(|_| self.session_ui.is_none()) {
                         let size = (l.config.width, l.config.height);
                         let snap = hud.snapshot_from_desktop(
                             self.real_player.as_ref(),
                             self.world.clock.as_ref(),
-                            l.live_climate.as_ref(),
+                            l.sky.climate.as_ref(),
                         );
                         let delegate_lua = self.real_player.is_some() && !self.diagnostic_inventory;
                         let action = hud.handle_click(
@@ -3927,9 +4147,17 @@ impl ApplicationHandler for App {
                                     {
                                         if let Some(ui) = &mut l.lua_inventory {
                                             let _ = ui.refresh(snapshot);
-                                        } else if let Ok(ui) = lua_inventory::LuaInventory::new(
-                                            &self.root, size, snapshot,
-                                        ) {
+                                        } else if let Ok(ui) =
+                                            lua_inventory::LuaInventoryStart::new(
+                                                &self.root,
+                                                size,
+                                                self.scene
+                                                    .state
+                                                    .as_ref()
+                                                    .map(|s| s.world.scripts.clone()),
+                                            )
+                                            .and_then(|vm| vm.finish(snapshot))
+                                        {
                                             l.lua_inventory = Some(ui);
                                         }
                                     }
@@ -4984,45 +5212,20 @@ impl ApplicationHandler for App {
                             profile.zombie_pending = z.pending_visuals();
                         }
                         let ui_start = std::time::Instant::now();
-                        if let (Some(cl), Some(clk)) =
-                            (l.live_climate.as_mut(), self.world.clock.as_ref())
-                        {
-                            let _ =
-                                desktop_climate::tick_desktop_climate(cl, clk, &mut l.climate_rng);
-                            l.gfx.day_light_strength = Some(cl.sight().daylight);
-                            // NightDarkness 3 is the sandbox default (PLACEHOLDER: the save's sandbox is not read here)
-                            l.gfx.light = Some(lighting::climate_light(cl, 3, l.power_grid));
-                            // the ported light replaces the global colour proxy below
-                            if l.gfx.lit {
-                                self.cam.light_rgb = [1.0; 3];
-                            } else if let Some(rgb) =
-                                desktop_climate::exterior_light_proxy(cl, true)
-                            {
-                                self.cam.light_rgb = [
-                                    (rgb[0] * 1.9).clamp(0.18, 1.0),
-                                    (rgb[1] * 1.9).clamp(0.20, 1.0),
-                                    (rgb[2] * 1.9).clamp(0.26, 1.0),
-                                ];
-                            }
-                            self.cam.fog = cl.manager
-                                .get_climate_float(zomboid_engine::zombie::iso::weather::climate_manager::FLOAT_FOG_INTENSITY)
-                                .get_final_value();
-                        }
+                        l.sky
+                            .light(&mut l.gfx, &mut self.cam, self.world.clock.as_ref());
                         if let Some(hud) = &mut l.live_hud {
                             if let Some(p) = self.real_player.as_ref() {
                                 hud.poll_player_audio(p);
                             }
                         }
                         // the upstream HUD is drawn only without the game's real HUD (the menu session's layer)
-                        if let Some(hud) = l
-                            .live_hud
-                            .as_mut()
-                            .filter(|_| self.session_ui.is_none())
+                        if let Some(hud) = l.live_hud.as_mut().filter(|_| self.session_ui.is_none())
                         {
                             let snap = hud.snapshot_from_desktop(
                                 self.real_player.as_ref(),
                                 self.world.clock.as_ref(),
-                                l.live_climate.as_ref(),
+                                l.sky.climate.as_ref(),
                             );
                             if hud.state.show_minimap || hud.state.show_worldmap {
                                 hud.populate_minimap(
@@ -5108,7 +5311,7 @@ impl ApplicationHandler for App {
                         session_ui::set_status(hud_bridge::ingame_status(
                             self.real_player.as_ref(),
                             self.world.clock.as_ref(),
-                            l.live_climate.as_ref(),
+                            l.sky.climate.as_ref(),
                         ));
                         // IngameState.render: UIManager.render after IsoWorld.render
                         if let (Some(layer), Some(slot)) =
@@ -5164,6 +5367,10 @@ impl ApplicationHandler for App {
                         if self.presented == 1 {
                             start_phase("first world frame presented");
                             menu::report_click_to_first_frame();
+                            // the load is over: its pages are on the GPU, only what walking adds is decoded now
+                            if let Some(pages) = self.scene.shared_decoded_pages() {
+                                pages.set_budget(DECODED_PAGES_IN_GAME);
+                            }
                         }
                         let present_start = std::time::Instant::now();
                         l.gfx.queue.present(f);
@@ -5288,17 +5495,8 @@ fn run_main_with_character(
             scripts: Some(scripts),
             meta_grid,
         });
-        if let (Some(character), Some(world)) = (start.character.as_ref(), menu_world.as_ref()) {
-            new_game_save::write_initial(
-                &start.save_dir,
-                world,
-                character,
-                (start.x, start.y, start.z),
-                &start.game_map,
-                &start.game_time,
-                start.sandbox_bin.as_deref(),
-            )
-            .map_err(anyhow::Error::msg)?;
+        if let Some(world) = &menu_world {
+            write_new_game(&start, world).map_err(anyhow::Error::msg)?;
         }
         let args = vec![
             a.first().cloned().unwrap_or_default(),
@@ -5366,18 +5564,8 @@ fn run_main_with_character(
                 scripts: Some(scripts),
                 meta_grid,
             });
-            if let (Some(character), Some(world)) = (start.character.as_ref(), menu_world.as_ref())
-            {
-                new_game_save::write_initial(
-                    &start.save_dir,
-                    world,
-                    character,
-                    (start.x, start.y, start.z),
-                    &start.game_map,
-                    &start.game_time,
-                    start.sandbox_bin.as_deref(),
-                )
-                .map_err(anyhow::Error::msg)?;
+            if let Some(world) = &menu_world {
+                write_new_game(start, world).map_err(anyhow::Error::msg)?;
             }
             let mut args = vec![
                 exe.clone(),
@@ -5662,20 +5850,19 @@ fn run_main_with_character(
     // GPU page decoder. The cache belongs only to this immutable asset session.
     let mut prefetched = streaming
         .then(|| take_prefetched_streamer(&root, save_dir.as_deref(), stream_player, stream_radius))
-        .flatten()
-        .filter(|_| !persist_worldgen);
+        .flatten();
     let (decoded_pages, world_metadata) = match &prefetched {
         Some(f) => (
             Some(f.decoded_pages.clone()),
             Some(f.world_metadata.clone()),
         ),
         None => (
-            streaming.then(|| zomboid_content::atlas::SharedDecodedPages::new(256 * 1024 * 1024)),
+            streaming
+                .then(|| zomboid_content::atlas::SharedDecodedPages::new(DECODED_PAGES_LOADING)),
             streaming.then(zomboid_engine::zombie::iso::iso_world::SharedWorldMetadata::default),
         ),
     };
     let mut async_stream = if streaming
-        && !persist_worldgen
         && !a.iter().any(|s| s == "--fbo-trace")
         && !a.iter().any(|s| {
             s == "--no-async-stream"
@@ -5705,17 +5892,21 @@ fn run_main_with_character(
                 start_phase("using the World Streamer worker started in the loading screen");
                 f.streamer
             }
-            None => AsyncWorldStreamer::spawn_with_menu(
-                root.clone(),
-                save_dir.clone(),
-                stream_player,
-                stream_radius,
-                persist_worldgen,
-                decoded_pages.clone(),
-                world_metadata.clone(),
-                menu_world.as_ref().map(|m| m.meta_grid.clone()),
-            )
-            .map_err(anyhow::Error::msg)?,
+            None => {
+                let cache_dir = a.iter().position(|s| s == "--cachedir");
+                let cache_dir = cache_dir.and_then(|i| a.get(i + 1)).map(String::as_str);
+                spawn_world_streamer(
+                    &root,
+                    save_dir.as_deref(),
+                    stream_player,
+                    stream_radius,
+                    persist_worldgen,
+                    cache_dir,
+                    (decoded_pages.clone(), world_metadata.clone()),
+                    menu_world.clone(),
+                )
+                .map_err(anyhow::Error::msg)?
+            }
         })
     } else {
         None
@@ -5732,6 +5923,7 @@ fn run_main_with_character(
             stream_player.0,
             stream_player.1,
             stream_radius,
+            persist_worldgen,
             decoded_pages.clone(),
             world_metadata.clone(),
             menu_world,
@@ -5923,6 +6115,7 @@ fn run_main_with_character(
                 shot_clock.as_ref(),
                 selected_character.as_ref(),
                 saved_source,
+                None,
             )
             .map_err(anyhow::Error::msg)?;
             let inv_demo = a.iter().any(|s| s == "--inventory-demo");
@@ -7170,6 +7363,7 @@ fn run_main_with_character(
             world.clock.as_ref(),
             None,
             saved.as_ref().zip(Some(dir)),
+            None,
         )
         .map_err(anyhow::Error::msg)?
         .outfit_omitted
@@ -8448,36 +8642,6 @@ fn run_main_with_character(
     } else {
         println!("world: tick {} Hz", TICK_HZ);
     }
-    // When persisting new chunks, finish the foreground's initial save writes
-    // before starting the second loader. Two writers must never race on map/*.bin.
-    if streaming && persist_worldgen && !a.iter().any(|s| s == "--no-async-stream") {
-        let save = save_dir
-            .clone()
-            .ok_or_else(|| anyhow::anyhow!("missing --save directory"))?;
-        let mut sandbox = zomboid_engine::zombie::sandbox_options::SandboxOptions::new();
-        if let Ok(bytes) = std::fs::read(save.join("map_sand.bin")) {
-            sandbox.load(&bytes).map_err(anyhow::Error::msg)?;
-        }
-        let cache_dir = a.iter().position(|s| s == "--cachedir");
-        let cache_dir = cache_dir.and_then(|i| a.get(i + 1)).cloned();
-        async_stream = Some(
-            AsyncWorldStreamer::spawn_new_world(
-                root.clone(),
-                save.clone(),
-                stream_player,
-                stream_radius,
-                decoded_pages.clone(),
-                world_metadata.clone(),
-                zomboid_scene::async_stream::NewWorld {
-                    own_chunks: scene.own_chunks(),
-                    sandbox,
-                    clock: DesktopPlayer::inventory_clock(world.clock.as_ref()),
-                    cache_dir: cache_dir.unwrap_or_else(|| save.to_string_lossy().into_owned()),
-                },
-            )
-            .map_err(anyhow::Error::msg)?,
-        );
-    }
     let stream_budget_ms = a
         .iter()
         .position(|s| s == "--stream-budget-ms")
@@ -8592,6 +8756,7 @@ fn run_main_with_character(
         food_demo,
         diagnostic_zombies,
         no_zombies,
+        files: None,
         player: None,
     });
     let profile_frames = a

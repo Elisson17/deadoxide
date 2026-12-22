@@ -182,6 +182,20 @@ pub struct DesktopPlayer {
     rope_target: Option<RopeTarget>,
 }
 
+/// The files the player is made from: the loading screen reads them ahead, the animation set on another thread.
+pub struct PlayerFiles {
+    pub fs: ZomboidFileSystem,
+    pub animation_set: zomboid_engine::zombie::core::skinnedmodel::advancedanimation::animation_set::AnimationSet,
+}
+
+impl PlayerFiles {
+    pub fn load(root: &Path) -> Result<Self, String> {
+        let fs = ZomboidFileSystem::init(root)?;
+        let animation_set = PlayerLocomotionAssets::load_animation_set(&fs)?;
+        Ok(Self { fs, animation_set })
+    }
+}
+
 impl DesktopPlayer {
     pub fn new(
         root: &Path,
@@ -199,9 +213,10 @@ impl DesktopPlayer {
         clock: Option<&GameClock>,
         selected: Option<&SelectedCharacter>,
         saved: Option<(&zomboid_content::save::SavedPlayer, &Path)>,
+        files: Option<PlayerFiles>,
     ) -> Result<Self, String> {
         let Some((row, path)) = saved else {
-            return Self::new_with_character(root, scene, spawn, clock, selected);
+            return Self::with_appearance(root, scene, spawn, clock, selected, None, files);
         };
         let db = if path.is_dir() {
             path.join("players.db")
@@ -230,6 +245,7 @@ impl DesktopPlayer {
             clock,
             Some(&character),
             Some((&loaded, &worn)),
+            files,
         )
     }
 
@@ -240,7 +256,7 @@ impl DesktopPlayer {
         world_clock: Option<&GameClock>,
         character: Option<&SelectedCharacter>,
     ) -> Result<Self, String> {
-        Self::with_appearance(root, scene, spawn, world_clock, character, None)
+        Self::with_appearance(root, scene, spawn, world_clock, character, None, None)
     }
 
     fn with_appearance(
@@ -253,11 +269,16 @@ impl DesktopPlayer {
             &zomboid_engine::zombie::characters::iso_player::IsoPlayer,
             &[ItemVisual],
         )>,
+        files: Option<PlayerFiles>,
     ) -> Result<Self, String> {
         crate::start_phase("DesktopPlayer: begin");
-        let fs = ZomboidFileSystem::init(root)?;
-        crate::start_phase("DesktopPlayer: ZomboidFileSystem::init");
-        let assets = PlayerLocomotionAssets::load(&fs)?;
+        let PlayerFiles { fs, animation_set } =
+            files.map_or_else(|| PlayerFiles::load(root), Ok)?;
+        crate::start_phase("DesktopPlayer: PlayerFiles");
+        let assets = PlayerLocomotionAssets::load_with_set(&fs, animation_set)?;
+        if let Err(e) = assets.preload_movement_clips() {
+            log::warn!("animation preload: {e}");
+        }
         crate::start_phase("DesktopPlayer: PlayerLocomotionAssets::load");
         let female = character.is_some_and(|c| c.descriptor.female);
         let (body_mesh, body_skin) = if female {

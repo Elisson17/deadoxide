@@ -100,6 +100,12 @@ pub struct MenuSession {
     pub(super) slept_ms: i64,
 }
 
+impl Drop for MenuSession {
+    fn drop(&mut self) {
+        self.lm.release();
+    }
+}
+
 /// GameWindow.InitDisplay's outcome before LuaManager.init: Core's options, PerformanceSettings, what the startup reads
 /// of them and what Core.init asks of the display.
 struct InitDisplay {
@@ -189,12 +195,12 @@ pub struct DisplayRequest {
 impl MenuSession {
     /// What the window client's world scene takes over from this load instead of making it again: ScriptManager.instance
     /// and IsoWorld.metaGrid as the load left them (CreateStep1/2 over the session's `Rand`, the save's basements,
-    /// `map_meta.bin`, zones, metacells, and the rooms and buildings its World Streamer chunk loads made). Copies: the
-    /// IngameState under the scene keeps its own. None before GameWindow.initShared or CreateStep1.
+    /// `map_meta.bin`, zones, metacells, and the rooms and buildings its World Streamer chunk loads made). The scripts are
+    /// the same instance; the grid is a copy: the IngameState under the scene keeps its own. None before GameWindow.initShared or CreateStep1.
     pub fn world_for_scene(
         &self,
     ) -> Option<(
-        crate::zombie::scripting::script_manager::ScriptManager,
+        std::sync::Arc<crate::zombie::scripting::script_manager::ScriptManager>,
         crate::zombie::iso::iso_meta_grid::IsoMetaGrid,
     )> {
         let grid = self.world_load.meta_grid.clone()?;
@@ -227,40 +233,23 @@ impl MenuSession {
         preview: bool,
         display: Option<DisplayModes>,
     ) -> Result<MenuSession, String> {
-        crate::zombie::core::core::publish_integrity_report();
-        let modes = display;
-        let display = modes
-            .as_ref()
-            .map(|m| init_display(Path::new(cache_dir), (m.desktop.width, m.desktop.height)));
-        let startup = match &display {
-            Some(d) => ClientStartup::init_with(root, &d.startup),
-            None => ClientStartup::init(root),
-        }
-        .map_err(|e| format!("startup: {e}"))?;
-        let mut lm = LuaManager::init_after(root, Some(Rc::new(startup)))
-            .map_err(|e| format!("init: {e:?}"))?;
-        lm.platform.current_time_millis.set(clock_ms);
-        *lm.statics.cache_dir.borrow_mut() = Some(cache_dir.to_string());
-        let mut display_errors = Vec::new();
-        let display_request = display.map(|d| {
-            let core = super::exposed_methods::core(&lm.statics);
-            *core.options.borrow_mut() = d.options;
-            core.width.set(d.request.width);
-            core.height.set(d.request.height);
-            if let Some(m) = modes {
-                core.display.desktop.set(m.desktop);
-                *core.display.modes.borrow_mut() = m.modes;
+        let mut boot = MenuBoot::new(root, cache_dir, clock_ms, preview, display);
+        loop {
+            if let Some(session) = boot.step()? {
+                return Ok(session);
             }
-            core.display.current.set(d.request);
-            *lm.statics.state.performance_settings.borrow_mut() = d.performance;
-            display_errors = d.log;
-            d.request
-        });
-        super::exposed_game::init_shared(&lm.statics).map_err(|e| format!("initShared: {e}"))?;
-        for dir in ["shared", "client"] {
-            lm.load_dir_base(dir)
-                .map_err(|e| format!("LoadDirBase {dir}: {e:?}"))?;
         }
+    }
+
+    /// The end of `boot_with_display`, once LuaManager.init has loaded the shared and client Lua.
+    fn boot_finish(
+        lm: LuaManager,
+        root: &Path,
+        clock_ms: i64,
+        preview: bool,
+        display_request: Option<DisplayRequest>,
+        display_errors: Vec<String>,
+    ) -> Result<MenuSession, String> {
         let tos = Rc::new(TermsOfServiceStateObject::default());
         let mut s = MenuSession {
             lm,
@@ -402,17 +391,19 @@ impl MenuSession {
         self.states.force_next_state(Some(MenuState::LoadingQueue));
     }
 
-    /// Where the loaded save's world opens, once the loading screen's IsoWorld.init read the player (the
+    /// Where the world opens, once the loading screen's IsoWorld.init read the player or placed the new one (the
     /// GameLoadingThread is then at `assetLock2` or done) and before the click that ends it: what `world_start` will
-    /// hold, so the client can load the world scene on it while the loading screen is still up. None for a new game
-    /// (its character is only chosen) and once the click made `world_start`.
+    /// hold, so the client can load the world scene on it while the loading screen is still up. None once the click
+    /// made `world_start`.
     pub fn world_prefetch_start(&self) -> Option<super::world_init_host::WorldStart> {
         use super::super::game_states::game_loading_state::GameLoadingHost;
         let game = &self.loading.game;
         if self.world_start.is_some() || !(game.player_created || game.loader_parked) {
             return None;
         }
-        let p = self.world_load.player.as_ref()?;
+        let Some(p) = self.world_load.player.as_ref() else {
+            return self.new_game_start();
+        };
         Some(super::world_init_host::WorldStart {
             save_dir: std::path::PathBuf::from(GameLoadingHost::current_save_dir(self)),
             game_map: self.lm.statics.state.game.borrow().game_map.clone(),
@@ -422,6 +413,27 @@ impl MenuSession {
             z: p.z,
             character: None,
             sandbox_bin: None,
+        })
+    }
+
+    /// `WorldStart` of the character the menu made, on the square OnInitWorld chose.
+    fn new_game_start(&self) -> Option<super::world_init_host::WorldStart> {
+        use super::super::game_states::game_loading_state::GameLoadingHost;
+        let state = &self.lm.statics.state;
+        let pending = state.character_spawn.borrow();
+        let [Some(x), Some(y), Some(z)] = pending.position else {
+            return None;
+        };
+        let character = pending.selected.clone()?;
+        Some(super::world_init_host::WorldStart {
+            save_dir: std::path::PathBuf::from(GameLoadingHost::current_save_dir(self)),
+            game_map: state.game.borrow().game_map.clone(),
+            game_time: self.game_time(),
+            x: x as f32 + 0.5,
+            y: y as f32 + 0.5,
+            z: z as f32,
+            character: Some(character),
+            sandbox_bin: (state.sandbox_options.borrow().as_ref()).map(|o| o.0.borrow().save()),
         })
     }
 
@@ -530,7 +542,11 @@ impl MenuSession {
             textures: &mut textures,
             fs: &client.fs,
         };
-        clock.render(env, &mut tx, &mut self.lm.statics.state.sprite_renderer.borrow_mut());
+        clock.render(
+            env,
+            &mut tx,
+            &mut self.lm.statics.state.sprite_renderer.borrow_mut(),
+        );
     }
 
     /// zombie.gameStates.MainScreenState.enter: video effects off under 8 GiB, the fields and the PZ_Logo element
@@ -1029,33 +1045,10 @@ impl GameStates<MenuState> for MenuSession {
                             sandbox_bin: None,
                         });
                     } else {
-                        use super::super::game_states::game_loading_state::GameLoadingHost;
-                        let save_dir =
-                            std::path::PathBuf::from(GameLoadingHost::current_save_dir(self));
-                        let game_map = self.lm.statics.state.game.borrow().game_map.clone();
-                        let game_time = self.game_time();
-                        let sandbox_bin = self
-                            .lm
-                            .statics
-                            .state
-                            .sandbox_options
-                            .borrow()
-                            .as_ref()
-                            .map(|o| o.0.borrow().save());
+                        self.world_start = self.new_game_start();
                         let mut pending = self.lm.statics.state.character_spawn.borrow_mut();
-                        if let ([Some(x), Some(y), Some(z)], Some(character)) =
-                            (pending.position, pending.selected.take())
-                        {
-                            self.world_start = Some(super::world_init_host::WorldStart {
-                                save_dir,
-                                game_map,
-                                game_time,
-                                x: x as f32 + 0.5,
-                                y: y as f32 + 0.5,
-                                z: z as f32,
-                                character: Some(character),
-                                sandbox_bin,
-                            });
+                        pending.selected = None;
+                        if self.world_start.is_some() {
                             pending.world = None;
                         }
                     }
@@ -1138,4 +1131,114 @@ pub fn speed_controls_resize(
         clock_y
     };
     m.visible = visible_all && player_alive;
+}
+
+/// `MenuSession::boot_with_display` cut between its slow calls, so a window can draw and answer the system between
+/// them (the return to the main menu after a game); the same calls in the same order.
+pub struct MenuBoot {
+    root: std::path::PathBuf,
+    cache_dir: String,
+    clock_ms: i64,
+    preview: bool,
+    modes: Option<DisplayModes>,
+    display: Option<InitDisplay>,
+    startup: Option<ClientStartup>,
+    lm: Option<LuaManager>,
+    display_request: Option<DisplayRequest>,
+    display_errors: Vec<String>,
+    next: u8,
+}
+
+impl MenuBoot {
+    pub fn new(
+        root: &Path,
+        cache_dir: &str,
+        clock_ms: i64,
+        preview: bool,
+        display: Option<DisplayModes>,
+    ) -> Self {
+        MenuBoot {
+            root: root.to_path_buf(),
+            cache_dir: cache_dir.to_string(),
+            clock_ms,
+            preview,
+            modes: display,
+            display: None,
+            startup: None,
+            lm: None,
+            display_request: None,
+            display_errors: Vec::new(),
+            next: 0,
+        }
+    }
+
+    /// One part of `boot_with_display`; the session once the last part has run.
+    pub fn step(&mut self) -> Result<Option<MenuSession>, String> {
+        let root = self.root.as_path();
+        let stage = self.next;
+        self.next += 1;
+        match stage {
+            0 => {
+                crate::zombie::core::core::publish_integrity_report();
+                let cache_dir = self.cache_dir.as_str();
+                self.display = self.modes.as_ref().map(|m| {
+                    init_display(Path::new(cache_dir), (m.desktop.width, m.desktop.height))
+                });
+                let startup = match &self.display {
+                    Some(d) => ClientStartup::init_with(root, &d.startup),
+                    None => ClientStartup::init(root),
+                }
+                .map_err(|e| format!("startup: {e}"))?;
+                self.startup = Some(startup);
+            }
+            1 => {
+                let startup = self.startup.take().ok_or("startup: not made")?;
+                let lm = LuaManager::init_after(root, Some(Rc::new(startup)))
+                    .map_err(|e| format!("init: {e:?}"))?;
+                lm.platform.current_time_millis.set(self.clock_ms);
+                *lm.statics.cache_dir.borrow_mut() = Some(self.cache_dir.clone());
+                self.lm = Some(lm);
+            }
+            2 => {
+                let lm = self.lm.as_ref().ok_or("init: not made")?;
+                let modes = self.modes.take();
+                let display_errors = &mut self.display_errors;
+                self.display_request = self.display.take().map(|d| {
+                    let core = super::exposed_methods::core(&lm.statics);
+                    *core.options.borrow_mut() = d.options;
+                    core.width.set(d.request.width);
+                    core.height.set(d.request.height);
+                    if let Some(m) = modes {
+                        core.display.desktop.set(m.desktop);
+                        *core.display.modes.borrow_mut() = m.modes;
+                    }
+                    core.display.current.set(d.request);
+                    *lm.statics.state.performance_settings.borrow_mut() = d.performance;
+                    *display_errors = d.log;
+                    d.request
+                });
+                super::exposed_game::init_shared(&lm.statics)
+                    .map_err(|e| format!("initShared: {e}"))?;
+            }
+            3 | 4 => {
+                let lm = self.lm.as_mut().ok_or("init: not made")?;
+                let dir = if stage == 3 { "shared" } else { "client" };
+                lm.load_dir_base(dir)
+                    .map_err(|e| format!("LoadDirBase {dir}: {e:?}"))?;
+            }
+            _ => {
+                let lm = self.lm.take().ok_or("init: not made")?;
+                return MenuSession::boot_finish(
+                    lm,
+                    root,
+                    self.clock_ms,
+                    self.preview,
+                    self.display_request.take(),
+                    std::mem::take(&mut self.display_errors),
+                )
+                .map(Some);
+            }
+        }
+        Ok(None)
+    }
 }

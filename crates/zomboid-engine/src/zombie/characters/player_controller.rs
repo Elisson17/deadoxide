@@ -37,7 +37,8 @@ use crate::zombie::{
             advancedanimation::{
                 advanced_animator::{self, AdvancedAnimator, AnimatorOwner, Env},
                 anim_event::{AnimEvent, AnimEventKind},
-                animation_set::{AnimationSet, AnimationSets},
+                anim_node_asset_manager::AnimNodeAssetManager,
+                animation_set::AnimationSet,
                 animation_variable_reference::AnimationVariableReference,
                 animation_variable_source::{AnimationVariableSlot, SlotValue},
                 i_animation_variable_source::IAnimationVariableSource,
@@ -74,10 +75,22 @@ pub struct PlayerLocomotionAssets {
 
 impl PlayerLocomotionAssets {
     pub fn load(fs: &ZomboidFileSystem) -> Result<Self, String> {
+        Self::load_with_set(fs, Self::load_animation_set(fs)?)
+    }
+
+    /// `media/AnimSets/player`: half of what `load` takes, in plain data another thread can make.
+    pub fn load_animation_set(fs: &ZomboidFileSystem) -> Result<AnimationSet, String> {
+        AnimationSet::load("player", fs, &mut AnimNodeAssetManager::default())
+    }
+
+    /// `load` over the `load_animation_set` of the same files.
+    pub fn load_with_set(
+        fs: &ZomboidFileSystem,
+        animation_set: AnimationSet,
+    ) -> Result<Self, String> {
         let mut groups = ActionGroups::default();
         let action_group = groups.get_action_group_rc(fs, "player");
-        let mut sets = AnimationSets::default();
-        let animation_set = sets.get_animation_set_rc(fs, "player", false)?;
+        let animation_set = Rc::new(animation_set);
         let (clips, _) = AnimationClips::load_with_keyframes(fs, "Human")?;
         let (motion_scale, rotation_scale) = advanced_animator::load_defaults(fs)?;
         for name in [
@@ -145,6 +158,23 @@ impl PlayerLocomotionAssets {
             end_regen,
             sandbox,
         })
+    }
+
+    /// Import, on a thread, the clips of the states the movement keys and aiming lead to (`AnimationClips::preload`); the
+    /// other states' clips are imported when they first play.
+    pub fn preload_movement_clips(&self) -> std::io::Result<()> {
+        let mut names = Vec::new();
+        for state in [
+            "idle", "movement", "run", "sprint", "turning", "aim", "strafe",
+        ] {
+            for n in (self.animation_set.states.get(state)).map_or(&[][..], |s| &s.nodes) {
+                names.push(n.anim_name.as_str());
+                names.extend(n.alternate_anims.iter().map(String::as_str));
+                names.extend(n.blends2d.iter().map(|b| b.anim_name.as_str()));
+                names.extend(n.transitions.iter().filter_map(|t| t.anim_name.as_deref()));
+            }
+        }
+        self.clips.preload(&names)
     }
 
     pub fn skinning(&self) -> &SkinningData {

@@ -15,7 +15,7 @@ use crate::scene::{
     load_streaming_with_menu, DoorTarget, FloorGlassTarget, MenuWorld, Scene, StreamReport,
     StreamSnapshot, StreamSnapshotCache, WindowTarget,
 };
-use std::collections::{HashSet, VecDeque};
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError};
 use std::thread;
@@ -117,8 +117,6 @@ pub enum Completion {
 
 /// A world this session makes and writes (`--persist-worldgen`): what its worker needs beside the save.
 pub struct NewWorld {
-    /// The chunks the foreground made and wrote before the worker started (`Scene::own_chunks`).
-    pub own_chunks: HashSet<(i32, i32)>,
     pub sandbox: SandboxOptions,
     pub clock: GameTime,
     /// The folder the game's Lua is told is its cache directory.
@@ -195,8 +193,7 @@ impl AsyncWorldStreamer {
         )
     }
 
-    /// `spawn_with_metadata` whose world starts from the menu session's meta grid (`scene::MenuWorld`; the
-    /// ScriptManager cannot cross threads, the worker loads its own).
+    /// `spawn_with_metadata` whose world starts from the menu session's scripts and meta grid (`scene::MenuWorld`).
     #[allow(clippy::too_many_arguments)]
     pub fn spawn_with_menu(
         root: PathBuf,
@@ -206,7 +203,7 @@ impl AsyncWorldStreamer {
         persist_worldgen: bool,
         shared: Option<SharedDecodedPages>,
         metadata: Option<SharedWorldMetadata>,
-        menu_grid: Option<zomboid_engine::zombie::iso::iso_meta_grid::IsoMetaGrid>,
+        menu: Option<MenuWorld>,
     ) -> Result<Self, String> {
         Self::spawn_inner(
             root,
@@ -216,12 +213,13 @@ impl AsyncWorldStreamer {
             persist_worldgen,
             shared,
             metadata,
-            menu_grid,
+            menu,
             None,
         )
     }
 
     /// A worker that makes and writes the chunks of a new world, fills their containers and keeps what changes in them.
+    #[allow(clippy::too_many_arguments)]
     pub fn spawn_new_world(
         root: PathBuf,
         save: PathBuf,
@@ -229,6 +227,7 @@ impl AsyncWorldStreamer {
         radius: i32,
         shared: Option<SharedDecodedPages>,
         metadata: Option<SharedWorldMetadata>,
+        menu: Option<MenuWorld>,
         new_world: NewWorld,
     ) -> Result<Self, String> {
         Self::spawn_inner(
@@ -239,7 +238,7 @@ impl AsyncWorldStreamer {
             true,
             shared,
             metadata,
-            None,
+            menu,
             Some(new_world),
         )
     }
@@ -253,7 +252,7 @@ impl AsyncWorldStreamer {
         persist_worldgen: bool,
         shared: Option<SharedDecodedPages>,
         metadata: Option<SharedWorldMetadata>,
-        menu_grid: Option<zomboid_engine::zombie::iso::iso_meta_grid::IsoMetaGrid>,
+        menu: Option<MenuWorld>,
         new_world: Option<NewWorld>,
     ) -> Result<Self, String> {
         let window = ChunkWindow::for_player(player.0, player.1, radius)?;
@@ -274,7 +273,7 @@ impl AsyncWorldStreamer {
                     completion_tx,
                     shared,
                     metadata,
-                    menu_grid,
+                    menu,
                     new_world,
                 )
             })
@@ -855,8 +854,7 @@ struct Filler {
 }
 
 impl Filler {
-    fn new(root: &std::path::Path, scene: &mut Scene, w: NewWorld) -> Self {
-        scene.adopt_own_chunks(w.own_chunks);
+    fn new(root: &std::path::Path, w: NewWorld) -> Self {
         let started = std::time::Instant::now();
         let loot = match NewChunkLoot::load(root, &w.cache_dir, w.sandbox) {
             Ok(l) => Some(l),
@@ -911,13 +909,9 @@ fn run_worker(
     completions: SyncSender<Completion>,
     shared: Option<SharedDecodedPages>,
     metadata: Option<SharedWorldMetadata>,
-    menu_grid: Option<zomboid_engine::zombie::iso::iso_meta_grid::IsoMetaGrid>,
+    menu: Option<MenuWorld>,
     new_world: Option<NewWorld>,
 ) {
-    let menu = menu_grid.map(|meta_grid| MenuWorld {
-        scripts: None,
-        meta_grid,
-    });
     // The original WorldStreamer keeps a persistent loader and RNG. Do not move the
     // Rc-backed WorldGenRuntime through a channel or reinitialize it per job.
     let started = std::time::Instant::now();
@@ -944,6 +938,13 @@ fn run_worker(
         "World Streamer ready in {:.2}s",
         started.elapsed().as_secs_f32()
     );
+    // a new world's containers are full in the first snapshot: the original loads its chunks before "click to start"
+    let mut filler = new_world.map(|w| Filler::new(&root, w));
+    if let Some(f) = &mut filler {
+        if f.fill(&mut scene, player) {
+            f.save(&mut scene);
+        }
+    }
     // The two independently constructed initial atlases need not have the same
     // shelf-packing ties. Publish the worker's atlas before accepting its UVs.
     let mut cache = StreamSnapshotCache::default();
@@ -958,22 +959,6 @@ fn run_worker(
         true,
     ) {
         return;
-    }
-
-    let mut filler = new_world.map(|w| Filler::new(&root, &mut scene, w));
-    if let Some(f) = &mut filler {
-        if f.fill(&mut scene, player) {
-            f.save(&mut scene);
-            if !publish(
-                &mut scene,
-                &mut cache,
-                &completions,
-                StreamReport::default(),
-                false,
-            ) {
-                return;
-            }
-        }
     }
 
     let mut target: Option<(f32, f32)> = None;

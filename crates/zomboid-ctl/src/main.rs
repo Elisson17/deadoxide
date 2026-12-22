@@ -211,7 +211,10 @@ fn main() -> Result<()> {
                     used.insert(n);
                 }
             }
-            let missing: Vec<_> = used.iter().filter(|n| !known.contains(*n)).collect();
+            let missing: Vec<_> = used
+                .iter()
+                .filter(|n| !known.contains(n.as_str()))
+                .collect();
             println!(
                 "distinct tile names used={} known pack textures={} unresolved={}",
                 used.len(),

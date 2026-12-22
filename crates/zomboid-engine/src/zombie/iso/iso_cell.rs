@@ -215,8 +215,8 @@ fn place_lot_inner<R: JavaRandom>(
                         .ok()
                         .and_then(|i| info.tiles_used.get(i))
                         .ok_or("java.lang.IndexOutOfBoundsException: tilesUsed")?;
-                    let Some(spr) = ctx.sprites.named_map.get(tile).copied() else {
-                        ctx.missing_tiles.push(tile.clone());
+                    let Some(spr) = ctx.sprites.named_map.get(&**tile).copied() else {
+                        ctx.missing_tiles.push(tile.to_string());
                         continue;
                     };
                     // `n == 0 && solidfloor && (!hidewalls || numInts > 1)` only re-sets a flag that is already true.

@@ -10,13 +10,13 @@ use crate::java::integer_to_string_radix;
 /// se.krka.kahlua.vm.Prototype as the VM runs it: the compiler's prototype with its constants as Lua values,
 /// made once, so every closure of it shares the same constant objects (as the original's constant array).
 pub struct Proto {
-    pub code: Vec<i32>,
-    pub constants: Vec<Object>,
-    pub prototypes: Vec<Rc<Proto>>,
+    pub code: Box<[i32]>,
+    pub constants: Box<[Object]>,
+    pub prototypes: Box<[Rc<Proto>]>,
     pub num_params: i32,
     pub is_vararg: bool,
     pub name: Option<String>,
-    pub lines: Vec<i32>,
+    pub lines: Box<[i32]>,
     pub num_upvalues: i32,
     pub max_stacksize: i32,
     pub file: Option<String>,
@@ -41,11 +41,11 @@ impl Proto {
                 .into_iter()
                 .map(Proto::from_prototype)
                 .collect(),
-            code: p.code,
+            code: p.code.into(),
             num_params: p.num_params,
             is_vararg: p.is_vararg,
             name: p.name,
-            lines: p.lines,
+            lines: p.lines.into(),
             num_upvalues: p.num_upvalues,
             max_stacksize: p.max_stacksize,
             file: p.file,

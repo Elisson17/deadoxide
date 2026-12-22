@@ -1013,11 +1013,15 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         // integer and an enum option)
         ("zombie.SandboxOptions", "getElecShutModifier") => |_, _, cf, n| {
             want_args(n, true, 0)?;
-            with_sandbox_options(cf, |o| sandbox_int(cf, o.get("ElecShutModifier"), "ElecShutModifier"))
+            with_sandbox_options(cf, |o| {
+                sandbox_int(cf, o.get("ElecShutModifier"), "ElecShutModifier")
+            })
         },
         ("zombie.SandboxOptions", "getTimeSinceApo") => |_, _, cf, n| {
             want_args(n, true, 0)?;
-            with_sandbox_options(cf, |o| sandbox_int(cf, o.get("TimeSinceApo"), "TimeSinceApo"))
+            with_sandbox_options(cf, |o| {
+                sandbox_int(cf, o.get("TimeSinceApo"), "TimeSinceApo")
+            })
         },
         // loadGameFile(preset) on the receiver (SandboxOptions.instance or one of `SandboxOptions.new()`)
         ("zombie.SandboxOptions", "loadGameFile") => |s, t, cf, n| {
@@ -1461,7 +1465,7 @@ impl Userdata for StartupMapObject {
 }
 
 /// zombie.core.Language as a Lua value.
-pub struct LanguageObject(pub Rc<crate::zombie::core::language::Language>);
+pub struct LanguageObject(pub std::sync::Arc<crate::zombie::core::language::Language>);
 
 impl Userdata for LanguageObject {
     fn class(&self) -> &'static JavaClass {
@@ -1479,10 +1483,13 @@ impl Userdata for LanguageObject {
 /// The one Language object of `language` (a Language is a single object in Java, equal to itself by identity).
 fn language_object(
     s: &Rc<JavaStatics>,
-    language: &Rc<crate::zombie::core::language::Language>,
+    language: &std::sync::Arc<crate::zombie::core::language::Language>,
 ) -> Object {
     let mut objects = s.state.language_objects.borrow_mut();
-    if let Some((_, o)) = objects.iter().find(|(l, _)| Rc::ptr_eq(l, language)) {
+    if let Some((_, o)) = objects
+        .iter()
+        .find(|(l, _)| std::sync::Arc::ptr_eq(l, language))
+    {
         return ud(o.clone());
     }
     let o = Rc::new(LanguageObject(language.clone()));

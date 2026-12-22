@@ -1,17 +1,17 @@
 //! The menu session's UI over the world scene (zombie.gameStates.IngameState.render: `IsoWorld.render` first, then
-//! `UIManager.render` over it). The session's sprite list of each frame is rasterized as a layer
-//! (`zomboid_scene::ui_raster::rasterize_layer`, premultiplied, at the core screen size) by the menu's flow and handed
-//! here through a `SessionUiSlot`; this layer composites the latest one over the scene's frame, stretched to the
-//! window as the menu draws its own frame.
+//! `UIManager.render` over it). The session's sprite list of each frame is drawn into a texture (`ui_gpu`, premultiplied,
+//! at the core screen size) by the menu's flow and handed here through a `SessionUiSlot`; this layer composites the
+//! latest one over the scene's frame, stretched to the window as the menu draws its own frame.
 use std::sync::{Arc, Mutex};
 
 /// The latest UI frame of the session: `serial` grows with each new frame.
 pub struct SessionUiFrame {
     pub serial: u64,
-    pub width: u32,
-    pub height: u32,
+    /// The device `tex` is on: the world scene samples `tex` itself when it draws on the same one, else a copy.
+    pub device: wgpu::Device,
+    pub queue: wgpu::Queue,
     /// premultiplied RGBA8, alpha = coverage
-    pub rgba: Vec<u8>,
+    pub tex: wgpu::Texture,
 }
 
 /// Shared between the menu's flow (writer) and the world scene (reader).
@@ -31,7 +31,6 @@ struct V { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
 struct Uploaded {
     tex: wgpu::Texture,
     bind: wgpu::BindGroup,
-    size: (u32, u32),
     serial: u64,
 }
 
@@ -125,7 +124,7 @@ impl SessionUiLayer {
         }
     }
 
-    /// Uploads the slot's frame when it is new, then draws the last one uploaded over `view`.
+    /// Takes the slot's frame when it is new, then draws the last one taken over `view`.
     pub fn draw(
         &mut self,
         device: &wgpu::Device,
@@ -136,12 +135,10 @@ impl SessionUiLayer {
         if let Ok(guard) = slot.lock() {
             if let Some(f) = guard.as_ref() {
                 let fresh = self.uploaded.as_ref().is_none_or(|u| u.serial != f.serial);
-                if fresh
-                    && f.rgba.len() == (f.width * f.height * 4) as usize
-                    && f.width > 0
-                    && f.height > 0
-                {
-                    self.upload(device, queue, f);
+                if fresh {
+                    if let Err(e) = self.upload(device, queue, f) {
+                        log::error!("session ui: {e}");
+                    }
                 }
             }
         }
@@ -175,62 +172,59 @@ impl SessionUiLayer {
         queue.submit([enc.finish()]);
     }
 
-    fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, f: &SessionUiFrame) {
-        let size = (f.width, f.height);
-        if self.uploaded.as_ref().is_none_or(|u| u.size != size) {
-            let tex = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("session ui"),
-                size: wgpu::Extent3d {
-                    width: size.0,
-                    height: size.1,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba8Unorm,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-            });
-            let tv = tex.create_view(&Default::default());
-            let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("session ui"),
-                layout: &self.bgl,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(&tv),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::Sampler(&self.sampler),
-                    },
-                ],
-            });
-            self.uploaded = Some(Uploaded {
-                tex,
-                bind,
-                size,
-                serial: f.serial,
-            });
-        }
-        if let Some(u) = self.uploaded.as_mut() {
+    fn upload(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        f: &SessionUiFrame,
+    ) -> anyhow::Result<()> {
+        let tex = if f.device == *device {
+            f.tex.clone()
+        } else {
+            let size = (f.tex.width(), f.tex.height());
+            let rgba = crate::ui_gpu::read_back(&f.device, &f.queue, &f.tex, size)?;
+            let tex = match &self.uploaded {
+                Some(u) if (u.tex.width(), u.tex.height()) == size => u.tex.clone(),
+                _ => crate::ui_gpu::target(device, size),
+            };
             queue.write_texture(
-                u.tex.as_image_copy(),
-                &f.rgba,
+                tex.as_image_copy(),
+                &rgba,
                 wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(size.0 * 4),
                     rows_per_image: Some(size.1),
                 },
-                wgpu::Extent3d {
-                    width: size.0,
-                    height: size.1,
-                    depth_or_array_layers: 1,
-                },
+                tex.size(),
             );
+            tex
+        };
+        if let Some(u) = self.uploaded.as_mut().filter(|u| u.tex == tex) {
             u.serial = f.serial;
+            return Ok(());
         }
+        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("session ui"),
+            layout: &self.bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(
+                        &tex.create_view(&Default::default()),
+                    ),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+            ],
+        });
+        self.uploaded = Some(Uploaded {
+            tex,
+            bind,
+            serial: f.serial,
+        });
+        Ok(())
     }
 }
 

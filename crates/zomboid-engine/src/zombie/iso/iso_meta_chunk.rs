@@ -1,66 +1,104 @@
+use std::num::NonZeroU16;
+
 use super::building_def::BuildingDef;
 use super::iso_meta_grid::{BuildingRef, RoomRef, ZoneRef};
 use super::room_def::RoomDef;
 
 /// zombie.iso.IsoMetaChunk: per-chunk meta data: zombie intensity and the rooms and zones overlapping the chunk.
-#[derive(Clone, Debug, Default, PartialEq)]
+/// A map has about four million of them, nearly all without rooms and zones, so the lists are allocated on first use
+/// (null `rooms` / `zones` in the original) and an `Option<IsoMetaChunk>` stays 16 bytes.
+#[derive(Clone, Debug, PartialEq)]
 pub struct IsoMetaChunk {
-    zombie_intensity: u8,
+    /// zombieIntensity + 1
+    intensity_plus_one: NonZeroU16,
+    /// None when both lists are empty
+    lists: Option<Box<Lists>>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Lists {
     rooms: Vec<RoomRef>,
     zones: Vec<ZoneRef>,
+}
+
+impl Default for IsoMetaChunk {
+    fn default() -> Self {
+        IsoMetaChunk {
+            intensity_plus_one: NonZeroU16::MIN,
+            lists: None,
+        }
+    }
 }
 
 impl IsoMetaChunk {
     /// zombie.iso.IsoMetaChunk.getZonesSize
     pub fn get_zones_size(&self) -> usize {
-        self.zones.len()
+        self.zones().len()
     }
     pub fn zones(&self) -> &[ZoneRef] {
-        &self.zones
+        self.lists.as_ref().map_or(&[], |l| &l.zones)
     }
     /// zombie.iso.IsoMetaChunk.addZone
     pub fn add_zone(&mut self, zone: ZoneRef) {
-        self.zones.push(zone);
+        self.lists.get_or_insert_default().zones.push(zone);
     }
     /// zombie.iso.IsoMetaChunk.removeZone: the first occurrence.
     pub fn remove_zone(&mut self, zone: ZoneRef) {
-        if let Some(i) = self.zones.iter().position(|z| *z == zone) {
-            self.zones.remove(i);
+        if let Some(l) = &mut self.lists {
+            if let Some(i) = l.zones.iter().position(|z| *z == zone) {
+                l.zones.remove(i);
+            }
         }
+        self.drop_empty_lists();
     }
     /// zombie.iso.IsoMetaChunk.clearZones
     pub fn clear_zones(&mut self) {
-        self.zones.clear();
+        if let Some(l) = &mut self.lists {
+            l.zones.clear();
+        }
+        self.drop_empty_lists();
+    }
+    fn drop_empty_lists(&mut self) {
+        if self
+            .lists
+            .as_ref()
+            .is_some_and(|l| l.rooms.is_empty() && l.zones.is_empty())
+        {
+            self.lists = None;
+        }
     }
     /// zombie.iso.IsoMetaChunk.getRoomsSize
     pub fn get_rooms_size(&self) -> usize {
-        self.rooms.len()
+        self.rooms().len()
     }
     pub fn rooms(&self) -> &[RoomRef] {
-        &self.rooms
+        self.lists.as_ref().map_or(&[], |l| &l.rooms)
     }
     /// zombie.iso.IsoMetaChunk.setZombieIntensity
     pub fn set_zombie_intensity(&mut self, v: u8) {
-        self.zombie_intensity = v;
+        self.intensity_plus_one = NonZeroU16::MIN.saturating_add(u16::from(v));
     }
     /// zombie.iso.IsoMetaChunk.getUnadjustedZombieIntensity
     pub fn get_unadjusted_zombie_intensity(&self) -> i32 {
-        self.zombie_intensity as i32
+        i32::from(self.intensity_plus_one.get()) - 1
     }
     /// zombie.iso.IsoMetaChunk.addRoom
     pub fn add_room(&mut self, room: RoomRef) {
-        self.rooms.push(room);
+        self.lists.get_or_insert_default().rooms.push(room);
     }
     /// zombie.iso.IsoMetaChunk.removeRoom
     pub fn remove_room(&mut self, room: RoomRef) {
-        if let Some(i) = self.rooms.iter().position(|r| *r == room) {
-            self.rooms.remove(i);
+        if let Some(l) = &mut self.lists {
+            if let Some(i) = l.rooms.iter().position(|r| *r == room) {
+                l.rooms.remove(i);
+            }
         }
+        self.drop_empty_lists();
     }
     /// zombie.iso.IsoMetaChunk.getRoomAt: the room added last wins, a user-defined one before any other.
     pub fn get_room_at(&self, defs: &[RoomDef], x: i32, y: i32, z: i32) -> Option<RoomRef> {
         let mut non_user_defined = None;
-        for &r in self.rooms.iter().rev() {
+        for &r in self.rooms().iter().rev() {
             let room = &defs[r.0 as usize];
             if !room.is_empty_outside() && room.level == z && room.contains(x, y) {
                 if room.user_defined {
@@ -81,7 +119,7 @@ impl IsoMetaChunk {
         y: i32,
         z: i32,
     ) -> Option<RoomRef> {
-        self.rooms.iter().copied().find(|r| {
+        self.rooms().iter().copied().find(|r| {
             let room = &defs[r.0 as usize];
             room.is_empty_outside() && room.level == z && room.contains(x, y)
         })
@@ -99,7 +137,7 @@ impl IsoMetaChunk {
         x: i32,
         y: i32,
     ) -> Option<BuildingRef> {
-        for &r in &self.rooms {
+        for &r in self.rooms() {
             let room = &defs[r.0 as usize];
             let b = room.building?;
             if buildings[b.0 as usize].get_max_level(defs) >= 0 {
@@ -111,5 +149,34 @@ impl IsoMetaChunk {
             }
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_intensity_is_kept_and_removed_lists_leave_the_empty_chunk() {
+        assert_eq!(std::mem::size_of::<Option<IsoMetaChunk>>(), 16);
+        let mut c = IsoMetaChunk::default();
+        assert_eq!(c.get_unadjusted_zombie_intensity(), 0);
+        for v in 0..=255u8 {
+            c.set_zombie_intensity(v);
+            assert_eq!(c.get_unadjusted_zombie_intensity(), i32::from(v));
+        }
+        let empty = c.clone();
+        c.add_room(RoomRef(1));
+        c.add_room(RoomRef(2));
+        c.add_zone(ZoneRef(3));
+        c.remove_room(RoomRef(1));
+        assert_eq!(
+            (c.rooms(), c.zones()),
+            (&[RoomRef(2)][..], &[ZoneRef(3)][..])
+        );
+        c.clear_zones();
+        assert_eq!((c.get_rooms_size(), c.get_zones_size()), (1, 0));
+        c.remove_room(RoomRef(2));
+        assert_eq!(c, empty);
     }
 }

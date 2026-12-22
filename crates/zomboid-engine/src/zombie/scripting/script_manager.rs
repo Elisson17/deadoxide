@@ -70,6 +70,8 @@ pub struct ScriptManager {
     pub entities: Vec<GameEntityScript>,
     /// Item scripts that loaded, in module then script-name order (the original's list order is not reproduced).
     pub items: Vec<super::item::Item>,
+    /// `items` by full name, made at the first lookup (the list does not change after the load).
+    item_index: std::sync::OnceLock<HashMap<String, usize>>,
     /// Full names of the item scripts in the order `ScriptBucket.CreateFromTokenPP` first met them while the files were
     /// parsed (`InitLoadPP` -> `WorldDictionary.onLoadItem` fills its load list in this order): files in load order,
     /// definition order within a file.
@@ -427,6 +429,16 @@ impl ScriptManager {
 }
 
 impl ScriptManager {
+    /// zombie.scripting.ScriptManager.getItem of a full type (`module.name`): the bucket's map.
+    pub fn item(&self, full_type: &str) -> Option<&super::item::Item> {
+        let index = self.item_index.get_or_init(|| {
+            (self.items.iter().enumerate())
+                .map(|(i, item)| (item.full_name(), i))
+                .collect()
+        });
+        self.items.get(*index.get(full_type)?)
+    }
+
     /// ScriptBucket.LoadScripts for the item buckets: every body of an item in file order, the script reset before
     /// each later body (`ScriptType.Flags.ResetExisting`: a later file replaces the item rather than amending it).
     /// A body that fails removes the item (`RemoveLoadError`); obsolete, disabled and debug-only items are left out.

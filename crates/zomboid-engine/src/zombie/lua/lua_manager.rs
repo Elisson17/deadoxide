@@ -204,6 +204,25 @@ impl LuaManager {
         })
     }
 
+    /// Not in the original (the JVM collects a Lua state nobody reaches): frees this one. Call it when the state is
+    /// over; its cycles keep all of it, the scripts and the Java state included, alive for the process otherwise.
+    pub fn release(&mut self) {
+        let mut roots = vec![Object::Table(self.env.clone())];
+        roots.extend(self.thread.coroutines());
+        roots.extend(
+            self.loader
+                .borrow_mut()
+                .loaded_return
+                .drain()
+                .map(|(_, o)| o),
+        );
+        for e in self.hooks.event_list.borrow().iter() {
+            roots.extend(e.callbacks.take().into_iter().map(Object::Closure));
+        }
+        self.statics.take_references(&mut roots);
+        crate::se::krka::kahlua::vm::release::release(roots);
+    }
+
     /// zombie.Lua.LuaManager.LoadDirBase(String): every `.lua` file under `media/lua/<sub>` (lower-case relative
     /// paths in case-insensitive order), each run once.
     pub fn load_dir_base(&mut self, sub: &str) -> R<()> {

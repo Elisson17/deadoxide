@@ -10,6 +10,7 @@ use zomboid_engine::zombie::{
         lua_manager::LuaManager,
         ui_runtime::{self, DrawCommand, MouseEvent},
     },
+    scripting::script_manager::ScriptManager,
 };
 use zomboid_scene::{
     scene::{DoorTarget, FloorGlassTarget, Scene, WindowTarget},
@@ -78,23 +79,47 @@ fn inventory_rects(width: u32, height: u32) -> [InventoryRect; 2] {
     ]
 }
 
-impl LuaInventory {
-    pub fn set_modifiers(&self, shift: bool, ctrl: bool, alt: bool) {
-        self.ui.set_modifiers(shift, ctrl, alt);
+impl Drop for LuaInventory {
+    fn drop(&mut self) {
+        self.manager.release();
     }
-    pub fn set_select_all_key(&self, pressed: bool) {
-        self.ui.set_select_all_key(pressed);
-    }
+}
+
+/// The first half of a `LuaInventory`: the Lua VM with its exposed classes, over the scripts the scene already loaded.
+/// The loading screen draws a frame between the two.
+pub struct LuaInventoryStart {
+    manager: LuaManager,
+    ui: InventoryUi,
+    viewport: (u32, u32),
+}
+
+impl LuaInventoryStart {
     pub fn new(
         root: &Path,
         viewport: (u32, u32),
-        snapshot: InventorySnapshot,
+        scripts: Option<std::sync::Arc<ScriptManager>>,
     ) -> Result<Self, String> {
         let startup = Rc::new(ClientStartup::init(root)?);
+        if let Some(s) = scripts {
+            let _ = startup.loaded_scripts.set(s);
+        }
         let mut manager = LuaManager::init_after(root, Some(startup)).map_err(lua_error)?;
         exposed_game::init_shared(&manager.statics)?;
         ui_runtime::set_viewport(&manager, viewport.0, viewport.1);
         let ui = InventoryUi::install(&mut manager).map_err(lua_error)?;
+        Ok(Self {
+            manager,
+            ui,
+            viewport,
+        })
+    }
+
+    pub fn finish(self, snapshot: InventorySnapshot) -> Result<LuaInventory, String> {
+        let Self {
+            mut manager,
+            ui,
+            viewport,
+        } = self;
         manager.load_dir_base("shared").map_err(lua_error)?;
         manager.load_dir_base("client").map_err(lua_error)?;
         // A reachable keyring belongs to an inventory page, not a newly
@@ -117,7 +142,7 @@ impl LuaInventory {
             ui.select_container(&mut manager, handle)
                 .map_err(lua_error)?;
         }
-        Ok(Self {
+        Ok(LuaInventory {
             loot_focus: false,
             rows: [0; 2],
             manager,
@@ -131,6 +156,22 @@ impl LuaInventory {
             code_dialog: None,
             keys: None,
         })
+    }
+}
+
+impl LuaInventory {
+    pub fn set_modifiers(&self, shift: bool, ctrl: bool, alt: bool) {
+        self.ui.set_modifiers(shift, ctrl, alt);
+    }
+    pub fn set_select_all_key(&self, pressed: bool) {
+        self.ui.set_select_all_key(pressed);
+    }
+    pub fn new(
+        root: &Path,
+        viewport: (u32, u32),
+        snapshot: InventorySnapshot,
+    ) -> Result<Self, String> {
+        LuaInventoryStart::new(root, viewport, None)?.finish(snapshot)
     }
 
     pub fn select_container(&mut self, handle: usize) -> Result<(), String> {

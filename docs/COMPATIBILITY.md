@@ -3448,7 +3448,7 @@ New worlds (`--persist-worldgen`, what "New game" runs with): `zomboid-scene/src
 the session once its eight neighbours are loaded, on the World Streamer's thread when there is one. The containers are kept
 as the bytes of `ItemContainer.save`. `cargo test --release -p zomboid-scene --test persist_worldgen` (3 passed): a door
 opened in a new world is open after a reload; nine chunks got 24 containers with 65 items and the same bytes after a reload
-(tables 3.4 s, rolls 67 ms); the same through the worker. These tests compare the port with itself, not with the original.
+(tables 3.4 s, rolls 67 ms); the same through the worker, which since 2026-12-21 also makes the first window ("Entering the game"). These tests compare the port with itself, not with the original.
 
 Doors of map-generated objects: they were refused under `--persist-worldgen` because nothing wrote a chunk again after its
 first save. Now the chunks the session made accept changes and are written again when they leave the map and at exit
@@ -3498,7 +3498,7 @@ diagnostic options `--lua-script`, `--fishing-data` and `--rng-seed`; the crate 
   ticks of read magazines, maps and media, poison known through Herbalist or Cooking, item mod data (a copy). The session still
   shows the inventory as it was loaded: what the world's own inventory changes later is not copied to it.
 - Memory, measured with the build of 12:25: the world alone (`--continue-trace`) peaks at 2239 MB of private memory, the menu
-  alone at 997 MB; the user saw 4.4 GB in game. What fills them is UNKNOWN; nothing was reduced.
+  alone at 997 MB; the user saw 4.4 GB in game. What filled them and what was reduced: "Memory of the client", 2026-12-21.
 - `luagame`: the Java side differed by 1 ulp in 9 values of BootstrapConnectPopup; the port's output still has the golden hash.
 
 ### Side-by-side captures of one save (reported by another session, 2026-12-20, Windows)
@@ -3549,3 +3549,125 @@ Done after that (2026-12-20):
   bytes, except for the order of the experience map (`HashMap<Perk, Float>`; `Perk` has no hashCode).
 - Seen in captures of the window at 2560x1440: inventory 1.11 / 12, "Ground 0 / 50", 3 hotbar slots, dark window backgrounds,
   roofs from the street, the version text. The pause menu itself was not captured.
+
+### Memory of the client (2026-12-21, Windows, branch feat/memory)
+
+Original build d892b3f against this branch: a copy of Sandbox save 2026-12-20_15-51-26, 2560x1440, Continue, `--hold-keys D` (the
+player stops at a wall after 8 tiles), `--mute`, RX 9070 XT (Vulkan). Two runs of each, in opposite orders; MB, the higher of the two.
+
+| Moment | working set before | after | private before | after |
+|---|---|---|---|---|
+| loading, peak | 3320 | 1486 | 4787 | 2591 |
+| in game, peak | 3609 | 1285 | 5414 | 2773 |
+| in game, steady | 3578 | 1250 | 5378 | 2753 |
+| menu after QUIT | 1682 | 548 | 2053 | 639 |
+
+"game loading took" 19 s before, 14 s after. Mean session frame 32.6 ms before, 32.0 ms after; an earlier run of the day gave 13.7 and
+13.9 ms, cause of the difference UNKNOWN (both builds alike). Slowest logged frame: 55.1 and 38.1 ms before, 52.5 and 50.3 ms after.
+
+- What filled it: finished Lua states were never freed (cycles of `Rc`), and each world and Lua state had its own scripts, map headers,
+  sprites, file map and texture index. Now they are freed (`LuaManager::release`) or shared when equal. Compiled Lua chunks are shared too.
+- The atlas keeps one bit of alpha per pixel once its pixels are on the GPU; decoded pages 64 MB in game; a Lua table has no hash index
+  up to 8 entries; depth sheets keep two channels; only the Vulkan driver is loaded when it serves the window.
+- The original (read, not measured) has one Lua environment (`LuaManager.env`), one `IsoWorld` and one GL context, and drops the pixels
+  once uploaded (`TextureID.generateHwId`). The port still has two Lua states and three worlds in game; the world draws on the
+  menu's GPU device (corrected: an earlier note here said two devices).
+- About 1.2 GB of the private memory goes only with that device: taken to be video memory, not proven.
+- UNKNOWN: the original's memory on this save; long walks, vehicles, zombies, integrated GPUs, Linux; the DX12/OpenGL fallback was not run.
+- Checks: 47 oracle cases identical; `luagame` differed once in 9 values of BootstrapConnectPopup on the Java side (the port's output
+  did not change) and was identical when repeated.
+
+### Frame time of the client (2026-12-21, Windows, branch feat/memory)
+
+e897ad4 against the change below, both release builds with LTO; same save, conditions and machine as the section above, 165 Hz with
+vsync. Two runs of each, order before, after, after, before. First 300 frames in game (the player walks 8 tiles, then stands at a wall):
+
+| | before | after |
+|---|---|---|
+| session frame (the game's Lua and UI), mean | 11.64 and 13.59 ms | 2.95 and 2.88 ms |
+| time between frames, mean (from the log's clock) | 18.3 and 21.0 ms | 7.2 and 7.1 ms |
+
+Memory and load time did not change (working set in game 1290/1275 and 1334/1258 MB at the peak, load 14-15 s).
+
+- Largest cause: `getCapacityWeight`, called by the inventory window each frame, looked each item's script up by walking all scripts and
+  building each one's name; 60% of the session frame. `ScriptManager.getItem` is now a map, as in the original.
+- The Lua VM: instructions that only touch registers, constants and plain table entries run in one loop (`exec_plain`) with the same
+  results; clearing and copying the stack, key hashes and metatable names no longer allocate or repeat work.
+- The squares above the player for the wall cutaway are listed once per window of chunks, not each frame.
+- UNKNOWN: why earlier runs of one build gave 14 ms on one occasion and 32 ms on others; frame times outside these 300 frames,
+  with zombies, on slower machines, and the original's on this save.
+- Open: the menu decodes its background video on the main thread (11-16 ms per frame), the original one frame ahead on another.
+- Spikes while walking: next section (the "11-14 ms" first written here came from a walk that ended at a wall and was too low).
+- Checks: 19 oracle cases identical (Lua VM, menus, `luagame`, cutaway, items, new game);
+  `--shot` of a house with its roof hidden and of its lit room byte-identical (standing still; moving frames were not compared).
+
+### Spikes while walking (2026-12-21, Windows, branch feat/memory)
+
+11cb9c2 against the change below, LTO builds, same save and machine, 165 Hz with vsync. CPU time of the world's part of the moving frames
+of the first 14 tiles, without the first 40 frames in game. West: two runs each, order before, after, after, before. South: one each.
+
+| | west before | west after | south before | south after |
+|---|---|---|---|---|
+| median | 6.5 / 5.8 ms | 6.5 / 7.0 ms | 5.7 ms | 3.3 ms |
+| mean | 9.8 / 9.6 ms | 6.6 / 7.1 ms | 8.4 ms | 3.8 ms |
+| p95 | 31.7 / 29.2 ms | 9.6 / 11.5 ms | 30.9 ms | 8.3 ms |
+| worst | 57.5 / 52.7 ms | 14.8 / 14.0 ms | 53.0 ms | 13.0 ms |
+| frames over 16.7 ms | 27 / 22 of 191 | 0 / 0 of 198 | 18 of 230 | 0 of 240 |
+
+- Each published chunk remade the 9x9 window: 81 chunks copied, their walls and light squares recomputed. Now only the chunks whose
+  revision or set of neighbours changed (`cutaway_view.rs`: `prepare`, `ChunkSource`).
+- Publishing, making the window and handing the light its squares fall on successive frames in the live game: the cutaway and the light
+  can follow a new chunk one frame later. `--shot` and the tests, without the lighting thread, do it all in one frame.
+- `PageId` compared and hashed the pack's path; scans of every atlas name per publication are gone
+  (`placement_names`, `staged_names`); a cutaway or light refresh no longer resolves the placements again.
+- The replaced room and building tables are freed on another thread (8-10 ms).
+- Checks: during a walk, reused chunks, walls and light squares equal to recomputed ones at every change; the test
+  `a_window_reached_by_walking_equals_one_made_from_nothing`; `--shot` full and lit room byte-identical. No engine file changed.
+- Open: a frame that publishes a chunk still misses one or two 165 Hz refreshes.
+- UNKNOWN: with zombies, in a vehicle, on slower machines, and the original's own spikes on this save.
+
+### Entering the game (2026-12-21, Windows, branch feat/memory)
+
+8a4286d against the change below, LTO builds, muted, 2560x1440, order before, after, after, before. "Blocked" is one window event
+handler, during which the window answers nothing; Windows calls a window not responding after about 5 s.
+
+| | new game before | new game after | Continue before | Continue after |
+|---|---|---|---|---|
+| click to the first world frame | 19.8 / 19.4 s | 98 / 77 ms | 163 / 154 ms | 93 / 92 ms |
+| longest block after the click | 19.8 / 19.4 s | none over 0.2 s | none over 0.2 s | none over 0.2 s |
+| longest block while loading | 2.3 / 1.3 s | 1.4 / 1.4 s | 2.6 / 2.5 s | 1.8 / 1.7 s |
+| program start to the world | 47.2 / 42.8 s | 32.0 / 31.5 s | 18.2 / 18.0 s | 17.4 / 17.5 s |
+| first world frame, CPU | 111 / 111 ms | 19 / 19 ms | 68 / 66 ms | 14 / 14 ms |
+
+The runs click by themselves as soon as the screen allows it.
+
+- A new game was loaded twice on the window's thread after the click. Now its first save is written and the World Streamer's worker makes,
+  fills and writes the first window under the loading screen (`prefetch_world`, `spawn_world_streamer`). The original also saves before
+  "click to start" (`GameLoadingState.run`). So closing the window at that screen leaves the new save.
+- The containers of a new world are full in its first snapshot (they came some seconds after the entry).
+- The loading screen's long stages are split, the player's animation set is read on another thread, the HUD is made before the click.
+- The render warmup draws with the game's light until the chunk textures settle. The first frame in game was drawn without light or vision.
+- The first movement clips are imported on another thread. The session UI's texture is shared with the world, not read back.
+- Checks: animclips, animscene, bonepose, maskedpose, adjustedpose, humanpose, animsets, gameloading, ingame, luaboot identical;
+  the 370 clips imported ahead equal those imported on request; `--shot` full and lit room byte-identical; walking times unchanged.
+- Open: the inventory preload of a new game still fails on `UIElement.DrawItemIcon` (not ported), as before.
+- UNKNOWN: slower machines, where the 1.8 s blocks grow; the original's own times.
+
+### Leaving to the menu (2026-12-21, Windows, branch feat/memory)
+
+The original's `IngameState.exit` fades to black, then resets and re-inits Lua (`LuaManager.init`) before the main screen; the port boots
+a fresh menu session the same way. That boot (`MenuSession::boot_with_display`) ran in one window event: 3.6 s, so the window
+answered nothing for 4.1-4.8 s with the last game frame frozen on screen. Now `MenuBoot` runs the same calls in the same order in six
+parts (startup, LuaManager.init, initShared, the shared Lua, the client Lua, the rest), one per event-loop turn, after the old world
+and the old session are dropped on their own turns; the scene presents a black frame after saving. Non-LTO builds, muted, one run each:
+
+| | Continue before | Continue after | new game after |
+|---|---|---|---|
+| longest block while leaving | 4.1 s | 0.86 s | 0.86 s (the save alone 0.73 s) |
+| quit to menu shown | 4.2 s | 4.2 s | 4.6 s |
+| on screen meanwhile | the last game frame | black | black |
+
+- Checks: client, scene and engine tests pass but the two path-dependent goldens (`luagame`, `msstartup`); `tests/menu_session.rs`
+  boots through the parts. No oracle case boots the menu session.
+- Open: the fade itself (`ScreenFader`) is not drawn; the total time is unchanged (the parts take as long as before).
+- UNKNOWN: slower machines; the original's own exit time.

@@ -176,13 +176,12 @@ fn the_loot_of_a_new_world_is_saved() {
     remove(&save);
 }
 
-/// The desktop's way: the foreground makes the first window, then a worker reads it back and owns the world.
+/// The desktop's way: a worker makes and owns the world, the scene the player sees takes it from the snapshots.
 #[test]
 fn the_worker_of_a_new_world_fills_and_saves_it() {
     let Some((root, save)) = new_world("persist-worker") else {
         return;
     };
-    let mut scene = load(&root, &save);
     let mut worker = AsyncWorldStreamer::spawn_new_world(
         root.clone(),
         save.clone(),
@@ -190,19 +189,23 @@ fn the_worker_of_a_new_world_fills_and_saves_it() {
         2,
         None,
         None,
+        None,
         NewWorld {
-            own_chunks: scene.own_chunks(),
             sandbox: SandboxOptions::new(),
             clock: GameTime::default(),
             cache_dir: save.to_string_lossy().into_owned(),
         },
     )
     .expect("worker");
+    let (x, y) = PLAYER;
+    let mut scene =
+        scene::load_streaming_mirror(&root, Some(&save), x, y, 2, true, None, None, None)
+            .expect("mirror");
     // the player chooses in the worker's world: the desktop shows it from the first snapshot on
     let mut door = None;
     let mut answer = None;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
-    while answer.is_none() || containers(&scene).is_empty() {
+    while answer.is_none() {
         assert!(
             std::time::Instant::now() < deadline,
             "no answer from the worker"
@@ -212,6 +215,7 @@ fn the_worker_of_a_new_world_fills_and_saves_it() {
                 Completion::Prepared(s) => {
                     scene.accept_stream_snapshot(s).expect("snapshot");
                     if door.is_none() {
+                        assert!(!containers(&scene).is_empty(), "full from the start");
                         door = closed_door(&scene);
                         let t = door.expect("a closed door near the player");
                         worker.toggle_door_target(t).expect("door command");

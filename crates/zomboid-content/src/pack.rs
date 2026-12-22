@@ -4,10 +4,11 @@
 //! entry_count x { str name, i32 x,y,w,h, offx,offy, origw,origh }, then either a raw PNG (walked to IEND) or u32 0xDEADBEEF, u32 png_len, png bytes.
 //! str = u32 len + bytes. All integers little-endian.
 use std::ops::Range;
+use std::sync::Arc;
 
 #[derive(Debug, Clone)]
 pub struct SubTexture {
-    pub name: String,
+    pub name: Arc<str>,
     pub x: i32,
     pub y: i32,
     pub w: i32,
@@ -95,7 +96,7 @@ pub fn parse_pack(b: &[u8]) -> Result<Vec<Page>, PackError> {
                 *x = r.u32("entry field")? as i32;
             }
             entries.push(SubTexture {
-                name,
+                name: name.into(),
                 x: v[0],
                 y: v[1],
                 w: v[2],

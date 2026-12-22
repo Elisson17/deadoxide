@@ -1,5 +1,5 @@
 //! zombie.iso.IsoMetaGrid: the world's meta data. So far: map folders, cell headers, rooms and buildings.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Weak};
 
@@ -77,6 +77,8 @@ pub struct IsoMetaGrid {
     grid: Vec<Option<Box<IsoMetaCell>>>,
     /// zombie.iso.IsoLot.MapFiles, in priority order.
     pub map_files: Vec<MapFiles>,
+    /// The tile names read so far by the running load, which its headers share.
+    tile_names: HashSet<Arc<str>>,
     pub room_defs: Vec<RoomDef>,
     pub building_defs: Vec<BuildingDef>,
     /// zombie.iso.IsoMetaGrid.buildings
@@ -105,14 +107,16 @@ impl IsoMetaGrid {
     /// or zone state.
     pub(crate) fn share_static_headers(
         &mut self,
-        cache: &mut HashMap<(usize, i32, i32), Weak<LotHeader>>,
+        cache: &mut HashMap<(Arc<str>, i32, i32), Weak<LotHeader>>,
     ) -> (usize, usize, usize) {
         let (mut count, mut bytes, mut mismatches) = (0, 0, 0);
         for map in &mut self.map_files {
+            // not the priority: the menu's load lists the map groups' folders before this one, a scene only its own
+            let dir: Arc<str> = map.map_directory_name.as_str().into();
             for header in map.info_headers.values_mut() {
-                let key = (map.priority, header.cell_x, header.cell_y);
+                let key = (dir.clone(), header.cell_x, header.cell_y);
                 if let Some(existing) = cache.get(&key).and_then(Weak::upgrade) {
-                    if existing.as_ref() == header.as_ref() {
+                    if existing.same_cell(header) {
                         if !Arc::ptr_eq(&existing, header) {
                             count += 1;
                             bytes += header.allocated_payload_bytes();
@@ -381,6 +385,7 @@ impl IsoMetaGrid {
                 }
             }
         }
+        self.tile_names = HashSet::new();
         errors
     }
 
@@ -452,7 +457,16 @@ impl IsoMetaGrid {
         for _ in 0..tilecount {
             let s = iso_lot::read_string(&mut input)
                 .ok_or("java.lang.NullPointerException: tile name")?;
-            info.tiles_used.push(java::trim(&s).to_string());
+            let s = java::trim(&s);
+            let name = match self.tile_names.get(s) {
+                Some(name) => name.clone(),
+                None => {
+                    let name: Arc<str> = s.into();
+                    self.tile_names.insert(name.clone());
+                    name
+                }
+            };
+            info.tiles_used.push(name);
         }
         if info.version == 0 {
             input.read();

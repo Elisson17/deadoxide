@@ -303,19 +303,23 @@ fn double_key_bits(d: f64) -> u64 {
 
 impl PartialEq for Key {
     fn eq(&self, other: &Key) -> bool {
-        match (&self.0, &other.0) {
+        self.0.key_eq(&other.0)
+    }
+}
+
+impl Object {
+    /// `Object.equals` as a table key (see `Key`).
+    pub(crate) fn key_eq(&self, other: &Object) -> bool {
+        match (self, other) {
             (Object::Number(a), Object::Number(b)) => double_key_bits(*a) == double_key_bits(*b),
             (Object::String(a), Object::String(b)) => a[..] == b[..],
             (a, b) => a.same(b),
         }
     }
-}
 
-impl Eq for Key {}
-
-impl Hash for Key {
-    fn hash<H: Hasher>(&self, h: &mut H) {
-        match &self.0 {
+    /// `hashCode` as a table key (see `Key`): equal keys give equal values.
+    pub(crate) fn key_hash<H: Hasher>(&self, h: &mut H) {
+        match self {
             Object::Nil => 0u8.hash(h),
             Object::Boolean(b) => b.hash(h),
             Object::Number(d) => double_key_bits(*d).hash(h),
@@ -326,6 +330,39 @@ impl Hash for Key {
             Object::Coroutine(c) => (Rc::as_ptr(c) as *const u8 as usize).hash(h),
             Object::Userdata(u) => (Rc::as_ptr(u) as *const u8 as usize).hash(h),
         }
+    }
+}
+
+/// A multiply-and-rotate hash of a table key: the scripts look keys up some 20000 times a frame, and the order of a table
+/// does not depend on it.
+#[derive(Default)]
+pub(crate) struct KeyHasher(u64);
+
+impl Hasher for KeyHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        for chunk in bytes.chunks(8) {
+            let mut word = [0; 8];
+            word[..chunk.len()].copy_from_slice(chunk);
+            self.write_u64(u64::from_le_bytes(word));
+        }
+    }
+    fn write_u64(&mut self, n: u64) {
+        self.0 = (self.0.rotate_left(5) ^ n).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+    fn write_usize(&mut self, n: usize) {
+        self.write_u64(n as u64);
+    }
+    /// The high bits, the well mixed ones, reach the low ones a table's index uses.
+    fn finish(&self) -> u64 {
+        self.0 ^ (self.0 >> 32)
+    }
+}
+
+impl Eq for Key {}
+
+impl Hash for Key {
+    fn hash<H: Hasher>(&self, h: &mut H) {
+        self.0.key_hash(h);
     }
 }
 

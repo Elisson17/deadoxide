@@ -22,10 +22,12 @@ use zomboid_engine::zombie::characters::traits::character_traits::CharacterTrait
 use zomboid_engine::zombie::core::math::pz_math::fastfloor;
 use zomboid_engine::zombie::core::skinnedmodel::model::model_instance::ResultLight;
 use zomboid_engine::zombie::iso::fbo_render_chunk::fbo_render_cutaways::{
-    Env, FboRenderCutaways, FrameState, NothingVisible, PlayerState, Sq, Visibility,
+    ChunkLevelData as WallLevelData, Env, FboRenderCutaways, FrameState, NothingVisible,
+    PlayerState, Sq, Visibility,
 };
 use zomboid_engine::zombie::iso::fbo_render_chunk::fbo_render_levels::{x_to_screen, y_to_screen};
 use zomboid_engine::zombie::iso::iso_cell::IsoCell;
+use zomboid_engine::zombie::iso::iso_chunk::IsoChunk;
 use zomboid_engine::zombie::iso::iso_chunk_map::ChunkStatics;
 use zomboid_engine::zombie::iso::iso_directions::IsoDirections;
 use zomboid_engine::zombie::iso::iso_grid_square::{GetSquare, IsoGridSquare};
@@ -42,7 +44,7 @@ use zomboid_engine::zombie::iso::lighting_jni::{
 };
 use zomboid_engine::zombie::iso::lighting_lights::{check_lights, LightFeed, LightPower};
 use zomboid_engine::zombie::iso::lighting_native::{
-    LightingState, LightingVisibility, VisFlags, VisPlayer, VisSnapshot, LEVEL_OFFSET,
+    LightingState, LightingVisibility, VisFlags, VisPlayer, VisSnapshot, VisSquare, LEVEL_OFFSET,
 };
 use zomboid_engine::zombie::iso::sprite_details::iso_flag_type::IsoFlagType;
 use zomboid_engine::zombie::iso::sprite_details::iso_object_type::IsoObjectType;
@@ -195,7 +197,12 @@ fn square_light(o: &[i32; 43]) -> SquareLight {
     }
 }
 
+/// A square, its fascia objects and its number of objects.
+type SquareAbove = (Sq, Vec<usize>, usize);
+
 struct Prepared {
+    /// `checkLights` of these chunks, and the power it was made with (a switch turned changes its chunk's revision)
+    feed: Option<(Option<LightPower>, LightFeed)>,
     /// the library's answer for the player's square and look (`VisKey`), made by the first frame that needs it
     lighting: Option<(LightingState, VisKey)>,
     /// the sky colour (`GameTime.getSkyLightLevel`) the colour inputs of `lighting` were fed with
@@ -210,6 +217,8 @@ struct Prepared {
     cell: IsoCell,
     cut: FboRenderCutaways,
     handles: HashMap<(i32, i32), usize>,
+    /// the squares from the player's level (the first field) up
+    above: Option<(i32, Vec<SquareAbove>)>,
     /// `VisibilityPolygon2.ChunkLevelData` of the chunk levels asked so far, by (wx, wy, level)
     vispoly: HashMap<(i32, i32, i32), ChunkLevelData>,
     /// what `shadow` was computed for (`Drawer.isDirty`): position, level, cone and look angle bits
@@ -230,6 +239,12 @@ pub struct VisionShadow {
 #[derive(Default)]
 pub struct CutawayView {
     prepared: Option<Prepared>,
+    /// the chunks fed to the lighting library, kept while they and their neighbours do not change
+    fed: HashMap<(i32, i32), FedChunk>,
+    /// the walls of the chunks as `recreateLevel` leaves them, kept as long
+    walls: WallCache,
+    /// the window is out of date since the last frame, which left it for this one
+    stale: bool,
     last: CutawayFrame,
     vision: Option<CutawayVision>,
     /// `LightingJNI.visionConeLerp` / `lumaInvertedLerp`
@@ -265,8 +280,8 @@ pub struct CutawayView {
 
 /// One pass asked of the lighting thread (`LightingJNI.update` on the main thread hands it the squares and the player).
 struct LightJob {
-    /// a new window's squares, fed but not yet passed (`updateChunk` of every chunk); `None` keeps the thread's state
-    state: Option<Box<LightingState>>,
+    /// a new window's squares (`updateChunk` of every chunk); `None` keeps the thread's state
+    window: Option<FedWindow>,
     /// `updatePlayer`
     player: VisPlayer,
     /// run the vision pass (`false`: only the colour half, for a change of the lights)
@@ -300,7 +315,8 @@ struct LightingThread {
 }
 
 impl LightingThread {
-    fn spawn(fps: i32) -> Result<Self, String> {
+    /// `seen`: the squares seen so far.
+    fn spawn(fps: i32, mut seen: HashSet<(i32, i32, i32)>) -> Result<Self, String> {
         let (jobs, job_rx) = std::sync::mpsc::channel::<LightJob>();
         let (result_tx, results) = std::sync::mpsc::channel();
         std::thread::Builder::new()
@@ -308,7 +324,6 @@ impl LightingThread {
             .spawn(move || {
                 let mut state: Option<LightingState> = None;
                 let mut prev_map: Option<Arc<LightMap>> = None;
-                let mut seen: HashSet<(i32, i32, i32)> = HashSet::new();
                 for job in job_rx {
                     let result = run_light_job(job, &mut state, &mut prev_map, &mut seen);
                     if result_tx.send(result).is_err() {
@@ -328,15 +343,15 @@ impl LightingThread {
 }
 
 /// One pass of the lighting thread: the vision half on the thread's state (a new window's first pass is
-/// `update(true)`, as `build_lighting`), the seen squares, then the colour half when it is on.
+/// `update(true)`), the seen squares, then the colour half when it is on.
 fn run_light_job(
     job: LightJob,
     state: &mut Option<LightingState>,
     prev_map: &mut Option<Arc<LightMap>>,
     seen: &mut HashSet<(i32, i32, i32)>,
 ) -> Result<LightResult, String> {
-    if let Some(fed) = job.state {
-        let mut fed = *fed;
+    if let Some(window) = job.window {
+        let mut fed = window.state(seen);
         fed.player = job.player;
         fed.update(true);
         *state = Some(fed);
@@ -389,6 +404,7 @@ fn light_feed(
     sm: &zomboid_engine::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager,
     alias: &zomboid_engine::zombie::core::tile_property_alias_map::TilePropertyAliasMap,
     st: &ChunkStatics,
+    handles: &HashMap<(i32, i32), usize>,
     center: (i32, i32),
     power: Option<LightPower>,
 ) -> LightFeed {
@@ -398,23 +414,13 @@ fn light_feed(
     let width = 2 * WINDOW_RADIUS + 1;
     let (x0, y0) = ((center.0 - width / 2) * 8, (center.1 - width / 2) * 8);
     let chunks: Vec<&_> = st.chunks.iter().collect();
-    let squares = SquareGrid(
-        chunks
-            .iter()
-            .flat_map(|c| {
-                (c.get_min_level()..=c.get_max_level())
-                    .flat_map(move |z| c.get_squares_for_level(z).iter().flatten())
-            })
-            .map(|q| ((q.x, q.y, q.z), &**q))
-            .collect(),
-    );
     check_lights(
         meta,
         sm,
         alias,
         &chunks,
         (x0, y0, x0 + width * 8, y0 + width * 8),
-        &squares,
+        &StaticsGrid { st, handles },
         power,
     )
 }
@@ -445,15 +451,6 @@ fn window_stamps(scene: &Scene, center: (i32, i32)) -> Vec<((i32, i32), u64)> {
         }
     }
     v
-}
-
-/// The squares of a window by position, for the feed of the lighting library.
-struct SquareGrid<'a>(HashMap<(i32, i32, i32), &'a IsoGridSquare>);
-
-impl GetSquare for SquareGrid<'_> {
-    fn get_grid_square(&self, x: i32, y: i32, z: i32) -> Option<&IsoGridSquare> {
-        self.0.get(&(x, y, z)).copied()
-    }
 }
 
 /// Key of the vision pass: what the library's result depends on besides the chunks (`Prepared` is rebuilt when those change).
@@ -559,55 +556,117 @@ fn vis_key(player: &CutawayPlayer, a: &PlayerSetArgs) -> VisKey {
     )
 }
 
-/// `LightingJNI.updateChunk` for every chunk of the window, `updatePlayer` (`args`), then the update pass of the library
-/// (`lighting_native`, proven by the `lightingvis` oracle case); the fed seen bits are the saved ones.
-fn build_lighting(
-    st: &ChunkStatics,
-    sm: &zomboid_engine::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager,
-    alias: &zomboid_engine::zombie::core::tile_property_alias_map::TilePropertyAliasMap,
-    center: (i32, i32),
-    args: &PlayerSetArgs,
-    sky: Option<i32>,
-    seen: &HashSet<(i32, i32, i32)>,
-) -> LightingState {
-    let mut ls = feed_lighting(st, sm, alias, center, sky, seen);
-    ls.player = args.player;
-    ls.update(true);
-    ls
+/// What the data made from a chunk and the squares next to it depend on: its revision, which a change of a neighbour renews
+/// too, and which of its neighbours the window has.
+#[derive(Clone, Copy, PartialEq)]
+struct ChunkSource {
+    revision: u64,
+    around: [bool; 9],
 }
 
-/// `build_lighting` without its first pass: the window's squares fed to a new library state (`updateChunk`).
-fn feed_lighting(
-    st: &ChunkStatics,
-    sm: &zomboid_engine::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager,
-    alias: &zomboid_engine::zombie::core::tile_property_alias_map::TilePropertyAliasMap,
+impl ChunkSource {
+    /// `None` while the scene does not know the chunk's revision.
+    fn of(p: &Prepared, (wx, wy): (i32, i32)) -> Option<Self> {
+        let revision = p.stamps.iter().find(|s| s.0 == (wx, wy))?.1;
+        (revision != 0).then(|| ChunkSource {
+            revision,
+            around: std::array::from_fn(|i| {
+                let i = i as i32;
+                p.handles.contains_key(&(wx + i % 3 - 1, wy + i / 3 - 1))
+            }),
+        })
+    }
+}
+
+type WallCache = HashMap<(i32, i32), (Option<ChunkSource>, BTreeMap<i32, WallLevelData>)>;
+
+/// `LightingJNI.updateChunk` of one chunk: its squares as the library is fed them, but for the sky light and the squares seen
+/// in this session, which `FedWindow::state` adds. `source` and `coloured` are what they were made from.
+struct FedChunk {
+    source: ChunkSource,
+    coloured: bool,
+    squares: Arc<Vec<VisSquare>>,
+}
+
+/// A window's chunks for a new library state.
+struct FedWindow {
     center: (i32, i32),
     sky: Option<i32>,
-    seen: &HashSet<(i32, i32, i32)>,
-) -> LightingState {
-    let width = 2 * WINDOW_RADIUS + 1;
-    let mut ls = LightingState::new(center.0 - width / 2, center.1 - width / 2, width);
-    let mut all = Vec::new();
-    for c in &st.chunks {
-        for z in c.get_min_level()..=c.get_max_level() {
-            for q in c.get_squares_for_level(z).iter().flatten() {
-                all.push(&**q);
+    chunks: Vec<Arc<Vec<VisSquare>>>,
+}
+
+impl FedWindow {
+    /// The squares of `p`'s chunks: the ones `fed` still holds, and the changed ones made again.
+    fn new(
+        p: &Prepared,
+        fed: &mut HashMap<(i32, i32), FedChunk>,
+        sm: &zomboid_engine::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager,
+        alias: &zomboid_engine::zombie::core::tile_property_alias_map::TilePropertyAliasMap,
+        sky: Option<i32>,
+    ) -> Self {
+        fed.retain(|k, _| p.handles.contains_key(k));
+        let grid = StaticsGrid {
+            st: &p.st,
+            handles: &p.handles,
+        };
+        let chunks =
+            p.st.chunks
+                .iter()
+                .map(|c| {
+                    let source = ChunkSource::of(p, (c.wx, c.wy));
+                    if let Some(f) = fed
+                        .get(&(c.wx, c.wy))
+                        .filter(|f| Some(f.source) == source && f.coloured == sky.is_some())
+                    {
+                        return Arc::clone(&f.squares);
+                    }
+                    let squares: Vec<_> = (c.get_min_level()..=c.get_max_level())
+                        .flat_map(|z| c.get_squares_for_level(z).iter().flatten())
+                        .map(|q| {
+                            let mut v = feed_square(sm, alias, &grid, q, 0);
+                            if let Some(sky) = sky {
+                                // updateChunk's colour arguments (squareSet, squareSetLightTransmission)
+                                v.colour = feed_colour_inputs(sm, alias, &grid, q, sky);
+                            }
+                            v
+                        })
+                        .collect();
+                    let squares = Arc::new(squares);
+                    if let Some(source) = source {
+                        let fresh = FedChunk {
+                            source,
+                            coloured: sky.is_some(),
+                            squares: Arc::clone(&squares),
+                        };
+                        fed.insert((c.wx, c.wy), fresh);
+                    }
+                    squares
+                })
+                .collect();
+        FedWindow {
+            center: p.center,
+            sky,
+            chunks,
+        }
+    }
+
+    /// The squares fed to a new library state, without its first pass. `seen`: the squares the player has seen in this
+    /// session, what the original keeps in `JNILighting.vis` bit 0 of a square that stays loaded (a square of a chunk that
+    /// was unloaded comes back through its saved `vis` byte, `Scene::remember_seen`).
+    fn state(&self, seen: &HashSet<(i32, i32, i32)>) -> LightingState {
+        let width = 2 * WINDOW_RADIUS + 1;
+        let (wx, wy) = (self.center.0 - width / 2, self.center.1 - width / 2);
+        let mut ls = LightingState::new(wx, wy, width);
+        for v in self.chunks.iter().flat_map(|c| c.iter()) {
+            let mut v = v.clone();
+            v.seen_fed |= seen.contains(&(v.x, v.y, v.z - LEVEL_OFFSET));
+            if let Some(sky) = self.sky.filter(|_| v.colour.open_air) {
+                v.colour.light_level = sky;
             }
+            ls.set_square(v);
         }
+        ls
     }
-    let grid = SquareGrid(all.iter().map(|q| ((q.x, q.y, q.z), *q)).collect());
-    for q in &all {
-        let mut v = feed_square(sm, alias, &grid, q, 0);
-        // the squares the player has seen in this session: what the original keeps in `JNILighting.vis` bit 0 of a square that
-        // stays loaded (a square of a chunk that was unloaded comes back through its saved `vis` byte, `Scene::remember_seen`)
-        v.seen_fed |= seen.contains(&(q.x, q.y, q.z));
-        if let Some(sky) = sky {
-            // updateChunk's colour arguments (squareSet, squareSetLightTransmission)
-            v.colour = feed_colour_inputs(sm, alias, &grid, q, sky);
-        }
-        ls.set_square(v);
-    }
-    ls
 }
 
 impl CutawayView {
@@ -619,10 +678,19 @@ impl CutawayView {
     /// that many a second, as the original's `LightingThread` (a frame shows the last finished pass); `None` (the
     /// default) runs them inline in `update` whenever their inputs change, so a single frame (`--shot`) is complete.
     pub fn set_lighting_thread(&mut self, fps: Option<i32>) -> Result<(), String> {
-        self.lighting_thread = fps.map(LightingThread::spawn).transpose()?;
+        self.lighting_thread = fps
+            .map(|fps| LightingThread::spawn(fps, self.seen.clone()))
+            .transpose()?;
         self.published = None;
         self.prepared = None;
+        self.fed.clear();
+        self.walls.clear();
         Ok(())
+    }
+
+    /// Is a pass still on the lighting thread?
+    pub fn lighting_busy(&self) -> bool {
+        self.lighting_thread.as_ref().is_some_and(|t| t.in_flight)
     }
 
     /// The character state `LightingJNI.updatePlayer` reads, for the following frames (`None`: the oracle's constants).
@@ -717,16 +785,30 @@ impl CutawayView {
         };
         let center = (fastfloor(player.x / 8.0), fastfloor(player.y / 8.0));
         let stamps = window_stamps(scene, center);
-        if self
+        let stale = self
             .prepared
             .as_ref()
-            .is_none_or(|p| p.center != center || p.stamps != stamps)
-        {
-            self.prepared = Some(prepare(scene, center, stamps));
+            .is_none_or(|p| p.center != center || p.stamps != stamps);
+        // With the lighting thread (the live game) the frame that publishes a chunk is already the longest: it still draws
+        // with the old window, if the player is in it, and the next frame makes the new one.
+        let wait = stale
+            && !std::mem::replace(&mut self.stale, stale)
+            && self.published.is_some()
+            && (self.prepared.as_ref()).is_some_and(|p| p.handles.contains_key(&center));
+        if stale && !wait {
+            self.stale = false;
+            self.prepared = Some(prepare(
+                scene,
+                center,
+                stamps,
+                self.prepared.take(),
+                &mut self.walls,
+            ));
         }
         let Some(p) = self.prepared.as_mut() else {
             return Vec::new();
         };
+        let center = p.center;
         let meta = &state.world.meta_grid;
         let sm = &state.world.sprites;
         let alias = &state.world.alias;
@@ -756,21 +838,27 @@ impl CutawayView {
             let sky = self.sky_light;
             let full = p.thread_fed != Some(sky);
             let vision = full || p.thread_key != Some(key);
+            // not on a frame that published a chunk or made the window: the next one hands it over
             let due = thread
                 .last_start
-                .is_none_or(|t| time_ms - t >= 1000 / i64::from(thread.fps));
+                .is_none_or(|t| time_ms - t >= 1000 / i64::from(thread.fps))
+                && !(stale && self.published.is_some());
             if !thread.in_flight && (vision || self.colour_dirty) && due {
-                let state = full
-                    .then(|| Box::new(feed_lighting(&p.st, sm, alias, center, sky, &self.seen)));
+                let window = full.then(|| FedWindow::new(p, &mut self.fed, sm, alias, sky));
                 let colour = sky.map(|sky| {
-                    let feed = light_feed(meta, sm, alias, &p.st, center, self.light_power);
+                    let power = self.light_power;
+                    let feed = match p.feed.take().filter(|f| f.0 == power) {
+                        Some((_, feed)) => feed,
+                        None => light_feed(meta, sm, alias, &p.st, &p.handles, center, power),
+                    };
+                    p.feed = Some((power, feed.clone()));
                     self.room_lights = room_light_ids(&feed);
                     (sky, feed)
                 });
                 if thread
                     .jobs
                     .send(LightJob {
-                        state,
+                        window,
                         player: args.player,
                         vision,
                         colour,
@@ -813,10 +901,11 @@ impl CutawayView {
             }
         } else if p.lighting.is_none() || p.lighting_sky != self.sky_light {
             // a new window, a changed world or the sky: feed every square to a new library state (`updateChunk`)
-            p.lighting = Some((
-                build_lighting(&p.st, sm, alias, center, &args, self.sky_light, &self.seen),
-                key,
-            ));
+            let mut ls =
+                FedWindow::new(p, &mut self.fed, sm, alias, self.sky_light).state(&self.seen);
+            ls.player = args.player;
+            ls.update(true);
+            p.lighting = Some((ls, key));
             p.lighting_sky = self.sky_light;
             self.light_map = None;
             computed = true;
@@ -919,7 +1008,7 @@ impl CutawayView {
         if let (Some(sky), None, Some((lstate, _))) =
             (self.sky_light, &self.light_map, p.lighting.as_ref())
         {
-            let feed = light_feed(meta, sm, alias, &p.st, center, self.light_power);
+            let feed = light_feed(meta, sm, alias, &p.st, &p.handles, center, self.light_power);
             self.room_lights = room_light_ids(&feed);
             let map: LightMap = colour_pass(lstate, &feed.lamps, &feed.rooms, sky)
                 .into_iter()
@@ -1019,25 +1108,29 @@ impl CutawayView {
         // what FBORenderCell does not draw of the levels from the player's up (below ground only the player's level and
         // the ones under it are drawn at all)
         if fz >= 0 {
-            let mut above: Vec<(Sq, Vec<usize>, usize)> = Vec::new();
-            for &i in p.handles.values() {
-                let c = &e.st.chunks[i];
-                for z in fz.max(c.get_min_level())..=c.get_max_level() {
-                    for q in c.get_squares_for_level(z).iter().flatten() {
-                        let fascias = q
-                            .objects
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, o)| {
-                                o.sprite.is_some_and(|s| sm.sprite(s).fascia_edge.is_some())
-                            })
-                            .map(|(k, _)| k)
-                            .collect();
-                        above.push(((q.x, q.y, q.z), fascias, q.objects.len()));
+            if p.above.as_ref().is_none_or(|(z, _)| *z != fz) {
+                let mut above: Vec<SquareAbove> = Vec::new();
+                for &i in p.handles.values() {
+                    let c = &e.st.chunks[i];
+                    for z in fz.max(c.get_min_level())..=c.get_max_level() {
+                        for q in c.get_squares_for_level(z).iter().flatten() {
+                            let fascias = q
+                                .objects
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, o)| {
+                                    o.sprite.is_some_and(|s| sm.sprite(s).fascia_edge.is_some())
+                                })
+                                .map(|(k, _)| k)
+                                .collect();
+                            above.push(((q.x, q.y, q.z), fascias, q.objects.len()));
+                        }
                     }
                 }
+                p.above = Some((fz, above));
             }
-            for (s, fascias, objects) in above {
+            for (s, fascias, objects) in p.above.iter().flat_map(|(_, above)| above) {
+                let (s, objects) = (*s, *objects);
                 if s.2 > fz && !p.cut.should_render_building_square(&e, 0, s) {
                     next.hidden.insert(s);
                     continue;
@@ -1049,7 +1142,7 @@ impl CutawayView {
                         }
                     }
                 }
-                for k in fascias {
+                for &k in fascias {
                     if e.is_fascia(s, k) && p.cut.should_hide_fascia(&e, 0, s, k) {
                         next.hidden_objects.insert((s.0, s.1, s.2, k as u32));
                     }
@@ -1157,7 +1250,38 @@ fn chunk_level_data(
     ChunkLevelData::recreate(wx, wy, &squares)
 }
 
-fn prepare(scene: &Scene, center: (i32, i32), stamps: Vec<((i32, i32), u64)>) -> Prepared {
+/// Put back what a view changes in its copy of a chunk (the cutaway flags and the load state).
+fn restore_chunk(copy: &mut IsoChunk, chunk: &IsoChunk) {
+    copy.loaded = chunk.loaded;
+    copy.adjacent_chunk_loaded_counter = chunk.adjacent_chunk_loaded_counter;
+    for z in chunk.get_min_level()..=chunk.get_max_level() {
+        for q in chunk.get_squares_for_level(z).iter().flatten() {
+            if let Some(to) = copy.get_grid_square_mut(q.x - chunk.wx * 8, q.y - chunk.wy * 8, z) {
+                to.player_cutaway_flags = q.player_cutaway_flags;
+                to.player_cutaway_flag_lock_until_times = q.player_cutaway_flag_lock_until_times;
+                to.target_player_cutaway_flags = q.target_player_cutaway_flags;
+            }
+        }
+    }
+}
+
+/// The window around `center`. The chunks of `old` whose revision is the same are taken from it instead of copied again.
+fn prepare(
+    scene: &Scene,
+    center: (i32, i32),
+    stamps: Vec<((i32, i32), u64)>,
+    old: Option<Prepared>,
+    walls: &mut WallCache,
+) -> Prepared {
+    let mut kept: HashMap<(i32, i32), IsoChunk> = HashMap::new();
+    if let Some(old) = old {
+        let same: HashSet<_> = old.stamps.into_iter().filter(|s| s.1 != 0).collect();
+        let same: HashSet<_> = (stamps.iter().filter(|s| same.contains(s)))
+            .map(|s| s.0)
+            .collect();
+        let chunks = old.st.chunks.into_iter().map(|c| ((c.wx, c.wy), c));
+        kept.extend(chunks.filter(|(k, _)| same.contains(k)));
+    }
     let state = scene.state.as_ref();
     let width = 2 * WINDOW_RADIUS + 1;
     let mut st = ChunkStatics {
@@ -1170,7 +1294,13 @@ fn prepare(scene: &Scene, center: (i32, i32), stamps: Vec<((i32, i32), u64)>) ->
     if let Some(state) = state {
         for &((wx, wy), _) in &stamps {
             if let Some(c) = state.chunk_at(wx, wy) {
-                st.chunks.push(c.clone());
+                st.chunks.push(match kept.remove(&(wx, wy)) {
+                    Some(mut copy) => {
+                        restore_chunk(&mut copy, c);
+                        copy
+                    }
+                    None => c.clone(),
+                });
             }
         }
     }
@@ -1199,6 +1329,7 @@ fn prepare(scene: &Scene, center: (i32, i32), stamps: Vec<((i32, i32), u64)>) ->
         *p = -1;
     }
     let mut p = Prepared {
+        feed: None,
         lighting: None,
         lighting_sky: None,
         thread_fed: None,
@@ -1209,6 +1340,7 @@ fn prepare(scene: &Scene, center: (i32, i32), stamps: Vec<((i32, i32), u64)>) ->
         cell,
         cut: FboRenderCutaways::new(),
         handles,
+        above: None,
         vispoly: HashMap::new(),
         shadow_key: None,
         shadow: Arc::new(Vec::new()),
@@ -1257,11 +1389,26 @@ fn prepare(scene: &Scene, center: (i32, i32), stamps: Vec<((i32, i32), u64)>) ->
             p.st.chunks[i].get_min_level(),
             p.st.chunks[i].get_max_level(),
         );
+        let key = (p.st.chunks[i].wx, p.st.chunks[i].wy);
+        let source = ChunkSource::of(&p, key);
+        if let Some((_, levels)) = walls.get(&key).filter(|w| w.0.is_some() && w.0 == source) {
+            let mut levels = levels.clone();
+            for d in levels.values_mut() {
+                d.chunk = i;
+                d.orphan_structures.chunk = i;
+                (d.exterior_walls.iter_mut().chain(&mut d.all_walls)).for_each(|w| w.chunk = i);
+                d.sloped_surfaces.iter_mut().for_each(|s| s.chunk = i);
+            }
+            p.cut.chunk_state(i).level_data = levels;
+            continue;
+        }
         for z in zmin..=zmax {
             let mut e = env!();
             p.cut.recreate_level(&mut e, i, z);
         }
+        walls.insert(key, (source, p.cut.chunk_state(i).level_data.clone()));
     }
+    walls.retain(|k, _| p.handles.contains_key(k));
     p
 }
 

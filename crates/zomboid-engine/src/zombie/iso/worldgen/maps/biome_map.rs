@@ -352,7 +352,7 @@ mod tests {
             .get_cell(0, 0, BiomeMapType::Biome)
             .expect("cached miss")
             .is_none());
-        fs.active_file_map.insert(
+        std::sync::Arc::make_mut(&mut fs.active_file_map).insert(
             "media/maps/map/maps/biomemap_0_0.png".into(),
             path.to_string_lossy().to_string(),
         );
@@ -384,7 +384,7 @@ mod tests {
         root.raster("Map", 0, 0, 1, 2);
         let override_file = root.raster("ModMap", 0, 0, 42, 43);
         let mut fs = ZomboidFileSystem::init(&root.0).expect("index files");
-        fs.active_file_map.insert(
+        std::sync::Arc::make_mut(&mut fs.active_file_map).insert(
             "media/maps/map/maps/biomemap_0_0.png".into(),
             override_file.to_string_lossy().to_string(),
         );

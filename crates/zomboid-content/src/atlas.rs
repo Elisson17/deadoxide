@@ -10,7 +10,7 @@ use std::sync::{Arc, Condvar, Mutex};
 
 /// Decoded RGBA page residency, not compressed file size or atlas storage.
 pub const DEFAULT_PAGE_CACHE_BUDGET: usize = 128 * 1024 * 1024;
-type PageKey = (PathBuf, usize, usize);
+type PageKey = (Arc<Path>, usize, usize);
 
 struct DecodedPage {
     rgba: Vec<u8>,
@@ -239,7 +239,8 @@ impl SharedDecodedPages {
             .cache
             .stats
     }
-    fn set_budget(&self, budget: usize) {
+    /// Changes the resident budget; pages over it are let go at once.
+    pub fn set_budget(&self, budget: usize) {
         self.state
             .0
             .lock()
@@ -349,11 +350,43 @@ pub fn pack_order(file_name: &str) -> (usize, String) {
 /// residency. The pack offset identifies the original shared TextureID page,
 /// even if two page names collide. See TexturePackDevice.Page.pngStart and
 /// Texture.java's pack/page asset dependency.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Debug, Eq)]
 pub struct PageId {
-    pack: Arc<PathBuf>,
+    pack: Arc<Path>,
     start: usize,
     end: usize,
+}
+
+// The ids of one pack share its path: comparing or hashing the path itself, component by component, took milliseconds of a
+// frame that publishes a chunk.
+impl PartialEq for PageId {
+    fn eq(&self, o: &Self) -> bool {
+        (self.start, self.end) == (o.start, o.end)
+            && (Arc::ptr_eq(&self.pack, &o.pack) || self.pack == o.pack)
+    }
+}
+
+impl Ord for PageId {
+    fn cmp(&self, o: &Self) -> std::cmp::Ordering {
+        let pack = if Arc::ptr_eq(&self.pack, &o.pack) {
+            std::cmp::Ordering::Equal
+        } else {
+            self.pack.cmp(&o.pack)
+        };
+        pack.then_with(|| (self.start, self.end).cmp(&(o.start, o.end)))
+    }
+}
+
+impl PartialOrd for PageId {
+    fn partial_cmp(&self, o: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(o))
+    }
+}
+
+impl std::hash::Hash for PageId {
+    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+        (self.start, self.end).hash(h);
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -419,7 +452,7 @@ pub struct SourcePage {
 /// is shareable with the decode worker; no compressed or decoded page pixels
 /// are retained here. Name priority matches the existing atlas.
 pub struct PackPageCatalog {
-    sprites: HashMap<String, PackSprite>,
+    sprites: HashMap<Arc<str>, PackSprite>,
     pages: HashMap<PageId, PackPageInfo>,
     shared: Option<SharedDecodedPages>,
 }
@@ -453,7 +486,7 @@ impl PackPageCatalog {
     }
 
     fn index_pack(&mut self, path: &Path, bytes: &[u8]) -> Result<(), String> {
-        let pack = Arc::new(path.to_path_buf());
+        let pack: Arc<Path> = path.into();
         for page in parse_pack(bytes).map_err(|e| format!("{}: {e:?}", path.display()))? {
             let id = PageId {
                 pack: pack.clone(),
@@ -497,7 +530,7 @@ impl PackPageCatalog {
         self.pages.get(id)
     }
     pub fn sprites(&self) -> impl Iterator<Item = (&str, &PackSprite)> {
-        self.sprites.iter().map(|(n, s)| (n.as_str(), s))
+        self.sprites.iter().map(|(n, s)| (&**n, s))
     }
     pub fn page_count(&self) -> usize {
         self.pages.len()
@@ -507,7 +540,7 @@ impl PackPageCatalog {
     /// determines file range and verifies the decoded extent.
     pub fn decode(&self, id: &PageId) -> Result<SourcePage, String> {
         let info = self.page(id).ok_or("unknown source texture page")?;
-        let key = (id.pack.as_ref().clone(), id.start, id.end);
+        let key = (id.pack.clone(), id.start, id.end);
         let DecodedPage {
             rgba,
             width,
@@ -598,13 +631,14 @@ fn build_atlas_indexed(
     let mut sel: Vec<(String, Vec<u8>, SubTexture)> = vec![];
     for pack in packs {
         let (name, b) = pack?;
+        let path: Option<Arc<Path>> = pack_dir.map(|dir| dir.join(&name).into());
         for pg in parse_pack(&b).map_err(|e| format!("{name}: {e:?}"))? {
-            if let Some(pack_dir) = pack_dir {
+            if let Some(path) = &path {
                 for entry in &pg.entries {
                     catalogue
                         .entry(entry.name.clone())
                         .or_insert_with(|| CatalogEntry {
-                            pack_path: pack_dir.join(&name),
+                            pack_path: path.clone(),
                             png: pg.png.clone(),
                             tile: entry.clone(),
                         });
@@ -613,14 +647,14 @@ fn build_atlas_indexed(
             let hits: Vec<_> = pg
                 .entries
                 .iter()
-                .filter(|e| wanted.contains(&e.name) && found.insert(e.name.clone()))
+                .filter(|e| wanted.contains(&*e.name) && found.insert(e.name.clone()))
                 .cloned()
                 .collect();
             if hits.is_empty() {
                 continue;
             }
-            let page = if let (Some(cache), Some(dir)) = (&shared, pack_dir) {
-                cache.get_or_decode_with(&(dir.join(&name), pg.png.start, pg.png.end), || {
+            let page = if let (Some(cache), Some(path)) = (&shared, &path) {
+                cache.get_or_decode_with(&(path.clone(), pg.png.start, pg.png.end), || {
                     DecodedPage::decode(&b[pg.png.clone()])
                 })?
             } else {
@@ -628,10 +662,10 @@ fn build_atlas_indexed(
             };
             for e in hits {
                 let pixels = page.crop(&e)?;
-                sel.push((e.name.clone(), pixels, e));
+                sel.push((e.name.to_string(), pixels, e));
             }
-            if let Some(dir) = pack_dir.filter(|_| shared.is_none()) {
-                cache.insert((dir.join(&name), pg.png.start, pg.png.end), page);
+            if let Some(path) = path.as_ref().filter(|_| shared.is_none()) {
+                cache.insert((path.clone(), pg.png.start, pg.png.end), page);
             }
         }
     }
@@ -772,6 +806,24 @@ pub struct StreamAlpha {
 }
 
 impl StreamAlpha {
+    /// The alpha of `atlas`, whose pixels are freed: they are on the GPU, or the renderer draws the original pages.
+    pub fn take_pixels(atlas: &mut Atlas) -> Self {
+        let rgba = std::mem::take(&mut atlas.rgba);
+        let pixels = atlas.width as usize * atlas.height as usize;
+        let layers = rgba
+            .chunks_exact((pixels * 4).max(1))
+            .map(|layer| {
+                layer
+                    .chunks(64 * 4)
+                    .map(|word| {
+                        let alpha = word.iter().skip(3).step_by(4).enumerate();
+                        alpha.fold(0, |bits, (i, &a)| bits | u64::from(a != 0) << i)
+                    })
+                    .collect()
+            })
+            .collect();
+        Self { layers }
+    }
     pub fn allocated_bytes(&self) -> usize {
         self.layers.iter().map(|v| v.capacity() * 8).sum()
     }
@@ -853,7 +905,8 @@ impl Atlas {
         Ok(())
     }
 
-    /// Apply a worker's appended subtextures to a complete CPU atlas.
+    /// Apply a worker's appended subtextures to a complete CPU atlas (or to one whose pixels were given away: its
+    /// sprites only).
     pub fn apply_delta(&mut self, delta: &AtlasDelta) -> Result<bool, String> {
         self.validate_delta(delta)?;
         let changed_extent = delta.layers != self.layers;
@@ -861,7 +914,8 @@ impl Atlas {
         let new_bytes = layer_bytes
             .checked_mul(delta.layers as usize)
             .ok_or("atlas size overflow")?;
-        if new_bytes > self.rgba.len() {
+        let pixels_kept = self.layers == 0 || !self.rgba.is_empty();
+        if pixels_kept && new_bytes > self.rgba.len() {
             // Vec retains spare capacity and grows amortized; logical extent
             // remains exactly delta.layers, no empty GPU layers exposed.
             self.rgba
@@ -870,7 +924,7 @@ impl Atlas {
             self.rgba.resize(new_bytes, 0);
         }
         self.layers = delta.layers;
-        for patch in &delta.patches {
+        for patch in delta.patches.iter().filter(|_| pixels_kept) {
             for row in 0..patch.height as usize {
                 let start = layer_bytes * patch.layer as usize
                     + ((patch.y as usize + row) * self.width as usize + patch.x as usize) * 4;
@@ -948,7 +1002,7 @@ fn rgba_bytes(w: u32, h: u32) -> Result<usize, String> {
 
 #[derive(Clone)]
 struct CatalogEntry {
-    pack_path: PathBuf,
+    pack_path: Arc<Path>,
     png: Range<usize>,
     tile: SubTexture,
 }
@@ -956,7 +1010,7 @@ struct CatalogEntry {
 /// Parse each texture pack's directory once, then read/decode only PNG pages
 /// used by incoming chunks. Does not retain all package bytes in RAM.
 pub struct TextureCatalog {
-    entries: HashMap<String, CatalogEntry>,
+    entries: HashMap<Arc<str>, CatalogEntry>,
     cache: PageCache,
     shared: Option<SharedDecodedPages>,
 }
@@ -972,6 +1026,7 @@ impl TextureCatalog {
         paths.sort_by_key(|p| pack_order(p.file_name().and_then(|n| n.to_str()).unwrap_or("")));
         let mut entries = HashMap::new();
         for path in paths {
+            let path: Arc<Path> = path.into();
             let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
             let pages = parse_pack(&bytes).map_err(|e| format!("{}: {e:?}", path.display()))?;
             for page in pages {
@@ -1032,7 +1087,7 @@ impl TextureCatalog {
             if atlas.sprites.contains_key(name) {
                 continue;
             }
-            if let Some(entry) = self.entries.get(name) {
+            if let Some(entry) = self.entries.get(name.as_str()) {
                 if entry.tile.w > 0 && entry.tile.h > 0 {
                     missing.push((name.clone(), entry));
                 }
@@ -1217,7 +1272,7 @@ mod streaming_atlas_tests {
     }
 
     fn key(name: &str) -> PageKey {
-        (PathBuf::from(name), 0, 1)
+        (Path::new(name).into(), 0, 1)
     }
 
     #[test]
@@ -1333,7 +1388,7 @@ mod streaming_atlas_tests {
             catalog.entries.insert(
                 name.into(),
                 CatalogEntry {
-                    pack_path: path.into(),
+                    pack_path: Path::new(path).into(),
                     png: 0..1,
                     tile: tile(name, 0, 0, w, h),
                 },
@@ -1593,6 +1648,28 @@ mod streaming_atlas_tests {
         assert!(!alpha.hit(&atlas, 1, 63, 1));
         assert!(alpha.hit(&atlas, 1, 65, 1));
         assert!(!alpha.hit(&atlas, 2, 0, 0));
+
+        // the same answers once only the alpha is kept, also for the patches that follow
+        let mut alpha = StreamAlpha::take_pixels(&mut full);
+        assert!(full.rgba.is_empty());
+        let delta = AtlasDelta {
+            layers: 3,
+            patches: vec![patch(0, 0, 0, 9), patch(2, 5, 1, 9)],
+            ..Default::default()
+        };
+        assert!(full.apply_gpu_delta(&delta, &mut alpha)?);
+        for (layer, x, y, hit) in [
+            (0, 63, 0, true),
+            (0, 64, 0, false),
+            (0, 65, 0, true),
+            (0, 0, 0, true),
+            (1, 63, 1, true),
+            (1, 62, 1, false),
+            (2, 5, 1, true),
+            (2, 6, 1, false),
+        ] {
+            assert_eq!(alpha.hit(&full, layer, x, y), hit, "{layer} {x} {y}");
+        }
         Ok(())
     }
 }
