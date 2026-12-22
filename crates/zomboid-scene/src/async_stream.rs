@@ -24,6 +24,7 @@ use zomboid_engine::zombie::characters::iso_zombie_thump::LiveThumpBatch;
 use zomboid_engine::zombie::game_time::GameTime;
 use zomboid_engine::zombie::iso::iso_world::SharedWorldMetadata;
 use zomboid_engine::zombie::iso::streaming_window::ChunkWindow;
+use zomboid_engine::zombie::lua::exposed_doors::WorldRequest;
 use zomboid_engine::zombie::sandbox_options::SandboxOptions;
 
 enum Command {
@@ -39,6 +40,7 @@ enum Command {
     DoorTarget {
         target: DoorTarget,
     },
+    Object(WorldRequest),
     CloseMetalDoor {
         target: DoorMetalTarget,
     },
@@ -343,6 +345,13 @@ impl AsyncWorldStreamer {
     pub fn toggle_door_target(&self, target: DoorTarget) -> Result<(), String> {
         self.sender
             .send(Command::DoorTarget { target })
+            .map_err(|e| format!("world streaming thread stopped: {e}"))
+    }
+
+    /// A door or curtain a script changed.
+    pub fn set_object(&self, r: WorldRequest) -> Result<(), String> {
+        self.sender
+            .send(Command::Object(r))
             .map_err(|e| format!("world streaming thread stopped: {e}"))
     }
 
@@ -781,6 +790,13 @@ fn handle_command(
                 true
             }
         }
+        Command::Object(r) => match scene.set_object_unrebuilt(&r) {
+            Ok(()) => publish(scene, cache, tx, StreamReport::default(), false),
+            Err(e) => {
+                log::error!("a script's change of the world, {r:?}: {e}");
+                true
+            }
+        },
         Command::CloseMetalDoor { target } => {
             let result = scene.close_door_for_metal_unrebuilt(target);
             if matches!(result, Ok(true))

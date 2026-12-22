@@ -1156,12 +1156,15 @@ fn simulated(s: &MenuSession) -> zomboid_engine::zombie::lua::session_player::Si
         moodles: Default::default(),
         position: (c.moving.x, c.moving.y, c.moving.z),
         dir: c.moving.dir,
+        forward: (0.0, 1.0),
         asleep: c.asleep,
         max_weight: 12,
         sneaking: c.sneaking,
         player_moving: true,
         running: true,
         sprinting: false,
+        pressed_movement: false,
+        walk: None,
     }
 }
 

@@ -69,6 +69,7 @@ use metal_context::DoorMetalJob;
 #[path = "desktop_door_context.rs"]
 mod door_context;
 use door_context::DoorContextJob;
+use zomboid_engine::zombie::lua::exposed_doors::BehaviorResult;
 #[path = "desktop_combat.rs"]
 mod combat;
 use combat::DesktopCombat;
@@ -132,6 +133,8 @@ pub struct DesktopPlayer {
     pub outfit_omitted: Vec<String>,
     door_metal_job: Option<DoorMetalJob>,
     door_context_job: Option<DoorContextJob>,
+    /// The walk a script asked for last, by its number, and how it stands.
+    pub lua_walk: Option<(u32, BehaviorResult)>,
     pending_metal: Option<zomboid_scene::scene::metal_barricade::MetalBarricadeAction>,
     metal_publication: Option<zomboid_scene::scene::metal_barricade::MetalBarricadeMutation>,
     pending_lock: Option<(
@@ -599,6 +602,7 @@ impl DesktopPlayer {
             outfit_omitted,
             door_metal_job: None,
             door_context_job: None,
+            lua_walk: None,
             pending_metal: None,
             metal_publication: None,
             pending_lock: None,

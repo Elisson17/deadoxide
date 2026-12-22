@@ -3797,3 +3797,24 @@ at OnGameStart, the action table unchanged.
 - NOT PORTED: `ErosionMain.mainTimer` (the season stays that of the loaded day), `LoadGridsquare`, `ChunkLoaded`, `getWinterStartDay`,
   `getNamedMap`, `getOrAddSpriteCache`, `PropertyContainer.has(array)`. The world scene has its own copy of the sprites: what Lua changes in a
   sprite does not reach it.
+
+### Doors, curtains, facing and walking for Lua (2026-12-22, Windows, game 42.23)
+
+`sh tools/oracle.sh luadoors` -> `OK   luadoors: 371 lines identical to the captured answer`: `tests/luadoors_script.lua` around a saved
+player: the edges, room and distance of each square within 7, every door, window, curtain and light switch, where the character stands and
+faces for it, and each door opened, closed, locked and tried. No probe runs the original here: its answer was captured in its own window and only
+the sha256 is kept, so the case needs the same save (`PZ_DOORS_SAVE`) and skips without it.
+
+- `lua/exposed_doors.rs`. The session changes its own squares and sends a `WorldRequest` to the world scene (`Scene::set_object`), which draws
+  the door, collides with it and refuses to move it in front of a vehicle.
+- Both games side by side, the same save, eight steps run by the game's own actions (`ISWalkToTimedAction`, `ISOpenCloseDoor`, `ISLockDoor`,
+  `ISOpenCloseCurtain`): walk to a door, open, close, lock, unlock, walk to a second door through the first, open and close it, and a curtain
+  twice. One run of each: the same door, lock and curtain states, squares and directions on all lines.
+- A walk opens the closed door in its way and leaves it open (`checkDoorHoppableWindow`). A door the scene opens itself (that, the E key)
+  comes back to the scripts' world (`MenuSession::follow_doors`).
+- PLACEHOLDER: walking. The original asks `PolygonalMap2`; here the world scene walks its own square path, at most 12 squares away,
+  and takes a locked door for a wall, where the original walks up to it and stops.
+- NOT PORTED: opening a door of several squares (double, garage: found, not moved), vehicles in the session's own answer, generators and zones
+  without power, switching a light, a door's own curtain, opening a window, the shake and the note of a blocked door, the doors of
+  IsoThumpable, the states `isDoingActionThatCanBeCancelled` asks. The game's right-click menu of the world is not ported either:
+  the port still opens doors with its own menu and the E key, so these actions are reached only from scripts.

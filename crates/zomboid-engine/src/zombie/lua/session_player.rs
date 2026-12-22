@@ -10,6 +10,7 @@
 //! these fields is replaced by the simulated player's value at the next frame; the inventory stays two models (the session's ItemContainer from the save, the
 //! simulated player's PlayerInventory).
 use super::client_boot::MenuSession;
+use super::exposed_doors::{BehaviorResult, WorldRequest};
 use crate::zombie::characters::body_damage::body_damage::BodyDamage;
 use crate::zombie::characters::body_damage::nutrition::Nutrition;
 use crate::zombie::characters::iso_game_character::Xp;
@@ -17,6 +18,7 @@ use crate::zombie::characters::moodles::moodles::Moodles;
 use crate::zombie::characters::player_runtime::LocalPlayer;
 use crate::zombie::characters::stats::{Stats, ALL_STATS};
 use crate::zombie::characters::traits::character_traits::CharacterTraits;
+use crate::zombie::iso::iso_object::IsoDoor;
 
 /// The simulated player's fields the session's IsoPlayer takes over, as of one frame.
 #[derive(Clone, Debug, PartialEq)]
@@ -31,6 +33,8 @@ pub struct SimulatedPlayerState {
     /// IsoMovingObject x, y, z and `dir`
     pub position: (f32, f32, f32),
     pub dir: i32,
+    /// IsoGameCharacter.forwardDirection
+    pub forward: (f32, f32),
     pub asleep: bool,
     /// IsoGameCharacter.maxWeight
     pub max_weight: i32,
@@ -39,6 +43,9 @@ pub struct SimulatedPlayerState {
     pub player_moving: bool,
     pub running: bool,
     pub sprinting: bool,
+    /// IsoPlayer.pressedMovement, and the end of the walk Lua asked for last, by its number: the host sets both
+    pub pressed_movement: bool,
+    pub walk: Option<(u32, BehaviorResult)>,
 }
 
 impl SimulatedPlayerState {
@@ -55,12 +62,15 @@ impl SimulatedPlayerState {
             moodles: p.moodles.clone(),
             position: (m.x, m.y, m.z),
             dir: m.dir,
+            forward: (p.base.forward_direction.x, p.base.forward_direction.y),
             asleep: p.asleep,
             max_weight: p.max_weight,
             sneaking: p.sneaking,
             player_moving: p.player_moving,
             running: p.is_running(),
             sprinting: p.is_sprinting(),
+            pressed_movement: false,
+            walk: None,
         }
     }
 }
@@ -118,6 +128,22 @@ impl PlayerChanges {
 }
 
 impl MenuSession {
+    /// Doors the world scene changed by itself since the last frame: square, object index, the door as it is.
+    pub fn follow_doors(&self, doors: &[((i32, i32, i32), usize, IsoDoor)]) {
+        for (at, index, door) in doors {
+            if super::exposed_doors::follow_door(&self.lm.statics, *at, *index, door).is_err() {
+                eprintln!(
+                    "the session has another object where the scene changed the door at {at:?}"
+                );
+            }
+        }
+    }
+
+    /// What this frame's Lua changed in the world, for the world scene.
+    pub fn take_world_requests(&self) -> Vec<WorldRequest> {
+        std::mem::take(&mut *self.lm.statics.state.world_requests.borrow_mut())
+    }
+
     /// What this frame changed in `players[0]` against the state it took over; None when nothing.
     pub fn player_changes(&self, taken: &SimulatedPlayerState) -> Option<PlayerChanges> {
         // NaN (the original makes one from a food eaten twice) stays in the session
@@ -176,6 +202,13 @@ impl MenuSession {
             c.asleep = live.asleep;
             c.sneaking = live.sneaking;
             ip.nutrition = live.nutrition;
+        }
+        p.walk.forward.set(Some(live.forward));
+        p.walk.pressed_movement.set(live.pressed_movement);
+        if let Some((number, result)) = live.walk {
+            if number == p.walk.number.get() {
+                p.walk.result.set(result);
+            }
         }
         *p.moodles.borrow_mut() = Some(live.moodles.clone());
         p.max_weight.set(live.max_weight);

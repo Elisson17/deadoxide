@@ -5688,6 +5688,86 @@ impl Scene {
         self.apply_checked_door_toggle(target)
     }
 
+    /// A door or curtain as a script left it (exposed_doors), whose rules ran in the menu session.
+    pub fn set_object(
+        &mut self,
+        r: &zomboid_engine::zombie::lua::exposed_doors::WorldRequest,
+    ) -> Result<(), String> {
+        self.set_object_unrebuilt(r)?;
+        self.rebuild();
+        Ok(())
+    }
+
+    pub fn set_object_unrebuilt(
+        &mut self,
+        r: &zomboid_engine::zombie::lua::exposed_doors::WorldRequest,
+    ) -> Result<(), String> {
+        use zomboid_engine::zombie::lua::exposed_doors::WorldRequest as R;
+        let (R::Door { at, index, .. } | R::Curtain { at, index, .. }) = r else {
+            return Err("not a change of an object".into());
+        };
+        let (x, y, z) = *at;
+        let st = self.state.as_mut().ok_or("player world unavailable")?;
+        if !can_change_chunks(st, *at, 0) {
+            return Err("a chunk that is not written back".into());
+        }
+        // the session knows no vehicles
+        let moves = matches!((r, st.get_grid_square(x, y, z).and_then(|q| q.objects.get(*index)).map(|o| &o.kind)),
+            (R::Door { door, .. }, Some(ObjectKind::IsoDoor(d))) if d.open != door.open);
+        if moves && st.vehicle_obstruction.ordinary(st, *at)? {
+            return Err("a vehicle blocks the door".into());
+        }
+        let ci = st.chunk(x, y).ok_or("chunk not resident")?;
+        let sq = st.chunks[ci]
+            .get_grid_square_mut(x.rem_euclid(8), y.rem_euclid(8), z)
+            .ok_or("square not resident")?;
+        let obj = sq.objects.get_mut(*index).ok_or("object removed")?;
+        match (r, &mut obj.kind) {
+            (R::Door { door, .. }, ObjectKind::IsoDoor(d)) if d.north == door.north => {
+                d.open = door.open;
+                d.locked = door.locked;
+                d.locked_by_key = door.locked_by_key;
+                d.key_id = door.key_id;
+                obj.sprite = if d.open {
+                    d.open_sprite
+                } else {
+                    d.closed_sprite
+                };
+            }
+            (R::Curtain { open, .. }, ObjectKind::IsoCurtain(c)) => {
+                c.open = *open;
+                obj.sprite = if c.open {
+                    c.open_sprite
+                } else {
+                    c.closed_sprite
+                };
+            }
+            _ => return Err("object replaced".into()),
+        }
+        if let Some(save) = obj.save.as_mut() {
+            save.sprite_id = obj
+                .sprite
+                .map(|s| st.world.sprites.sprite(s).id)
+                .unwrap_or(-1);
+            if let R::Door { door, .. } = r {
+                save.key_id = door.key_id;
+                if let zomboid_engine::zombie::iso::chunk_save::ClassSave::Door { key_id, .. } =
+                    &mut save.class
+                {
+                    *key_id = door.key_id;
+                }
+            }
+        }
+        sq.recalc_properties(&st.world.sprites);
+        let key = (x.div_euclid(8), y.div_euclid(8));
+        if let Some(stream) = st.stream.as_mut() {
+            stream.dirty.insert(key);
+        }
+        self.stream_touched.insert(key);
+        self.interaction_dirty.insert(key);
+        Ok(())
+    }
+
     /// Explicit object interaction, for ISBarricadeAction:start closing
     /// its selected door. Uses the original closed edge and identical lock/
     /// obstruction order; does not select another door at the actor's side.
@@ -12971,6 +13051,38 @@ mod low_fence_tests {
             unreachable!()
         };
         assert!(d.open && !d.locked && !d.locked_by_key);
+
+        // A script's change arrives as the door's whole state; an object that is another one by now is refused.
+        use zomboid_engine::zombie::lua::exposed_doors::WorldRequest;
+        let as_was = d.clone();
+        let mut shut = as_was.clone();
+        shut.open = false;
+        shut.locked = true;
+        shut.key_id = 7;
+        for (door, index, sprite) in [(shut, 1, closed), (as_was, 1, open)] {
+            let r = WorldRequest::Door {
+                at: (2, 2, 0),
+                index,
+                door: door.clone(),
+            };
+            scene.set_object_unrebuilt(&r).unwrap();
+            let sq = scene.state.as_ref().unwrap();
+            let o = &sq.get_grid_square(2, 2, 0).unwrap().objects[1];
+            assert_eq!(o.sprite, Some(sprite));
+            // a walk opens the locked door from inside or with its key
+            let (inside, outside) = ((2, 2, 0), (2, 1, 0));
+            let opens = |a, b, keys: &[i32]| scene.closed_door_between(a, b, keys).is_some();
+            assert_eq!(opens(inside, outside, &[]), !door.open);
+            assert_eq!(opens(outside, inside, &[7]), !door.open);
+            assert!(!opens(outside, inside, &[]));
+            assert!(matches!(&o.kind, ObjectKind::IsoDoor(d) if *d == door));
+        }
+        let wrong = WorldRequest::Curtain {
+            at: (2, 2, 0),
+            index: 1,
+            open: true,
+        };
+        assert!(scene.set_object_unrebuilt(&wrong).is_err());
 
         // A forced lock remains locked even from the matching interior room.
         let opened = scene.door_in_direction((2, 2, 0), D::W).unwrap().unwrap();

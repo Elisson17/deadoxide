@@ -85,6 +85,46 @@ pub struct WorldGrid {
     pub chunks: ChunkStatics,
     /// IsoWorld.currentCell after `CellLoader.LoadCellBinaryChunk`
     pub cell: Option<IsoCell>,
+    /// What Lua reads of IsoMetaGrid's rooms, by their index there (`note_rooms`)
+    pub rooms: Vec<SessionRoom>,
+    /// SandboxOptions.doesPowerGridExist() when the squares were loaded
+    pub power_grid_exists: bool,
+}
+
+/// A zombie.iso.areas.IsoRoom: its definition's name and `building.def.keyId`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SessionRoom {
+    pub name: String,
+    pub building_key: i32,
+}
+
+impl WorldGrid {
+    /// The meta grid's rooms after a chunk load, which makes the IsoRoom of each room it meets.
+    pub fn note_rooms(&mut self, g: &IsoMetaGrid) {
+        self.rooms = g
+            .iso_rooms
+            .iter()
+            .map(|r| SessionRoom {
+                name: g.room(r.def).name.clone(),
+                building_key: g.building(g.iso_buildings[r.building].def).key_id,
+            })
+            .collect();
+    }
+    /// IsoCell.getGridSquare, to change the square.
+    pub fn square_mut(
+        &mut self,
+        (x, y, z): (i32, i32, i32),
+    ) -> Option<&mut crate::zombie::iso::iso_grid_square::IsoGridSquare> {
+        let map = &self.cell.as_ref()?.chunk_map[0];
+        let (min_x, min_y) = map.world_min_tiles(&self.chunks);
+        let (sx, sy) = (x - min_x, y - min_y);
+        if sx < 0 || sy < 0 {
+            return None;
+        }
+        let c = map.get_chunk(&self.chunks, sx / 8, sy / 8).ok()??;
+        let chunk = self.chunks.chunks.get_mut(c).filter(|c| c.loaded)?;
+        chunk.get_grid_square_mut(sx % 8, sy % 8, z)
+    }
 }
 
 /// What the world load built, kept on the session.
@@ -941,6 +981,9 @@ impl Session<'_> {
             std::mem::take(&mut h.not_ported),
             std::mem::take(&mut h.log),
         );
+        if let Some(g) = &grid {
+            self.load.grid.borrow_mut().note_rooms(g);
+        }
         self.load.meta_grid = grid;
         self.load.grid.borrow_mut().chunks = st;
         self.chunk_host_done(np, log);
@@ -1066,8 +1109,16 @@ impl Session<'_> {
             .iter()
             .map(|v| (v.1, v.2))
             .collect();
+        let power = self.alarm_settings()?.power_grid_exists;
+        {
+            let mut grid = self.load.grid.borrow_mut();
+            grid.power_grid_exists = power;
+            if let Some(g) = &meta_grid {
+                grid.note_rooms(g);
+            }
+            grid.chunks = st;
+        }
         self.load.meta_grid = meta_grid;
-        self.load.grid.borrow_mut().chunks = st;
         self.chunk_host_done(np, log);
         r
     }

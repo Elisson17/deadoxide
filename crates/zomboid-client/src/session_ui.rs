@@ -342,6 +342,53 @@ pub fn take_changes() -> Vec<zomboid_engine::zombie::lua::session_player::Player
         .unwrap_or_default()
 }
 
+/// The same of what they changed in the world: a door, the way the player faces, a walk.
+static WORLD_REQUESTS: Mutex<Vec<zomboid_engine::zombie::lua::exposed_doors::WorldRequest>> =
+    Mutex::new(Vec::new());
+
+type ChangedDoor = (
+    (i32, i32, i32),
+    usize,
+    zomboid_engine::zombie::iso::iso_object::IsoDoor,
+);
+/// The other way: doors the world scene changed by itself, for the scripts' world.
+static DOORS: Mutex<Vec<ChangedDoor>> = Mutex::new(Vec::new());
+
+/// The door of `target` as `scene` has it now.
+pub fn push_door(scene: &zomboid_scene::scene::Scene, target: zomboid_scene::scene::DoorTarget) {
+    use zomboid_engine::zombie::iso::iso_grid_square::GetSquare;
+    use zomboid_engine::zombie::iso::iso_object::ObjectKind;
+    let (at, index) = (target.square, target.object_index);
+    let door = scene
+        .state
+        .as_ref()
+        .and_then(|st| st.get_grid_square(at.0, at.1, at.2))
+        .and_then(|q| q.objects.get(index));
+    if let (Some(ObjectKind::IsoDoor(d)), Ok(mut g)) = (door.map(|o| &o.kind), DOORS.lock()) {
+        g.push((at, index, d.clone()));
+    }
+}
+
+pub fn take_doors() -> Vec<ChangedDoor> {
+    DOORS
+        .lock()
+        .map(|mut g| std::mem::take(&mut *g))
+        .unwrap_or_default()
+}
+
+pub fn push_world_requests(r: Vec<zomboid_engine::zombie::lua::exposed_doors::WorldRequest>) {
+    if let Ok(mut g) = WORLD_REQUESTS.lock() {
+        g.extend(r);
+    }
+}
+
+pub fn take_world_requests() -> Vec<zomboid_engine::zombie::lua::exposed_doors::WorldRequest> {
+    WORLD_REQUESTS
+        .lock()
+        .map(|mut g| std::mem::take(&mut *g))
+        .unwrap_or_default()
+}
+
 pub fn player() -> Option<zomboid_engine::zombie::lua::session_player::SimulatedPlayerState> {
     PLAYER.lock().ok().and_then(|g| g.clone())
 }

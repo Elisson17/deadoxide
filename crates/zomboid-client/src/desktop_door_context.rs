@@ -3,6 +3,7 @@
 use super::*;
 use std::collections::VecDeque;
 use zomboid_engine::zombie::iso::vector2::Vector2;
+use zomboid_engine::zombie::lua::exposed_doors::WorldRequest;
 use zomboid_scene::{
     async_stream::AsyncWorldStreamer,
     scene::locks::{LockAction, LockTarget},
@@ -14,6 +15,8 @@ enum Action {
     Door(DoorTarget),
     Lock(LockTarget, LockAction),
     Code(LockTarget, Option<usize>),
+    /// A script's walk, by its number.
+    Walk(u32),
 }
 pub(super) struct DoorContextJob {
     action: Action,
@@ -105,6 +108,7 @@ impl DesktopPlayer {
             return Err("player busy or unable to approach".into());
         }
         let (goal, handle) = match action {
+            Action::Walk(_) => return Err("a script's walk has its own request".into()),
             Action::Door(t) => {
                 scene.revalidate_context_door(t, &self.controller.player.inventory.key_ids())?;
                 (t.approach(), None)
@@ -156,6 +160,77 @@ impl DesktopPlayer {
         });
         Ok(())
     }
+    /// What a script changed in the world (exposed_doors). `Ok(true)`: the scene here changed and must be drawn again;
+    /// with a worker, the change comes back with its next chunks.
+    pub fn world_request(
+        &mut self,
+        scene: &mut Scene,
+        worker: Option<&AsyncWorldStreamer>,
+        r: &WorldRequest,
+    ) -> Result<bool, String> {
+        match r {
+            WorldRequest::Door { .. } | WorldRequest::Curtain { .. } => match worker {
+                Some(w) => w.set_object(r.clone()).map(|()| false),
+                None => scene.set_object(r).map(|()| true),
+            },
+            WorldRequest::Face(x, y) => {
+                let base = &mut self.controller.player.base;
+                base.set_forward_direction(*x, *y).map(|()| false)
+            }
+            WorldRequest::Walk(_, None) => {
+                if matches!(
+                    self.door_context_job,
+                    Some(DoorContextJob {
+                        action: Action::Walk(_),
+                        ..
+                    })
+                ) {
+                    self.door_context_job = None;
+                }
+                self.lua_walk = None;
+                Ok(false)
+            }
+            WorldRequest::Walk(number, Some(goal)) => {
+                let route = if self.context_action_available() {
+                    let start = self.controller.player.current_square;
+                    start
+                        .ok_or("no square to walk from".to_string())
+                        .and_then(|s| {
+                            Ok((
+                                s,
+                                scene.walk_path(
+                                    s,
+                                    *goal,
+                                    &self.controller.player.inventory.key_ids(),
+                                )?,
+                            ))
+                        })
+                } else {
+                    Err("player busy or unable to walk".into())
+                };
+                match route {
+                    Ok((start, route)) => {
+                        self.lua_walk = Some((*number, BehaviorResult::Working));
+                        self.door_context_job = Some(DoorContextJob {
+                            action: Action::Walk(*number),
+                            goal: *goal,
+                            previous: start,
+                            route: route.into(),
+                            ticks: 0,
+                            step_ticks: 0,
+                            replans: 0,
+                            item: None,
+                        });
+                    }
+                    Err(e) => {
+                        log::info!("a script's walk to {goal:?}: {e}");
+                        self.lua_walk = Some((*number, BehaviorResult::Failed));
+                    }
+                }
+                Ok(false)
+            }
+        }
+    }
     pub fn request_context_door(&mut self, scene: &Scene, t: DoorTarget) -> Result<(), String> {
         self.queue_context_door(scene, Action::Door(t))
     }
@@ -187,7 +262,31 @@ impl DesktopPlayer {
         }
         Some(v)
     }
+    /// One tick of the approach; a script's walk also gets its result.
     pub fn advance_context_door(
+        &mut self,
+        scene: &mut Scene,
+        clock: Option<&GameClock>,
+        worker: Option<&mut AsyncWorldStreamer>,
+        ui: &mut crate::lua_inventory::LuaInventory,
+        cancel: bool,
+    ) -> Result<bool, String> {
+        let walk = match self.door_context_job.as_ref().map(|j| j.action) {
+            Some(Action::Walk(number)) => Some(number),
+            _ => None,
+        };
+        let r = self.advance_approach(scene, clock, worker, ui, cancel);
+        if let (Some(number), None) = (walk, &self.door_context_job) {
+            let result = if r.is_ok() {
+                BehaviorResult::Succeeded
+            } else {
+                BehaviorResult::Failed
+            };
+            self.lua_walk = Some((number, result));
+        }
+        r
+    }
+    fn advance_approach(
         &mut self,
         scene: &mut Scene,
         clock: Option<&GameClock>,
@@ -223,6 +322,7 @@ impl DesktopPlayer {
             }
         }
         match job.action {
+            Action::Walk(_) => {}
             Action::Door(t) => scene.revalidate_context_door(t, &inv.key_ids())?,
             Action::Lock(t, _) | Action::Code(t, _) => {
                 if !scene.lock_targets(t.approach).contains(&t) {
@@ -249,9 +349,34 @@ impl DesktopPlayer {
             if job.replans > 8 {
                 return Err("context route repeatedly deviated".into());
             }
-            job.route = scene.context_path(current, job.goal)?.into();
+            job.route = match job.action {
+                Action::Walk(_) => scene.walk_path(current, job.goal, &inv.key_ids())?,
+                _ => scene.context_path(current, job.goal)?,
+            }
+            .into();
             job.previous = current;
             job.step_ticks = 0;
+        }
+        // PathFindBehavior2.checkDoorHoppableWindow: a walk opens the closed door in its way
+        if let (Action::Walk(_), Some(&q)) = (job.action, job.route.front()) {
+            if self.door_waiting.is_some() {
+                self.door_context_job = Some(job);
+                return Ok(false);
+            }
+            if let Some(t) = scene.closed_door_between(job.previous, q, &inv.key_ids()) {
+                let changed = match worker {
+                    Some(w) => w.toggle_door_target(t).map(|()| {
+                        self.await_door_mutation(t);
+                        false
+                    })?,
+                    None => scene.toggle_door(t)?,
+                };
+                if changed {
+                    crate::session_ui::push_door(scene, t);
+                }
+                self.door_context_job = Some(job);
+                return Ok(changed);
+            }
         }
         if let Some(&q) = job.route.front() {
             if !scene.context_path_edge(job.previous, q) {
@@ -276,6 +401,7 @@ impl DesktopPlayer {
             return Err("context approach lost".into());
         }
         match job.action {
+            Action::Walk(_) => Ok(false),
             Action::Door(t) => {
                 // ISOpenCloseDoor has zero duration. Face the selected edge;
                 // existing worker mutation retains unlock-before-obstruction order.
@@ -289,7 +415,11 @@ impl DesktopPlayer {
                     self.await_door_mutation(t);
                     Ok(false)
                 } else {
-                    scene.toggle_door(t)
+                    let changed = scene.toggle_door(t)?;
+                    if changed {
+                        crate::session_ui::push_door(scene, t);
+                    }
+                    Ok(changed)
                 }
             }
             Action::Lock(t, a) => {

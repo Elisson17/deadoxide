@@ -136,7 +136,7 @@ fn change<R>(
 }
 
 /// What the overloads of `has`, `get`, `set` and `unset` take to name a property.
-enum Key {
+pub(super) enum Key {
     Flag(IsoFlagType),
     Name(String),
 }
@@ -157,7 +157,7 @@ fn flag_at(i: i32) -> Result<IsoFlagType, Fail> {
         })
 }
 
-fn key_arg(cf: &FrameRef, i: i32) -> Result<Key, Fail> {
+pub(super) fn key_arg(cf: &FrameRef, i: i32) -> Result<Key, Fail> {
     let o = cf.get(i);
     match &o {
         Object::Nil => Err(npe()),

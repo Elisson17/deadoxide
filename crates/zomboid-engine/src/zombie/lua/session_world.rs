@@ -233,6 +233,7 @@ impl MenuSession {
         ch.refs = vec![0];
         let mut guard = self.world_load.grid.borrow_mut();
         let grid = &mut *guard;
+        grid.note_rooms(meta_grid);
         let Some(cell) = grid.cell.as_mut() else {
             return Ok(());
         };

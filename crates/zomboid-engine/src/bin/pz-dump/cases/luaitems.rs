@@ -64,7 +64,9 @@ fn luaitems(root: &Path, scratch: &str, save: &Path, script: &Path) -> Result<St
 
 pub fn route(a: &[String]) -> Option<Result<String, String>> {
     match a {
-        [_, case, root, scratch, save, script] if case == "luaitems" || case == "luasprites" => {
+        [_, case, root, scratch, save, script]
+            if matches!(case.as_str(), "luaitems" | "luasprites" | "luadoors") =>
+        {
             Some(luaitems(
                 Path::new(root),
                 scratch,

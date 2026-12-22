@@ -310,6 +310,7 @@ impl App {
                 eprintln!("ingame: players[0] from the simulated player: {e}");
             }
         }
+        self.session.follow_doors(&crate::session_ui::take_doors());
         zomboid_engine::zombie::lua::exposed_game_time::set_climate(
             &self.session.lm.statics,
             crate::session_ui::status().climate,
@@ -325,6 +326,7 @@ impl App {
         if let Some(changes) = live.and_then(|l| self.session.player_changes(&l)) {
             crate::session_ui::push_changes(changes);
         }
+        crate::session_ui::push_world_requests(self.session.take_world_requests());
         self.upload_animated();
         // SoundManager.Update (once per GameWindow frame): the music with the session's music state
         let sm = self.session.loading.sound;

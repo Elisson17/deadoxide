@@ -57,7 +57,7 @@ use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 287] = [
+pub static JAVA_CLASSES: [JavaClass; 291] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -347,10 +347,14 @@ pub static JAVA_CLASSES: [JavaClass; 287] = [
     JavaClass { name: "zombie.erosion.ErosionConfig$Seeds", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.erosion.ErosionConfig$Time", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.erosion.ErosionConfig$Season", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.iso.areas.IsoRoom", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.iso.areas.IsoBuilding", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.pathfind.PathFindBehavior2", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.pathfind.PathFindBehavior2$BehaviorResult", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 253] = [
+pub static CLASSES: [Exposed; 257] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -2121,6 +2125,34 @@ pub static CLASSES: [Exposed; 253] = [
         has_metatable: true,
         statics: &[("class", S::Class), ("new", S::Method(1))],
         methods: &[("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 287,
+        global: Some("IsoRoom"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("MAXIMUM_DAYS", S::Object(124, "")), ("new", S::Method(1))],
+        methods: &[("clear", 1), ("getName", 1), ("spawnRandom2TileWorkstation", 1), ("getRandomDoorAndWallFreeSquare", 1), ("getRandomWallFreePairSquare", 1), ("getRandomSquare", 1), ("getRandomWallSquare", 1), ("add2TileBench", 1), ("addMetalWorkbench", 1), ("addModernPotteryWheel", 1), ("addPotteryWheel", 1), ("getRandomDoorFreeSquare", 1), ("spawnRandomWorkstation", 1), ("addOldPotteryWheel", 1), ("getRandomWallFreeSquare", 1), ("removeSquare", 1), ("getLightSwitches", 1), ("CreateBuilding", 1), ("createLights", 1), ("hasLightSwitches", 1), ("refreshSquares", 1), ("getTileList", 1), ("setWaterSources", 1), ("spawnZombies", 1), ("findRoomLightByID", 1), ("getRandomFreeSquare", 1), ("getRectsBounds", 1), ("getRoomDef", 1), ("getBuilding", 1), ("getContainer", 1), ("getFreeTile", 1), ("getWaterSources", 1), ("isInside", 1), ("isShop", 1), ("forceAlarm", 1), ("isDerelict", 1), ("useWater", 1), ("getWindows", 1), ("getSquares", 1), ("onSee", 1), ("isRural", 1), ("addSquare", 1), ("hasWater", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 288,
+        global: Some("IsoBuilding"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("idCount", S::Object(124, "")), ("poorBuildingScore", S::Object(126, "")), ("goodBuildingScore", S::Object(126, "")), ("new", S::Method(2))],
+        methods: &[("update", 1), ("getID", 1), ("ScoreBuildingPersonSpecific", 1), ("isAllExplored", 1), ("TriggerAlarm", 1), ("CalculateWindows", 1), ("getRandomRoomExcluding", 1), ("ContainsAllItems", 1), ("getRandomFirstFloorWindow", 1), ("FillContainers", 1), ("getRandomContainer", 1), ("getRandomContainerSingle", 1), ("getContainerWith", 1), ("CalculateExits", 1), ("hasBasement", 1), ("turnOffLightsAndUnplug", 1), ("isToxic", 1), ("forceAwake", 1), ("setAllExplored", 2), ("getFreeTile", 1), ("isEntirelyEmptyOutside", 1), ("isResidential", 1), ("getRandomRoom", 2), ("getRoomsNumber", 1), ("containsRoom", 1), ("hasRoom", 1), ("AddRoom", 1), ("CreateFrom", 1), ("addWindow", 2), ("addDoor", 2), ("removeZombies", 1), ("getDef", 1), ("setToxic", 1), ("hasWater", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 289,
+        global: Some("PathFindBehavior2"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("closestPointOnPath", S::Method(1)), ("new", S::Method(1)), ("BehaviorResult", S::Nested("zombie.pathfind.PathFindBehavior2$BehaviorResult"))],
+        methods: &[("reset", 1), ("update", 2), ("cancel", 1), ("isTargetLocation", 1), ("setData", 1), ("isStrafing", 1), ("getTargetX", 1), ("getTargetY", 1), ("getTargetZ", 1), ("render", 1), ("isGoalSound", 1), ("shouldGetUpFromCrawl", 1), ("hasStartedMoving", 1), ("pathToVehicleSeat", 1), ("pathToSitOnFurniture", 1), ("allowTurnAnimation", 1), ("pathToVehicleArea", 1), ("isGoalVehicleSeat", 1), ("isGoalSitOnFurniture", 1), ("isGoalCharacter", 1), ("isGoalVehicleAdjacent", 1), ("isGoodChairAdjacentSquare", 1), ("pathToNearest", 1), ("isGoalVehicleArea", 1), ("pathToNearestTable", 1), ("pathToVehicleAdjacent", 1), ("getPathLength", 1), ("isMovingUsingPathFind", 1), ("pathToGrabCorpse", 1), ("shouldIgnoreCollisionWithSquare", 1), ("pathToSound", 1), ("pathToLocationF", 1), ("getTargetChar", 1), ("pathToLocation", 1), ("pathToCharacter", 1), ("isTurningToObstacle", 1), ("Failed", 1), ("Succeeded", 1), ("shouldBeMoving", 1), ("moveToPoint", 1), ("getIsCancelled", 1), ("isGoalLocation", 1), ("isGoalNone", 1), ("moveToDir", 1), ("getGoalSitOnFurnitureObject", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 290,
+        global: Some("BehaviorResult"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("values", S::Method(1)), ("valueOf", S::Method(2)), ("Working", S::Enum(290, "Working", 0)), ("Failed", S::Enum(290, "Failed", 1)), ("Succeeded", S::Enum(290, "Succeeded", 2))],
+        methods: &[("name", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("compareTo", 2), ("describeConstable", 1), ("getDeclaringClass", 1), ("ordinal", 1), ("getClass", 1)],
     },
 ];
 

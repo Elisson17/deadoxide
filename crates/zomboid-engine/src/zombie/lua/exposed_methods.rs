@@ -97,6 +97,10 @@ pub struct State {
             Rc<super::exposed_sprites::SpriteObject>,
         >,
     >,
+    /// The Lua value of each room (exposed_doors)
+    pub rooms: RefCell<HashMap<usize, Rc<super::exposed_doors::RoomObject>>>,
+    /// What Lua changed in the world, until the host gives it to the world scene
+    pub world_requests: RefCell<Vec<super::exposed_doors::WorldRequest>>,
     /// ErosionMain.instance
     pub erosion: RefCell<Option<crate::zombie::erosion::erosion_main::ErosionMain>>,
     /// SearchMode.instance (made by getInstance, null again after reset)
@@ -1148,6 +1152,9 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::exposed_sprites::static_method(class, name) {
         return Some(f);
     }
+    if let Some(f) = super::exposed_doors::static_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::transfer::static_method(class, name) {
         return Some(f);
     }
@@ -1305,6 +1312,9 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         return Some(method);
     }
     if let Some(f) = super::exposed_sprites::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_doors::instance_method(class, name) {
         return Some(f);
     }
     if let Some(f) = super::exposed_inventory_item::instance_method(class, name) {

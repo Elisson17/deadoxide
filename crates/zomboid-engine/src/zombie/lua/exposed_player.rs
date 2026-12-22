@@ -38,6 +38,8 @@ pub struct IsoPlayerObject {
     pub character_actions: Rc<StackObject>,
     /// the items in a hand or worn that left the inventory, which its indexes cannot say
     pub(super) away: RefCell<super::item_place::AwayItems>,
+    /// IsoGameCharacter.pfb2 and the keys the actions ask about
+    pub(super) walk: super::exposed_doors::WalkFields,
     /// the fields of the timed actions
     pub(super) actions: super::timed_action::ActionFields,
     /// IsoGameCharacter.inventory as a Lua value (one object, as the field is one ItemContainer)
@@ -144,6 +146,8 @@ pub struct MapObjectObject {
     containers: RefCell<Option<Vec<Rc<super::exposed_item_container::MapContainerObject>>>>,
     /// IsoWorldInventoryObject.item as a Lua value (made by the first getItem)
     floor_item: RefCell<Option<Rc<dyn Userdata>>>,
+    /// IsoObject.table as Lua has it (made by the first getModData)
+    mod_data: RefCell<Option<crate::se::krka::kahlua::vm::object::TableRef>>,
     me: Weak<MapObjectObject>,
 }
 
@@ -155,6 +159,7 @@ impl MapObjectObject {
             class,
             containers: RefCell::new(None),
             floor_item: RefCell::new(None),
+            mod_data: RefCell::new(None),
             me: me.clone(),
         })
     }
@@ -191,6 +196,35 @@ impl MapObjectObject {
                 },
             ))
         })
+    }
+    /// zombie.iso.IsoObject.getModData: the saved table, or a new one. NOT PORTED: what Lua writes there is not saved.
+    pub(super) fn mod_data(
+        &self,
+        s: &JavaStatics,
+    ) -> Result<crate::se::krka::kahlua::vm::object::TableRef, Fail> {
+        if let Some(t) = &*self.mod_data.borrow() {
+            return Ok(t.clone());
+        }
+        let t = self.with(s, |o, _| {
+            Ok(o.save
+                .as_ref()
+                .and_then(|v| v.mod_data.as_ref())
+                .map_or_else(
+                    crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl::new_ref,
+                    |t| t.to_live(),
+                ))
+        })?;
+        *self.mod_data.borrow_mut() = Some(t.clone());
+        Ok(t)
+    }
+    /// `getModData().rawget(key)` is the boolean true
+    pub(super) fn mod_data_true(&self, s: &JavaStatics, key: &str) -> Result<bool, Fail> {
+        use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
+        let t = self.mod_data(s)?;
+        Ok(matches!(
+            KahluaTableImpl::rawget(&t, &Object::str(key)),
+            Ok(Object::Boolean(true))
+        ))
     }
     /// The object's containers. PLACEHOLDER: empty ones for an object the session made from the map (the world scene
     /// rolls the loot; session_world reads the chunks around the player as it saves them).
@@ -233,7 +267,7 @@ impl Userdata for MapObjectObject {
 
 impl GridSquareObject {
     /// `objects` as a Lua list, made from the loaded square the first time and after its chunk was replaced.
-    fn objects(
+    pub(super) fn objects(
         &self,
         s: &JavaStatics,
     ) -> Result<Rc<super::exposed_methods::ArrayListObject>, Fail> {
@@ -314,6 +348,7 @@ impl IsoPlayerObject {
             joypad_bind: -1,
             character_actions: Rc::new(StackObject::default()),
             away: Default::default(),
+            walk: Default::default(),
             actions: Default::default(),
             inventory: Rc::new(PlayerInventoryObject {
                 owner: me.clone(),
@@ -462,6 +497,16 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 let dead = p.health <= 0.0
                     || p.player.borrow().character.body_damage.overall_body_health <= 0.0;
                 ret_bool(cf, dead)
+            })
+        },
+        // IsoPlayer.isDoingActionThatCanBeCancelled. NOT PORTED: the states that can be cancelled (opening, closing,
+        // forcing or smashing a window, an emote): the session's player has no state machine
+        "isDoingActionThatCanBeCancelled" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, {
+                let dead = p.health <= 0.0
+                    || p.player.borrow().character.body_damage.overall_body_health <= 0.0;
+                ret_bool(cf, !dead && !p.character_actions.0.borrow().is_empty())
             })
         },
         // IsoGameCharacter.isInventive: hasTrait(INVENTIVE, INVENTIVE_PROF)

@@ -611,6 +611,16 @@ fn have_this_key_id(s: &Rc<JavaStatics>, c: &Value, key_id: i32) -> Result<Optio
     Ok(None)
 }
 
+/// Whether `getInventory().haveThisKeyId(keyId)` of the player finds a key.
+pub(super) fn player_has_key(
+    s: &Rc<JavaStatics>,
+    p: &super::exposed_player::IsoPlayerObject,
+    key_id: i32,
+) -> Result<bool, Fail> {
+    let c: Value = p.inventory.clone();
+    Ok(have_this_key_id(s, &c, key_id)?.is_some())
+}
+
 pub(super) fn method(name: &str) -> Option<Imp> {
     Some(match name {
         // ItemContainer.contains: (InventoryItem) `items.contains(item)`; (String[, doInv[, ignoreBroken]]) findItem.

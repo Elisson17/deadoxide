@@ -4678,6 +4678,7 @@ impl ApplicationHandler for App {
                                             let result = self.scene.toggle_door(target);
                                             if matches!(result, Ok(true)) {
                                                 l.gfx.set_instances(&self.scene);
+                                                session_ui::push_door(&self.scene, target);
                                             }
                                             door_feedback(&l.window, target, result);
                                         }
@@ -5034,6 +5035,9 @@ impl ApplicationHandler for App {
                             self.player_failed = true;
                         }
                     }
+                    if matches!(result, Ok(true)) {
+                        session_ui::push_door(&self.scene, target);
+                    }
                     door_feedback(&l.window, target, result);
                 }
                 for mutation in self.stream_publication.door_metal_results.drain(..) {
@@ -5308,11 +5312,41 @@ impl ApplicationHandler for App {
                                 changes.apply(&mut p.controller.player);
                             }
                         }
+                        // and what they changed in the world
+                        for r in session_ui::take_world_requests() {
+                            let result = match &mut self.real_player {
+                                Some(p) => {
+                                    p.world_request(&mut self.scene, self.async_stream.as_ref(), &r)
+                                }
+                                None => Err("no player".into()),
+                            };
+                            match result {
+                                Ok(true) => l.gfx.set_instances(&self.scene),
+                                Ok(false) => {}
+                                Err(e) => log::error!("a script's change of the world, {r:?}: {e}"),
+                            }
+                        }
                         // the game's one IsoPlayer: the session's Lua UI reads this player's state next frame
+                        let pressed_movement = [
+                            KeyCode::KeyW,
+                            KeyCode::KeyA,
+                            KeyCode::KeyS,
+                            KeyCode::KeyD,
+                            KeyCode::ArrowUp,
+                            KeyCode::ArrowLeft,
+                            KeyCode::ArrowDown,
+                            KeyCode::ArrowRight,
+                        ]
+                        .iter()
+                        .any(|k| self.keys.contains(k));
                         session_ui::set_player(self.real_player.as_ref().map(|p| {
-                            zomboid_engine::zombie::lua::session_player::SimulatedPlayerState::of(
-                                &p.controller.player,
-                            )
+                            zomboid_engine::zombie::lua::session_player::SimulatedPlayerState {
+                                pressed_movement,
+                                walk: p.lua_walk,
+                                ..zomboid_engine::zombie::lua::session_player::SimulatedPlayerState::of(
+                                    &p.controller.player,
+                                )
+                            }
                         }));
                         session_ui::set_status(hud_bridge::ingame_status(
                             self.real_player.as_ref(),

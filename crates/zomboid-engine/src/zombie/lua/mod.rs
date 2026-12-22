@@ -13,6 +13,7 @@ pub mod exposed_creation;
 pub mod exposed_credits;
 pub mod exposed_definitions;
 pub mod exposed_designation_zone;
+pub mod exposed_doors;
 pub mod exposed_game;
 pub mod exposed_game_time;
 pub mod exposed_health_panel;

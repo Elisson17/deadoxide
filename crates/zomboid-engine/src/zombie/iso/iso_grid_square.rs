@@ -1271,7 +1271,7 @@ impl IsoGridSquare {
     }
 
     /// zombie.iso.objects.IsoWindow.isBarricaded for a window on this square's north or west edge
-    fn has_barricade_at_edge<G: GetSquare>(&self, north: bool, g: &G) -> bool {
+    pub(crate) fn has_barricade_at_edge<G: GetSquare>(&self, north: bool, g: &G) -> bool {
         let on = |sq: &IsoGridSquare, dir: IsoDirections| {
             sq.objects
                 .iter()
@@ -1293,6 +1293,11 @@ impl IsoGridSquare {
             ObjectKind::IsoThumpable(t) => t.is_door && t.north == north && !t.open,
             _ => false,
         })
+    }
+
+    /// zombie.iso.IsoGridSquare.isDoorBlockedTo: a closed door between the squares.
+    pub fn is_door_blocked_to<G: GetSquare>(&self, other: &IsoGridSquare, g: &G) -> bool {
+        self.is_edge_element_to(other, g, &|s, n| s.has_blocked_door(n))
     }
 
     /// zombie.iso.IsoGridSquare.isBlockedTo: wall, closed window, closed door or the top of a staircase between the squares.

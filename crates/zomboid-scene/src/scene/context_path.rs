@@ -1,7 +1,7 @@
 //! Conservative same-level, resident-square contextual walking.
 //! Uses the original standability and actual movement collision port; no
 //! automatic door opening, climb, stairs, vehicles or unloaded shortcuts.
-use super::{GetSquare, IsoFlagType, Mover, Scene};
+use super::{DoorOutcome, DoorTarget, GetSquare, IsoDirections, IsoFlagType, Mover, Scene};
 use std::collections::{HashMap, VecDeque};
 type Square = (i32, i32, i32);
 
@@ -78,6 +78,42 @@ impl Scene {
     /// collision links. Path excludes the start, includes the destination.
     /// Strict local bound intentionally excludes the unported navmesh planner.
     pub fn context_path(&self, start: Square, goal: Square) -> Result<Vec<Square>, String> {
+        self.path_over(start, goal, |a, b| self.context_path_edge(a, b))
+    }
+
+    /// The same for a script's walk (PathFindBehavior2), which also goes through the closed doors the character can
+    /// open. The original also walks up to a locked door and stops there; here it is a wall.
+    pub fn walk_path(
+        &self,
+        start: Square,
+        goal: Square,
+        keys: &[i32],
+    ) -> Result<Vec<Square>, String> {
+        self.path_over(start, goal, |a, b| {
+            self.context_path_edge(a, b)
+                || (self.context_standable(b) && self.closed_door_between(a, b, keys).is_some())
+        })
+    }
+
+    /// The closed door between two neighbours that opens from `a`.
+    pub fn closed_door_between(&self, a: Square, b: Square, keys: &[i32]) -> Option<DoorTarget> {
+        let dir = match (b.0 - a.0, b.1 - a.1) {
+            (0, -1) => IsoDirections::N,
+            (-1, 0) => IsoDirections::W,
+            (0, 1) => IsoDirections::S,
+            (1, 0) => IsoDirections::E,
+            _ => return None,
+        };
+        let door = self.door_in_direction_with_keys(a, dir, keys).ok()??;
+        (!door.open && door.outcome == DoorOutcome::Toggle).then_some(door)
+    }
+
+    fn path_over(
+        &self,
+        start: Square,
+        goal: Square,
+        passes: impl Fn(Square, Square) -> bool,
+    ) -> Result<Vec<Square>, String> {
         if start.2 != goal.2
             || start.0.abs_diff(goal.0) > 12
             || start.1.abs_diff(goal.1) > 12
@@ -107,7 +143,7 @@ impl Scene {
                 if x.abs_diff(start.0) > 12 || y.abs_diff(start.1) > 12 || prev.contains_key(&q) {
                     continue;
                 }
-                if self.context_path_edge(p, q) {
+                if passes(p, q) {
                     prev.insert(q, p);
                     queue.push_back(q);
                 }
