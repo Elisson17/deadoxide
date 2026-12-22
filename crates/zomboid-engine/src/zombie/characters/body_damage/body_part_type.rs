@@ -22,6 +22,28 @@ pub const BODY_PART_TYPES: [(&str, f32, f32); 18] = [
     ("Unknown Body Part", 1.0, 1.0),
 ];
 
+/// BodyPartType's `bandageModel` per ordinal, and what its `biteWoundModel`, `scratchWoundModel` and `cutWoundModel`
+/// have in common ("" for null).
+pub const WOUND_MODELS: [(&str, &str); 17] = [
+    ("Base.Bandage_LeftHand", "Base.Wound_LHand_"),
+    ("Base.Bandage_RightHand", "Base.Wound_RHand_"),
+    ("Base.Bandage_LeftLowerArm", "Base.Wound_LForearm_"),
+    ("Base.Bandage_RightLowerArm", "Base.Wound_RForearm_"),
+    ("Base.Bandage_LeftUpperArm", "Base.Wound_LUArm_"),
+    ("Base.Bandage_RightUpperArm", "Base.Wound_RUArm_"),
+    ("Base.Bandage_Chest", "Base.Wound_Chest_"),
+    ("Base.Bandage_Abdomen", "Base.Wound_Abdomen_"),
+    ("Base.Bandage_Head", "Base.Wound_Neck_"),
+    ("Base.Bandage_Neck", "Base.Wound_Neck_"),
+    ("Base.Bandage_Groin", "Base.Wound_Groin_"),
+    ("Base.Bandage_LeftUpperLeg", ""),
+    ("Base.Bandage_RightUpperLeg", ""),
+    ("Base.Bandage_LeftLowerLeg", ""),
+    ("Base.Bandage_RightLowerLeg", ""),
+    ("Base.Bandage_LeftFoot", ""),
+    ("Base.Bandage_RightFoot", ""),
+];
+
 /// BodyPartType's `displayNameKey` per ordinal (MAX last).
 pub const DISPLAY_NAME_KEYS: [&str; 18] = [
     "IGUI_health_Left_Hand",

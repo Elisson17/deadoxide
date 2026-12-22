@@ -1362,6 +1362,17 @@ impl Gfx {
         );
     }
 
+    /// The scene accepted a snapshot: the next frames' `advance` brings it to the GPU, a part per frame. False: the
+    /// renderer takes it at once.
+    fn defer_instances(&mut self) -> bool {
+        match &mut self.world_depth {
+            Some(depth) if depth.uses_gpu_pages() => {
+                depth.scene_accepted();
+                true
+            }
+            _ => false,
+        }
+    }
     fn set_prepared_instances(&mut self, scene: &Scene) -> Result<(), String> {
         if let Some(depth) = &mut self.world_depth {
             depth.sync_prepared(&self.device, &self.queue, &self.atlas_tex, scene)?;
@@ -2456,6 +2467,20 @@ impl StreamPublication {
         if self.pending.is_empty() {
             self.pending.extend(worker.poll());
         }
+        // The snapshot accepted last goes to the GPU before anything else of the queue: first its chunks' sprites, for
+        // as many frames as they take, then the pages and the geometry in a frame of their own. The buffers show the
+        // scene before it until then.
+        if let Some(depth) = gfx.world_depth.as_mut().filter(|d| d.scene_pending()) {
+            let t = std::time::Instant::now();
+            let ready = depth.warm_scene(scene, self.budget_ms / 2.0)?;
+            if ready && frame_profile::ms(started) < self.budget_ms / 4.0 {
+                gfx.set_prepared_instances(scene)?;
+                profile.depth += frame_profile::ms(t);
+                return Ok((false, true));
+            }
+            profile.depth += frame_profile::ms(t);
+            return Ok((false, false));
+        }
         let (mut atlas_dirty, mut instances_dirty) = (false, false);
         while let Some(front) = self.pending.front() {
             let snapshot = match front {
@@ -2504,7 +2529,8 @@ impl StreamPublication {
                 Some(depth) => {
                     let t = std::time::Instant::now();
                     let ready = if depth.uses_gpu_pages() {
-                        if self.page_stage_started {
+                        // (a door's `set_instances` in between took the stage: it is staged again)
+                        if self.page_stage_started && depth.has_stage() {
                             depth.prepare_gpu_pending(&gfx.device, &gfx.queue)?
                         } else {
                             let ready = depth.prepare_gpu_snapshot(
@@ -2592,7 +2618,14 @@ impl StreamPublication {
                     scene.enable_gpu_atlas_deltas();
                 }
                 scene.gpu_atlas_full = false;
-                scene.gpu_atlas_patches.clear();
+                let patches = std::mem::take(&mut scene.gpu_atlas_patches);
+                if !patches.is_empty() {
+                    // megabytes of pixels: freeing them takes milliseconds
+                    let _ = std::thread::Builder::new().spawn(move || drop(patches));
+                }
+                if gfx.defer_instances() {
+                    break;
+                }
                 let t = std::time::Instant::now();
                 gfx.set_prepared_instances(scene)?;
                 profile.depth += frame_profile::ms(t);
@@ -2621,6 +2654,7 @@ fn stream_benchmark(
     path: &std::path::Path,
     bundles: bool,
     fbo: bool,
+    initial_accepted: bool,
 ) -> anyhow::Result<()> {
     anyhow::ensure!(frames >= 60, "stream benchmark requires at least 60 frames");
     let instance = gpu_instance::new(None);
@@ -2631,6 +2665,10 @@ fn stream_benchmark(
         Gfx::new(device, queue, format, scene, true, root, fbo).map_err(anyhow::Error::msg)?;
     if let Some(depth) = &mut gfx.world_depth {
         depth.set_render_bundle_cache_enabled(bundles);
+    }
+    // as the window does once the atlas is on the GPU
+    if initial_accepted {
+        scene.enable_gpu_atlas_deltas();
     }
     let size = (1280, 720);
     let tex = gfx.device.create_texture(&wgpu::TextureDescriptor {
@@ -2650,19 +2688,21 @@ fn stream_benchmark(
     let view = tex.create_view(&Default::default());
     let mut publication = StreamPublication::new(budget);
     let started = std::time::Instant::now();
-    loop {
-        let mut profile = frame_profile::Frame::default();
-        publication
-            .advance(worker, scene, &mut gfx, &mut profile)
-            .map_err(anyhow::Error::msg)?;
-        if profile.commits > 0 {
-            break;
+    if !initial_accepted {
+        loop {
+            let mut profile = frame_profile::Frame::default();
+            publication
+                .advance(worker, scene, &mut gfx, &mut profile)
+                .map_err(anyhow::Error::msg)?;
+            if profile.commits > 0 {
+                break;
+            }
+            anyhow::ensure!(
+                started.elapsed().as_secs() < 60,
+                "initial stream snapshot timed out"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        anyhow::ensure!(
-            started.elapsed().as_secs() < 60,
-            "initial stream snapshot timed out"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(1));
     }
     gfx.device.poll(wgpu::PollType::wait_indefinitely())?;
     let mut profiler = frame_profile::Profiler::new(path)?;
@@ -3717,6 +3757,7 @@ impl ApplicationHandler for App {
                     };
                     i.buttons[b] = state.is_pressed();
                 }
+                WindowEvent::MouseWheel { delta, .. } => i.wheel += menu::wheel_notches(*delta),
                 WindowEvent::KeyboardInput { event, .. } => {
                     if let PhysicalKey::Code(c) = event.physical_key {
                         let k = zomboid_engine::org::lwjglx::input::key_codes::to_lwjgl_key(
@@ -4185,17 +4226,14 @@ impl ApplicationHandler for App {
                 {
                     return;
                 }
-                let y = match delta {
-                    MouseScrollDelta::LineDelta(_, y) => y,
-                    MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
-                };
+                let y = menu::wheel_notches(delta);
                 if let (Some(p), Some(ui)) = (&mut self.real_player, &mut l.lua_inventory) {
                     if p.inventory_ui.open && !self.diagnostic_inventory {
                         if let Err(e) = ui.mouse(
                             LuaMouseEvent::Wheel {
                                 x: l.cursor[0],
                                 y: l.cursor[1],
-                                delta: f64::from(y),
+                                delta: y,
                             },
                             p,
                             &self.scene,
@@ -4206,8 +4244,9 @@ impl ApplicationHandler for App {
                         return;
                     }
                 }
-                // UIManager.update: a notch down is the next farther level
-                if y != 0.0 {
+                // UIManager.update: a notch down is the next farther level (the session's UI asks for it itself, when
+                // no element takes the wheel)
+                if y != 0.0 && self.session_ui.is_none() {
                     self.zoom.do_zoom_scroll(if y < 0.0 { 1 } else { -1 });
                 }
             }
@@ -5743,7 +5782,12 @@ fn run_main_with_character(
         let cache_for_world = cache.clone();
         // the scene's diagnostics given to `--menu` go on to the world scene
         let mut forward = Vec::new();
-        for (flag, n) in [("--capture-frames", 3), ("--hold-keys", 1)] {
+        for (flag, n) in [
+            ("--capture-frames", 3),
+            ("--hold-keys", 1),
+            ("--profile", 0),
+            ("--profile-output", 1),
+        ] {
             if let Some(i) = a.iter().position(|s| s == flag) {
                 forward.extend(a.iter().skip(i).take(n + 1).cloned());
             }
@@ -8883,6 +8927,7 @@ fn run_main_with_character(
             std::path::Path::new(path),
             depth_bundles,
             fbo,
+            initial_snapshot_accepted,
         );
     }
     // The worker's first full snapshot owns the authoritative initial atlas

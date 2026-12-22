@@ -647,7 +647,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         ("zombie.iso.IsoWorld", "getGameMode") => |s, _, cf, n| {
             want_args(n, true, 0)?;
             let v = s.state.game.borrow().game_mode.clone();
-            ret_str(cf, Some(&v))
+            ret(cf, super::exposed_spawn_select::game_mode_object(s, &v))
         },
         // zombie.iso.IsoWorld.setWorld: Core.gameSaveWorld, trimmed
         ("zombie.iso.IsoWorld", "setWorld") => |s, _, cf, n| {

@@ -14,6 +14,8 @@ pub struct ItemContainer {
     pub items: Vec<InventoryItem>,
     pub has_been_looted: bool,
     pub capacity: i32,
+    /// `containerPosition`: the sprite's ContainerPosition of a container made from the map; not saved
+    pub container_position: Option<String>,
     /// `!drawDirty`: the field starts true (so this false) and setDrawDirty(false) is the only writer the port has;
     /// the original's add/remove paths that set it again are not ported.
     pub draw_clean: bool,

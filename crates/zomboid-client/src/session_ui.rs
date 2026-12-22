@@ -283,6 +283,8 @@ pub struct SessionInput {
     pub cursor_px: (f64, f64),
     pub window: (u32, u32),
     pub buttons: [bool; 8],
+    /// Notches scrolled since the UI's last frame
+    pub wheel: f64,
     /// LWJGL key codes down
     pub keys: std::collections::BTreeSet<usize>,
     /// `UIManager.visibleAllUi` is false: the in-game menu (MainScreen) has the input

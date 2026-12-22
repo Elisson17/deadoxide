@@ -58,20 +58,35 @@ impl SelectedCharacter {
         let mut mask = None;
         let mut hide_head = false;
         // WornItems.getItemVisuals calls InventoryItem.getVisual in body-location order.
-        for (_, index) in &player.worn_items {
-            let Some(item) = character.saved_items.get(*index).and_then(Option::as_ref) else {
+        let saved: Vec<_> = player
+            .worn_items
+            .iter()
+            .filter_map(|(_, index)| character.saved_items.get(*index)?.as_ref())
+            .collect();
+        // Bandages.update: the wounds of now (the locations Bandage and Wound come first), without those healed since
+        // the save
+        let wounds = character.body_damage.wound_models(descriptor.female);
+        let new = wounds
+            .iter()
+            .filter(|w| !saved.iter().any(|item| item.full_type == **w))
+            .map(|w| (w, None));
+        let kept = saved.iter().filter(|item| {
+            let is_model = ["Base.Bandage_", "Base.Wound_"]
+                .iter()
+                .any(|p| item.full_type.starts_with(p));
+            !is_model || wounds.contains(&item.full_type)
+        });
+        for (full_type, item) in new.chain(kept.map(|item| (&item.full_type, Some(*item)))) {
+            let Some(asset) = clothing(full_type) else {
                 continue;
             };
-            let Some(asset) = clothing(&item.full_type) else {
-                continue;
-            };
-            let mut visual = if let Some(visual) = &item.visual {
+            let mut visual = if let Some(visual) = item.and_then(|item| item.visual.as_ref()) {
                 visual.clone()
             } else {
                 let mut picked = Visual::default();
                 picked.pick_uninitialized_values(asset, &mut rng, decals, false)?;
                 ItemVisual {
-                    full_type: item.full_type.clone(),
+                    full_type: full_type.clone(),
                     tint: picked
                         .tint
                         .map(|c| [c.r, c.g, c.b].map(|v| (v * 255.0) as i32)),
@@ -86,7 +101,7 @@ impl SelectedCharacter {
             // InventoryItem.getVisual refreshes this from the owner. An ordinary
             // worn item has no hand replacement and the item field defaults to null.
             visual.alternate_model_name.clear();
-            if item.custom_color {
+            if let Some(item) = item.filter(|item| item.custom_color) {
                 visual.tint = Some(
                     [item.color_red, item.color_green, item.color_blue]
                         .map(|value| (value * 255.0) as i32),

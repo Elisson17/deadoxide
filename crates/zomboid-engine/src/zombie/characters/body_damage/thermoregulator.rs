@@ -226,8 +226,8 @@ pub struct ThermoInputs<'a> {
     pub sneaking: bool,
     /// `IsoPlayer.currentSpeed`
     pub current_speed: f32,
-    /// `isAttacking()`
-    pub attacking: bool,
+    /// `isAttacking()`, with `WeaponType.getWeaponType(player)`'s `type`
+    pub attacking: Option<&'static str>,
     /// `getFitness().getCurrentExe() != null`
     pub fitness_exercise: bool,
 }
@@ -477,11 +477,17 @@ impl Thermoregulator {
 
     fn update_metabolic_rate(&mut self, i: &mut ThermoInputs) -> Result<(), String> {
         self.set_metabolic_target(Metabolics::Default.get_met());
-        if i.attacking {
-            return Err(
-                "not ported: Thermoregulator.updateMetabolicRate while attacking (WeaponType)"
-                    .into(),
-            );
+        if let Some(weapon) = i.attacking {
+            let work = match weapon {
+                // UNARMED, ONE_HANDED, SPEAR, THROWING
+                "" | "1handed" | "spear" | "throwing" => Metabolics::MediumWork,
+                "2handed" => Metabolics::HeavyWork,
+                "heavy" | "chainsaw" => Metabolics::Running15kmh,
+                "knife" | "firearm" => Metabolics::LightWork,
+                "handgun" => Metabolics::UsingTools,
+                _ => return Err(format!("no WeaponType {weapon:?}")),
+            };
+            self.set_metabolic_target(work.get_met());
         }
         if i.player_moving {
             if i.sprinting {

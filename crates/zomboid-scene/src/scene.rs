@@ -433,6 +433,9 @@ struct SaveFiles {
     scripts: Arc<ScriptManager>,
     recorded_media: RecordedMedia,
     recorded_media_lua: String,
+    /// The item factory of the streamed chunk loads, made by the first
+    item_factory:
+        Option<zomboid_engine::zombie::inventory::inventory_item_factory::ItemFactoryTables>,
     construction_zones: std::result::Result<Option<construction_zones::ConstructionZones>, String>,
     native_baseline: std::result::Result<
         std::collections::BTreeMap<std::path::PathBuf, native_transaction::Stamp>,
@@ -472,6 +475,7 @@ impl SaveFiles {
             scripts,
             recorded_media,
             recorded_media_lua: String::from_utf8_lossy(&lua).into_owned(),
+            item_factory: None,
             native_baseline,
             construction_zones,
         })
@@ -2679,13 +2683,15 @@ impl Scene {
             let mut restored = 0;
             let mut generated = HashSet::new();
             {
-                let factory = stream.save.as_ref().map(|sv| {
-                    InventoryItemFactory::new(
+                let made = stream.save.as_mut().and_then(|sv| sv.item_factory.take());
+                let factory = stream.save.as_ref().map(|sv| match made {
+                    Some(made) => InventoryItemFactory::from_tables(&sv.dictionary, made),
+                    None => InventoryItemFactory::new(
                         &sv.dictionary,
                         &sv.scripts,
                         sv.recorded_media.clone(),
                         &sv.recorded_media_lua,
-                    )
+                    ),
                 });
                 let mut ctx = LoadContext {
                     sprites: &mut state.world.sprites,
@@ -2788,6 +2794,10 @@ impl Scene {
                 }
                 state.missing += ctx.missing_tiles.len() as u64;
                 stream.lotpack_cache = ctx.lotpack_cache.take();
+                let made = factory.map(InventoryItemFactory::into_tables);
+                if let Some(sv) = stream.save.as_mut() {
+                    sv.item_factory = made;
+                }
             }
             // A map boundary can have no available chunks. Keep the existing window and
             // its collision grid rather than leaving the player in an empty world.
@@ -5703,6 +5713,9 @@ impl Scene {
         r: &zomboid_engine::zombie::lua::exposed_doors::WorldRequest,
     ) -> Result<(), String> {
         use zomboid_engine::zombie::lua::exposed_doors::WorldRequest as R;
+        if let R::AddFloorItem { at, .. } | R::RemoveFloorItem { at, .. } = r {
+            return self.change_floor_item(*at, r);
+        }
         let (R::Door { at, index, .. } | R::Curtain { at, index, .. }) = r else {
             return Err("not a change of an object".into());
         };
@@ -5759,6 +5772,45 @@ impl Scene {
             }
         }
         sq.recalc_properties(&st.world.sprites);
+        let key = (x.div_euclid(8), y.div_euclid(8));
+        if let Some(stream) = st.stream.as_mut() {
+            stream.dirty.insert(key);
+        }
+        self.stream_touched.insert(key);
+        self.interaction_dirty.insert(key);
+        Ok(())
+    }
+
+    /// An item a script put on the ground or took from it (floor_items).
+    fn change_floor_item(
+        &mut self,
+        at: (i32, i32, i32),
+        r: &zomboid_engine::zombie::lua::exposed_doors::WorldRequest,
+    ) -> Result<(), String> {
+        use zomboid_engine::zombie::lua::exposed_doors::WorldRequest as R;
+        let (x, y, z) = at;
+        let st = self.state.as_mut().ok_or("player world unavailable")?;
+        if !can_change_chunks(st, at, 0) {
+            return Err("a chunk that is not written back".into());
+        }
+        let ci = st.chunk(x, y).ok_or("chunk not resident")?;
+        let sq = st.chunks[ci]
+            .get_grid_square_mut(x.rem_euclid(8), y.rem_euclid(8), z)
+            .ok_or("square not resident")?;
+        match r {
+            R::AddFloorItem { save, .. } => {
+                sq.add_floor_object(&mut st.world.sprites, None, (**save).clone());
+            }
+            R::RemoveFloorItem { id, .. } => {
+                let index = sq
+                    .objects
+                    .iter()
+                    .position(|o| o.floor_item_id() == Some(*id))
+                    .ok_or("ground item gone")?;
+                sq.remove_object(index);
+            }
+            _ => return Err("not a change of a ground item".into()),
+        }
         let key = (x.div_euclid(8), y.div_euclid(8));
         if let Some(stream) = st.stream.as_mut() {
             stream.dirty.insert(key);
@@ -13054,6 +13106,54 @@ mod low_fence_tests {
 
         // A script's change arrives as the door's whole state; an object that is another one by now is refused.
         use zomboid_engine::zombie::lua::exposed_doors::WorldRequest;
+        let door = d.clone();
+        // an item put on the ground and taken off it leaves the square as it was
+        let count = sq.objects.len();
+        let floor = |scene: &Scene| {
+            let sq = scene.state.as_ref().unwrap().get_grid_square(2, 2, 0);
+            let sq = sq.unwrap();
+            (
+                sq.objects.len(),
+                sq.save.as_ref().unwrap().world_objects.clone(),
+            )
+        };
+        let mut ground = zomboid_engine::zombie::inventory::inventory_item::InventoryItem::new(
+            1,
+            -1,
+            zomboid_engine::zombie::inventory::inventory_item::ItemTemplate {
+                full_type: "Base.Axe".into(),
+                item_type: zomboid_engine::zombie::inventory::inventory_item::ItemType::Weapon,
+                condition_max: 10,
+                base_hunger: 0.,
+            },
+        );
+        ground.id = 77;
+        let save = Box::new(zomboid_engine::zombie::iso::chunk_save::ObjectSave {
+            class: zomboid_engine::zombie::iso::chunk_save::ClassSave::WorldInventory(Box::new(
+                zomboid_engine::zombie::iso::chunk_save::WorldInventorySave {
+                    xoff: 0.5,
+                    yoff: 0.5,
+                    zoff: 0.,
+                    offset_x: 0.,
+                    offset_y: 0.,
+                    item: Some(ground),
+                    raw_item: vec![0; 5],
+                    drop_time: 1.,
+                    ignore_remove_sandbox: false,
+                    extended_placement: false,
+                },
+            )),
+            ..Default::default()
+        });
+        let at = (2, 2, 0);
+        let add = WorldRequest::AddFloorItem { at, save };
+        scene.set_object_unrebuilt(&add).unwrap();
+        assert_eq!(floor(&scene), (count + 1, vec![count]));
+        let take = WorldRequest::RemoveFloorItem { at, id: 77 };
+        scene.set_object_unrebuilt(&take).unwrap();
+        assert_eq!(floor(&scene), (count, vec![]));
+        assert!(scene.set_object_unrebuilt(&take).is_err());
+        let d = &door;
         let as_was = d.clone();
         let mut shut = as_was.clone();
         shut.open = false;

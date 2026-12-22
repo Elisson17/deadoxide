@@ -18,7 +18,7 @@ use zomboid_engine::zombie::{
         },
     },
     lua::client_boot::MenuSession,
-    ui::ui_3d_model::{MenuAvatar, MenuAvatarClothing, MenuAvatarFeature},
+    ui::ui_3d_model::{MenuAvatar, MenuAvatarClothing, MenuAvatarFeature, SavedLook},
     zomboid_file_system::ZomboidFileSystem,
 };
 
@@ -31,6 +31,7 @@ use zomboid_engine::zombie::core::skinnedmodel::visual::item_visual::ItemVisual;
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 struct FrameKey {
+    saved: Option<Rc<SavedLook>>,
     appearance: (bool, String),
     hair: Option<MenuAvatarFeature>,
     beard: Option<MenuAvatarFeature>,
@@ -46,6 +47,7 @@ struct FrameKey {
 impl From<&MenuAvatar> for FrameKey {
     fn from(a: &MenuAvatar) -> Self {
         Self {
+            saved: a.saved.clone(),
             appearance: (a.female, a.skin_texture.clone()),
             hair: a.hair.clone(),
             beard: a.beard.clone(),
@@ -74,6 +76,7 @@ struct EquipmentKey {
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 struct OutfitKey {
+    saved: Option<Rc<SavedLook>>,
     female: bool,
     skin: String,
     clothing: Vec<MenuAvatarClothing>,
@@ -90,6 +93,8 @@ struct MenuAvatarPreviews {
     outfit_cache: HashMap<OutfitKey, Rc<ZombieOutfitVisual>>,
     body_outfit: HashMap<(bool, String), OutfitKey>,
     images: HashMap<FrameKey, Vec<u8>>,
+    /// Seconds into the idle animation; None: the still pose of a screenshot
+    idle_time: Option<f32>,
     root: std::path::PathBuf,
 }
 
@@ -97,6 +102,9 @@ pub struct MenuAvatarSystem {
     root: std::path::PathBuf,
     previews: Option<MenuAvatarPreviews>,
     headless_gpu: Option<(wgpu::Instance, wgpu::Device, wgpu::Queue)>,
+    /// The clock of the window's figures, and when they were last drawn
+    started: std::time::Instant,
+    drawn: Option<std::time::Instant>,
 }
 
 impl MenuAvatarSystem {
@@ -105,7 +113,17 @@ impl MenuAvatarSystem {
             root: root.to_owned(),
             previews: None,
             headless_gpu: None,
+            started: std::time::Instant::now(),
+            drawn: None,
         }
+    }
+
+    /// A figure of the window has to be drawn again: UIManager draws the UI `optionUIRenderFPS` times a second.
+    pub fn moves(&self, avatars: &[MenuAvatar], ui_fps: i32) -> bool {
+        avatars.iter().any(|a| a.animate)
+            && self
+                .drawn
+                .is_none_or(|t| t.elapsed().as_secs_f32() * ui_fps.max(1) as f32 >= 1.0)
     }
 
     fn init_headless_gpu(&mut self) -> Result<(), String> {
@@ -160,10 +178,18 @@ impl MenuAvatarSystem {
         if self.previews.is_none() {
             self.previews = Some(MenuAvatarPreviews::new(&self.root)?);
         }
-        self.previews
+        let moves = self.moves(&avatars, session.core_option_int("optionUiRenderFps"));
+        let previews = self
+            .previews
             .as_mut()
-            .ok_or("menu avatar preview initialization invariant")?
-            .render(&avatars, device, queue)
+            .ok_or("menu avatar preview initialization invariant")?;
+        if moves || previews.idle_time.is_none() {
+            // a moving figure is another picture each time
+            previews.images.clear();
+            previews.idle_time = Some(self.started.elapsed().as_secs_f32());
+            self.drawn = Some(std::time::Instant::now());
+        }
+        previews.render(&avatars, device, queue)
     }
 }
 
@@ -181,6 +207,7 @@ impl MenuAvatarPreviews {
             outfit_cache: HashMap::new(),
             body_outfit: HashMap::new(),
             images: HashMap::new(),
+            idle_time: None,
             root: root.to_owned(),
         })
     }
@@ -295,7 +322,11 @@ impl MenuAvatarPreviews {
         let mut idle = AnimationTrack::alloc(1);
         idle.start_clip(clip, true, 5.0);
         idle.set_blend_weight(1.0);
-        idle.move_current_time_value_to_fraction(0.2);
+        match self.idle_time {
+            // player-avatar/idle/Idle.xml: m_SpeedScale
+            Some(seconds) => idle.advance(seconds * 0.24 % idle.get_duration()),
+            None => idle.move_current_time_value_to_fraction(0.2),
+        }
         let pose = SkeletonPose::sample_bound_pose(source, &[idle], None, true, None)?;
         let palette = pose.skin_transforms(source, &target)?;
         let equipment_key = EquipmentKey {
@@ -330,6 +361,7 @@ impl MenuAvatarPreviews {
             self.equipment_cache.insert(equipment_key.clone(), visuals);
         }
         let outfit_key = OutfitKey {
+            saved: a.saved.clone(),
             female: a.female,
             skin: a.skin_texture.clone(),
             clothing: a.clothing.clone(),
@@ -338,6 +370,10 @@ impl MenuAvatarPreviews {
             if self.outfit_loader.is_none() {
                 self.outfit_loader = Some(ZombieOutfitVisualLoader::new(&self.root)?);
             }
+            let loader = self
+                .outfit_loader
+                .as_mut()
+                .ok_or("menu outfit loader invariant")?;
             let items = a
                 .clothing
                 .iter()
@@ -350,11 +386,13 @@ impl MenuAvatarPreviews {
                     ..ItemVisual::default()
                 })
                 .collect::<Vec<_>>();
-            let outfit = self
-                .outfit_loader
-                .as_mut()
-                .ok_or("menu outfit loader invariant")?
-                .load(a.female, &a.skin_texture, &items, source)?;
+            let outfit = if let Some(saved) = &a.saved {
+                let mut human = saved.human.clone();
+                human.skin_texture_name = Some(a.skin_texture.clone());
+                loader.load_with_human(a.female, &human, &saved.worn, source)?
+            } else {
+                loader.load(a.female, &a.skin_texture, &items, source)?
+            };
             for skipped in &outfit.omitted {
                 log::warn!("menu clothing omitted: {skipped}");
             }
@@ -456,6 +494,8 @@ mod tests {
         let mut previews = MenuAvatarPreviews::new(&root)?;
         let avatar = |skin_texture: &str| MenuAvatar {
             rect: [0, 0, 256, 420],
+            animate: true,
+            saved: None,
             female: false,
             skin_texture: skin_texture.into(),
             hair: None,
@@ -511,6 +551,8 @@ mod tests {
         let mut previews = MenuAvatarPreviews::new(&root)?;
         let base = MenuAvatar {
             rect: [0, 0, 300, 460],
+            animate: true,
+            saved: None,
             female: false,
             skin_texture: "MaleBody01".into(),
             hair: None,

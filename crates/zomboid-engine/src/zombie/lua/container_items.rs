@@ -789,7 +789,8 @@ pub(super) fn method(name: &str) -> Option<Imp> {
         },
         // ItemContainer.AddItem(InventoryItem): see item_place. (String) and (String, float) make an item: the menu's
         // descriptor container only
-        "AddItem" => |s, t, cf, n| {
+        // DoAddItem / DoAddItemBlind (InventoryItem): AddItem
+        "AddItem" | "DoAddItem" | "DoAddItemBlind" => |s, t, cf, n| {
             if let Object::String(_) = cf.get(1) {
                 return super::exposed_boot::add_item_of_type(s, cf, n);
             }
@@ -856,6 +857,18 @@ pub(super) fn method(name: &str) -> Option<Imp> {
                     Ok(0)
                 }
             }
+        },
+        // ItemContainer.getContainerPosition / setContainerPosition: `containerPosition`
+        "getContainerPosition" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = write_container(&receiver(cf)?, |c| c.container_position.clone())?;
+            super::exposed_methods::ret_str(cf, v.as_deref())
+        },
+        "setContainerPosition" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = string_arg(cf, 1)?;
+            write_container(&receiver(cf)?, |c| c.container_position = v)?;
+            Ok(0)
         },
         "DoRemoveItem" => |_, _, cf, n| {
             want_args(n, true, 1)?;

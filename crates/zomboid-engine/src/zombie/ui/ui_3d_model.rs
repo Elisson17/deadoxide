@@ -1,13 +1,17 @@
 //! zombie.ui.UI3DModel: a UIElement that shows a character model (the main menu's avatar).
 use std::cell::RefCell;
+use std::rc::Rc;
 
 use super::ui_element::{get_absolute_x, get_absolute_y, UIElement, UIElementObject};
+use crate::java_nio::ByteBufferWriter;
 use crate::se::krka::kahlua::vm::object::{JavaClass, TableRef, Userdata};
 use crate::zombie::characters::hair_outfit_definitions::VisualFail;
 use crate::zombie::characters::survivor_desc::SurvivorDesc;
 use crate::zombie::core::immutable_color::ImmutableColor;
 use crate::zombie::core::skinnedmodel::population::outfit_rng::OutfitRng;
-use crate::zombie::core::skinnedmodel::visual::human_visual::{LiveHumanVisual, VisualRefs};
+use crate::zombie::core::skinnedmodel::visual::human_visual::{
+    HumanVisual, LiveHumanVisual, VisualRefs,
+};
 use crate::zombie::core::skinnedmodel::visual::item_visual::ItemVisual;
 use crate::zombie::lua::exposer::class_named;
 
@@ -97,6 +101,7 @@ impl AnimatedModel {
                 )
             });
         self.appearance = Some(AvatarAppearance {
+            saved: None,
             female: desc.female,
             skin,
             hair,
@@ -151,11 +156,50 @@ pub struct UI3DModelObject {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct AvatarAppearance {
+    /// of a character in the world: its visual and what it wears, with blood, dirt, holes and wounds
+    pub(crate) saved: Option<Rc<SavedLook>>,
     pub(crate) female: bool,
     pub(crate) skin: String,
     pub(crate) hair: Option<MenuAvatarFeature>,
     pub(crate) beard: Option<MenuAvatarFeature>,
     pub(crate) clothing: Vec<MenuAvatarClothing>,
+}
+
+/// The visuals AnimatedModel.setCharacter copies from the character. Two are the same when they are saved the same.
+#[derive(Debug)]
+pub struct SavedLook {
+    pub human: HumanVisual,
+    pub worn: Vec<ItemVisual>,
+    bytes: Vec<u8>,
+}
+
+impl SavedLook {
+    pub fn new(human: HumanVisual, worn: Vec<ItemVisual>) -> Result<Self, String> {
+        let mut w = ByteBufferWriter::new();
+        human.save(&mut w)?;
+        for item in &worn {
+            item.save(&mut w)?;
+        }
+        Ok(SavedLook {
+            human,
+            worn,
+            bytes: w.bytes().to_vec(),
+        })
+    }
+}
+
+impl PartialEq for SavedLook {
+    fn eq(&self, other: &Self) -> bool {
+        self.bytes == other.bytes
+    }
+}
+
+impl Eq for SavedLook {}
+
+impl std::hash::Hash for SavedLook {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.bytes.hash(state);
+    }
 }
 
 /// Installed mesh and texture selected by a HumanVisual hair or beard style.
@@ -210,6 +254,9 @@ impl From<&ItemVisual> for MenuAvatarClothing {
 #[derive(Clone, Debug, PartialEq)]
 pub struct MenuAvatar {
     pub rect: [i32; 4],
+    /// `AnimatedModel.animate`: the idle animation runs
+    pub animate: bool,
+    pub saved: Option<Rc<SavedLook>>,
     pub female: bool,
     pub skin_texture: String,
     pub hair: Option<MenuAvatarFeature>,
@@ -241,6 +288,8 @@ impl UI3DModelObject {
         };
         (rect[2] > 0 && rect[3] > 0).then(|| MenuAvatar {
             rect,
+            animate: model.animated_model.animate,
+            saved: appearance.saved.clone(),
             female: appearance.female,
             skin_texture: appearance.skin.clone(),
             hair: appearance.hair.clone(),

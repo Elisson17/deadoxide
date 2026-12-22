@@ -49,12 +49,21 @@ pub enum WorldRequest {
     Door { at: At, index: usize, door: IsoDoor },
     /// The curtain at `objects[index]` of the square: open or drawn.
     Curtain { at: At, index: usize, open: bool },
+    /// An item put on the ground, last of the square's `objects`.
+    AddFloorItem {
+        at: At,
+        save: Box<crate::zombie::iso::chunk_save::ObjectSave>,
+    },
+    /// The ground item with this id is gone from the square.
+    RemoveFloorItem { at: At, id: i32 },
     /// IsoGameCharacter.setForwardDirection
     Face(f32, f32),
     /// PathFindBehavior2.pathToLocation, or `None` for cancel(); the number names the walk.
     Walk(u32, Option<At>),
     /// Core.doZoomScroll
     Zoom(i32),
+    /// IsoPlayer.nullifyAiming
+    NullifyAiming,
 }
 
 /// PathFindBehavior2.BehaviorResult
@@ -153,7 +162,7 @@ fn on<R>(
 ) -> Result<R, Fail> {
     with_tables(s, |g, t| {
         let q = g.get_grid_square(o.at.0, o.at.1, o.at.2).ok_or_else(npe)?;
-        f(q, q.objects.get(o.index).ok_or_else(npe)?, g, t)
+        f(q, q.objects.get(o.index.get()).ok_or_else(npe)?, g, t)
     })
 }
 
@@ -174,7 +183,7 @@ fn change<R>(
         )));
     };
     let q = grid.square_mut(o.at).ok_or_else(npe)?;
-    let r = f(q.objects.get_mut(o.index).ok_or_else(npe)?);
+    let r = f(q.objects.get_mut(o.index.get()).ok_or_else(npe)?);
     q.recalc_properties(&t.sprites);
     Ok(r)
 }
@@ -363,7 +372,7 @@ fn set_door(
             s,
             WorldRequest::Door {
                 at: o.at,
-                index: o.index,
+                index: o.index.get(),
                 door: after,
             },
         );
@@ -550,7 +559,7 @@ fn toggle_curtain(
         s,
         WorldRequest::Curtain {
             at: o.at,
-            index: o.index,
+            index: o.index.get(),
             open,
         },
     );
@@ -802,7 +811,7 @@ fn object_method(name: &str) -> Option<Imp> {
         // IsoObject.getObjectIndex: `square.getObjects().indexOf(this)`
         "getObjectIndex" => |_, _, cf, n| {
             want_args(n, true, 0)?;
-            let v = map_object(&receiver(cf)?)?.index as i32;
+            let v = map_object(&receiver(cf)?)?.index.get() as i32;
             ret_int(cf, v)
         },
         "getModData" => |s, _, cf, n| {
@@ -1151,6 +1160,18 @@ macro_rules! player {
 
 fn player_method(name: &str) -> Option<Imp> {
     Some(match name {
+        // IsoPlayer.nullifyAiming: `isForceAim` and `isCharging` are the simulated player's
+        "nullifyAiming" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            super::exposed_player::player_receiver(cf)?
+                .is_aiming
+                .set(false);
+            s.state
+                .world_requests
+                .borrow_mut()
+                .push(WorldRequest::NullifyAiming);
+            Ok(0)
+        },
         "faceThisObject" => |s, _, cf, n| {
             want_args(n, true, 1)?;
             face_object(s, cf, false)

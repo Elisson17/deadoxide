@@ -169,6 +169,35 @@ impl<'a> InventoryItemFactory<'a> {
     }
 }
 
+/// All of an `InventoryItemFactory` but the dictionary: kept between chunk loads (making it reads every item script).
+pub struct ItemFactoryTables {
+    scripts: HashMap<String, ScriptInfo>,
+    recorded_media: RecordedMedia,
+    media_ids: HashSet<String>,
+    env: CreateEnv,
+}
+
+impl<'a> InventoryItemFactory<'a> {
+    pub fn from_tables(dictionary: &'a DictionaryData, t: ItemFactoryTables) -> Self {
+        InventoryItemFactory {
+            dictionary,
+            scripts: t.scripts,
+            recorded_media: t.recorded_media,
+            media_ids: t.media_ids,
+            env: t.env,
+        }
+    }
+
+    pub fn into_tables(self) -> ItemFactoryTables {
+        ItemFactoryTables {
+            scripts: self.scripts,
+            recorded_media: self.recorded_media,
+            media_ids: self.media_ids,
+            env: self.env,
+        }
+    }
+}
+
 impl ItemFactory for InventoryItemFactory<'_> {
     /// zombie.inventory.InventoryItemFactory.CreateItem (short): a valid dictionary entry whose script exists
     /// (`Moveables.*` types use the `Moveables.Moveable` script).

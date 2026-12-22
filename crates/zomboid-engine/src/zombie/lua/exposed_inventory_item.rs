@@ -1169,7 +1169,8 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     let new = super::item_uses::method(name)
         .or_else(|| super::item_wear::item_method(name))
         .or_else(|| super::item_state::method(class, name))
-        .or_else(|| super::transfer::item_method(name));
+        .or_else(|| super::transfer::item_method(name))
+        .or_else(|| super::floor_items::item_method(name));
     if new.is_some() {
         return new;
     }
@@ -1302,8 +1303,8 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         // InventoryItem.getWorldItem: `worldItem`, null for an item in an inventory
         "getWorldItem" => |_, _, cf, n| {
             want_args(n, true, 0)?;
-            with_item(cf, |_, _| Ok(()))?;
-            ret(cf, Object::Nil)
+            let w = super::container_items::world_item(&item_arg(cf, 0)?)?;
+            ret(cf, w.map_or(Object::Nil, |w| Object::Userdata(w)))
         },
         "getID" => |_, _, cf, n| {
             want_args(n, true, 0)?;
@@ -1438,6 +1439,21 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             }
             let v = with_item(cf, |i, _| item_name(s, i))?;
             ret_str(cf, Some(&v))
+        },
+        "getDisplayName" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_item(cf, |i, _| Ok(i.name.clone()))?;
+            ret_str(cf, v.as_deref())
+        },
+        // InventoryItem.setName: at most 256 characters
+        "setName" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let name = super::exposed_methods::string_arg_nn(cf, 1)?;
+            let name: Vec<u16> = name.encode_utf16().take(256).collect();
+            let u = item_arg(cf, 0)?;
+            let place = super::item_place::item_of(&u)?.place();
+            write_item(&place, |i| i.name = Some(String::from_utf16_lossy(&name)))?;
+            Ok(0)
         },
         // InventoryItem.isHidden: `scriptItem.isHidden()` (the Hidden parameter)
         "isHidden" => |s, _, cf, n| {

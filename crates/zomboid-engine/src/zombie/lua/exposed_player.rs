@@ -140,7 +140,8 @@ pub struct GridSquareObject {
 /// The `index`-th zombie.iso.IsoObject of a loaded square (its class: the object's own).
 pub struct MapObjectObject {
     pub at: (i32, i32, i32),
-    pub index: usize,
+    /// moves down when an object before it goes; past the end for one taken off its square
+    pub index: std::cell::Cell<usize>,
     class: &'static JavaClass,
     /// `container`, then `secondaryContainers`, as Lua values (made by the first getContainerByIndex)
     containers: RefCell<Option<Vec<Rc<super::exposed_item_container::MapContainerObject>>>>,
@@ -155,13 +156,28 @@ impl MapObjectObject {
     fn new(at: (i32, i32, i32), index: usize, class: &'static JavaClass) -> Rc<MapObjectObject> {
         Rc::new_cyclic(|me| MapObjectObject {
             at,
-            index,
+            index: std::cell::Cell::new(index),
             class,
             containers: RefCell::new(None),
             floor_item: RefCell::new(None),
             mod_data: RefCell::new(None),
             me: me.clone(),
         })
+    }
+    /// A ground object made from Lua, and its item (`setWorldItem`).
+    pub(super) fn on_floor(
+        at: (i32, i32, i32),
+        index: usize,
+        class: &str,
+        item: &Rc<dyn Userdata>,
+    ) -> Result<Rc<MapObjectObject>, Fail> {
+        let o = MapObjectObject::new(at, index, class_named(class));
+        *super::item_place::item_of(item)?.world_item.borrow_mut() = Some(o.weak());
+        *o.floor_item.borrow_mut() = Some(item.clone());
+        Ok(o)
+    }
+    pub(super) fn weak(&self) -> Weak<MapObjectObject> {
+        self.me.clone()
     }
     /// Runs `f` on the loaded object.
     fn with<R>(
@@ -173,7 +189,7 @@ impl MapObjectObject {
             let sq = g
                 .get_grid_square(self.at.0, self.at.1, self.at.2)
                 .ok_or_else(npe)?;
-            f(sq.objects.get(self.index).ok_or_else(npe)?, t)
+            f(sq.objects.get(self.index.get()).ok_or_else(npe)?, t)
         })
     }
     /// `getSprite().getProperties().get(name)`
@@ -240,6 +256,7 @@ impl MapObjectObject {
             v.extend(o.containers.iter().map(|c| ItemContainer {
                 r#type: c.type_name.clone(),
                 capacity: c.capacity,
+                container_position: c.container_position.clone(),
                 ..ItemContainer::default()
             }));
             Ok(v)
@@ -481,7 +498,9 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         return cell_method(name);
     }
     if class == "zombie.iso.IsoGridSquare" {
-        return super::transfer::square_method(name).or_else(|| square_method(name));
+        return super::transfer::square_method(name)
+            .or_else(|| super::floor_items::square_method(name))
+            .or_else(|| square_method(name));
     }
     if class == "zombie.iso.IsoObject" || class.starts_with("zombie.iso.objects.Iso") {
         return map_object_method(name);
@@ -492,6 +511,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::item_wear::player_method(name)
         .or_else(|| super::timed_action::player_method(name))
         .or_else(|| super::transfer::player_method(name))
+        .or_else(|| super::floor_items::player_method(name))
     {
         return Some(f);
     }
@@ -602,6 +622,26 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                     return ret(cf, Object::Nil);
                 }
                 super::exposed_character::part(cf, p, super::exposed_character::SURVIVOR_DESC)
+            })
+        },
+        // IsoGameCharacter.isRecipeActuallyKnown(String): isRecipeKnown(name, true). ScriptManager.getRecipe finds
+        // nothing: the game has no `recipe` script. NOT PORTED: (CraftRecipe)
+        "isRecipeActuallyKnown" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            if let Object::Userdata(_) = cf.get(1) {
+                return Err(super::item_place::not_ported(
+                    "IsoGameCharacter.isRecipeActuallyKnown of a CraftRecipe",
+                ));
+            }
+            let name = super::exposed_methods::string_arg(cf, 1)?;
+            player!(cf, p, {
+                let v = {
+                    let player = p.player.borrow();
+                    let c = &player.character;
+                    c.cheats.is_set("KnowAllRecipes")
+                        || name.is_some_and(|name| c.known_recipes.contains(&name))
+                };
+                ret_bool(cf, v)
             })
         },
         // IsoGameCharacter.hasTrait(CharacterTrait): `characterTraits.get(trait)`; hasTrait(CharacterTrait...)
@@ -1558,6 +1598,17 @@ fn square_method(name: &str) -> Option<Imp> {
                 .ok_or_else(npe)?;
             let outside = square_is_outside(s, (q.x, q.y, q.z))?;
             ret_bool(cf, outside)
+        },
+        // IsoGridSquare.isFree. NOT PORTED: `movingObjects`, which the session does not keep (none are counted)
+        "isFree" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let count = super::exposed_methods::bool_arg(cf, 1)?;
+            let (x, y, z) = square_xyz(cf)?;
+            let free = with_world(s, |g, _| {
+                let sq = g.get_grid_square(x, y, z).ok_or_else(npe)?;
+                Ok(sq.is_free(count, false))
+            })?;
+            ret_bool(cf, free)
         },
         // IsoGridSquare.getWorldObjects: `worldObjects`, the floor items among `objects`
         // shortcut: a new list per call where Java returns the square's own list; one list per square once a caller

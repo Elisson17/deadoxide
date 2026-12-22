@@ -278,6 +278,8 @@ impl App {
         }
         // the world window's devices (session_ui::SessionInput), as Mouse.update / GameKeyboard.update read them
         let inp = crate::session_ui::input();
+        crate::session_ui::with_input(|i| i.wheel = 0.0);
+        self.session.mouse_wheel(inp.wheel);
         if inp.window.0 > 0 && inp.window.1 > 0 {
             self.display_size = inp.window;
         }
@@ -337,9 +339,11 @@ impl App {
             &self.session.lm.statics,
             crate::session_ui::status().climate,
         );
+        let t_world = std::time::Instant::now();
         if let Err(e) = self.session.follow_saved_world() {
             eprintln!("ingame: the saved world for the UI: {e}");
         }
+        let t_ui = std::time::Instant::now();
         drop(
             self.session
                 .frame(do_tick)
@@ -349,6 +353,10 @@ impl App {
             crate::session_ui::push_changes(changes);
         }
         crate::session_ui::push_world_requests(self.session.take_world_requests());
+        let (before, world, ui) = (t_world - frame, t_ui - t_world, t_ui.elapsed());
+        if (before + world + ui).as_millis() >= 6 {
+            log::debug!("session frame: input {before:.1?}, saved world {world:.1?}, UI {ui:.1?}");
+        }
         self.upload_animated();
         // SoundManager.Update (once per GameWindow frame): the music with the session's music state
         let sm = self.session.loading.sound;
@@ -371,7 +379,11 @@ impl App {
         let sprites = self.session.sprites();
         let draws = &sprites.sprite[..sprites.num_sprites];
         let avatars = self.session.menu_avatars();
-        if draws == self.last_ui.as_slice() && avatars == self.last_avatars {
+        let ui_fps = self.session.core_option_int("optionUiRenderFps");
+        if draws == self.last_ui.as_slice()
+            && avatars == self.last_avatars
+            && !self.avatar_previews.moves(&avatars, ui_fps)
+        {
             return Ok(false);
         }
         self.last_ui = draws.to_vec();
@@ -481,6 +493,8 @@ impl App {
                 .frame(do_tick)
                 .map_err(|e| anyhow::anyhow!(e))?,
         );
+        // no world scene yet: a zoom asked for here must not wait for it
+        self.session.take_world_requests();
         let mut pixels_changed = self.upload_animated();
         // SoundManager.Update (once per GameWindow frame): the music with the session's music state
         let sm = self.session.loading.sound;
@@ -857,6 +871,9 @@ impl ApplicationHandler for App {
                         (position.y * f64::from(self.size.1) / f64::from(sz.height.max(1))) as i32,
                     );
                 }
+            }
+            WindowEvent::MouseWheel { delta, .. } if !self.unfocused => {
+                self.session.mouse_wheel(wheel_notches(delta));
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 use winit::event::MouseButton as B;
@@ -1642,6 +1659,14 @@ pub fn run(
     };
     el.run_app(&mut flow)?;
     Ok(())
+}
+
+/// winit's scroll as GLFW's y offset (one a notch).
+pub(crate) fn wheel_notches(delta: winit::event::MouseScrollDelta) -> f64 {
+    match delta {
+        winit::event::MouseScrollDelta::LineDelta(_, y) => f64::from(y),
+        winit::event::MouseScrollDelta::PixelDelta(p) => p.y / 40.0,
+    }
 }
 
 /// winit's physical key as the GLFW key code a GLFW window reports for it (GLFW_KEY_*, US layout positions; -1:

@@ -189,6 +189,32 @@ impl IsoGridSquare {
         removed
     }
 
+    /// `objects.add(obj)`, `worldObjects.add(obj)` of an IsoWorldInventoryObject, from its saved form.
+    pub fn add_floor_object(
+        &mut self,
+        sprites: &mut IsoSpriteManager,
+        name: Option<String>,
+        save: crate::zombie::iso::chunk_save::ObjectSave,
+    ) {
+        let mut obj = IsoObject::new(
+            super::iso_object::ObjectKind::IsoWorldInventoryObject,
+            Some(sprites.create_sprite(None)),
+        );
+        obj.name = name;
+        obj.save = Some(Box::new(save));
+        if self.save.is_none() {
+            self.save = Some(Box::new(crate::zombie::iso::chunk_save::SquareSave {
+                overlay_done: self.overlay_done,
+                ..Default::default()
+            }));
+        }
+        let at = self.objects.len();
+        if let Some(s) = &mut self.save {
+            s.world_objects.push(at);
+        }
+        self.objects.push(obj);
+    }
+
     /// Insert a non-world-item object while keeping native square membership indexes.
     pub fn insert_object(&mut self, index: usize, object: IsoObject) {
         self.objects.insert(index, object);

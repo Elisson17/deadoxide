@@ -169,7 +169,10 @@ impl DesktopPlayer {
         r: &WorldRequest,
     ) -> Result<bool, String> {
         match r {
-            WorldRequest::Door { .. } | WorldRequest::Curtain { .. } => match worker {
+            WorldRequest::Door { .. }
+            | WorldRequest::Curtain { .. }
+            | WorldRequest::AddFloorItem { .. }
+            | WorldRequest::RemoveFloorItem { .. } => match worker {
                 Some(w) => w.set_object(r.clone()).map(|()| false),
                 None => scene.set_object(r).map(|()| true),
             },
@@ -178,6 +181,13 @@ impl DesktopPlayer {
                 base.set_forward_direction(*x, *y).map(|()| false)
             }
             WorldRequest::Zoom(_) => Err("the window's own".into()),
+            WorldRequest::NullifyAiming => {
+                let p = &mut self.controller.player;
+                p.force_aim = false;
+                p.charging = false;
+                p.aiming = false;
+                Ok(false)
+            }
             WorldRequest::Walk(_, None) => {
                 if matches!(
                     self.door_context_job,

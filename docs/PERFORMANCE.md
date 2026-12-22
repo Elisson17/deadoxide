@@ -700,3 +700,19 @@ separate CSV paths for each option. Neither unbounded frame submission
 nor a wgpu timestamp for the main encoder proves visible-refresh FPS;
 long CPU blocking inside `get_current_texture` may be caused by
 driver/compositor scheduling rather than GPU shader work.
+
+### New chunks while walking (2026-12-22, Windows, release build)
+
+A chunk arriving no longer re-sends whole atlas pages, depth buffers or item scripts. Same save, same fixed walk
+(9 `ISWalkToTimedAction` legs, 38 chunk commits, one window, no other build running), one run of each build:
+
+| | commit 6d7fd3b | this change |
+|---|---|---|
+| frames shown over 30 ms apart | 22 of 2004 | 0 of 2000 |
+| frames shown over 40 ms apart | 17 | 0 |
+| longest gap | 50.5 ms | 29.3 ms |
+| CPU per frame p50 / p95 / p99 | 4.33 / 9.99 / 15.46 ms | 4.18 / 8.92 / 13.34 ms |
+
+`--stream-benchmark 720` (no window pacing), two runs each: frames over 8 ms 36/27 -> 4/7, p99 12.5/11.1 -> 7.0/7.3 ms.
+A second, unscripted walk of the new build still showed 3 gaps over 30 ms (longest 45.9 ms).
+UNKNOWN: the same walk in the original game; "faster than the original" is not measured.

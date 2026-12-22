@@ -459,16 +459,26 @@ pub fn expose_all(statics: &Rc<JavaStatics>, thread: &mut KahluaThread) -> R<()>
                 KahluaTableImpl::rawset(&env, Object::str(g), Object::Table(container.clone()));
             }
         }
-        // zombie.core.GameMode.TUTORIAL was added after the original exposure snapshot.
+        // the zombie.core.GameMode constants added after the original exposure snapshot
         if class.name == "zombie.core.GameMode" {
-            let mode = exposed_methods::static_object(
-                statics, thread, class.name, "TUTORIAL", class, "Tutorial",
-            )?;
-            statics
-                .fields
-                .borrow_mut()
-                .insert((class.name, "TUTORIAL"), mode.clone());
-            KahluaTableImpl::rawset(&container, Object::str("TUTORIAL"), mode);
+            for (field, id) in [
+                ("TUTORIAL", "Tutorial"),
+                ("MULTIPLAYER", "Multiplayer"),
+                ("A_REALLY_CDDA", "A Really CD DA"),
+                ("WINTER_IS_COMING", "Winter is Coming"),
+                ("TWENTY_HEIGHT_MINUTES_LATER", "28 Minutes Later"),
+                ("TOP_OF_THE_WORLD", "Top Of The World"),
+                ("IN_THE_WOODS", "In The Woods"),
+                ("THE_BUNKER", "The Bunker"),
+            ] {
+                let mode =
+                    exposed_methods::static_object(statics, thread, class.name, field, class, id)?;
+                statics
+                    .fields
+                    .borrow_mut()
+                    .insert((class.name, field), mode.clone());
+                KahluaTableImpl::rawset(&container, Object::str(field), mode);
+            }
         }
         for (key, s) in c.statics {
             let value = match *s {

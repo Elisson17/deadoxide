@@ -266,6 +266,66 @@ impl BodyDamage {
         self.overall_body_health = 100.0 - damage.min(100.0);
     }
 
+    /// The clothes zombie.characters.IsoGameCharacter.Bandages.update puts on the character: a bandage (bloody when
+    /// dirty) and the wounds of each part, by item type. NOT PORTED: the items themselves in the inventory, so an
+    /// inventory that holds the bandage model already does not matter here.
+    pub fn wound_models(&self, female: bool) -> Vec<String> {
+        let gender = if female { "Female" } else { "Male" };
+        let mut out: Vec<String> = Vec::new();
+        let mut add = |model: String| {
+            // the head and the neck share their wounds; an item type is worn once
+            if !out.contains(&model) {
+                out.push(model);
+            }
+        };
+        for (part, (bandage, wound)) in self.body_parts.iter().zip(body_part_type::WOUND_MODELS) {
+            if part.bandaged {
+                let dirty = if part.bandage_life <= 0.0 {
+                    "_Blood"
+                } else {
+                    ""
+                };
+                add(format!("{bandage}{dirty}"));
+            }
+            let kinds = [
+                (part.bitten, "Bite"),
+                (part.scratched, "Scratch"),
+                (part.cut, "Laceration"),
+            ];
+            for (_, kind) in kinds.iter().filter(|(on, _)| *on && !wound.is_empty()) {
+                add(format!("{wound}{kind}_{gender}"));
+            }
+        }
+        out
+    }
+
+    /// zombie.characters.BodyDamage.BodyDamage.ReduceGeneralHealth, after its `forceAwake`
+    pub(super) fn reduce_health_of_all_parts(&mut self, val: f32) {
+        if !(val <= 0.0) {
+            let per_part = val / body_part_type::MAX as f32;
+            for i in 0..body_part_type::MAX {
+                self.body_parts[i]
+                    .reduce_health(per_part / body_part_type::get_damage_modifyer(i as i32));
+            }
+        }
+    }
+
+    /// zombie.characters.BodyDamage.BodyDamage.UpdateTemperatureState for the live player, without the forced awakening
+    /// and `setMoveSpeed`. True when the cold killed it (`setHealth(0)`).
+    pub fn update_live_temperature_state(&mut self) -> bool {
+        if self.cold_damage_stage > 0.0 {
+            let max_health = 100.0 - self.cold_damage_stage * 100.0;
+            if max_health <= 0.0 {
+                return true;
+            }
+            if self.overall_body_health > max_health {
+                self.reduce_health_of_all_parts(self.overall_body_health - max_health);
+                self.refresh_local_injury_health();
+            }
+        }
+        false
+    }
+
     /// zombie.characters.BodyDamage.BodyDamage.Update: the no-painkiller
     /// branch of pain accumulation, before DamageUpdate.
     pub fn refresh_local_injury_pain(

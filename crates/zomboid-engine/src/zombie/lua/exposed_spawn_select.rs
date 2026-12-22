@@ -51,6 +51,13 @@ pub(super) fn game_mode_object(s: &Rc<super::exposer::JavaStatics>, id: &str) ->
         ("base", "sandbox") => "SANDBOX",
         ("base", "tutorial") => "TUTORIAL",
         ("base", "challenges") => "CHALLENGES",
+        ("base", "multiplayer") => "MULTIPLAYER",
+        ("base", "a really cd da") => "A_REALLY_CDDA",
+        ("base", "winter is coming") => "WINTER_IS_COMING",
+        ("base", "28 minutes later") => "TWENTY_HEIGHT_MINUTES_LATER",
+        ("base", "top of the world") => "TOP_OF_THE_WORLD",
+        ("base", "in the woods") => "IN_THE_WOODS",
+        ("base", "the bunker") => "THE_BUNKER",
         _ => return Object::Nil,
     };
     s.field("zombie.core.GameMode", field)

@@ -798,6 +798,11 @@ impl MenuSession {
             .set(x, y, down, now_ms);
     }
 
+    /// The host's wheel, in notches (positive away from the user), for the next `mouse`.
+    pub fn mouse_wheel(&self, notches: f64) {
+        self.lm.statics.state.mouse.borrow_mut().scroll(notches);
+    }
+
     /// KeyboardState's poll with the host's keys down (LWJGL key codes, org::lwjglx::input::key_codes).
     pub fn keyboard(&self, keys_down: &[usize]) {
         self.lm

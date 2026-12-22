@@ -416,7 +416,10 @@ pub(super) fn do_remove_item(c: &Rc<dyn Userdata>, item: &Rc<dyn Userdata>) -> R
         Some(index) => take_out(c, index, item),
         // `items.remove` finds nothing, `container` is null all the same
         None => {
-            item_of(item)?.no_container.set(true);
+            let o = item_of(item)?;
+            if container_of(o)?.is_some() {
+                o.no_container.set(true);
+            }
             Ok(())
         }
     }

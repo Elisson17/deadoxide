@@ -3,11 +3,12 @@ use std::fmt::Write as _;
 use std::path::Path;
 use zomboid_engine::zombie::core::random::rand_abstract::RandAbstract;
 use zomboid_engine::zombie::inventory::inventory_item_factory::InventoryItemFactory;
-use zomboid_engine::zombie::iso::chunk_save::SaveLoadContext;
+use zomboid_engine::zombie::iso::chunk_save::{ClassSave, SaveLoadContext};
 use zomboid_engine::zombie::iso::iso_chunk::IsoChunk;
 use zomboid_engine::zombie::iso::iso_meta_grid::IsoMetaGrid;
 use zomboid_engine::zombie::iso::iso_world::IsoWorld;
 use zomboid_engine::zombie::lua::client_boot::{MenuSession, MenuState};
+use zomboid_engine::zombie::lua::exposed_doors::WorldRequest;
 use zomboid_engine::zombie::radio::media::recorded_media::RecordedMedia;
 use zomboid_engine::zombie::scripting::script_manager::ScriptManager;
 use zomboid_engine::zombie::world::dictionary_data::DictionaryData;
@@ -469,6 +470,7 @@ fn continue_reads_a_save_the_game_wrote() {
     let mut compared = 0;
     let mut unread = Vec::new();
     let mut objects = 0;
+    let (mut written, mut refused) = (0, std::collections::BTreeSet::new());
     for slot in map0.chunks_swap_a.iter().flatten() {
         let c = &g.chunks.chunks[*slot];
         let file = real.join(format!("map/{}/{}.bin", c.wx, c.wy));
@@ -517,11 +519,58 @@ fn continue_reads_a_save_the_game_wrote() {
                         e.z
                     );
                     objects += e.objects.len();
+                    let containers = e.objects.iter().filter_map(|o| o.save.as_ref());
+                    for item in containers
+                        .flat_map(|v| &v.containers)
+                        .flat_map(|c| &c.items)
+                    {
+                        // `save_changed` against the bytes the game wrote, then with a change of the base part
+                        // (identical items share the first one's bytes: theirs differ by the id)
+                        let mut own = item.raw.clone();
+                        own[7..11].copy_from_slice(&item.id.to_be_bytes());
+                        let mut same = item.save_changed(&factory).expect("as read");
+                        if [item.color_red, item.color_green, item.color_blue] != [1.0; 3]
+                            && same.len() == own.len() + 4
+                        {
+                            // InventoryItem.load makes a rolled colour a custom one: the next save has its 4 bytes too
+                            own[11] |= 16;
+                            let size = i32::from_be_bytes([own[0], own[1], own[2], own[3]]) + 4;
+                            own[..4].copy_from_slice(&size.to_be_bytes());
+                            let at = (0..own.len())
+                                .find(|&i| same[i] != own[i])
+                                .unwrap_or(own.len());
+                            same.drain(at..at + 4);
+                        }
+                        assert_eq!(same, own);
+                        let mut turned = item.clone();
+                        (turned.favorite, turned.world_z_rotation) = (true, 90.0);
+                        match turned.save_changed(&factory) {
+                            Ok(raw) => {
+                                let mut b = zomboid_engine::java_nio::ByteBuffer::wrap(&raw);
+                                let mut back = zomboid_engine::zombie::inventory::inventory_item::InventoryItem::load_item(
+                                    &mut b,
+                                    zomboid_engine::zombie::iso::chunk_save::WORLD_VERSION,
+                                    &factory,
+                                )
+                                .expect("reads back")
+                                .expect("an item");
+                                back.raw.clone_from(&turned.raw);
+                                assert_eq!(back, turned);
+                                written += 1;
+                            }
+                            Err(e) => {
+                                assert!(e.contains("not ported"), "{e}");
+                                refused.insert(item.full_type.clone());
+                            }
+                        }
+                    }
                 }
             }
         }
         compared += 1;
     }
+    eprintln!("items written after a change: {written}, refused types: {refused:?}");
+    assert!(written > 0);
     unread.sort();
     let mut gaps = w.chunk_gaps.clone();
     gaps.sort();
@@ -1141,6 +1190,17 @@ fn escape_opens_and_closes_the_pause_menu() {
     let _ = std::fs::remove_dir_all(&cache);
 }
 
+/// The thermal nodes of `live` take `worn`, as `PlayerChanges::apply` puts it on the simulated player.
+fn dress(
+    live: &mut zomboid_engine::zombie::lua::session_player::SimulatedPlayerState,
+    worn: &zomboid_engine::zombie::lua::session_player::WornLayers,
+) {
+    let thermo = live.body_damage.thermoregulator.as_mut();
+    for (part, node) in &mut thermo.expect("a player's body").nodes {
+        node.clothing = worn.get(part).cloned().unwrap_or_default();
+    }
+}
+
 /// The state the world scene would hand over for the session's own player.
 fn simulated(s: &MenuSession) -> zomboid_engine::zombie::lua::session_player::SimulatedPlayerState {
     use zomboid_engine::zombie::lua::session_player::SimulatedPlayerState;
@@ -1416,6 +1476,87 @@ fn inventory_windows_draw_and_the_pause_menu_dims_the_world() {
     ] {
         s.run_lua(lua).expect(lua);
     }
+    // the wheel goes to the element under the mouse that takes it, else to the camera's zoom
+    s.run_lua(
+        "wheel = {}
+         wheelBox = ISUIElement:new(0, 0, 50, 50)
+         wheelBox:initialise() wheelBox:addToUIManager() wheelBox:bringToTop()
+         function wheelBox:onMouseWheel(del) table.insert(wheel, del) return true end",
+    )
+    .expect("wheel element");
+    s.take_world_requests();
+    s.mouse_wheel(-2.0);
+    press(&mut s, &[]);
+    s.run_lua("assert(#wheel == 1 and wheel[1] == 1) wheelBox:removeFromUIManager()")
+        .expect("one wheel call");
+    assert_eq!(s.take_world_requests(), []);
+    s.mouse_wheel(1.0);
+    press(&mut s, &[]);
+    let zoom = s.take_world_requests();
+    assert!(
+        matches!(zoom[..], [WorldRequest::Zoom(-1)]),
+        "the wheel over no element zooms: {zoom:?}"
+    );
+    s.run_lua(
+        "assert(getWorld():getGameMode():toString() == 'Sandbox')
+         assert(getWorld():getGameMode() == GameMode.SANDBOX and getCore():getGameMode() ~= GameMode.MULTIPLAYER)
+         assert(getPlayer():getInventory():getContainerPosition() == nil)
+         assert(not getPlayer():isRecipeActuallyKnown('Herbalist'))
+         getPlayer():nullifyAiming()",
+    )
+    .expect("game mode, container position, aiming");
+    assert_eq!(s.take_world_requests(), [WorldRequest::NullifyAiming]);
+    // every item of the inventory lands on the ground and comes back, or is refused and stays; none is lost
+    s.run_lua(
+        "local p = getPlayer() local inv, q = p:getInventory(), p:getCurrentSquare()
+         local floor = ItemContainer.new('floor', nil, nil)
+         local all = {} for i = 1, inv:getItems():size() do all[i] = inv:getItems():get(i - 1) end
+         local before, down = q:getWorldObjects():size(), 0
+         for _, item in ipairs(all) do
+           local worn = p:isEquippedClothing(item) and item:getBodyLocation()
+           local _, why = pcall(ISTransferAction.transferItem, ISTransferAction, p, item, inv, floor, q)
+           local w = item:getWorldItem()
+           if w then
+             down = down + 1
+             assert(w:getItem() == item and w:getSquare() == q and not inv:contains(item))
+             assert(q:getWorldObjects():size() == before + 1)
+             ISTransferAction:transferItem(p, item, floor, inv, q)
+             assert(item:getWorldItem() == nil)
+             if worn then p:setWornItem(worn, item) end
+           end
+           assert(inv:contains(item), 'lost ' .. item:getFullType() .. ': ' .. tostring(why))
+           assert(q:getWorldObjects():size() == before)
+         end
+         print('dropped ' .. down .. ' of ' .. #all) assert(down > 0)",
+    )
+    .expect("the ground");
+    let ground = s.take_world_requests();
+    // what ISInventoryPane does with a berry nobody has identified yet
+    s.run_lua(
+        "local item = getPlayer():getInventory():getItems():get(0) local name = item:getDisplayName()
+         item:setName('Unknown') assert(item:getDisplayName() == 'Unknown') item:setName(name)",
+    )
+    .expect("an item renamed");
+    for pair in ground.chunks(2) {
+        let [WorldRequest::AddFloorItem { save, .. }, WorldRequest::RemoveFloorItem { id, .. }] =
+            pair
+        else {
+            panic!("{pair:?}");
+        };
+        let ClassSave::WorldInventory(w) = &save.class else {
+            panic!("{save:?}");
+        };
+        assert_eq!(w.item.as_ref().map(|i| i.id), Some(*id));
+        assert_eq!(w.raw_item[..4], (w.raw_item.len() as i32 - 4).to_be_bytes());
+    }
+    for l in
+        s.lm.thread
+            .out
+            .lines()
+            .filter(|l| l.starts_with("refused") || l.starts_with("dropped"))
+    {
+        eprintln!("{l}");
+    }
     // beside a filled container the loot window opens on it; away from every container only the floor is left. The
     // chunk files are read again on the way (follow_saved_world)
     s.run_lua(
@@ -1453,6 +1594,19 @@ fn inventory_windows_draw_and_the_pause_menu_dims_the_world() {
     // (Which effects each action has: the oracle `luaitems`.)
     let mut live = simulated(&s);
     (live.player_moving, live.running) = (false, false);
+    // the simulated player's body wears what the session's does (Thermoregulator.updateClothing)
+    s.sync_player(&live).expect("sync");
+    let worn = s
+        .player_changes(&live)
+        .and_then(|c| c.clothing)
+        .expect("the saved clothes");
+    println!("thermal layers: {worn:?}");
+    assert!(
+        worn[&zomboid_engine::zombie::characters::body_damage::body_part_type::TORSO_UPPER][0]
+            .insulation
+            > 0.0
+    );
+    dress(&mut live, &worn);
     s.sync_player(&live).expect("sync");
     s.run_lua(
         "setGameSpeed(1) local p = getPlayer() Worn = p:getWornItems():getItemByIndex(0) assert(Worn) \
@@ -1466,6 +1620,11 @@ fn inventory_windows_draw_and_the_pause_menu_dims_the_world() {
         "local p = getPlayer() assert(not p:isEquippedClothing(Worn)) assert(p:getCharacterActions():isEmpty())",
     )
     .expect("the action ended");
+    // taking clothes off changes the layers, if the piece had any, and nothing else
+    if let Some(changes) = s.player_changes(&live) {
+        dress(&mut live, &changes.clothing.expect("only the clothes"));
+    }
+    s.sync_player(&live).expect("sync");
     assert_eq!(s.player_changes(&live), None);
     s.run_lua(
         "local p = getPlayer() ISTimedActionQueue.add(ISWearClothing:new(p, Worn)) \

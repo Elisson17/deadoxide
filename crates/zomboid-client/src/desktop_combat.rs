@@ -119,6 +119,8 @@ pub(super) struct DesktopCombat {
     hours_survived: f64,
     wound_effects: Option<LiveWoundOutcome>,
     pub(super) climate: Option<zomboid_engine::zombie::iso::weather::climate_live::LiveClimate>,
+    /// `IsoWorld.isHydroPowerOn()` of the loaded world
+    pub(super) power_grid: bool,
     paths: Option<crate::desktop_zombie_paths::ResidentZombiePaths>,
     pub(super) profiling: bool,
     pub(super) sim_profile: crate::frame_profile::SimulationProfile,
@@ -505,6 +507,8 @@ impl DesktopPlayer {
         let days = (Self::inventory_clock(clock).get_world_age_hours() / 24.0).max(0.0) as i32;
         let world = self.combat.world.as_mut().ok_or("missing native world")?;
         // Renderer has no weather shader. Core default fog quality is zero.
+        self.combat.power_grid = clock
+            .is_none_or(|c| crate::lighting::power_grid_exists(c, self.assets.inventory_sandbox()));
         self.combat.climate = Some(crate::desktop_climate::init_desktop_climate(
             &self.equipment_root,
             st,

@@ -13,6 +13,10 @@ pub struct Mouse {
     pub ui_captured: [bool; 10],
     /// `timeRightPressed`: seconds the right button has been down
     pub time_right_pressed: f32,
+    /// `wheelDelta` (getWheelState): the notches since the last update, positive away from the user
+    pub wheel_delta: i32,
+    /// the scroll the host has reported since the last update (GLFW's y offsets, summed)
+    scrolled: f64,
 }
 
 impl Mouse {
@@ -29,6 +33,13 @@ impl Mouse {
         self.x = x;
         self.y = y;
         self.now_ms = now_ms;
+        // state.getDWheel(), then state.resetDWheel()
+        self.wheel_delta = std::mem::take(&mut self.scrolled) as i32;
+    }
+
+    /// The host's scroll events, read by the next update.
+    pub fn scroll(&mut self, y: f64) {
+        self.scrolled += y;
     }
 
     /// Mouse.getButtonCount (GLFW's 8 buttons)

@@ -39,6 +39,15 @@ pub struct PlayerCheats {
 }
 
 impl PlayerCheats {
+    /// PlayerCheats.isSet, by the name of the CheatType.
+    pub fn is_set(&self, name: &str) -> bool {
+        self.cheats
+            .iter()
+            .any(|&i| CHEAT_TYPES.get(i) == Some(&name))
+    }
+}
+
+impl PlayerCheats {
     /// zombie.characters.PlayerCheats.save: EnumSet size followed by cheat ordinals in enum order.
     pub fn save(&self, output: &mut ByteBufferWriter) {
         output.put_int(self.cheats.len() as i32);

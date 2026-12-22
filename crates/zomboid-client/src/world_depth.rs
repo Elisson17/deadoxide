@@ -179,6 +179,8 @@ pub struct WorldDepth {
     cut_masks: wgpu::Texture,
     cut_enabled: bool,
     cut_refresh: bool,
+    /// The scene accepted a snapshot these buffers do not show yet (`warm_scene`, then `sync_prepared`)
+    scene_pending: bool,
     cut_frame: CutawayFrame,
     cut_dirty: HashSet<ChunkKey>,
     /// the per-square light of the chunks' sprites (lighting.rs); `None` draws every sprite unlit
@@ -191,9 +193,9 @@ pub struct WorldDepth {
     depth_usage_index: DepthUsageIndex,
     page_remap: HashMap<Placement, PageSpriteBinding>,
     /// the names of the resident placements, kept between publications: finding one scans the whole atlas
-    placement_names: HashMap<Placement, String>,
+    placement_names: HashMap<Placement, std::sync::Arc<str>>,
     /// the names the staged snapshot draws, which its publication then need not look for
-    staged_names: Vec<String>,
+    staged_names: Vec<std::sync::Arc<str>>,
     /// the last `sync_placements` succeeded, so only a change of the scene asks for another
     placements_synced: bool,
     format: wgpu::TextureFormat,
@@ -226,7 +228,7 @@ struct PageSpriteBinding {
     assigned: bool,
     sprite: Sprite,
     own_slot: Option<(u32, u32)>,
-    name: String,
+    name: std::sync::Arc<str>,
     kind: SpriteDepthKind,
 }
 type PainterOrder = (i32, i32, i32, usize);
@@ -265,6 +267,11 @@ struct ChunkUsage {
     parents: HashSet<(Placement, String, bool)>,
     seams: HashSet<Placement>,
     roofs: HashSet<ChunkKey>,
+}
+fn shared_names(
+    names: Vec<(String, SpriteDepthKind)>,
+) -> Vec<(std::sync::Arc<str>, SpriteDepthKind)> {
+    names.into_iter().map(|(n, k)| (n.into(), k)).collect()
 }
 fn owner_chunk(id: FboSpriteIdentity) -> ChunkKey {
     (id.square.0.div_euclid(8), id.square.1.div_euclid(8))
@@ -634,6 +641,7 @@ impl WorldDepth {
             }),
             cut_enabled: false,
             cut_refresh: false,
+            scene_pending: false,
             cut_frame: CutawayFrame::default(),
             cut_dirty: HashSet::new(),
             light: None,
@@ -811,7 +819,8 @@ impl WorldDepth {
         color: &wgpu::Texture,
         scene: &Scene,
     ) -> Result<(), String> {
-        if self.cut_dirty.is_empty() {
+        // while a snapshot is on its way to the buffers the cut chunks wait for it: its pages are not committed
+        if self.cut_dirty.is_empty() || self.scene_pending {
             return Ok(());
         }
         let done = if self.uses_gpu_pages() {
@@ -873,9 +882,32 @@ impl WorldDepth {
         }
         Ok(result)
     }
+    /// The scene took a snapshot whose pages are prepared: `warm_scene` and `sync_prepared` bring it to the buffers.
+    pub fn scene_accepted(&mut self) {
+        self.scene_pending = true;
+    }
+    pub fn has_stage(&self) -> bool {
+        self.gpu_pages.as_ref().is_some_and(GpuPages::has_stage)
+    }
+    pub fn scene_pending(&self) -> bool {
+        self.scene_pending
+    }
+    /// Classifies stale chunks for the next `sync_prepared` until `budget_ms` passes; true when none is left.
+    pub fn warm_scene(&mut self, scene: &Scene, budget_ms: f64) -> Result<bool, String> {
+        if !self.uses_gpu_pages() {
+            return Ok(true);
+        }
+        let started = std::time::Instant::now();
+        while scene.warm_fbo_chunk(&self.static_flags, &mut self.render_info_cache)? {
+            if started.elapsed().as_secs_f64() * 1000. >= budget_ms {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
     fn page_requests(
         pages: &GpuPages,
-        names: &[(String, SpriteDepthKind)],
+        names: &[(std::sync::Arc<str>, SpriteDepthKind)],
     ) -> Result<Vec<PageRequest>, String> {
         let mut requests: BTreeMap<_, Vec<PageDepthRequest>> = BTreeMap::new();
         for (name, kind) in names {
@@ -908,7 +940,7 @@ impl WorldDepth {
         let Some(pages) = self.gpu_pages.as_mut() else {
             return Ok(true);
         };
-        let names = scene.prospective_sprite_depths(snapshot)?;
+        let names = shared_names(scene.prospective_sprite_depths(snapshot)?);
         let requests = Self::page_requests(pages, &names)?;
         self.staged_names = names.into_iter().map(|(name, _)| name).collect();
         pages.prepare(device, queue, &requests)
@@ -941,10 +973,10 @@ impl WorldDepth {
         // first entry retains the same global painter fallback precedence.
         let first = &self.depth_usage_index.0;
         self.placement_names.retain(|key, name| {
-            first.contains_key(key) && atlas.sprites.get(name).map(sprite_key) == Some(*key)
+            first.contains_key(key) && atlas.sprites.get(&**name).map(sprite_key) == Some(*key)
         });
         for name in self.staged_names.drain(..) {
-            if let Some(key) = atlas.sprites.get(&name).map(sprite_key) {
+            if let Some(key) = atlas.sprites.get(&*name).map(sprite_key) {
                 if first.contains_key(&key) {
                     self.placement_names.entry(key).or_insert(name);
                 }
@@ -954,7 +986,7 @@ impl WorldDepth {
             for (name, s) in &atlas.sprites {
                 let key = sprite_key(s);
                 if first.contains_key(&key) && !self.placement_names.contains_key(&key) {
-                    self.placement_names.insert(key, name.clone());
+                    self.placement_names.insert(key, name.as_str().into());
                 }
             }
         }
@@ -1010,7 +1042,7 @@ impl WorldDepth {
                 .get(&child)
                 .filter(|name| assigned(name).is_some())
             {
-                parent_names.insert(name.clone());
+                parent_names.insert(name.to_string());
             }
         }
         let mut parent_names: Vec<_> = parent_names.into_iter().collect();
@@ -1160,9 +1192,9 @@ impl WorldDepth {
             keep
         });
         for (name, kind) in names {
-            let sprite = *atlas.sprites.get(&name).ok_or("missing scene sprite")?;
+            let sprite = *atlas.sprites.get(&*name).ok_or("missing scene sprite")?;
             let key = sprite_key(&sprite);
-            let own_slot = self.parent_slots.get(&name).copied();
+            let own_slot = self.parent_slots.get(&*name).copied();
             if let Some(old) = self.page_remap.get_mut(&key).filter(|old| {
                 old.name == name
                     && old.kind == kind
@@ -1241,6 +1273,7 @@ impl WorldDepth {
         scene: &Scene,
     ) -> Result<(), String> {
         let timing = std::time::Instant::now();
+        self.scene_pending = false;
         let chunks = scene.fbo_chunks_cached(&self.static_flags, &mut self.render_info_cache)?;
         let (hits, misses) = self.render_info_cache.last_counts();
         let (updated, removed) = self.render_info_cache.last_changed_chunks();
@@ -1534,7 +1567,7 @@ impl WorldDepth {
         match self.gpu_pages.as_ref() {
             Some(pages) => Ok(Some(Self::page_requests(
                 pages,
-                &Self::scene_sprite_depths(scene)?,
+                &shared_names(Self::scene_sprite_depths(scene)?),
             )?)),
             None => Ok(None),
         }
@@ -1562,7 +1595,7 @@ impl WorldDepth {
         scene: &Scene,
     ) -> Result<(), String> {
         if let Some(pages) = self.gpu_pages.as_mut() {
-            let names = Self::scene_sprite_depths(scene)?;
+            let names = shared_names(Self::scene_sprite_depths(scene)?);
             let requests = Self::page_requests(pages, &names)?;
             pages.wait(device, queue, &requests)?;
         } else {

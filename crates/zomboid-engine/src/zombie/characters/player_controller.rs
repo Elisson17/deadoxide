@@ -2647,6 +2647,16 @@ pub struct PlayerController {
     climb_correction: Option<([f32; 2], [f32; 2])>,
     live_wounds: Option<super::body_damage::body_update::LiveWoundFacts>,
     wound_outcome: Option<super::body_damage::body_update::LiveWoundOutcome>,
+    air: Option<PlayerAir>,
+}
+
+/// What the Thermoregulator reads of the ClimateManager at the player's square.
+#[derive(Clone, Copy, Debug)]
+pub struct PlayerAir {
+    /// `getAirTemperatureForCharacter(character, false)` and `(character, true)`
+    pub temperature: f32,
+    pub with_wind: f32,
+    pub humidity: f32,
 }
 
 impl PlayerController {
@@ -2693,6 +2703,7 @@ impl PlayerController {
             climb_correction: None,
             live_wounds: None,
             wound_outcome: None,
+            air: None,
         })
     }
 
@@ -3717,6 +3728,57 @@ impl PlayerController {
         })
     }
 
+    /// The air of the tick to finish. Without it the body keeps its temperature.
+    pub fn set_air(&mut self, air: Option<PlayerAir>) {
+        self.air = air;
+    }
+
+    /// BodyDamage.Update's `thermoregulator.update()` and `UpdateTemperatureState()`. NOT PORTED here: `UpdateWetness`
+    /// (the skin and the clothes stay as wet as they are) and an exercise under way.
+    fn update_body_temperature(&mut self, time: PlayerFrameTime) -> Result<(), String> {
+        let Some(air) = self.air else {
+            return Ok(());
+        };
+        let attacking = self
+            .state
+            .melee_attack
+            .is_some_and(|a| !a.attack_type.is_empty());
+        let p = &mut self.player;
+        if p.is_dead() {
+            return Ok(());
+        }
+        let (sprinting, running) = (p.is_sprinting(), p.is_running());
+        let Some(thermo) = p.body_damage.thermoregulator.as_mut() else {
+            return Ok(());
+        };
+        let stage = thermo.update(&mut super::body_damage::thermoregulator::ThermoInputs {
+            stats: &mut p.stats,
+            parts: &p.body_damage.body_parts,
+            hypothermia: p.moodles.get_moodle_level(MoodleType::Hypothermia),
+            hyperthermia: p.moodles.get_moodle_level(MoodleType::Hyperthermia),
+            air_temperature: air.temperature,
+            air_and_wind: air.with_wind,
+            multiplier: time.multiplier,
+            gwsslu: time.world_seconds,
+            humidity: air.humidity,
+            weight: p.nutrition.weight,
+            capacity_weight: p.inventory.current_carry_weight()?,
+            max_weight: p.max_weight,
+            player_moving: p.player_moving,
+            sprinting,
+            running,
+            sneaking: p.sneaking,
+            current_speed: p.current_speed,
+            attacking: attacking.then_some(self.state.equipment_weapon),
+            fitness_exercise: false,
+        })?;
+        p.body_damage.cold_damage_stage = stage;
+        if p.body_damage.update_live_temperature_state() {
+            p.base.health = 0.0;
+        }
+        Ok(())
+    }
+
     /// IsoPlayer.update's `nutrition.update()`, after the movement. NOT PORTED: the damage of a weight below 35.
     fn update_nutrition(&mut self, world_seconds: f32) {
         let enabled = matches!(
@@ -3768,6 +3830,7 @@ impl PlayerController {
         if self.player.current_square.is_none() {
             return Err("player postupdate has no resolved square".into());
         }
+        self.update_body_temperature(time)?;
         self.update_nutrition(time.world_seconds);
         self.state.indoors = in_room;
         let severity = self
@@ -5727,6 +5790,54 @@ mod tests {
         let (current, next) = w.execute_climb(&mut p, 1.0).unwrap();
         assert!((current[1] - 20.35).abs() < 0.00001);
         assert_eq!(current, next);
+    }
+
+    /// BodyDamage.Update's thermoregulator over ten minutes of game: naked in the frost the skin cools and the core
+    /// follows, clothes slow it, and without the air nothing moves. (The numbers themselves: the oracle `body`.)
+    #[test]
+    #[ignore = "requires original game assets (PZ_ROOT)"]
+    fn real_player_asset_body_cools_in_the_frost() {
+        use crate::zombie::characters::body_damage::thermoregulator::{ClothingLayer, CORE};
+        let root = std::env::var_os("PZ_ROOT").expect("PZ_ROOT");
+        let fs = ZomboidFileSystem::init(std::path::Path::new(&root)).unwrap();
+        let assets = PlayerLocomotionAssets::load(&fs).unwrap();
+        let after = |air: Option<PlayerAir>, dressed: bool| {
+            let mut rand = RandAbstract::new(Random::new(42));
+            let mut c = PlayerController::new(test_player(&mut rand), &assets).unwrap();
+            let t = c.player.body_damage.thermoregulator.as_mut().unwrap();
+            for node in t.nodes.values_mut().filter(|_| dressed) {
+                node.clothing.push(ClothingLayer {
+                    insulation: 0.8,
+                    windresistance: 0.8,
+                    wetness: 0.0,
+                    condition: 100.0,
+                    has_hole: false,
+                });
+            }
+            c.set_air(air);
+            let time = PlayerFrameTime {
+                multiplier: 1.6,
+                thirty_fps_multiplier: 1.0,
+                real_seconds: 1.0 / 30.0,
+                animation_delta: 1.0 / 30.0,
+                delta_minutes_per_day: 1.0,
+                world_seconds: 0.8,
+            };
+            for _ in 0..750 {
+                c.update_body_temperature(time).unwrap();
+            }
+            let node = &c.player.body_damage.thermoregulator.as_ref().unwrap().nodes[&CORE];
+            (node.skin_celcius, node.celcius)
+        };
+        let frost = Some(PlayerAir {
+            temperature: -15.0,
+            with_wind: -20.0,
+            humidity: 0.5,
+        });
+        let (still, naked, dressed) = (after(None, false), after(frost, false), after(frost, true));
+        assert_eq!(still, (33.0, 37.0));
+        assert!(naked.0 < 32.0 && naked.1 < 37.0, "{naked:?}");
+        assert!(dressed.0 > naked.0, "{dressed:?} against {naked:?}");
     }
 
     /// The rates are Nutrition.updateCalories' for a character of 80 kg that stands (0.016 a second) and the modifier

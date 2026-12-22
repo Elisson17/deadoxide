@@ -469,6 +469,30 @@ impl Scene {
         flags: &StaticRenderFlags,
         cache: &mut StaticRenderInfoCache,
     ) -> Result<Vec<Arc<FboRenderChunk>>, String> {
+        self.update_fbo_chunks(flags, cache, usize::MAX)?;
+        Ok(cache.chunks.values().cloned().collect())
+    }
+
+    /// Classifies one stale chunk ahead of `fbo_chunks_cached`, which then finds it done and still reports it changed:
+    /// a publication's work can so be spread over several frames. False: no chunk is stale.
+    pub fn warm_fbo_chunk(
+        &self,
+        flags: &StaticRenderFlags,
+        cache: &mut StaticRenderInfoCache,
+    ) -> Result<bool, String> {
+        if self.presentation_bands.flat_levels.is_none() {
+            return Ok(false);
+        }
+        self.update_fbo_chunks(flags, cache, 1)
+    }
+
+    /// Classifies up to `limit` stale chunks; true when more may be stale.
+    fn update_fbo_chunks(
+        &self,
+        flags: &StaticRenderFlags,
+        cache: &mut StaticRenderInfoCache,
+        limit: usize,
+    ) -> Result<bool, String> {
         let state = self
             .state
             .as_ref()
@@ -498,6 +522,14 @@ impl Scene {
             .copied()
             .collect();
         changed.sort_unstable();
+        if limit != usize::MAX {
+            // a chunk without a revision is always stale: once per publication is enough
+            changed.retain(|&(wx, wy)| {
+                self.fbo_chunk_revision(wx, wy) != 0 || !cache.warmed.contains(&(wx, wy))
+            });
+        }
+        let more = changed.len() > limit;
+        changed.truncate(limit);
         // Fixed-region scenes and room filters publish only the flat stream.
         // Group it once, only when at least one of these chunks is stale.
         let mut fallback = HashMap::<(i32, i32), Vec<RenderEntry>>::new();
@@ -587,6 +619,11 @@ impl Scene {
             ));
         }
         // Publish only after every newly classified square validated.
+        if limit != usize::MAX {
+            cache.warmed.extend(changed);
+            cache.chunks.extend(replacements);
+            return Ok(more);
+        }
         for key in &removed {
             cache.chunks.remove(key);
         }
@@ -596,9 +633,12 @@ impl Scene {
         }
         cache.last_hits =
             cache.chunks.values().map(|c| c.square_count).sum::<usize>() - cache.last_misses;
-        cache.last_changed = changed;
+        let mut warmed = std::mem::take(&mut cache.warmed);
+        warmed.retain(|key| cache.chunks.contains_key(key));
+        warmed.extend(changed);
+        cache.last_changed = warmed.into_iter().collect();
         cache.last_removed = removed;
-        Ok(cache.chunks.values().cloned().collect())
+        Ok(false)
     }
 
     fn append_fbo_chunk_square(
@@ -898,6 +938,8 @@ pub struct StaticRenderInfoCache {
     last_hits: usize,
     last_misses: usize,
     last_changed: Vec<(i32, i32)>,
+    /// chunks `warm_fbo_chunk` classified, not reported by `last_changed_chunks` yet
+    warmed: std::collections::BTreeSet<(i32, i32)>,
     last_removed: Vec<(i32, i32)>,
 }
 impl StaticRenderInfoCache {

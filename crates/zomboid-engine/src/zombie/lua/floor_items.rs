@@ -1,0 +1,370 @@
+//! Items put on the ground and taken from it by Lua: zombie.iso.IsoGridSquare.AddWorldInventoryItem, removeWorldObject
+//! and transmitRemoveItemFromSquare, and what `ISTransferAction` asks on the way.
+//!
+//! The session's square changes at once; the world scene, which draws and saves the world, gets the same change as a
+//! `WorldRequest`. NOT PORTED: corpses, generators, animals, radios and items with a FluidContainer on the ground, and
+//! items whose changes this port cannot write yet (`InventoryItem::save_changed`): such an item goes back to the
+//! player's inventory with an error, so that it is not lost.
+use std::rc::Rc;
+
+use super::exposed_doors::WorldRequest;
+use super::exposed_inventory_item::write_item;
+use super::exposed_methods::{
+    bool_arg, float_arg, npe, ret, ret_bool, ret_float, ret_int, this, want_args,
+};
+use super::exposed_player::{
+    player_receiver, square_arg, square_xyz, with_tables, GridSquareObject, IsoPlayerObject,
+    MapObjectObject,
+};
+use super::exposer::{Fail, Imp, JavaStatics};
+use super::item_place::{add_item, do_remove_item, item_of, not_ported, read_item};
+use super::world_init_host::ChunkTables;
+use crate::se::krka::kahlua::vm::coroutine::FrameRef;
+use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
+use crate::se::krka::kahlua::vm::object::{Object, Userdata};
+use crate::zombie::inventory::inventory_item::InventoryItem;
+use crate::zombie::inventory::inventory_item_factory::InventoryItemFactory;
+use crate::zombie::iso::chunk_save::{ClassSave, ObjectSave, WorldInventorySave};
+use crate::zombie::iso::iso_grid_square::GetSquare;
+
+const WORLD_OBJECT: &str = "zombie.iso.objects.IsoWorldInventoryObject";
+
+/// The bytes of the item as it lies on the ground, turned by the constructor of the world object. An item whose
+/// writer is missing keeps the turn it was loaded with.
+fn saved_bytes(
+    s: &Rc<JavaStatics>,
+    before: &InventoryItem,
+    now: &InventoryItem,
+) -> Result<Vec<u8>, Fail> {
+    let client = s.state.client.borrow().clone();
+    let shared = client
+        .as_ref()
+        .and_then(|c| c.shared.get())
+        .ok_or_else(npe)?;
+    let tables = s.state.world_tables.borrow().clone().ok_or_else(npe)?;
+    let mut tables = tables.borrow_mut();
+    let Some(Ok(t)) = tables.as_mut() else {
+        return Err(npe());
+    };
+    let ChunkTables {
+        dictionary,
+        sprites,
+        alias,
+        recorded_media,
+        recorded_media_lua,
+        item_factory,
+        ..
+    } = &mut **t;
+    let factory = match item_factory.take() {
+        Some(made) => InventoryItemFactory::from_tables(dictionary, made),
+        None => {
+            let mut f = InventoryItemFactory::new(
+                dictionary,
+                &shared.scripts,
+                recorded_media.clone(),
+                recorded_media_lua,
+            );
+            f.set_flatpack_sprites(sprites, alias);
+            f
+        }
+    };
+    let bytes = now
+        .save_changed(&factory)
+        .or_else(|_| before.save_changed(&factory));
+    *item_factory = Some(factory.into_tables());
+    bytes.map_err(|e| not_ported(&e))
+}
+
+/// zombie.iso.IsoGridSquare.AddWorldInventoryItem(InventoryItem, float, float, float, boolean)
+fn add_world_inventory_item(
+    s: &Rc<JavaStatics>,
+    q: &GridSquareObject,
+    item: &Rc<dyn Userdata>,
+    (mut xoff, mut yoff, zoff): (f32, f32, f32),
+) -> Result<(), Fail> {
+    let before = read_item(item, |i| Ok(i.clone()))?;
+    let what = if before.full_type.contains(".Generator") {
+        Some("a generator")
+    } else if ["Base.CorpseMale", "Base.CorpseFemale", "Base.CorpseAnimal"]
+        .iter()
+        .any(|c| before.full_type.eq_ignore_ascii_case(c))
+    {
+        Some("a corpse")
+    } else if before.components.is_some() {
+        Some("an item with entity components")
+    } else {
+        None
+    };
+    if let Some(what) = what {
+        return Err(not_ported(&format!(
+            "IsoGridSquare.AddWorldInventoryItem of {what} ({})",
+            before.full_type
+        )));
+    }
+    // IsoWorldInventoryObject.<init>
+    let client = s.state.client.borrow().clone().ok_or_else(npe)?;
+    let mut now = before.clone();
+    {
+        let mut rand = client.rand_standard.borrow_mut();
+        now.world_x_rotation = 0.0;
+        now.world_y_rotation = 0.0;
+        if now.world_z_rotation < 0.0 {
+            now.world_z_rotation = rand.next_range(0, 360) as f32;
+        }
+        if xoff == 0.0 {
+            xoff = rand.next(1000) as f32 / 1000.0f32;
+        }
+        if yoff == 0.0 {
+            yoff = rand.next(1000) as f32 / 1000.0f32;
+        }
+    }
+    let raw_item = saved_bytes(s, &before, &now)?;
+    let mut drop_time = 0.0;
+    super::exposed_game_time::with_game_time(s, |g| drop_time = g.get_world_age_hours());
+    let at = (q.x, q.y, q.z);
+    let save = ObjectSave {
+        key_id: now.key_id,
+        class: ClassSave::WorldInventory(Box::new(WorldInventorySave {
+            xoff,
+            yoff,
+            zoff,
+            offset_x: 0.0,
+            offset_y: 0.0,
+            item: Some(now.clone()),
+            raw_item,
+            drop_time,
+            ignore_remove_sandbox: false,
+            extended_placement: false,
+        })),
+        ..ObjectSave::default()
+    };
+    // `objects` first, so that the new one is appended to the same list
+    let list = q.objects(s)?;
+    let index = {
+        let grid = s.state.world_grid.borrow().clone().ok_or_else(npe)?;
+        let tables = s.state.world_tables.borrow().clone().ok_or_else(npe)?;
+        let (mut grid, mut tables) = (grid.borrow_mut(), tables.borrow_mut());
+        let Some(Ok(t)) = tables.as_mut() else {
+            return Err(npe());
+        };
+        let sq = grid.square_mut(at).ok_or_else(npe)?;
+        sq.add_floor_object(&mut t.sprites, now.name.clone(), save.clone());
+        sq.objects.len() - 1
+    };
+    // item.setContainer(null). The floor list of the loot window drops it here, not at its next refresh
+    let listed = item_of(item)?
+        .listed
+        .borrow()
+        .as_ref()
+        .and_then(std::rc::Weak::upgrade);
+    if let Some(c) = listed {
+        let c: Rc<dyn Userdata> = c;
+        do_remove_item(&c, item)?;
+    }
+    item_of(item)?.no_container.set(false);
+    write_item(&item_of(item)?.place(), |i| *i = now)?;
+    let o = MapObjectObject::on_floor(at, index, WORLD_OBJECT, item)?;
+    list.0.borrow_mut().push(Object::Userdata(o));
+    s.state
+        .world_requests
+        .borrow_mut()
+        .push(WorldRequest::AddFloorItem {
+            at,
+            save: Box::new(save),
+        });
+    Ok(())
+}
+
+/// The item goes to the player's inventory: what this port does with one it cannot put on the ground.
+fn give_back(
+    s: &Rc<JavaStatics>,
+    thread: &mut KahluaThread,
+    item: &Rc<dyn Userdata>,
+) -> Result<(), Fail> {
+    let Some(Object::Userdata(p)) = s.state.iso_players.borrow().first().cloned().flatten() else {
+        return Ok(());
+    };
+    let p = p
+        .as_any()
+        .downcast_ref::<IsoPlayerObject>()
+        .ok_or_else(npe)?;
+    let c: Rc<dyn Userdata> = p.inventory.clone();
+    let o = item_of(item)?;
+    let listed = o.listed.borrow().as_ref().and_then(std::rc::Weak::upgrade);
+    if let Some(from) = listed {
+        let from: Rc<dyn Userdata> = from;
+        do_remove_item(&from, item)?;
+    }
+    o.no_container.set(false);
+    add_item(s, thread, &c, item)?;
+    Ok(())
+}
+
+/// `objects.remove(obj)` of a ground object; -1 when the square does not hold it.
+fn remove_floor_object(
+    s: &Rc<JavaStatics>,
+    q: &GridSquareObject,
+    obj: &Rc<dyn Userdata>,
+) -> Result<i32, Fail> {
+    let list = q.objects(s)?;
+    let found = list
+        .0
+        .borrow()
+        .iter()
+        .position(|o| matches!(o, Object::Userdata(u) if Rc::ptr_eq(u, obj)));
+    let Some(index) = found else {
+        return Ok(-1);
+    };
+    if obj.class().name != WORLD_OBJECT {
+        return Err(not_ported(
+            "IsoGridSquare.RemoveTileObject of an object that is not a ground item",
+        ));
+    }
+    let at = (q.x, q.y, q.z);
+    let id = {
+        let grid = s.state.world_grid.borrow().clone().ok_or_else(npe)?;
+        let mut grid = grid.borrow_mut();
+        let sq = grid.square_mut(at).ok_or_else(npe)?;
+        sq.objects.get(index).ok_or_else(npe)?;
+        sq.remove_object(index).floor_item_id()
+    };
+    list.0.borrow_mut().remove(index);
+    for (i, o) in list.0.borrow().iter().enumerate().skip(index) {
+        if let Object::Userdata(u) = o {
+            if let Some(m) = u.as_any().downcast_ref::<MapObjectObject>() {
+                m.index.set(i);
+            }
+        }
+    }
+    if let Some(m) = obj.as_any().downcast_ref::<MapObjectObject>() {
+        m.index.set(usize::MAX);
+    }
+    if let Some(id) = id {
+        s.state
+            .world_requests
+            .borrow_mut()
+            .push(WorldRequest::RemoveFloorItem { at, id });
+    }
+    Ok(index as i32)
+}
+
+fn square(cf: &FrameRef) -> Result<Rc<dyn Userdata>, Fail> {
+    square_arg(cf, 0)
+}
+
+fn grid_square(u: &Rc<dyn Userdata>) -> Result<&GridSquareObject, Fail> {
+    u.as_any().downcast_ref().ok_or_else(npe)
+}
+
+pub(super) fn square_method(name: &str) -> Option<Imp> {
+    Some(match name {
+        // IsoGridSquare.AddWorldInventoryItem (InventoryItem, x, y, height[, transmit]): the item. NOT PORTED: a type
+        "AddWorldInventoryItem" => |s, t, cf, n| {
+            if n != 5 {
+                want_args(n, true, 5)?;
+                bool_arg(cf, 5)?;
+            }
+            let u = square(cf)?;
+            let item = match cf.get(1) {
+                Object::Userdata(u) => u,
+                Object::Nil => return Err(npe()),
+                _ => return Err(not_ported("IsoGridSquare.AddWorldInventoryItem of a type")),
+            };
+            let offset = (float_arg(cf, 2)?, float_arg(cf, 3)?, float_arg(cf, 4)?);
+            if let Err(e) = add_world_inventory_item(s, grid_square(&u)?, &item, offset) {
+                give_back(s, t, &item)?;
+                return Err(e);
+            }
+            ret(cf, Object::Userdata(item))
+        },
+        // IsoGridSquare.transmitRemoveItemFromSquare (IsoObject): RemoveTileObject of a ground item
+        "transmitRemoveItemFromSquare" => |s, t, cf, n| {
+            want_args(n, true, 1)?;
+            let Object::Userdata(obj) = cf.get(1) else {
+                return ret_int(cf, -1);
+            };
+            let u = square(cf)?;
+            let q = grid_square(&u)?;
+            let here = q
+                .objects(s)?
+                .0
+                .borrow()
+                .iter()
+                .any(|o| matches!(o, Object::Userdata(u) if Rc::ptr_eq(u, &obj)));
+            if !here {
+                return ret_int(cf, -1);
+            }
+            let env = s.env()?;
+            s.events.trigger_event(
+                "OnObjectAboutToBeRemoved",
+                &env,
+                t,
+                &[Object::Userdata(obj.clone())],
+            )?;
+            let index = remove_floor_object(s, q, &obj)?;
+            ret_int(cf, index)
+        },
+        // IsoGridSquare.removeWorldObject: removeFromWorld, removeFromSquare
+        "removeWorldObject" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            if let Object::Userdata(obj) = cf.get(1) {
+                let u = square(cf)?;
+                remove_floor_object(s, grid_square(&u)?, &obj)?;
+            }
+            Ok(0)
+        },
+        "getApparentZ" => |s, _, cf, n| {
+            want_args(n, true, 2)?;
+            let (x, y, z) = square_xyz(cf)?;
+            let (dx, dy) = (float_arg(cf, 1)?, float_arg(cf, 2)?);
+            let v = with_tables(s, |g, t| {
+                let q = g.get_grid_square(x, y, z).ok_or_else(npe)?;
+                Ok(q.get_apparent_z(&t.alias, dx, dy, true))
+            })?;
+            ret_float(cf, v)
+        },
+        _ => return None,
+    })
+}
+
+pub(super) fn player_method(name: &str) -> Option<Imp> {
+    Some(match name {
+        // IsoGameCharacter.isSeatedInVehicle: `vehicle` is null, no vehicle is entered in the session
+        "isSeatedInVehicle" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player_receiver(cf)?;
+            ret_bool(cf, false)
+        },
+        _ => return None,
+    })
+}
+
+pub(super) fn item_method(name: &str) -> Option<Imp> {
+    Some(match name {
+        // InventoryItem.setWorldItem: `worldItem`
+        "setWorldItem" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let u = this::<super::exposed_inventory_item::LoadedItemObject>(cf)?;
+            let w = match cf.get(1) {
+                Object::Userdata(o) => Some(
+                    o.as_any()
+                        .downcast_ref::<MapObjectObject>()
+                        .ok_or_else(npe)?
+                        .weak(),
+                ),
+                _ => None,
+            };
+            *item_of(&u)?.world_item.borrow_mut() = w;
+            Ok(0)
+        },
+        _ => return None,
+    })
+}
+
+pub(super) fn static_method(class: &str, name: &str) -> Option<Imp> {
+    Some(match (class, name) {
+        // DesignationZoneAnimal.removeItemFromGround: `getZone` is null, the session has no designation zones
+        ("zombie.iso.areas.DesignationZoneAnimal", "removeItemFromGround") => |_, _, _, _| Ok(0),
+        _ => return None,
+    })
+}

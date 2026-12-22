@@ -198,22 +198,29 @@ impl MenuSession {
             dictionary,
             recorded_media,
             recorded_media_lua,
+            item_factory,
             ..
         } = &mut **t;
         let meta_grid = self.world_load.meta_grid.as_mut().ok_or("IsoMetaGrid")?;
-        let mut items = InventoryItemFactory::new(
-            dictionary,
-            scripts,
-            recorded_media.clone(),
-            recorded_media_lua,
-        );
-        items.set_flatpack_sprites(sprites, alias);
+        let items = match item_factory.take() {
+            Some(made) => InventoryItemFactory::from_tables(dictionary, made),
+            None => {
+                let mut items = InventoryItemFactory::new(
+                    dictionary,
+                    scripts,
+                    recorded_media.clone(),
+                    recorded_media_lua,
+                );
+                items.set_flatpack_sprites(sprites, alias);
+                items
+            }
+        };
         // the game's `Rand` stays the world scene's: this second reading of the chunk draws from its own
         let mut rand = RandAbstract::new(java::Random::new(0));
         let has_lot_header = meta_grid
             .get_header(wx.div_euclid(32), wy.div_euclid(32))
             .is_some();
-        let mut ch = IsoChunk::load_from_disk_or_buffer(
+        let loaded = IsoChunk::load_from_disk_or_buffer(
             data,
             wx,
             wy,
@@ -226,7 +233,9 @@ impl MenuSession {
                 rand: &mut rand,
                 has_lot_header,
             },
-        )?;
+        );
+        *item_factory = Some(items.into_tables());
+        let mut ch = loaded?;
         ch.load_in_world_streamer_thread(sprites, meta_grid, alias, &mut |n| rand.next(n));
         ch.loaded = true;
         ch.job_type = JobType::None;

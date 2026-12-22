@@ -10,11 +10,8 @@ use crate::java_nio::{ByteBuffer, ByteBufferWriter};
 use crate::zombie::inventory::inventory_item::{InventoryItem, ItemFactory};
 use crate::zombie::inventory::runtime::item::{ItemId, Kind};
 use crate::zombie::inventory::runtime::world::World;
-use crate::zombie::iso::chunk_save::{
-    ClassSave, ObjectSave, SquareSave, WorldInventorySave, WORLD_VERSION,
-};
+use crate::zombie::iso::chunk_save::{ClassSave, ObjectSave, WorldInventorySave, WORLD_VERSION};
 use crate::zombie::iso::iso_grid_square::IsoGridSquare;
-use crate::zombie::iso::iso_object::{IsoObject, ObjectKind};
 use crate::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager;
 
 /// What an item needs to be put on the ground by this port, checked before the first draw.
@@ -91,12 +88,7 @@ impl IsoGridSquare {
         let raw_item = bytes.bytes().to_vec();
         let item =
             InventoryItem::load_item(&mut ByteBuffer::wrap(&raw_item), WORLD_VERSION, factory)?;
-        let mut obj = IsoObject::new(
-            ObjectKind::IsoWorldInventoryObject,
-            Some(sprites.create_sprite(None)),
-        );
-        obj.name = Some(w.items[id].name.clone());
-        obj.save = Some(Box::new(ObjectSave {
+        let save = ObjectSave {
             key_id: w.items[id].key_id,
             class: ClassSave::WorldInventory(Box::new(WorldInventorySave {
                 xoff,
@@ -111,18 +103,8 @@ impl IsoGridSquare {
                 extended_placement: false,
             })),
             ..ObjectSave::default()
-        }));
-        if self.save.is_none() {
-            self.save = Some(Box::new(SquareSave {
-                overlay_done: self.overlay_done,
-                ..SquareSave::default()
-            }));
-        }
-        let at = self.objects.len();
-        if let Some(s) = &mut self.save {
-            s.world_objects.push(at);
-        }
-        self.objects.push(obj);
+        };
+        self.add_floor_object(sprites, Some(w.items[id].name.clone()), save);
         Ok(())
     }
 }

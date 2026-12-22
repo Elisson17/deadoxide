@@ -3856,8 +3856,30 @@ The Info, Skills, Health, Protection and Temperature tabs run the game's own Lua
 - A failed Lua call of the interface is now printed once on stderr; before it was silent without ZRS_LUA_ERRORS.
 - The Info tab's 3D figure (`UI3DModel.setCharacter`) has the player's skin, hair, beard and worn clothes, drawn by the
   character creation's preview renderer; same looks and place as the original's by eye, on a player in underwear only.
-  NOT PORTED in it: held and attached items, wounds, bandages, blood, dirt and holes, and the idle animation (a still pose).
+  It shows the blood, dirt and holes of the save, the wounds and bandages of now (`BodyDamage::wound_models`, after
+  `IsoGameCharacter.Bandages.update`), and runs `player-avatar/idle` at `optionUiRenderFps`. NOT PORTED in it: held and
+  attached items, the random `Ext` gestures, blood and dirt gained after the load, and the bandage and wound models as
+  items of the inventory (the original keeps them there; here they are only worn by the figure).
 - NOT PORTED: `LevelPerk`; the treatment menu of the Health tab (its actions also need the items' FluidContainer);
   `UIElement.DrawTexture` with four corners; the radio and halo texts.
-- NOT PORTED in the world window: `BodyDamage.Update` (ported and compared headless, `body`) is not called there, only
-  its wound part. Body temperature, wetness and colds stay as saved, so the Temperature tab's colours do not move.
+- The world window runs the Thermoregulator and `UpdateTemperatureState` each tick (`PlayerController::set_air`): the air
+  from the live ClimateManager at the player's square, the clothes from what the session's player wears
+  (`updateClothing`, `PlayerChanges::clothing`). The numbers of the update are the oracle `body`'s, whose sample does not
+  attack: the `WeaponType` targets of `updateMetabolicRate` are read from the source, not compared.
+- NOT PORTED in the world window: the rest of `BodyDamage.Update` but its wound part. Wetness and colds stay as saved.
+
+## Mouse wheel, items on the ground and game modes for Lua (2026-12-22)
+
+- The wheel goes to the element under the mouse that takes it (`UIManager.update`'s `onConsumeMouseWheel` order), else to
+  the camera's zoom (`Core.doZoomScroll`). Test: `inventory_windows_draw_and_the_pause_menu_dims_the_world`.
+- `AddWorldInventoryItem`, `transmitRemoveItemFromSquare` and `removeWorldObject` move an item between the inventory and
+  the ground through the game's own `ISTransferAction`; the world scene draws and saves the same change. NOT PORTED:
+  generators, corpses, animals, radios and items with entity components (fluid containers); such an item goes back to the
+  player's inventory, with an error. An item whose class has no writer yet (food, weapons, ...) keeps the bytes it was
+  loaded from, and is written only while its class's own state is unchanged (`InventoryItem::save_changed`).
+- `IsoWorld.getGameMode` and `Core.getGameMode` answer the GameMode object, so Lua's comparisons with `GameMode.X` hold.
+- `IsoGridSquare.isFree` counts no moving objects: the session keeps none.
+- `isRecipeActuallyKnown(String)`, `InventoryItem.getDisplayName` and `setName`: without them an unidentified berry or
+  mushroom in the inventory stopped `OnCreatePlayer`, and the inventory and character windows never appeared.
+  NOT PORTED: `isRecipeActuallyKnown(CraftRecipe)`, `isRecipeKnown`.
+- NOT PORTED: `ObjectTooltip` and `InventoryItem.DoTooltip` in the session (the item tooltip of the inventory).

@@ -3,7 +3,7 @@
 //! the original does (protectedCallVoid / protectedCallBoolean).
 //!
 //! Not ported: the right and other buttons on elements (onRightMouseDown/Up, onMouseButtonDown: their presses only
-//! fire the OnKey* events here), the mouse wheel, the world picking (IsoObjectPicker, no world), Gizmos, the
+//! fire the OnKey* events here), the world picking (IsoObjectPicker, no world), Gizmos, the
 //! tutorial stack, the player fades, the tooltip, the zoom keys, the modal check of isOverElement (UIManager.modal
 //! stays null in the menu).
 use std::rc::Rc;
@@ -725,6 +725,48 @@ pub(super) fn update_element(
     Ok(())
 }
 
+/// zombie.ui.UIElement.onMouseWheel: the children under the cursor or capturing, last first, then the table's handler.
+fn on_mouse_wheel(
+    s: &Rc<JavaStatics>,
+    thread: &mut KahluaThread,
+    u: &Rc<dyn Userdata>,
+    del: f64,
+) -> Result<bool, Fail> {
+    let e = el(u)?;
+    let (mx, my) = {
+        let m = s.state.mouse.borrow();
+        (f64::from(m.x), f64::from(m.y))
+    };
+    let mut i = e.0.borrow().controls.len();
+    while i > 0 {
+        i -= 1;
+        let Some(c) = e.0.borrow().controls.get(i).cloned() else {
+            continue;
+        };
+        let ui = el(&c)?;
+        let (visible, capture, w, h) = {
+            let m = ui.0.borrow();
+            (
+                m.visible,
+                m.capture,
+                f64::from(m.width),
+                f64::from(m.height),
+            )
+        };
+        let (x, y) = (ue::get_absolute_x(ui), ue::get_absolute_y(ui));
+        if visible
+            && (mx >= x && my >= y && mx < x + w && my < y + h || capture)
+            && on_mouse_wheel(s, thread, &c, del)?
+        {
+            return Ok(e.0.borrow().consume_mouse_events);
+        }
+    }
+    let table = e.0.borrow().table.clone();
+    let f = tableget(&table, "onMouseWheel")?;
+    Ok(!f.is_nil()
+        && pcall_boolean(thread, &f, &[table_obj(&table), Object::Number(del)])? == Some(true))
+}
+
 /// UIManager.isOverElement: -1 not visible, 1 capturing or under the cursor (maxDrawHeight-clipped), 0 outside.
 fn is_over_element(u: &Rc<dyn Userdata>, mx: i32, my: i32) -> i32 {
     let Some(e) = ui_element(u) else {
@@ -859,6 +901,30 @@ pub fn ui_manager_update(
         fire(thread, "OnRightMouseDown", &[fx.clone(), fy.clone()])?;
     } else if mouse.is_button_released(1) {
         fire(thread, "OnRightMouseUp", &[fx, fy])?;
+    }
+    if mouse.wheel_delta != 0 {
+        let del = if mouse.wheel_delta < 0 { 1 } else { -1 };
+        let mut consumed = false;
+        let ui = ui_manager(s).borrow().ui.clone();
+        for u in ui.iter().rev() {
+            // onConsumeMouseWheel: false when not visible (the tutorial's stealControl is not ported)
+            let (visible, capture) = {
+                let m = el(u)?.0.borrow();
+                (m.visible, m.capture)
+            };
+            if (is_point_over(s, u, f64::from(mx), f64::from(my)) || capture)
+                && visible
+                && on_mouse_wheel(s, thread, u, f64::from(del))?
+            {
+                consumed = true;
+                break;
+            }
+        }
+        let wheel = Object::Number(f64::from(mouse.wheel_delta));
+        fire(thread, "OnMouseWheel", &[wheel])?;
+        if !consumed {
+            super::exposed_core::do_zoom_scroll(s, del);
+        }
     }
     // updateMouseMove
     let (lmx, lmy) = {

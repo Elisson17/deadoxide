@@ -1159,6 +1159,9 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::exposed_doors::static_method(class, name) {
         return Some(f);
     }
+    if let Some(f) = super::floor_items::static_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::transfer::static_method(class, name) {
         return Some(f);
     }

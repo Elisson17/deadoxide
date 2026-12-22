@@ -25,7 +25,8 @@ use zomboid_engine::{
             },
             player_context::{intact_window_context, ContextAction, ContextKey},
             player_controller::{
-                PlayerController, PlayerFrameTime, PlayerLocomotionAssets, ShoveInitiationFacts,
+                PlayerAir, PlayerController, PlayerFrameTime, PlayerLocomotionAssets,
+                ShoveInitiationFacts,
             },
             player_rope::RopeExit,
             player_runtime::{
@@ -1986,6 +1987,19 @@ impl DesktopPlayer {
             .and_then(|sq| scene.player_terrain(sq))
             .ok_or("player's resolved square has no terrain")?
             .in_room;
+        let z = self.collision.position().z.floor() as i32;
+        let air = self.combat.climate.as_ref().map(|c| {
+            let at = |wind| {
+                let m = &c.manager;
+                m.get_air_temperature_for_square(in_room, z, self.combat.power_grid, None, wind)
+            };
+            PlayerAir {
+                temperature: at(false),
+                with_wind: at(true),
+                humidity: c.manager.get_humidity(),
+            }
+        });
+        self.controller.set_air(air);
         self.controller.finish_tick(time, in_room, &mut self.rng)?;
         self.combat.sim_profile.player_controller_ms += elapsed(finishing_start);
         let attacks_start = timer();

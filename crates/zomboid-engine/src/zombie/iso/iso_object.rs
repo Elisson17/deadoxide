@@ -372,6 +372,14 @@ pub struct IsoObject {
 }
 
 impl IsoObject {
+    /// The id of the item an IsoWorldInventoryObject holds.
+    pub fn floor_item_id(&self) -> Option<i32> {
+        match self.save.as_ref().map(|s| &s.class) {
+            Some(super::chunk_save::ClassSave::WorldInventory(w)) => w.item.as_ref().map(|i| i.id),
+            _ => None,
+        }
+    }
+
     pub fn new(kind: ObjectKind, sprite: Option<SpriteRef>) -> Self {
         IsoObject {
             kind,

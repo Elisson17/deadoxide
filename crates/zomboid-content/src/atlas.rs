@@ -793,8 +793,26 @@ pub struct AtlasPatch {
 pub struct AtlasDelta {
     pub sprites: Vec<(String, Sprite)>,
     pub patches: Vec<AtlasPatch>,
+    /// `alpha != 0` of each patch, rows of `width.div_ceil(64)` words: made where the patches are (the streaming
+    /// worker), so that the drawing thread only merges words. Empty: `apply_gpu_delta` reads the pixels.
+    pub alpha: Vec<Vec<u64>>,
     pub layers: u32,
     pub cursor: (u32, u32, u32, u32),
+}
+
+/// `AtlasDelta::alpha` of one patch.
+fn patch_alpha(patch: &AtlasPatch) -> Vec<u64> {
+    let mut out = Vec::with_capacity(patch.width.div_ceil(64) as usize * patch.height as usize);
+    if patch.width == 0 {
+        return out;
+    }
+    for row in patch.rgba.chunks_exact(patch.width as usize * 4) {
+        out.extend(row.chunks(64 * 4).map(|word| {
+            let alpha = word.iter().skip(3).step_by(4).enumerate();
+            alpha.fold(0u64, |bits, (i, &a)| bits | u64::from(a != 0) << i)
+        }));
+    }
+    out
 }
 
 /// CPU hit-test data for GPU-owned layers added after the initial upload.
@@ -961,23 +979,36 @@ impl Atlas {
         alpha
             .layers
             .resize_with(extra, || vec![0; pixels.div_ceil(64)]);
-        for patch in &delta.patches {
+        for (n, patch) in delta.patches.iter().enumerate() {
+            let words = patch.width.div_ceil(64) as usize;
+            let mut made = Vec::new();
+            let packed = match delta.alpha.get(n) {
+                Some(p) if p.len() == words * patch.height as usize => p,
+                _ => {
+                    if patch.layer as usize >= base {
+                        made = patch_alpha(patch);
+                    }
+                    &made
+                }
+            };
             for row in 0..patch.height as usize {
                 let index = (patch.y as usize + row) * self.width as usize + patch.x as usize;
-                let src = row * patch.width as usize * 4;
-                let bytes = &patch.rgba[src..src + patch.width as usize * 4];
                 if (patch.layer as usize) < base {
+                    let src = row * patch.width as usize * 4;
+                    let bytes = &patch.rgba[src..src + patch.width as usize * 4];
                     let start = patch.layer as usize * layer_bytes + index * 4;
                     self.rgba[start..start + bytes.len()].copy_from_slice(bytes);
                 } else {
                     let bits = &mut alpha.layers[patch.layer as usize - base];
-                    for (i, pixel) in bytes.as_chunks::<4>().0.iter().enumerate() {
-                        let p = index + i;
-                        let bit = 1u64 << (p % 64);
-                        if pixel[3] != 0 {
-                            bits[p / 64] |= bit;
-                        } else {
-                            bits[p / 64] &= !bit;
+                    for (w, &word) in packed[row * words..(row + 1) * words].iter().enumerate() {
+                        let count = (patch.width as usize - w * 64).min(64);
+                        let mask = u64::MAX >> (64 - count);
+                        let p = index + w * 64;
+                        let (at, shift) = (p / 64, p % 64);
+                        bits[at] = bits[at] & !(mask << shift) | word << shift;
+                        if shift + count > 64 {
+                            let back = 64 - shift;
+                            bits[at + 1] = bits[at + 1] & !(mask >> back) | word >> back;
                         }
                     }
                 }
@@ -1168,6 +1199,7 @@ impl TextureCatalog {
         // Only coalesce fresh equal-height neighbours within the same shelf.
         // Their 1px gutters have never been allocated to any old sprite.
         coalesce_shelf_patches(&mut delta.patches);
+        delta.alpha = delta.patches.iter().map(patch_alpha).collect();
         delta.cursor = (x, y, row_h, layer);
         delta.layers = layer + 1;
         // Commit only after every referenced pack, page and sprite rectangle
@@ -1571,6 +1603,7 @@ mod streaming_atlas_tests {
                 height: 2,
                 rgba: vec![50; 16],
             }],
+            alpha: Vec::new(),
             layers: 1,
             cursor: (6, 0, 3, 0),
         };
@@ -1599,6 +1632,7 @@ mod streaming_atlas_tests {
                 height: 2,
                 rgba: vec![80; 16],
             }],
+            alpha: Vec::new(),
             layers: 2,
             cursor: (3, 0, 3, 1),
         };
@@ -1671,5 +1705,58 @@ mod streaming_atlas_tests {
             assert_eq!(alpha.hit(&full, layer, x, y), hit, "{layer} {x} {y}");
         }
         Ok(())
+    }
+
+    #[test]
+    fn packed_patch_alpha_lands_on_the_same_pixels() {
+        // widths and columns on both sides of the 64-pixel words, over pixels already set
+        for (x, width) in [
+            (0, 64),
+            (3, 61),
+            (3, 62),
+            (60, 130),
+            (63, 1),
+            (64, 200),
+            (1, 255),
+        ] {
+            let mut atlas = empty_atlas(512, 4);
+            let mut alpha = StreamAlpha::default();
+            let patch = |x: u32, y, width: u32, height: u32, on: &dyn Fn(u32) -> bool| AtlasPatch {
+                layer: 0,
+                x,
+                y,
+                width,
+                height,
+                rgba: (0..width * height)
+                    .flat_map(|i| [9, 9, 9, if on(i) { 7 } else { 0 }])
+                    .collect(),
+            };
+            let on = |i: u32| i % 3 != 1;
+            for (p, packed) in [
+                (patch(0, 0, 512, 4, &|_| true), false),
+                (patch(x, 1, width, 2, &on), true),
+            ] {
+                let mut delta = AtlasDelta {
+                    layers: 1,
+                    ..Default::default()
+                };
+                if packed {
+                    delta.alpha.push(patch_alpha(&p));
+                }
+                delta.patches.push(p);
+                atlas.apply_gpu_delta(&delta, &mut alpha).unwrap();
+            }
+            for py in 0..4 {
+                for px in 0..512 {
+                    let inside = (1..3).contains(&py) && (x..x + width).contains(&px);
+                    let expected = !inside || on((py.max(1) - 1) * width + px.max(x) - x);
+                    assert_eq!(
+                        alpha.hit(&atlas, 0, px, py),
+                        expected,
+                        "{x}+{width}: {px},{py}"
+                    );
+                }
+            }
+        }
     }
 }

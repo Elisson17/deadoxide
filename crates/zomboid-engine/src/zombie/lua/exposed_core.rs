@@ -410,11 +410,11 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         // Core.getMicVolumeIndicator: VoiceManager.instance.getMicVolumeIndicator, `fmodReceiveBuffer == null ? 0 :
         // loudness`; only VoiceInitClient / ResetRecSound / InitRecDeviceForTest allocate the buffer, and nothing on
         // the menu path calls them: 0
-        // Core.getGameMode: the static `gameMode`
+        // Core.getGameMode: `gameMode`
         "getGameMode" => |s, _, cf, n| {
             want_args(n, true, 0)?;
             let v = s.state.game.borrow().game_mode.clone();
-            super::exposed_methods::ret_str(cf, Some(&v))
+            super::exposed_methods::ret(cf, super::exposed_spawn_select::game_mode_object(s, &v))
         },
         // Core.isChallenge / getChallengeID: the field `isChallenge` and the static `challengeId`
         "isChallenge" => |s, _, cf, n| {
@@ -671,14 +671,11 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             want_args(n, true, 0)?;
             ret_bool(cf, s.state.offscreen_buffer.borrow().zoom_enabled)
         },
-        // Core.doZoomScroll(playerIndex, del): here, and in the scene that draws
         "doZoomScroll" => |s, _, cf, n| {
             want_args(n, true, 2)?;
             int_arg(cf, 1)?;
             let del = int_arg(cf, 2)?;
-            s.state.offscreen_buffer.borrow_mut().do_zoom_scroll(del);
-            let r = super::exposed_doors::WorldRequest::Zoom(del);
-            s.state.world_requests.borrow_mut().push(r);
+            do_zoom_scroll(s, del);
             Ok(0)
         },
         // Core.zoomLevelsChanged, zoomOptionChanged(inGame): the camera's zoom takes the option's value. The world
@@ -821,4 +818,11 @@ pub(super) fn index_out_of_bounds(index: i32, size: usize) -> Fail {
         class: "java.lang.IndexOutOfBoundsException",
         message: Some(format!("Index {index} out of bounds for length {size}")),
     })
+}
+
+/// zombie.core.Core.doZoomScroll (player 0): here, and in the scene that draws.
+pub(super) fn do_zoom_scroll(s: &JavaStatics, del: i32) {
+    s.state.offscreen_buffer.borrow_mut().do_zoom_scroll(del);
+    let r = super::exposed_doors::WorldRequest::Zoom(del);
+    s.state.world_requests.borrow_mut().push(r);
 }

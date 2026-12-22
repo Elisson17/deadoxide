@@ -17,7 +17,7 @@ use crate::zombie::characters::survivor_desc::SurvivorDesc;
 use crate::zombie::core::skinnedmodel::visual::human_visual::VisualRefs;
 use crate::zombie::scripting::objects::resource_location::ResourceLocation;
 use crate::zombie::ui::ui_3d_model::{
-    AnimatedModel, AvatarAppearance, MenuAvatarClothing, MenuAvatarFeature,
+    AnimatedModel, AvatarAppearance, MenuAvatarClothing, MenuAvatarFeature, SavedLook,
 };
 
 /// Appearance copied from the menu descriptor when the world begins loading.
@@ -338,8 +338,9 @@ pub(super) fn character_appearance(
     let shared = client.shared.get().ok_or_else(npe)?;
     let assets = s.state.menu_clothing_assets.borrow();
     let (clothing, decals) = assets.as_ref().ok_or_else(npe)?;
-    let (look, _) = SelectedCharacter::from_worn_items(
-        &p.player.borrow(),
+    let player = p.player.borrow();
+    let (look, worn) = SelectedCharacter::from_worn_items(
+        &player,
         |full_type| {
             let at = shared.item_by_full_type.get(full_type)?;
             clothing.get(*at)?.as_ref()
@@ -349,7 +350,9 @@ pub(super) fn character_appearance(
         shared.beard_styles.as_ref(),
     )
     .map_err(|e| runtime(&e))?;
+    let saved = SavedLook::new(player.character.visual.clone(), worn).map_err(|e| runtime(&e))?;
     model.set_appearance(AvatarAppearance {
+        saved: Some(Rc::new(saved)),
         female: look.descriptor.female,
         skin: look.skin_texture,
         hair: look.hair,

@@ -28,7 +28,7 @@ pub struct PageHandle {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PageDepthRequest {
-    pub name: String,
+    pub name: Arc<str>,
     pub preset: DepthPreset,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,8 +46,8 @@ pub struct PageViews {
     pub height: u32,
     _color_texture: wgpu::Texture,
     depth_texture: wgpu::Texture,
-    known: HashMap<String, KnownDepth>,
-    assigned: HashMap<String, Arc<[u8]>>,
+    known: HashMap<Arc<str>, KnownDepth>,
+    assigned: HashMap<Arc<str>, Arc<[u8]>>,
 }
 #[derive(Clone, Copy)]
 struct KnownDepth {
@@ -182,7 +182,7 @@ fn normalize(
     catalog: &PackPageCatalog,
     requests: &[PageRequest],
 ) -> Result<Vec<PageRequest>, String> {
-    let mut map: BTreeMap<PageId, BTreeMap<String, DepthPreset>> = BTreeMap::new();
+    let mut map: BTreeMap<PageId, BTreeMap<Arc<str>, DepthPreset>> = BTreeMap::new();
     for request in requests {
         let info = catalog
             .page(&request.page)
@@ -507,6 +507,10 @@ impl GpuPages {
     }
     pub fn handle(&self, id: &PageId) -> Option<PageHandle> {
         self.active.get(id).cloned()
+    }
+    /// A page request is staged and not committed.
+    pub fn has_stage(&self) -> bool {
+        self.stage.is_some()
     }
     pub fn active_handles(&self) -> impl Iterator<Item = &PageHandle> {
         self.active.values()

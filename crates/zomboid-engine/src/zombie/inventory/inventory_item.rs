@@ -265,6 +265,57 @@ impl InventoryItem {
             | (ItemType::Clothing, ItemKind::Clothing(_, None)) => {}
             _ => return Err(not_ported("InventoryItem.save subclass")),
         }
+        self.save_base(output, id_value)?;
+        if let ItemKind::Clothing(clothing, None) = &self.kind {
+            clothing.save(output)?;
+        }
+        Ok(())
+    }
+
+    /// The length int and the bytes `saveWithSize` writes, for a loaded item whose subclass has no writer yet too: the
+    /// base part is written, the subclass's part taken from the bytes the item was loaded from. An item whose
+    /// subclass state changed since, or whose base part does not come out as it was read, is an error.
+    pub fn save_changed(&self, factory: &dyn ItemFactory) -> Result<Vec<u8>, String> {
+        let mut w = ByteBufferWriter::new();
+        if self.save_item_with_size(&mut w).is_ok() {
+            return Ok(w.bytes().to_vec());
+        }
+        let not_written = || not_ported(&format!("InventoryItem.save of {}", self.full_type));
+        let loaded = InventoryItem::load_item(
+            &mut crate::java_nio::ByteBuffer::wrap(&self.raw),
+            crate::zombie::iso::chunk_save::WORLD_VERSION,
+            factory,
+        )?
+        .ok_or_else(not_written)?;
+        // items saved as identical share the first one's bytes: theirs differ by the id, after the size, the registry
+        // id and the save type
+        let mut same = self.clone();
+        same.id = loaded.id;
+        if same == loaded {
+            let mut raw = self.raw.clone();
+            raw[7..11].copy_from_slice(&self.id.to_be_bytes());
+            return Ok(raw);
+        }
+        if self.kind != loaded.kind {
+            return Err(not_written());
+        }
+        let mut read = ByteBufferWriter::new();
+        loaded.save_base(&mut read, loaded.id)?;
+        let subclass = self.raw[4..]
+            .strip_prefix(read.bytes())
+            .ok_or_else(not_written)?;
+        let mut body = ByteBufferWriter::new();
+        self.save_base(&mut body, self.id)?;
+        let mut out = ((body.bytes().len() + subclass.len()) as i32)
+            .to_be_bytes()
+            .to_vec();
+        out.extend_from_slice(body.bytes());
+        out.extend_from_slice(subclass);
+        Ok(out)
+    }
+
+    /// `InventoryItem.save` itself, without what the subclasses append.
+    fn save_base(&self, output: &mut ByteBufferWriter, id_value: i32) -> Result<(), String> {
         if self.components.is_some() || self.texture.is_some() {
             return Err(not_ported(
                 "InventoryItem.save entity components or texture",
@@ -415,9 +466,6 @@ impl InventoryItem {
             output.set_position(bits.start_position())?;
         }
         header.write(output)?;
-        if let ItemKind::Clothing(clothing, None) = &self.kind {
-            clothing.save(output)?;
-        }
         Ok(())
     }
 

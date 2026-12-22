@@ -944,6 +944,17 @@ pub fn global(name: &str) -> Option<Imp> {
             drop(rand);
             ret(cf, Object::Number(v))
         },
+        // ZombRandFloat: RandLua.INSTANCE.Next(float, float)
+        "ZombRandFloat" => |s, _, cf, n| {
+            static_args(n, 2)?;
+            let (min, max) = (
+                super::exposed_methods::float_arg(cf, 0)?,
+                super::exposed_methods::float_arg(cf, 1)?,
+            );
+            let client = s.state.client.borrow().clone().ok_or_else(npe)?;
+            let v = client.rand_lua.borrow_mut().next_float(min, max);
+            super::exposed_methods::ret_float(cf, v)
+        },
         // getAllVoiceStyles: a copy of VoiceStyles.instance.styles sorted by the translated `IGUI_Voice_<name>`
         // (String.compareTo; the unnamed style first), without the unnamed ones; empty when the instance is null.
         // The elements are the instance's VoiceStyle objects (one Lua value each).
@@ -2286,7 +2297,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         ("zombie.core.Core", "getGameMode") => |s, _, cf, n| {
             want_args(n, true, 0)?;
             let mode = s.state.game.borrow().game_mode.clone();
-            ret_str(cf, Some(&mode))
+            ret(cf, super::exposed_spawn_select::game_mode_object(s, &mode))
         },
         // Core.isDedicated: `GameServer.server`, false in the client
         ("zombie.core.Core", "isDedicated") => |_, _, cf, n| {

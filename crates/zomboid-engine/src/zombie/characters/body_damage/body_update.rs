@@ -780,7 +780,14 @@ impl PlayerBody {
                 running,
                 sneaking: self.ch.sneaking,
                 current_speed: self.ch.current_speed,
-                attacking: self.ch.attacking,
+                attacking: if self.ch.attacking {
+                    return Err(
+                        "not ported: Thermoregulator.updateMetabolicRate while attacking (no weapon here)"
+                            .into(),
+                    );
+                } else {
+                    None
+                },
                 fitness_exercise: self.ch.fitness_exercise,
             };
             t.update(&mut i)
@@ -1057,13 +1064,7 @@ impl<Rng: crate::java::JavaRandom> WoundTick<'_, Rng> {
             // IsoGameCharacter.forceAwake
             self.force_wake_up = true;
         }
-        if !(val <= 0.0) {
-            let per_part = val / body_part_type::MAX as f32;
-            for i in 0..body_part_type::MAX {
-                self.body.body_parts[i]
-                    .reduce_health(per_part / body_part_type::get_damage_modifyer(i as i32));
-            }
-        }
+        self.body.reduce_health_of_all_parts(val);
     }
 
     fn pick_mortality_duration(&mut self) -> f32 {
