@@ -17,6 +17,7 @@ pub mod iso_zombie_fall;
 pub mod iso_zombie_hit;
 pub mod iso_zombie_kill;
 pub mod iso_zombie_move;
+pub mod iso_zombie_sense;
 pub mod iso_zombie_sp;
 pub mod iso_zombie_states;
 pub mod iso_zombie_thump;

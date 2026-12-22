@@ -509,6 +509,8 @@ pub struct SpState {
     pub voice_choice: i32,
     /// `eatBodyTarget`, `eatSpeed`, `bodyToEat`
     pub eat: std::cell::Cell<super::iso_zombie_eat::EatFields>,
+    /// `RespondToSound`, `spottedNew`/`spottedOld`, and `ZombieGroupManager` state
+    pub sense: super::iso_zombie_sense::SenseState,
 }
 
 impl Default for SpState {
@@ -603,6 +605,7 @@ impl Default for SpState {
             attack_defence_tested: false,
             voice_choice: -1,
             eat: Default::default(),
+            sense: Default::default(),
         }
     }
 }
@@ -616,6 +619,13 @@ impl IsoZombie {
     /// instance's animation fields (`def.animFrameIncrease`, `setFrameSpeedPerFrame`: no draws), `setDefaultState`,
     /// `initializeStates`, the action group, worn and attached items, the aggro list and the FMOD parameters.
     pub fn new(world: &mut ZombieWorld) -> Result<Self, String> {
+        let inactive = zombie_inactivity_phase(&world.lore)?;
+        Self::new_with_inactivity(world, inactive)
+    }
+
+    /// zombie.characters.IsoZombie(IsoCell cell) with an explicit `GameTime.isZombieInactivityPhase()` result
+    /// so callers with a live `GameTime` / `ErosionSeason` can construct zombies for `ActiveOnly != 1`.
+    pub fn new_with_inactivity(world: &mut ZombieWorld, inactive: bool) -> Result<Self, String> {
         // super(cell, 0.0F, 0.0F, 0.0F): IsoGameCharacter(...) draws the patience
         let mut character = IsoGameCharacterBase::new(&mut world.rand, 0.0, 0.0, 0.0);
         character.health = 1.8 + world.rand.next_float(0.0, 0.3);
@@ -695,7 +705,7 @@ impl IsoZombie {
             *t = 0.95 + world.rand.next(5) as f32 / 100.0;
         }
         // setDefaultState, setFakeDead(false): no draws
-        z.inactive = zombie_inactivity_phase(&world.lore)?;
+        z.inactive = inactive;
         z.do_zombie_stats(world)?;
         z.character.moving.width = 0.3;
         let voice = z
@@ -1152,6 +1162,9 @@ impl IsoZombie {
 
     /// zombie.ai.states.ZombieIdleState.enter
     pub(crate) fn idle_enter(&mut self, world: &mut ZombieWorld) {
+        self.sp.sense.sound_source_target =
+            crate::zombie::world_sound_manager::SoundSource::None;
+        self.sp.sense.sound_attract = 0.0;
         self.movex = 0.0;
         self.movey = 0.0;
         self.character.moving.state_event_delay_timer = pick_random_wander_interval(world);

@@ -813,6 +813,11 @@ fn zombiehit_matches_original() {
 }
 
 #[test]
+fn zombiesense_matches_original() {
+    check("zombiesense", &[]);
+}
+
+#[test]
 fn mod_data_matches_original() {
     let Some(save) = profile_save() else {
         eprintln!("SKIPPED moddata: the isolated profile's save is not present");

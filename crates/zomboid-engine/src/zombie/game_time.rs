@@ -188,6 +188,56 @@ impl GameTime {
         false
     }
 
+    /// zombie.GameTime.getRealworldSecondsSinceLastUpdate: `0.016666668F * fpsMultiplier`.
+    pub fn get_realworld_seconds_since_last_update(&self) -> f32 {
+        0.016_666_668f32 * self.fps_multiplier
+    }
+
+    /// zombie.GameTime.isEndlessDay
+    pub fn is_endless_day(day_night_cycle: i32) -> bool {
+        day_night_cycle == 2
+    }
+
+    /// zombie.GameTime.isEndlessNight
+    pub fn is_endless_night(day_night_cycle: i32) -> bool {
+        day_night_cycle == 3
+    }
+
+    /// zombie.GameTime.isDay
+    pub fn is_day(&self, day_night_cycle: i32, dawn: f32, dusk: f32) -> bool {
+        Self::is_endless_day(day_night_cycle)
+            || (self.time_of_day >= dawn && self.time_of_day <= dusk)
+    }
+
+    /// zombie.GameTime.isNight
+    pub fn is_night(&self, day_night_cycle: i32, dawn: f32, dusk: f32) -> bool {
+        Self::is_endless_night(day_night_cycle) || !self.is_day(day_night_cycle, dawn, dusk)
+    }
+
+    /// zombie.GameTime.isZombieActivityPhase
+    pub fn is_zombie_activity_phase(
+        &self,
+        active_only: i32,
+        day_night_cycle: i32,
+        dawn: f32,
+        dusk: f32,
+    ) -> bool {
+        active_only == 1
+            || (active_only == 2 && self.is_night(day_night_cycle, dawn, dusk))
+            || (active_only == 3 && self.is_day(day_night_cycle, dawn, dusk))
+    }
+
+    /// zombie.GameTime.isZombieInactivityPhase
+    pub fn is_zombie_inactivity_phase(
+        &self,
+        active_only: i32,
+        day_night_cycle: i32,
+        dawn: f32,
+        dusk: f32,
+    ) -> bool {
+        !self.is_zombie_activity_phase(active_only, day_night_cycle, dawn, dusk)
+    }
+
     /// zombie.GameTime.advanceOneDay
     pub fn advance_one_day(&mut self) {
         self.day += 1;

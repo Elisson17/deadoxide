@@ -1283,6 +1283,7 @@ impl IsoZombie {
         Some(self.sp.anim_player.as_ref()?.get_rendered_angle())
     }
 
+    #[allow(clippy::type_complexity)]
     fn tick_sp_impl(&mut self, world: &mut ZombieWorld, squares: &dyn GetSquare, alpha: Option<f32>,
         hearing: Option<&mut dyn FnMut(&mut IsoZombie, &mut ZombieWorld, &dyn GetSquare) -> Result<(), String>>,
     ) -> Result<(), String> {
@@ -1296,6 +1297,30 @@ impl IsoZombie {
         self.update_sp(world, &rd, hearing)?;
         rd.check()?;
         self.postupdate_sp(world, &rd, alpha.is_some())?;
+        rd.check()
+    }
+
+    /// Split tick allows the caller to apply thump edits before postupdate,
+    /// and optionally run a custom hearing callback at the `RespondToSound` site.
+    #[allow(clippy::type_complexity)]
+    pub fn tick_sp_update_with_hearing(
+        &mut self,
+        world: &mut ZombieWorld,
+        squares: &dyn GetSquare,
+        hearing: Option<
+            &mut dyn FnMut(&mut IsoZombie, &mut ZombieWorld, &SpRead) -> Result<(), String>,
+        >,
+    ) -> Result<(), String> {
+        let spw = world
+            .sp
+            .clone()
+            .ok_or("IsoZombie.tick_sp: the world has no single-player part")?;
+        let rd = SpRead::new(squares, &spw);
+        if self.path.live_enabled {
+            self.path.live_ticks += 1;
+        }
+        self.preupdate(world)?;
+        self.update_sp_with_sense(world, &rd, None, hearing)?;
         rd.check()
     }
 
@@ -1317,12 +1342,35 @@ impl IsoZombie {
 
     /// zombie.characters.IsoZombie.update -> updateInternal for the single-player zombie with a plain player target
     /// (no sounds, no corpses, no other zombies, no vehicles, no doors or windows in reach).
-    fn update_sp(&mut self, world: &mut ZombieWorld, rd: &SpRead,
-        hearing: Option<&mut dyn FnMut(&mut IsoZombie, &mut ZombieWorld, &dyn GetSquare) -> Result<(), String>>,
+    #[allow(clippy::type_complexity)]
+    fn update_sp(
+        &mut self,
+        world: &mut ZombieWorld,
+        rd: &SpRead,
+        hearing: Option<
+            &mut dyn FnMut(&mut IsoZombie, &mut ZombieWorld, &dyn GetSquare) -> Result<(), String>,
+        >,
+    ) -> Result<(), String> {
+        self.update_sp_with_sense(world, rd, hearing, None)
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn update_sp_with_sense(
+        &mut self,
+        world: &mut ZombieWorld,
+        rd: &SpRead,
+        hearing: Option<
+            &mut dyn FnMut(&mut IsoZombie, &mut ZombieWorld, &dyn GetSquare) -> Result<(), String>,
+        >,
+        hearing_sp: Option<
+            &mut dyn FnMut(&mut IsoZombie, &mut ZombieWorld, &SpRead) -> Result<(), String>,
+        >,
     ) -> Result<(), String> {
         let mult = world.multiplier;
         let thirty = world.thirty_fps_multiplier();
-        if super::iso_zombie::zombie_inactivity_phase(&world.lore)? != self.inactive {
+        if world.lore.active_only == 1
+            && super::iso_zombie::zombie_inactivity_phase(&world.lore)? != self.inactive
+        {
             return Err(
                 "IsoZombie.makeInactive: the zombie's activity phase changed (not ported)".into(),
             );
@@ -1401,7 +1449,17 @@ impl IsoZombie {
         // IsoZombie.update: clear lastHeardSound outside the two supported
         // path states or ClimbThroughWindow.
         // The headless/no-hearing tick retains its original behavior.
-        if let Some(respond_to_sound)=hearing {
+        if let Some(respond_to_sound) = hearing_sp {
+            if !matches!(
+                self.current_state,
+                Some(ZombieState::PathFind | ZombieState::WalkToward | ZombieState::ClimbWindow)
+            ) {
+                self.sp.last_heard_sound = None;
+            }
+            if self.time_since_seen_flesh > 240.0 && self.time_since_respond_to_sound > 5.0 {
+                respond_to_sound(self, world, rd)?;
+            }
+        } else if let Some(respond_to_sound)=hearing {
             if !matches!(self.current_state,Some(ZombieState::PathFind|ZombieState::WalkToward|ZombieState::ClimbWindow)) {
                 self.sp.last_heard_sound=None;
             }

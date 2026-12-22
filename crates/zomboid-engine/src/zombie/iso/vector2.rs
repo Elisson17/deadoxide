@@ -78,6 +78,21 @@ impl Vector2 {
         self.y *= scale;
     }
 
+    /// zombie.iso.Vector2.getDirection()
+    pub fn get_direction(&self) -> f32 {
+        let angle = crate::java_fdlibm::atan2(f64::from(self.y), f64::from(self.x)) as f32;
+        pz_math::wrap(
+            angle,
+            -(std::f64::consts::PI as f32),
+            std::f64::consts::PI as f32,
+        )
+    }
+
+    /// zombie.iso.Vector2.getDirectionNeg()
+    pub fn get_direction_neg(&self) -> f32 {
+        crate::java_fdlibm::atan2(f64::from(self.x), f64::from(self.y)) as f32
+    }
+
     /// zombie.iso.Vector2.addScaled(a, b, scale, result): `a + b * scale` per part.
     pub fn add_scaled(a: &Vector2, b: &Vector2, scale: f32) -> Vector2 {
         Vector2::new(a.x + b.x * scale, a.y + b.y * scale)
