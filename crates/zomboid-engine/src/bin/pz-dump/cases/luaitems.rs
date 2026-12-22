@@ -1,5 +1,5 @@
 //! pz-dump luaitems: the Lua script LuaItemsProbe.java ran on a loaded player's items, run here in a client session that
-//! continued the save the probe wrote.
+//! continued the save the probe wrote. luasprites (LuaSpritesProbe.java) runs its script the same way.
 
 use std::path::Path;
 use zomboid_engine::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
@@ -64,12 +64,14 @@ fn luaitems(root: &Path, scratch: &str, save: &Path, script: &Path) -> Result<St
 
 pub fn route(a: &[String]) -> Option<Result<String, String>> {
     match a {
-        [_, case, root, scratch, save, script] if case == "luaitems" => Some(luaitems(
-            Path::new(root),
-            scratch,
-            Path::new(save),
-            Path::new(script),
-        )),
+        [_, case, root, scratch, save, script] if case == "luaitems" || case == "luasprites" => {
+            Some(luaitems(
+                Path::new(root),
+                scratch,
+                Path::new(save),
+                Path::new(script),
+            ))
+        }
         _ => None,
     }
 }

@@ -152,6 +152,9 @@ impl JavaStatics {
         st.ui_manager.take();
         st.world_grid.take();
         st.world_tables.take();
+        st.new_world_tables.take();
+        st.sprites.take();
+        st.erosion.take();
         st.client.take();
     }
 
@@ -226,8 +229,12 @@ impl Userdata for JavaEnum {
     fn class(&self) -> &'static JavaClass {
         self.class
     }
-    /// Enum.toString: the constant's name.
+    /// Enum.toString: the constant's name (IsoPropertyType's own: its property's).
     fn java_to_string(&self) -> String {
+        if self.class.name == "zombie.core.properties.IsoPropertyType" {
+            use crate::zombie::core::properties::iso_property_type::name_of;
+            return name_of(self.name).unwrap_or(self.name).to_string();
+        }
         self.name.to_string()
     }
     fn as_any(&self) -> &dyn std::any::Any {

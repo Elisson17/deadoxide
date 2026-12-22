@@ -39,6 +39,7 @@ pub mod scripting;
 pub mod statistics;
 pub mod system_disabler;
 pub mod text;
+pub mod tile_depth;
 pub mod ui;
 pub mod util;
 pub mod vehicles;

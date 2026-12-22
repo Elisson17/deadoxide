@@ -85,6 +85,20 @@ pub struct State {
     pub c_global_systems: RefCell<Vec<Rc<super::exposed_client::CGlobalObjectSystemObject>>>,
     /// The world load's tables (the sprites the squares' objects use), set with `world_grid`
     pub world_tables: RefCell<Option<super::world_init_host::SharedTables>>,
+    /// The same of a new game until its WorldDictionary.bin is written
+    pub new_world_tables: RefCell<Option<super::world_init_host::NewGameTables>>,
+    /// The Lua values of those sprites and of their PropertyContainers, by class
+    pub sprites: RefCell<
+        HashMap<
+            (
+                crate::zombie::iso::sprite::iso_sprite_manager::SpriteRef,
+                &'static str,
+            ),
+            Rc<super::exposed_sprites::SpriteObject>,
+        >,
+    >,
+    /// ErosionMain.instance
+    pub erosion: RefCell<Option<crate::zombie::erosion::erosion_main::ErosionMain>>,
     /// SearchMode.instance (made by getInstance, null again after reset)
     pub search_mode: RefCell<Option<Rc<super::exposed_search_mode::SearchModeObject>>>,
     /// SandboxOptions.instance, made when the exposer reads the field.
@@ -1131,6 +1145,9 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::exposed_character::static_method(class, name) {
         return Some(f);
     }
+    if let Some(f) = super::exposed_sprites::static_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::transfer::static_method(class, name) {
         return Some(f);
     }
@@ -1286,6 +1303,9 @@ fn location_arg(cf: &FrameRef, i: i32) -> Object {
 fn instance_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(method) = super::character_spawn::instance_method(class, name) {
         return Some(method);
+    }
+    if let Some(f) = super::exposed_sprites::instance_method(class, name) {
+        return Some(f);
     }
     if let Some(f) = super::exposed_inventory_item::instance_method(class, name) {
         return Some(f);

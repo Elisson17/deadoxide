@@ -844,7 +844,7 @@ From the user's run of a new game at 2560x1440 (HUD twice as large and cut, upst
   icons until MoodlesUI is ported.
 - Checked: `--new-game-trace` (new game, save, Continue: same character, clothing=5 worn=5); ingame 3324, menuload 3774, gameloading
   4052, worldinit 9222, luaclient 146691, menudraw 463, menuinput 155 lines identical. The window itself: UNKNOWN (not looked at yet).
-- Still failing in game: `screenToIsoX` (an OnTick handler), and OnGameStart's `ErosionMain` and `IsoSpriteManager`.
+- Still failing in game: `screenToIsoX` (an OnTick handler).
 
 ### The real HUD from OnCreatePlayer (2026-12-19, branch `feat/menus-hud`)
 
@@ -872,8 +872,7 @@ against the original (see "not done" below).
 - NOT PORTED (each errors or is absent when reached): MoodlesUI, ObjectTooltip, UIDebugConsole and the
   ActionProgressBars of `UIManager.init` (the Clock is still drawn by the host after the UI list, not inside it);
   `PlayerCamera` and so `screenToIsoX/Y`, `isoToScreenX/Y` (DiggingUtil's OnTick fails each tick);
-  `ErosionMain.getInstance` (DebugDemoTime's OnGameStart) and `IsoSpriteManager.instance` (CustomTileProps'
-  OnGameStart): world systems, outside this slice; `IsoGridSquare.getLightLevel` (left to the lighting work);
+  `IsoGridSquare.getLightLevel` (left to the lighting work);
   `Safety.isToggleAllowed`/`toggleSafety`; the MP-only paths (getServerOptions, admin button).
 - UNKNOWN: MoodlesUI keeps its rows in a `HashMap<MoodleType, ...>` and MoodleType has no `hashCode`, so the original's
   moodle order on screen follows identity hashes and may differ between JVM runs; a port must pick an order and an
@@ -3778,7 +3777,23 @@ is not there; with the durations, the 12 stats, the hands, the worn items and bo
   each (orange 5.0 s against 5.3 s, cap 1.2 against 1.5, smoke 9.8 against 10.1): a constant, cause UNKNOWN. Calories and carbohydrates
   fall at a near rate and end 0.8 and 0.2 apart (992.9 against 992.1, 51.4 against 51.2) after about 34 s of actions.
 - Still different in the picture: no avatar in the Info panel, a roof missing at the right edge. The port loads no mods. The run logged
-  2 distinct Lua errors, both in OnGameStart: `IsoSpriteManager.instance` (`CustomTileProps.lua:320`) and `ErosionMain.getInstance`
-  (`DebugDemoTime.lua:334`) are not written.
+  2 distinct Lua errors, both in OnGameStart (`IsoSpriteManager`, `ErosionMain`): written on 2026-12-22, see the next section; the
+  same run then logs none.
 - NOT PORTED: containers of the map, the floor, vehicles and dead bodies; a bag's blood level; `CharacterActionAnims` for them. The constants
   that 42.23 added to the exposed classes are missing in `exposed_table.rs` (68 names, mostly constants).
+
+### Tile sprites and erosion for Lua (2026-12-22)
+
+`sh tools/oracle.sh luasprites` -> `OK   luasprites: 7592 lines identical`: the same Lua script on the same save in the original and in a
+client session. It covers `IsoSpriteManager` (getSprite, AddSprite), `IsoSprite` and `PropertyContainer` reads and changes, `IsoPropertyType`,
+`CustomTileProps.lua`'s own loops, `ErosionMain`, `ErosionConfig` and `ErosionSeason` (every getter, on six dates). In the window: 0 Lua errors
+at OnGameStart, the action table unchanged.
+
+- Found by it and fixed for the session and the world scene: `media/tileGeometry.txt` replaces the `Surface` and `ItemHeight` of the tiles it
+  names (`TileGeometryManager.loadedTileDefinitions`; a long table is 28 high, not 30), so an object on such furniture was drawn too high.
+  No picture compared yet. The mods' own `tileGeometry.txt`, its geometries and `CurtainOffset` are NOT PORTED there.
+- Not in the case: `fixtures_windows_01` (each IsoWindow of a loaded map changes its sprite; the probe has no map) and the translated text of
+  a season (the two sides run in different languages; both equal their own `getText`).
+- NOT PORTED: `ErosionMain.mainTimer` (the season stays that of the loaded day), `LoadGridsquare`, `ChunkLoaded`, `getWinterStartDay`,
+  `getNamedMap`, `getOrAddSpriteCache`, `PropertyContainer.has(array)`. The world scene has its own copy of the sprites: what Lua changes in a
+  sprite does not reach it.

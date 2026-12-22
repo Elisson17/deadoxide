@@ -839,6 +839,12 @@ fn load_region_from_save_internal(
         )
         .map_err(|e| anyhow!(e))?
     };
+    zomboid_engine::zombie::tile_depth::tile_geometry_file::load(
+        root,
+        &mut world.sprites,
+        &world.alias,
+    )
+    .map_err(|e| anyhow!(e))?;
     log::info!(
         "load timing: save files and IsoWorld.init {:.2}s (meta grid from the menu: {from_menu})",
         stage.elapsed().as_secs_f64()

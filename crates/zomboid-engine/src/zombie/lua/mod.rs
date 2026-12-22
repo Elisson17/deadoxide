@@ -26,6 +26,7 @@ pub mod exposed_radial_menu;
 pub mod exposed_search_mode;
 pub mod exposed_server_settings;
 pub mod exposed_speed_controls;
+pub mod exposed_sprites;
 pub mod exposed_stats;
 pub mod exposed_survival_guide;
 pub mod exposed_vehicle_gauge;

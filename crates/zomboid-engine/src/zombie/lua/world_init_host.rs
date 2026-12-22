@@ -27,6 +27,8 @@ use crate::zombie::characters::iso_player::{player_db, IsoPlayer, PlayerData};
 use crate::zombie::core::math::pz_math::fastfloor;
 use crate::zombie::core::random::rand_abstract::RandAbstract;
 use crate::zombie::core::tile_property_alias_map::TilePropertyAliasMap;
+use crate::zombie::erosion::erosion_data::load_rands;
+use crate::zombie::erosion::erosion_main::{ErosionMain, ErosionOptions};
 use crate::zombie::game_states::game_loading_state::GameLoadingHost;
 use crate::zombie::game_time::{CorePoisonous, GameTime};
 use crate::zombie::inventory::inventory_item_factory::InventoryItemFactory;
@@ -47,6 +49,7 @@ use crate::zombie::iso::world_streamer::{ChunkLoadHost, WorldStreamer};
 use crate::zombie::iso::worldgen::world_gen_params::{LoadResult, WorldGenParams};
 use crate::zombie::radio::media::recorded_media::RecordedMedia;
 use crate::zombie::savefile::player_db_helper;
+use crate::zombie::tile_depth::tile_geometry_file;
 use crate::zombie::vehicles::vehicles_db2::{SqlStore, VehiclesDb2};
 use crate::zombie::world::dictionary_data::DictionaryData;
 
@@ -69,7 +72,9 @@ pub struct WorldStart {
     pub sandbox_bin: Option<Vec<u8>>,
 }
 
-/// `WorldLoad::chunk_tables`: loaded at the first chunk job, shared with the Lua state.
+/// `WorldLoad::tables_without_dictionary`, shared with the Lua state.
+pub type NewGameTables = std::rc::Rc<std::cell::RefCell<Option<Box<ChunkTables>>>>;
+/// `WorldLoad::chunk_tables`: loaded by ErosionGlobals.Boot, shared with the Lua state.
 pub type SharedTables = std::rc::Rc<std::cell::RefCell<Option<Result<Box<ChunkTables>, String>>>>;
 
 /// The world's squares as the load left them.
@@ -127,7 +132,7 @@ pub struct WorldLoad {
     /// (shared with the Lua state: its squares read the sprites)
     pub chunk_tables: SharedTables,
     /// `chunk_tables` of a new game, whose `WorldDictionary.bin` the world scene writes later (session_world)
-    pub tables_without_dictionary: Option<Box<ChunkTables>>,
+    pub tables_without_dictionary: NewGameTables,
     /// What the session reads back of the world the scene saves
     pub follow: super::session_world::SavedWorldFollow,
     /// The chunk files the port's reader could not read for a gap of its own (not in the original's log, `logged`):
@@ -179,7 +184,7 @@ impl Default for WorldLoad {
             chunk_loads: Vec::new(),
             basement_placements: Vec::new(),
             chunk_tables: Default::default(),
-            tables_without_dictionary: None,
+            tables_without_dictionary: Default::default(),
             follow: Default::default(),
             chunk_gaps: Vec::new(),
             vehicles_db: None,
@@ -775,6 +780,55 @@ impl Session<'_> {
     /// The tables of `ChunkTables`, loaded once per Continue: the tile definitions over the session's
     /// ScriptManager, the save's `WorldDictionary.bin` and `recorded_media.bin`, and recorded_media.lua. A failure is
     /// logged once.
+    /// zombie.erosion.ErosionGlobals.Boot: `new ErosionMain(spriteManager, true)`, from the save's `erosion.ini`, the
+    /// sandbox options and the game date; its sprites are made in the world load's sprite manager. The handlers of
+    /// `OnInitSeasons` run after the snow sprites are made, not before: they only see the season.
+    fn erosion_boot(&mut self) -> Result<(), String> {
+        self.ensure_chunk_tables();
+        let options = {
+            let o = self.sandbox()?;
+            let o = o.0.borrow();
+            let int = |name: &str| {
+                o.get_int(name)
+                    .ok_or_else(|| format!("no sandbox option {name}"))
+            };
+            ErosionOptions {
+                erosion_speed: int("ErosionSpeed")?,
+                erosion_days: int("ErosionDays")?,
+                time_since_apo: int("TimeSinceApo")?,
+                temperature_modifier: int("Temperature")?,
+            }
+        };
+        let ini = self.read_save_file("erosion.ini");
+        let ini = ini.map(|b| String::from_utf8_lossy(&b).into_owned());
+        let root = self.s.lm.loader.borrow().game_root().to_path_buf();
+        let rands = load_rands(&root)?;
+        let new_game = GameTime::default();
+        let time = self.load.game_time.as_ref().map_or(&new_game, |(g, _)| g);
+        let mut loaded = self.load.chunk_tables.borrow_mut();
+        let mut made = self.load.tables_without_dictionary.borrow_mut();
+        let t = match (loaded.as_mut(), made.as_mut()) {
+            (Some(Ok(t)), _) | (_, Some(t)) => t,
+            _ => return Ok(()),
+        };
+        let mut main = ErosionMain::new(
+            options,
+            ini.as_deref(),
+            time,
+            &mut t.sprites,
+            &t.alias,
+            rands,
+        );
+        main.set_debug();
+        drop((loaded, made));
+        let state = &self.s.lm.statics.state;
+        *state.erosion.borrow_mut() = Some(main);
+        *state.world_tables.borrow_mut() = Some(self.load.chunk_tables.clone());
+        *state.new_world_tables.borrow_mut() = Some(self.load.tables_without_dictionary.clone());
+        let season = super::exposed_sprites::season(&self.s.lm.statics);
+        self.s.fire("OnInitSeasons", &[season])
+    }
+
     fn ensure_chunk_tables(&mut self) {
         if self.load.chunk_tables.borrow().is_some() {
             return;
@@ -796,9 +850,12 @@ impl Session<'_> {
             .and_then(|c| c.shared.get())
             .map(|s| &s.scripts)
             .ok_or("ScriptManager.instance before GameWindow.initShared")?;
-        let (sprites, alias, tile_definitions, log) =
+        let (mut sprites, alias, tile_definitions, log) =
             IsoWorld::load_tile_definition_tables(&root, scripts, &|_| false)?;
         self.load.logged.extend(log);
+        // TileGeometryManager.loadedTileDefinitions: a server never reads the file (GameWindow.init does)
+        let geometry = tile_geometry_file::load(&root, &mut sprites, &alias);
+        self.load.logged.extend(geometry.err());
         let dictionary = match self.read_save_file("WorldDictionary.bin") {
             Some(data) => Some(DictionaryData::load_from_byte_buffer(&data)?),
             None => None,
@@ -828,7 +885,7 @@ impl Session<'_> {
             lotpack_cache: None,
         };
         if new_game {
-            self.load.tables_without_dictionary = Some(Box::new(tables));
+            *self.load.tables_without_dictionary.borrow_mut() = Some(Box::new(tables));
             return Err("no WorldDictionary.bin in the save".into());
         }
         Ok(tables)
@@ -1061,6 +1118,7 @@ impl WorldInitHost for Session<'_> {
             "basements.Basements.beforeLoadMetaGrid" => return self.basements_before_load(),
             "iso.IsoMetaGrid.load(map_zone.bin, _)" => return self.zones_load(false),
             "iso.IsoMetaGrid.load(map_animals.bin, _)" => return self.zones_load(true),
+            _ if label.starts_with("erosion.ErosionGlobals.Boot(") => return self.erosion_boot(),
             "GameTime.load" => {
                 self.game_time_load();
                 return Ok(());

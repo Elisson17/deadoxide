@@ -213,6 +213,11 @@ impl ErosionMain {
         self.ice_queen.is_snow()
     }
 
+    /// What `start` does outside a server: `this.debug = this.cfg.debug.enabled`
+    pub fn set_debug(&mut self) {
+        self.debug = self.cfg.debug.enabled;
+    }
+
     /// zombie.erosion.ErosionMain.mainTimer on a server (`EveryTenMinutes`): moves the erosion clock, starts a new
     /// epoch when the date changed, brings every loaded chunk whose stamp is old up to date and writes `erosion.ini`.
     pub fn main_timer(

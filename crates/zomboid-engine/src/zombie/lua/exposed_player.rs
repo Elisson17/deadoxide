@@ -231,58 +231,6 @@ impl Userdata for MapObjectObject {
     }
 }
 
-/// The zombie.iso.sprite.IsoSprite of a map object, and its zombie.core.properties.PropertyContainer.
-struct SpriteObject {
-    of: Rc<MapObjectObject>,
-    class: &'static str,
-}
-
-const SPRITE: &str = "zombie.iso.sprite.IsoSprite";
-const PROPERTIES: &str = "zombie.core.properties.PropertyContainer";
-
-impl Userdata for SpriteObject {
-    fn class(&self) -> &'static JavaClass {
-        super::exposer::class_named(self.class)
-    }
-    fn java_to_string(&self) -> String {
-        format!("{}@{:x}", self.class, hash(self))
-    }
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-}
-
-/// IsoSprite and PropertyContainer: what the loot window reads.
-fn sprite_method(class: &str, name: &str) -> Option<Imp> {
-    Some(match (class, name) {
-        // IsoSprite.getProperties: `properties`
-        (SPRITE, "getProperties") => |_, _, cf, n| {
-            want_args(n, true, 0)?;
-            let u = this::<SpriteObject>(cf)?;
-            let o = u.as_any().downcast_ref::<SpriteObject>().ok_or_else(npe)?;
-            let v = SpriteObject {
-                of: o.of.clone(),
-                class: PROPERTIES,
-            };
-            ret(cf, Object::Userdata(Rc::new(v)))
-        },
-        // PropertyContainer.has(String). NOT PORTED: the IsoFlagType, IsoPropertyType and Double overloads
-        (PROPERTIES, "has") => |s, _, cf, n| {
-            want_args(n, true, 1)?;
-            let u = this::<SpriteObject>(cf)?;
-            let o = u.as_any().downcast_ref::<SpriteObject>().ok_or_else(npe)?;
-            let Object::String(key) = cf.get(1) else {
-                return Err(not_ported(
-                    "PropertyContainer.has of a value that is not a String",
-                ));
-            };
-            let b = o.of.property(s, &String::from_utf16_lossy(&key))?.is_some();
-            ret_bool(cf, b)
-        },
-        _ => return None,
-    })
-}
-
 impl GridSquareObject {
     /// `objects` as a Lua list, made from the loaded square the first time and after its chunk was replaced.
     fn objects(
@@ -485,9 +433,6 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     }
     if class == "zombie.iso.IsoObject" || class.starts_with("zombie.iso.objects.Iso") {
         return map_object_method(name);
-    }
-    if class == SPRITE || class == PROPERTIES {
-        return sprite_method(class, name);
     }
     if class != "zombie.characters.IsoPlayer" {
         return None;
@@ -1711,14 +1656,9 @@ fn map_object_method(name: &str) -> Option<Imp> {
         "getSprite" => |s, _, cf, n| {
             want_args(n, true, 0)?;
             map_object!(cf, o);
-            if o.with(s, |o, _| Ok(o.sprite.is_none()))? {
-                return ret(cf, Object::Nil);
-            }
-            let v = SpriteObject {
-                of: o.me.upgrade().ok_or_else(npe)?,
-                class: SPRITE,
-            };
-            ret(cf, Object::Userdata(Rc::new(v)))
+            let r = o.with(s, |o, _| Ok(o.sprite))?;
+            use super::exposed_sprites::{sprite_object, SPRITE};
+            ret(cf, r.map_or(Object::Nil, |r| sprite_object(s, r, SPRITE)))
         },
         // IsoObject.getSquare: `square`
         "getSquare" => |s, _, cf, n| {

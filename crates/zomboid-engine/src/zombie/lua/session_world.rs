@@ -130,12 +130,13 @@ impl MenuSession {
             return Ok(true);
         }
         let file = dir.join("WorldDictionary.bin");
-        if self.world_load.tables_without_dictionary.is_none() || !file.is_file() {
+        if self.world_load.tables_without_dictionary.borrow().is_none() || !file.is_file() {
             return Ok(false);
         }
         let data = crate::vfs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
         let dictionary = DictionaryData::load_from_byte_buffer(&data)?;
-        if let Some(mut t) = self.world_load.tables_without_dictionary.take() {
+        let made = self.world_load.tables_without_dictionary.take();
+        if let Some(mut t) = made {
             t.dictionary = dictionary;
             *self.world_load.chunk_tables.borrow_mut() = Some(Ok(t));
         }
