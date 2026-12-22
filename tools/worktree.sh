@@ -31,8 +31,20 @@ case "$1" in
     # .gitignore lists `decompiled/` and `profile/` (directories); a symlink needs its own exclude entry
     exclude="$(git rev-parse --git-common-dir)/info/exclude"
     for e in /decompiled /profile; do grep -qx "$e" "$exclude" 2>/dev/null || echo "$e" >> "$exclude"; done
-    ln -s "$main/decompiled" "$dir/decompiled"
-    ln -s "$main/profile" "$dir/profile"
+    case "$(uname -s)" in
+      MINGW*|MSYS*|CYGWIN*)
+        for link in decompiled profile; do
+          if [ -d "$main/$link" ]; then
+            # no argument conversion: it breaks the quotes of a path with spaces
+            MSYS2_ARG_CONV_EXCL='*' cmd /c mklink /J "$(cygpath -w "$dir/$link")" "$(cygpath -w "$main/$link")" >/dev/null
+          fi
+        done
+        ;;
+      *)
+        ln -s "$main/decompiled" "$dir/decompiled"
+        ln -s "$main/profile" "$dir/profile"
+        ;;
+    esac
     mkdir -p "$dir/target/oracle"
     if command -v sccache >/dev/null 2>&1 && [ ! -e "$dir/.cargo/config.toml" ]; then
       mkdir -p "$dir/.cargo"

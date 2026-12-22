@@ -24,7 +24,7 @@ if [ -x "$HOME/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo" ]; 
 else
   export PATH="$HOME/.cargo/bin:$PATH"
 fi
-ROOT=$(cd "${PZ_ROOT:-..}" && pwd) || exit 2
+ROOT=$(cd "${PZ_ROOT:-${PZ_GAME_ROOT:-..}}" && pwd) || exit 2
 HERE=$(pwd)
 # java's own view of paths: on Windows (Git Bash) the classpath separator is ';' and paths are drive paths (E:/...).
 CPS=:; HERE_J=$HERE
@@ -88,7 +88,7 @@ PZ_NATIVES=${PZ_NATIVES:-"$ROOT/natives"}
 # the save the save-loading cases read (a Sandbox save of the isolated profile; their golden hashes hold for that save,
 # so the default is the save this platform's hashes were made with; oracle_hashes.rs picks the same one)
 SAVE_NAME=2026-11-07_22-34-13; [ "$OS" = windows ] && SAVE_NAME=2026-11-28_18-31-51
-PZ_SAVE=${PZ_SAVE:-"$HERE_J/profile/Saves/Sandbox/$SAVE_NAME"}
+PZ_SAVE=${PZ_SAVE:-${PZ_PROFILE_SAVE:-"$HERE_J/profile/Saves/Sandbox/$SAVE_NAME"}}
 server_case() {
   name=$1; probe=$2; shift 2
   [ -d "$PZ_NATIVES" ] || { echo "FAIL $name: no natives in $PZ_NATIVES (set PZ_NATIVES)"; fail=1; return; }

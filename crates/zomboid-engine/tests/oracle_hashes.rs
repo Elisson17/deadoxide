@@ -9,14 +9,16 @@ use std::process::Command;
 use sha2::{Digest, Sha256};
 
 fn game_root() -> Option<PathBuf> {
-    let root = std::env::var_os("PZ_ROOT")
+    let env_root = std::env::var_os("PZ_ROOT").or_else(|| std::env::var_os("PZ_GAME_ROOT"));
+    let root = env_root
+        .as_ref()
         .map(PathBuf::from)
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."));
-    if std::env::var_os("PZ_ROOT").is_some() {
+    if env_root.is_some() {
         assert!(
             root.join("media/tile_definitions/newtiledefinitions.tiles")
                 .is_file(),
-            "invalid PZ_ROOT: {}",
+            "invalid PZ_ROOT/PZ_GAME_ROOT: {}",
             root.display()
         );
     }
@@ -440,24 +442,31 @@ fn sandbox_matches_original() {
         eprintln!("SKIPPED sandbox: the isolated profile's save is not present");
         return;
     };
-    check("sandbox", &[&format!("{save}/map_sand.bin")]);
+    let sand = format!("{save}/map_sand.bin");
+    if !Path::new(&sand).exists() {
+        eprintln!("SKIPPED sandbox: {sand} is not present");
+        return;
+    }
+    check("sandbox", &[&sand]);
 }
 
-/// The isolated profile's save the save-loading oracles read (not committed; skipped when absent): `PZ_SAVE`, as
-/// tools/oracle.sh takes it, else the save of the isolated profile this platform's golden hashes were made with
+/// The isolated profile's save the save-loading oracles read (not committed; skipped when absent): `PZ_SAVE` or
+/// `PZ_PROFILE_SAVE`, as tools/oracle.sh takes it, else the save of the isolated profile this platform's golden hashes were made with
 /// (Linux: 2026-11-07_22-34-13; Windows: 2026-11-28_18-31-51). A hash holds only for the save it was made with.
 fn profile_save() -> Option<String> {
-    let save = std::env::var("PZ_SAVE").unwrap_or_else(|_| {
-        let name = if cfg!(windows) {
-            "2026-11-28_18-31-51"
-        } else {
-            "2026-11-07_22-34-13"
-        };
-        format!(
-            "{}/../../profile/Saves/Sandbox/{name}",
-            env!("CARGO_MANIFEST_DIR")
-        )
-    });
+    let save = std::env::var("PZ_SAVE")
+        .or_else(|_| std::env::var("PZ_PROFILE_SAVE"))
+        .unwrap_or_else(|_| {
+            let name = if cfg!(windows) {
+                "2026-11-28_18-31-51"
+            } else {
+                "2026-11-07_22-34-13"
+            };
+            format!(
+                "{}/../../profile/Saves/Sandbox/{name}",
+                env!("CARGO_MANIFEST_DIR")
+            )
+        });
     std::path::Path::new(&save)
         .join("map")
         .exists()

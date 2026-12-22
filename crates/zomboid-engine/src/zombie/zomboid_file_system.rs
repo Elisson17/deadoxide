@@ -158,37 +158,47 @@ pub fn canonical_path_native(abs: &str) -> Option<String> {
     }
 }
 
+/// True for a Windows drive-prefixed path (`C:` / `C:/...`).
+fn is_windows_drive(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':'
+}
+
 /// The `collapse` of `JDK_Canonicalize`: `.` names dropped, a `..` name drops itself and the name before it.
 fn collapse(path: &str) -> String {
+    let win_drive = is_windows_drive(path);
     let mut names: Vec<&str> = Vec::new();
     for n in path.split('/').filter(|n| !n.is_empty()) {
         match n {
             "." => {}
             ".." => {
-                names.pop();
+                if !win_drive || names.len() > 1 {
+                    names.pop();
+                }
             }
             n => names.push(n),
         }
     }
-    // A Windows drive path ("E:/...") keeps its drive as the first name, with no leading '/'.
-    if names.first().is_some_and(|n| is_drive(n)) {
-        return names.join("/");
+    if win_drive {
+        if names.len() == 1 {
+            format!("{}/", names[0])
+        } else {
+            names.join("/")
+        }
+    } else {
+        format!("/{}", names.join("/"))
     }
-    format!("/{}", names.join("/"))
-}
-
-/// `X:`, the first name of a Windows drive path.
-fn is_drive(name: &str) -> bool {
-    let b = name.as_bytes();
-    b.len() == 2 && b[0].is_ascii_alphabetic() && b[1] == b':'
 }
 
 /// A path as a '/'-separated string; on Windows without the `\\?\` prefix `canonicalize` adds.
 fn slashes(p: &Path) -> String {
     let s = p.to_string_lossy().replace('\\', "/");
-    match s.strip_prefix("//?/") {
-        Some(rest) => rest.to_string(),
-        None => s,
+    if let Some(rest) = s.strip_prefix("//?/UNC/") {
+        format!("//{rest}")
+    } else if let Some(rest) = s.strip_prefix("//?/") {
+        rest.to_string()
+    } else {
+        s
     }
 }
 
@@ -292,7 +302,7 @@ impl ZomboidFileSystem {
 
     /// java.io.File.getAbsolutePath with the working directory at the game folder.
     fn absolute(&self, normalized: &str) -> String {
-        if normalized.starts_with('/') || normalized.split('/').next().is_some_and(is_drive) {
+        if normalized.starts_with('/') || is_windows_drive(normalized) {
             normalized.to_string()
         } else if normalized.is_empty() {
             self.base.clone()
@@ -958,14 +968,16 @@ fn search_folders(fo: &Path, is_dir: bool, load_list: &mut Vec<(String, bool)>) 
 
 /// java.net.URI.normalize of a path: `.` segments dropped, `seg/..` pairs folded (a leading `..` stays).
 fn normalize_uri_path(path: &str) -> String {
-    let absolute = path.starts_with('/');
+    let leading_slash = path.starts_with('/');
+    let win_drive = is_windows_drive(path);
+    let absolute = leading_slash || win_drive;
     let trailing = path.ends_with('/');
     let mut out: Vec<&str> = Vec::new();
     for seg in path.split('/') {
         match seg {
             "" | "." => {}
             ".." => {
-                if matches!(out.last(), Some(s) if *s != "..") {
+                if matches!(out.last(), Some(s) if *s != "..") && (!win_drive || out.len() > 1) {
                     out.pop();
                 } else if !absolute {
                     out.push("..");
@@ -975,7 +987,7 @@ fn normalize_uri_path(path: &str) -> String {
         }
     }
     let mut r = String::new();
-    if absolute {
+    if leading_slash {
         r.push('/');
     }
     r.push_str(&out.join("/"));
@@ -1048,11 +1060,21 @@ fn is_valid_file_name_character(c: u16) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::normalize_uri_path;
+    use std::path::Path;
+
+    use super::{collapse, normalize_uri_path, slashes};
 
     #[test]
     fn uri_normalize_folds_dot_segments() {
         assert_eq!(normalize_uri_path("/a/b/./c/../../d.xml"), "/a/d.xml");
         assert_eq!(normalize_uri_path("/a/b/"), "/a/b/");
+        assert_eq!(normalize_uri_path("c:/a/b/./c/../../d.xml"), "c:/a/d.xml");
+    }
+
+    #[test]
+    fn windows_verbatim_and_drive_paths_stay_rooted() {
+        assert_eq!(slashes(Path::new(r"\\?\C:\Game\media")), "C:/Game/media");
+        assert_eq!(collapse("C:/Game/a/../b"), "C:/Game/b");
+        assert_eq!(collapse("C:/../../Game"), "C:/Game");
     }
 }

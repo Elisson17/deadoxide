@@ -1,18 +1,19 @@
 #!/bin/sh
 # Decompile the game's own classes from the pinned jar into ./decompiled (git-ignored, never committed).
 # The Java text is the porting source: each Rust item names the class/method it follows, see tools/class_ledger.mjs.
-#   sh tools/decompile.sh            uses $PZ_ROOT/projectzomboid.jar or ../projectzomboid.jar
+#   sh tools/decompile.sh            uses $PZ_ROOT/projectzomboid.jar, $PZ_GAME_ROOT/projectzomboid.jar or ../projectzomboid.jar
 #   sh tools/decompile.sh <jar>
 # For a version upgrade (tools/version_upgrade.mjs): UPGRADE_JAR=1 DECOMPILE_OUT=decompiled-<version> sh tools/decompile.sh <new jar>
 # decompiles a jar that is not the pinned one into another folder (the pinned ./decompiled is left alone).
 cd "$(dirname "$0")/.." || exit 2
-JAR="${1:-${PZ_ROOT:-..}/projectzomboid.jar}"
+JAR="${1:-${PZ_ROOT:-${PZ_GAME_ROOT:-..}}/projectzomboid.jar}"
 OUT="${DECOMPILE_OUT:-decompiled}"
 VF_VER=1.11.1
 VF_SHA=a615d07ddbbcd489369674f40e42df639c32be95410890b38f173d5c1e2ea39c
 VF=target/tools/vineflower.jar
 
 want=$(node -e 'console.log(require("./reference.lock.json").jar_sha256.toLowerCase())') || exit 2
+[ -f "$JAR" ] || { echo "jar not found: $JAR (set PZ_ROOT or pass its path)" >&2; exit 1; }
 have=$(sha256sum "$JAR" | cut -d' ' -f1)
 if [ "$want" != "$have" ] && [ "$UPGRADE_JAR" != 1 ]; then
   echo "jar sha256 $have differs from reference.lock.json ($want): findings do not carry across builds" >&2
