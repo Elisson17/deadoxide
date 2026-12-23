@@ -218,6 +218,66 @@ fn footstep_matches_original() {
     check("footstep", &[]);
 }
 
+/// The sound emitters, SoundManager and GameSounds with sound on, over the recording stand-in of FMOD.
+#[test]
+fn soundemitter_matches_original() {
+    check("soundemitter", &["-", "6000"]);
+}
+
+/// The sounds from beyond the player: random ambients, gunfire, thunder, alarms, the power cut.
+#[test]
+fn metasounds_matches_original() {
+    let Some(save) = profile_save() else {
+        eprintln!("SKIPPED metasounds: the isolated profile's save is not present");
+        return;
+    };
+    let mut args = vec![save.as_str()];
+    args.extend("8036 11561 19 0 0 77 62 - 8000 8016 11540 8066 11580".split(' '));
+    args.extend([
+        "TownZone,Town,8034,11554,8,12",
+        "TrailerPark,,8040,11540,10,8",
+    ]);
+    args.extend([
+        "Region,General,8016,11540,12,40",
+        "Region,Muldraugh,8030,11540,30,20",
+    ]);
+    args.push("NoPower,,8050,11560,10,10");
+    check("metasounds", &args);
+}
+
+/// The ambience's parameters around the save's player, and the music's intensity and threat.
+#[test]
+fn ambience_matches_original() {
+    let Some(save) = profile_save() else {
+        eprintln!("SKIPPED ambience: the isolated profile's save is not present");
+        return;
+    };
+    check(
+        "ambience",
+        &[
+            &save,
+            "8036",
+            "11561",
+            "19",
+            "0",
+            "0",
+            "77",
+            "62",
+            "8016",
+            "11540",
+            "8066",
+            "11580",
+            "DeepForest,,7940,11500,60,60",
+            "FarmLand,,8060,11530,30,20",
+            "BirchForest,,8030,11590,20,10",
+            "Nav,,8000,11545,70,6",
+            "Vegitation,,8040,11555,10,10",
+            "TownZone,Town,8034,11554,8,12",
+            "TrailerPark,,7990,11560,20,20",
+        ],
+    );
+}
+
 /// The zombie.randomizedWorld stories (tools/oracle.d/1810-randomizedworld.sh).
 #[test]
 fn randomizedworld_matches_original() {

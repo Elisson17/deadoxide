@@ -1,5 +1,5 @@
 use super::iso_meta_grid::{BuildingRef, IsoMetaGrid, RoomRef};
-use super::room_def::RoomDef;
+use super::room_def::{nearest, RoomDef};
 use super::room_id;
 use crate::zombie::core::math::pz_math;
 
@@ -52,6 +52,19 @@ impl Default for BuildingDef {
 }
 
 impl BuildingDef {
+    /// zombie.iso.BuildingDef.getClosestPoint
+    pub fn get_closest_point(
+        &self,
+        room_list: &[RoomDef],
+        x: f32,
+        y: f32,
+        closest: &mut (f32, f32),
+    ) -> f32 {
+        nearest(&self.rooms, closest, |r, c| {
+            room_list[r.0 as usize].get_closest_point(x, y, c)
+        })
+    }
+
     /// zombie.iso.BuildingDef.CalculateBounds: bounding box over all rects, then the list of chunks any rect touches
     /// (with a one-square margin on the low side, integer division truncating toward zero as in Java).
     pub fn calculate_bounds(&mut self, room_list: &[RoomDef]) {

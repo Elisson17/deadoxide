@@ -1399,6 +1399,15 @@ impl IsoZombie {
             if ex * ex + ey * ey < 70.0f32 * 70.0f32 {
                 if let Some(t) = thumpable_for {
                     self.set_thump_flag_for(world, rd, t)?;
+                    let claw = self.sp_variable_string(None, "ThumpType", rd).as_deref()
+                        == Some("DoorClaw");
+                    self.sp
+                        .notes
+                        .push(crate::zombie::audio::zombie_sounds::ZombieCue::Thump {
+                            flag: self.sp.thump.flag,
+                            claw,
+                            condition: self.sp.thump.condition,
+                        });
                 }
             }
             if !self.is_thump_target_valid(rd, self.sp.thump.target.get())? {
@@ -1630,6 +1639,7 @@ impl IsoZombie {
             }
         }
         if left != before {
+            self.note_sound(Some("BreakBarricadePlank"));
             play_sound_impl(
                 rd.world.game_sounds.as_ref(),
                 Some("BreakBarricadePlank"),
@@ -1790,11 +1800,9 @@ impl IsoZombie {
                     p.get(alias, "DoorSound")
                 })
                 .unwrap_or("WoodDoor");
-            play_sound_impl(
-                rd.world.game_sounds.as_ref(),
-                Some(&format!("{prefix}Break")),
-                &mut world.rand,
-            )?;
+            let sound = format!("{prefix}Break");
+            self.note_sound(Some(&sound));
+            play_sound_impl(rd.world.game_sounds.as_ref(), Some(&sound), &mut world.rand)?;
             self.sp.thump.target.set(None);
             self.destroy_door(world, rd, t)?;
             state.destroyed = true;
@@ -1962,6 +1970,12 @@ impl IsoZombie {
             return Ok(());
         }
         // SoundManager.PlayWorldSound("SmashWindow", square)
+        self.sp
+            .notes
+            .push(crate::zombie::audio::zombie_sounds::ZombieCue::World(
+                "SmashWindow".into(),
+                (t.x, t.y, t.z),
+            ));
         play_sound_impl(
             rd.world.game_sounds.as_ref(),
             Some("SmashWindow"),

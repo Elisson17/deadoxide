@@ -45,6 +45,7 @@ mod gpu_profile;
 mod hud_bridge;
 mod resource_profile;
 mod sound;
+mod sound_trace;
 mod stream_gpu;
 mod texture_upload;
 mod tile_depth;
@@ -3193,6 +3194,8 @@ impl App {
         // GameTime: fpsMultiplier is 60 over the frame rate, getMultiplier has 0.8 more
         self.zoom.update(character, seconds * 60.0 * 0.8);
         self.cam.zoom = 1.0 / self.zoom.zoom();
+        let z = &self.zoom;
+        sound::set_camera_zoom(z.zoom(), z.min_zoom(), z.max_zoom());
     }
     fn persist_new_game(&self) -> Result<(), String> {
         if !self.new_game_save {
@@ -4826,6 +4829,11 @@ impl ApplicationHandler for App {
                                                 l.gfx.set_instances(&self.scene);
                                                 session_ui::push_door(&self.scene, target);
                                             }
+                                            desktop_player::player_sound::door(
+                                                &self.scene,
+                                                target,
+                                                &result,
+                                            );
                                             door_feedback(&l.window, target, result);
                                         }
                                     }
@@ -4928,6 +4936,7 @@ impl ApplicationHandler for App {
                                     hud.on_melee_swing((pos.x, pos.y, pos.z.floor() as i32));
                                 }
                             }
+                            player.disarm_buildings(&mut self.scene);
                             if !self.player_failed {
                                 if let Some(batch) = player.take_zombie_thump_batch() {
                                     let result = if let Some(worker) = self.async_stream.as_mut() {
@@ -5184,6 +5193,7 @@ impl ApplicationHandler for App {
                     if matches!(result, Ok(true)) {
                         session_ui::push_door(&self.scene, target);
                     }
+                    desktop_player::player_sound::door(&self.scene, target, &result);
                     door_feedback(&l.window, target, result);
                 }
                 for mutation in self.stream_publication.door_metal_results.drain(..) {
@@ -5216,6 +5226,9 @@ impl ApplicationHandler for App {
                 for (target, mutation, result) in self.stream_publication.window_results.drain(..) {
                     if let Some(player) = self.real_player.as_mut() {
                         let accepted = result.is_ok();
+                        if accepted {
+                            desktop_player::player_sound::window(&self.scene, target, mutation);
+                        }
                         let result = player.complete_window_mutation(
                             &self.scene,
                             self.world.clock.as_ref(),
@@ -6103,6 +6116,7 @@ fn run_main_with_character(
             s == "--no-async-stream"
                 || s == "--headless-ticks"
                 || s == "--player-trace"
+                || s == "--sound-trace"
                 || s == "--controls-trace"
                 || s == "--collision-trace"
                 || s == "--shove-trace"
@@ -7620,6 +7634,10 @@ fn run_main_with_character(
             world.player.z
         );
         return Ok(());
+    }
+    if a.iter().any(|s| s == "--sound-trace") {
+        return sound_trace::sound_trace(&root, &mut scene, &mut world, save_dir.as_deref())
+            .map_err(anyhow::Error::msg);
     }
     if a.iter().any(|s| s == "--player-trace") {
         let mut p = DesktopPlayer::new_with_character(

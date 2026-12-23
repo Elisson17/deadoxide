@@ -20,6 +20,7 @@ macro_rules! cases {
 cases! {
     actioncontext,
     adjusted_pose,
+    ambience,
     animalzones,
     animatedtexture,
     animsets,
@@ -87,6 +88,7 @@ cases! {
     menuinput,
     menuscreens,
     metagrid,
+    metasounds,
     moddata,
     modellights,
     models,
@@ -133,6 +135,7 @@ cases! {
     saveplayer,
     scriptparser,
     searchmode,
+    soundemitter,
     sounds,
     specialcollide,
     stairs,

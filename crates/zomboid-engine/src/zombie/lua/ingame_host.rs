@@ -138,6 +138,7 @@ impl IngameHost for MenuSession {
             }
             "iso.IsoWorld.update" => {
                 self.update_character_actions()?;
+                self.ingame_sound(name, &args);
             }
             "iso.IsoWorld.render" => {
                 let p = self.ingame_frame.player;
@@ -202,6 +203,7 @@ impl IngameHost for MenuSession {
             }
             // PlayerDB.close clears it with the rest
             "savefile.PlayerDB.close" => self.world_load.player_db_allow = false,
+            _ if self.ingame_sound(name, &args) => return Ok(()),
             _ => {}
         }
         // a static write `a.b=c` or a call with arguments: named without its value

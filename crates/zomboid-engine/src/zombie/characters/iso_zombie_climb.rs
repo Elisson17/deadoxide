@@ -533,6 +533,15 @@ impl IsoZombie {
         Ok(())
     }
 
+    /// parameterZombieState.setState(State.valueOf(parameter)); another name changes nothing
+    fn note_voice_state(&mut self, parameter: Option<&str>) {
+        if let Some(s) =
+            parameter.and_then(crate::zombie::audio::zombie_sounds::ZombieState::value_of)
+        {
+            self.sp.notes.state = s;
+        }
+    }
+
     /// `SoundManager.instance.isListenerInRange(x, y, 70)`: the player stand-in is the listener.
     fn listener_in_range(&self, rd: &SpRead) -> bool {
         let m = &self.character.moving;
@@ -575,8 +584,23 @@ impl IsoZombie {
                 // `countZombiesClimbingOver(fence) >= 2` damages the fence: only this zombie is climbing
                 self.sp_set_bool("ClimbFenceFlopped", true)?;
             }
+        } else if is("SetState") {
+            self.note_voice_state(parameter);
         } else if is("PlayFenceSound") {
-            if self.listener_in_range(rd) && fence().is_some() {
+            if let Some(object) = fence().filter(|_| self.listener_in_range(rd)) {
+                // a zombie's PlayFenceSound takes the trip type
+                let w = &rd.world;
+                let trip = crate::zombie::audio::player_sounds::FenceObject::of(
+                    object, &w.sprites, &w.alias,
+                )
+                .trip_type();
+                self.sp
+                    .notes
+                    .push(crate::zombie::audio::zombie_sounds::ZombieCue::With(
+                        parameter.unwrap_or_default().to_string(),
+                        "TripObstacleType",
+                        trip,
+                    ));
                 super::iso_zombie_sp::play_sound_impl(
                     rd.world.game_sounds.as_ref(),
                     parameter,
@@ -827,7 +851,18 @@ impl IsoZombie {
                 self.sp_set_bool("ClimbWindowFlopped", true)?;
             }
         }
+        if is("SetState") {
+            self.note_voice_state(parameter);
+        }
         if is("PlayWindowSound") && self.listener_in_range(rd) {
+            // ObstacleType.WINDOW
+            self.sp
+                .notes
+                .push(crate::zombie::audio::zombie_sounds::ZombieCue::With(
+                    parameter.unwrap_or_default().to_string(),
+                    "TripObstacleType",
+                    9.0,
+                ));
             super::iso_zombie_sp::play_sound_impl(
                 rd.world.game_sounds.as_ref(),
                 parameter,

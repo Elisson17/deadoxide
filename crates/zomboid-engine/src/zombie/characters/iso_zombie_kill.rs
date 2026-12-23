@@ -96,15 +96,14 @@ impl IsoZombie {
     ) -> Result<(), String> {
         // `isCloseKilled()` is false; `isKilledBySlicingWeapon()` reads `killer.getAttackingWeapon()` for the
         // `LONG_BLADE` category
-        play_sound_impl(
-            rd.world.game_sounds.as_ref(),
-            Some(if weapon.is_of_category("longblade") {
-                "HeadSlice"
-            } else {
-                "HeadSmash"
-            }),
-            &mut world.rand,
-        )
+        let file = Some(if weapon.is_of_category("longblade") {
+            "HeadSlice"
+        } else {
+            "HeadSmash"
+        });
+        self.note_sound(file);
+        self.sp.notes.state = crate::zombie::audio::zombie_sounds::ZombieState::Death;
+        play_sound_impl(rd.world.game_sounds.as_ref(), file, &mut world.rand)
     }
 
     /// IsoGameCharacter.doDeathSplatterAndSounds(weapon, wielder, isGory) for a zombie that is dead.
@@ -196,6 +195,7 @@ impl IsoZombie {
         world: &mut ZombieWorld,
         rd: &SpRead,
     ) -> Result<(), String> {
+        self.note_sound(Some("BloodSplatter"));
         play_sound_impl(
             rd.world.game_sounds.as_ref(),
             Some("BloodSplatter"),

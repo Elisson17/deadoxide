@@ -65,6 +65,19 @@ impl WorldSounds {
         volume: i32,
         lore_hearing: i32,
     ) {
+        self.add_sound(source, position, radius, volume, lore_hearing, true);
+    }
+
+    /// WorldSoundManager.addSound(source, x, y, z, radius, volume); `source_is_player`: the source is an IsoPlayer.
+    pub fn add_sound(
+        &mut self,
+        source: u64,
+        position: [i32; 3],
+        radius: i32,
+        volume: i32,
+        lore_hearing: i32,
+        source_is_player: bool,
+    ) {
         if radius <= 0 {
             return;
         }
@@ -100,7 +113,7 @@ impl WorldSounds {
             radius,
             volume,
             life: 16,
-            source_is_player: true,
+            source_is_player,
             chunks,
         });
     }

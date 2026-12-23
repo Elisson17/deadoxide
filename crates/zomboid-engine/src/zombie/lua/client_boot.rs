@@ -843,7 +843,7 @@ impl MenuSession {
             .pending_music_state
             .take();
         if let Some(state) = music {
-            self.loading.sound.set_music_state(state);
+            self.speed_controls_sound(state);
         }
         self.lm
             .statics

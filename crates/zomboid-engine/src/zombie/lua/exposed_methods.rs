@@ -52,6 +52,8 @@ pub struct State {
     pub close_requested: std::cell::Cell<bool>,
     /// zombie.core.Core.exiting, set by Core.quit in a game and by Core.exitToMenu.
     pub exiting: std::cell::Cell<bool>,
+    /// The sound of a client with sound (None: `Core.soundDisabled`, the Dummy classes)
+    pub audio: RefCell<Option<Rc<super::sound_host::AudioHost>>>,
     /// SoundManager.pauseSoundAndMusic during the main menu's shutdown.
     pub menu_audio_paused: std::cell::Cell<bool>,
     /// The installed clothing registry and decals used by main-menu `instanceItem` choices.
@@ -1371,6 +1373,9 @@ fn location_arg(cf: &FrameRef, i: i32) -> Object {
 }
 
 fn instance_method(class: &str, name: &str) -> Option<Imp> {
+    if let Some(f) = super::sound_host::instance_method(class, name) {
+        return Some(f);
+    }
     if let Some(method) = super::character_spawn::instance_method(class, name) {
         return Some(method);
     }

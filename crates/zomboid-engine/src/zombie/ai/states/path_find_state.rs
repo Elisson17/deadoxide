@@ -38,6 +38,9 @@ impl IsoZombie {
         let result = self.update_live_path(world, rd)?;
         match result {
             BehaviorResult::Working => {
+                if self.sp.path_find_tick_count == 2 {
+                    self.sp.notes.state = crate::zombie::audio::zombie_sounds::ZombieState::Idle;
+                }
                 self.sp.path_find_tick_count += 1;
             }
             BehaviorResult::Failed => {
@@ -233,6 +236,10 @@ impl IsoZombie {
                     .into(),
             ),
             BehaviorResult::Working => {
+                if self.sp.path_find_tick_count == 2 {
+                    self.sp.notes.state =
+                        crate::zombie::audio::zombie_sounds::ZombieState::Idle;
+                }
                 self.sp.path_find_tick_count += 1;
                 Ok(())
             }

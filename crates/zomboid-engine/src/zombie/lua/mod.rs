@@ -68,6 +68,7 @@ pub mod object_tooltip;
 mod saved_character;
 pub mod session_player;
 pub mod session_world;
+pub mod sound_host;
 mod timed_action;
 mod transfer;
 pub mod ui_input;

@@ -222,7 +222,9 @@ impl IsoZombie {
             {
                 self.sp_set_bool("bMoving", false)?;
             }
-            // (tick 2: the zombie state audio parameter, no game state)
+            if self.sp.walk_toward_tick_count == 2 {
+                self.sp.notes.state = crate::zombie::audio::zombie_sounds::ZombieState::Idle;
+            }
             self.sp.walk_toward_tick_count += 1;
         }
         Ok(())
