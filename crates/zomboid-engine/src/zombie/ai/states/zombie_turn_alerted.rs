@@ -172,7 +172,11 @@ impl IsoZombie {
     pub(crate) fn turn_alerted_exit(&mut self, rd: &SpRead) -> Result<(), String> {
         let sound =
             [self.path.target_x, self.path.target_y, self.path.target_z].map(pz_math::fastfloor);
-        self.path_to_sound_live(sound, rd)?;
+        if self.path.live_enabled {
+            self.path_to_sound_live(sound, rd)?;
+        } else {
+            self.path_to_sound(sound[0], sound[1], sound[2], rd)?;
+        }
         self.sp.alerted = false;
         Ok(())
     }

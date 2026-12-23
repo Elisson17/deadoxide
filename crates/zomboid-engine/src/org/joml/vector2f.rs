@@ -19,4 +19,22 @@ impl Vector2f {
         self.x *= scalar;
         self.y *= scalar;
     }
+
+    /// org.joml.Vector2f.normalize(): `invLength = 1.0F / (float) Math.sqrt(x*x + y*y); x *= invLength; y *= invLength`.
+    pub fn normalize(&mut self) {
+        let inv_length = 1.0f32 / f64::from(self.x * self.x + self.y * self.y).sqrt() as f32;
+        self.x *= inv_length;
+        self.y *= inv_length;
+    }
+
+    /// org.joml.Vector2f.add(Vector2fc)
+    pub fn add(&mut self, other: Vector2f) {
+        self.x += other.x;
+        self.y += other.y;
+    }
+
+    /// org.joml.Vector2f.length(): `(float) Math.sqrt(x*x + y*y)`.
+    pub fn length(&self) -> f32 {
+        f64::from(self.x * self.x + self.y * self.y).sqrt() as f32
+    }
 }

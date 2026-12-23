@@ -574,6 +574,41 @@ impl IsoGridSquare {
         let result = self.get_grid_sneak_modifier(alias, false)?;
         Ok(if result > 1.0 { result } else { 0.0 })
     }
+    /// zombie.iso.IsoGridSquare.testCollideAdjacent (read-only collision query without side effects, as used by
+    /// `ZombieGroupManager.lineClearCollideCount`)
+    #[allow(clippy::too_many_arguments)]
+    pub fn test_collide_adjacent_simple<G: GetSquare>(
+        &self,
+        sm: &IsoSpriteManager,
+        alias: &TilePropertyAliasMap,
+        g: &G,
+        dx: i32,
+        dy: i32,
+        dz: i32,
+        is_valid_chunk: impl Fn(i32, i32) -> bool,
+    ) -> bool {
+        if self.collide_matrix == -1 {
+            return true;
+        }
+        if !(-1..=1).contains(&dx) || !(-1..=1).contains(&dy) || !(-1..=1).contains(&dz) {
+            return false;
+        }
+        if !is_valid_chunk((self.x + dx) / 8, (self.y + dy) / 8) {
+            return true;
+        }
+        let sq = g.get_grid_square(self.x + dx, self.y + dy, self.z + dz);
+        if let Some(sq) = sq {
+            if self
+                .test_collide_special_objects(sm, alias, Some(sq), g)
+                .is_some()
+            {
+                return true;
+            }
+        }
+        let bit = (dx + 1) + (dy + 1) * 3 + (dz + 1) * 9;
+        (self.collide_matrix & (1 << bit)) != 0
+    }
+
     /// zombie.iso.IsoGridSquare.has (IsoObjectType)
     pub fn has_type(&self, t: IsoObjectType) -> bool {
         self.has_types & (1u64 << t.index()) != 0

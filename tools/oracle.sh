@@ -94,7 +94,7 @@ server_case() {
   [ -d "$PZ_NATIVES" ] || { echo "FAIL $name: no natives in $PZ_NATIVES (set PZ_NATIVES)"; fail=1; return; }
   javac -nowarn -encoding UTF-8 -cp "$ROOT/projectzomboid.jar" -sourcepath tests/original_probe -d target/original-probe tests/original_probe/ServerHarness.java "tests/original_probe/$probe.java" 2>target/oracle/$name.javac \
     || { cat target/oracle/$name.javac; echo "FAIL $name (javac)"; fail=1; return; }
-  (cd "$ROOT" && java "-Dline.separator=$NL" $JENV -Djava.awt.headless=true $FFM -Djava.library.path="$PZ_NATIVES" -Xmx4g ${jvm_agent:+"-javaagent:$jvm_agent"} -cp "$HERE_J/target/original-probe${CPS}projectzomboid.jar" "$probe" "$HERE/target/oracle/pz-oracle-$name" "$@" >"$HERE/target/oracle/$name.java.txt" 2>"$HERE/target/oracle/$name.java.err") \
+  (cd "$ROOT" && java "-Dline.separator=$NL" $JENV -Djava.awt.headless=true $FFM -Djava.library.path="$PZ_NATIVES" -Xmx4g ${jvm_agent:+"-javaagent:$jvm_agent"} $jvm_extra -cp "$HERE_J/target/original-probe${CPS}projectzomboid.jar" "$probe" "$HERE/target/oracle/pz-oracle-$name" "$@" >"$HERE/target/oracle/$name.java.txt" 2>"$HERE/target/oracle/$name.java.err") \
     || { grep -n 'ORACLE\|Exception' target/oracle/$name.java.err | tail -5; echo "FAIL $name (server probe)"; fail=1; return; }
   ./target/release/pz-dump "$name" "$ROOT" "$@" >target/oracle/$name.rust.txt 2>target/oracle/$name.rust.err \
     || { tail -5 target/oracle/$name.rust.err; echo "FAIL $name (pz-dump)"; fail=1; return; }

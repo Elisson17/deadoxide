@@ -328,7 +328,7 @@ pub fn zombieai(root: &Path, scenarios: &[String]) -> Result<String, String> {
 }
 
 /// The quoted names of `media/lua/server/Items/BentFences.lua`.
-fn bent_fence_names(root: &Path) -> Result<std::collections::HashSet<String>, String> {
+pub(super) fn bent_fence_names(root: &Path) -> Result<std::collections::HashSet<String>, String> {
     let path = root.join("media/lua/server/Items/BentFences.lua");
     let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(text

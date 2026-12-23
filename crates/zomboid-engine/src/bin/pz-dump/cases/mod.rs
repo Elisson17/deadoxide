@@ -155,5 +155,6 @@ cases! {
     xui,
     zombie,
     zombieai,
+    zombiesense,
     zoom,
 }

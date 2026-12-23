@@ -1,4 +1,4 @@
-//! zombie.iso.worldgen.utils.probabilities: the probability of a biome feature - a literal double, or a
+//! zombie.iso.worldgen.utils.probabilities.Probability: the probability of a biome feature - a literal double, or a
 //! SandboxOptions double option by name.
 
 use crate::zombie::sandbox_options::{SandboxOptions, Value};
