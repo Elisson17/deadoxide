@@ -312,6 +312,10 @@ pub trait GameLoadingHost: Frame {
     fn test_thread_crash(&mut self) -> Result<(), String>;
     /// IsoWorld.instance.init()
     fn iso_world_init(&mut self) -> Result<(), String>;
+    /// GameLoadingState.gameLoadingString as `IsoWorld.init` left it, for a host that keeps it (None: unchanged)
+    fn take_game_loading_string(&mut self) -> Option<String> {
+        None
+    }
     /// DebugType.General.println
     fn debug_general(&mut self, message: &str);
     /// SGlobalObjects.initSystems()
@@ -1054,7 +1058,11 @@ impl GameLoadingState {
         let spawn_region = h.spawn_region();
         h.new_iso_world(&spawn_region)?;
         h.test_thread_crash()?;
-        h.iso_world_init()?;
+        let init = h.iso_world_init();
+        if let Some(text) = h.take_game_loading_string() {
+            self.game_loading_string = text;
+        }
+        init?;
         if was_client && !h.client() {
             return Ok(());
         }

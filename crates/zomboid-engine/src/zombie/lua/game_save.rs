@@ -1,0 +1,188 @@
+//! zombie.GameWindow.save on the session: the files of the save whose state the session keeps. The files the world scene
+//! writes (`map_ver.bin`, `map_sand.bin`, `map_t.bin`, `map_meta.bin`, the chunks, `players.db`) stay its own.
+use std::path::{Path, PathBuf};
+
+use super::client_boot::MenuSession;
+use super::exposed_global_objects::saved_table;
+use crate::java_nio::ByteBufferWriter;
+use crate::zombie::game_states::game_loading_state::GameLoadingHost;
+use crate::zombie::iso::instance_tracker::{self, Format, Sort};
+use crate::zombie::iso::meta_tracker;
+
+#[cfg(windows)]
+const LINE_SEPARATOR: &str = "\r\n";
+#[cfg(not(windows))]
+const LINE_SEPARATOR: &str = "\n";
+
+impl MenuSession {
+    /// zombie.GameWindow.save(boolean) in single player, in its order. NOT PORTED: SavefileThumbnail.create (it draws the
+    /// world; a loading world has no player yet, so the original makes none), VirtualVehicleManager.save (no vehicle
+    /// is virtual here) and the native AnimalPopulationManager and MapCollisionData.
+    pub(super) fn game_window_save(&mut self) -> Result<(), String> {
+        let (save_world, tutorial) = {
+            let g = self.lm.statics.state.game.borrow();
+            (g.game_save_world.clone(), g.game_mode == "Tutorial")
+        };
+        let cache_dir = GameLoadingHost::cache_dir(self);
+        // without a cell the original does nothing; a preview has no save to write to
+        let cell = {
+            let grid = self.world_load.grid.borrow();
+            grid.cell.as_ref().map(|c| (c.width, c.height))
+        };
+        let Some((width, height)) = cell else {
+            return Ok(());
+        };
+        if save_world.is_empty() || cache_dir.is_empty() || tutorial {
+            return Ok(());
+        }
+        let l = &self.world_load;
+        let trackers = [
+            ("map_worldgen.bin", l.world_gen.save()),
+            ("iTrack.bin", l.instance_tracker.save()),
+            ("metadata.bin", meta_tracker::save(&l.helicopter, &l.alarms)),
+            ("statistics.bin", l.statistics.save()),
+        ];
+        // InstanceTracker.exportFile(List.of("Item Spawns", "Container Rolls"), "ItemTracker.log", TEXT, KEY)
+        let log: String = [instance_tracker::ITEMS, instance_tracker::CONTAINERS]
+            .iter()
+            .map(|g| (l.instance_tracker).export_group(g, Format::Text, Sort::Key, LINE_SEPARATOR))
+            .collect();
+        for (name, data) in trackers {
+            self.write_to_save(name, &data);
+            if name == "iTrack.bin" {
+                self.write_logged(
+                    &Path::new(&cache_dir).join("ItemTracker.log"),
+                    log.as_bytes(),
+                );
+            }
+        }
+        self.trigger_event("OnSave");
+
+        // IsoCell.save
+        let mut w = ByteBufferWriter::new();
+        w.put_int(width);
+        w.put_int(height);
+        w.put_int(32);
+        self.write_to_save("map.bin", w.bytes());
+        self.save_zones()?;
+        self.save_reanimated_players();
+        self.not_ported("characters.animals.AnimalPopulationManager.save (native)");
+        self.not_ported("MapCollisionData.save (native)");
+
+        // SGlobalObjects.save
+        let systems: Vec<(String, Vec<u8>)> = {
+            let g = self.lm.statics.state.global_objects.borrow();
+            let of = |s: &std::rc::Rc<super::exposed_global_objects::SystemObject>| {
+                (format!("gos_{}.bin", s.name), s.save())
+            };
+            g.server.systems.iter().map(of).collect()
+        };
+        for (name, data) in systems {
+            self.write_to_save(&name, &data);
+        }
+        self.save_radio();
+        self.save_global_mod_data()?;
+
+        // MapItem.SaveWorldMap
+        let mut w = ByteBufferWriter::new();
+        w.put_bytes(b"WMSY");
+        w.put_int(253);
+        self.world_load.systems.world_map_symbols.save(&mut w);
+        self.write_to_save("map_symbols.bin", w.bytes());
+        // WorldMapVisited.SaveAll
+        if let Some(data) = self.loading.world_map_visited.as_ref().map(|v| v.save()) {
+            self.write_to_save("map_visited.bin", &data);
+        }
+        let fish = self.world_load.systems.fish.save();
+        self.write_to_save("fishingData.bin", &fish);
+        let entities = self.world_load.systems.entities.save();
+        self.write_to_save("entity_data.bin", &entities);
+        Ok(())
+    }
+
+    /// zombie.iso.IsoMetaGrid.save's `map_zone.bin`, for a save without one: from then on the world scene keeps it, with
+    /// what the player built. `map_meta.bin` is the scene's too.
+    fn save_zones(&mut self) -> Result<(), String> {
+        self.not_ported("iso.IsoMetaGrid.save (map_animals.bin, metagrid)");
+        if GameLoadingHost::file_in_current_save(self, "map_zone.bin").exists() {
+            return Ok(());
+        }
+        let l = &mut self.world_load;
+        let Some(grid) = l.meta_grid.as_mut() else {
+            return Ok(());
+        };
+        let none = Default::default();
+        let spawned = l.map_zone.as_ref().map(|m| &m.spawned_zombie_zone);
+        let data = grid.save_zone(spawned.unwrap_or(&none))?;
+        self.write_to_save("map_zone.bin", &data);
+        Ok(())
+    }
+
+    /// zombie.ReanimatedPlayers.saveReanimatedPlayers. A save's zombies stay in the file they came from, unread.
+    fn save_reanimated_players(&mut self) {
+        let file = GameLoadingHost::file_in_current_save(self, "reanimated.bin");
+        // version, count
+        let has_zombies =
+            std::fs::read(&file).is_ok_and(|d| d.get(4..8).is_some_and(|n| n != [0; 4]));
+        if has_zombies {
+            return self.not_ported("ReanimatedPlayers.saveReanimatedPlayers (IsoZombie.save)");
+        }
+        let mut w = ByteBufferWriter::new();
+        w.put_int(253);
+        w.put_int(0);
+        self.write_to_save("reanimated.bin", w.bytes());
+    }
+
+    /// zombie.radio.ZomboidRadio.Save and RecordedMedia.save. `Init` makes the folder; here the first save does.
+    fn save_radio(&mut self) {
+        let dir: PathBuf = GameLoadingHost::file_in_current_save(self, "radio").join("data");
+        let file = dir.join("RADIO_SAVE.txt");
+        let (text, media) = {
+            let mut r = self.lm.statics.state.radio.borrow_mut();
+            let r = &mut *r;
+            let text = r.radio.save(&file.to_string_lossy(), LINE_SEPARATOR);
+            // the load's own save, kept until now
+            let kept = r.media_file.take();
+            (text, r.media.save().or(kept))
+        };
+        if let Some(text) = text {
+            if let Err(e) = std::fs::create_dir_all(&dir) {
+                self.world_load
+                    .logged
+                    .push(format!("{}: {e}", dir.display()));
+            }
+            self.write_logged(&file, text.as_bytes());
+        }
+        if let Some(data) = media {
+            self.write_to_save("recorded_media.bin", &data);
+        }
+    }
+
+    /// zombie.world.moddata.GlobalModData.save: written aside, then copied over the save's file.
+    fn save_global_mod_data(&mut self) -> Result<(), String> {
+        let data = {
+            let state = self.lm.statics.state.world_state.borrow();
+            state.mod_data.save(|t| saved_table(t, None))
+        };
+        let tmp = GameLoadingHost::file_in_current_save(self, "global_mod_data.tmp");
+        let file = GameLoadingHost::file_in_current_save(self, "global_mod_data.bin");
+        std::fs::write(&tmp, data)
+            .and_then(|()| std::fs::copy(&tmp, &file))
+            .and_then(|_| std::fs::remove_file(&tmp))
+            .map_err(|e| format!("java.io.IOException: Error saving GlobalModData. {e}"))
+    }
+
+    fn write_to_save(&mut self, name: &str, data: &[u8]) {
+        let path = GameLoadingHost::file_in_current_save(self, name);
+        self.write_logged(&path, data);
+    }
+
+    /// The file whole; a failure is logged and the save goes on.
+    fn write_logged(&mut self, path: &Path, data: &[u8]) {
+        if let Err(e) = std::fs::write(path, data) {
+            self.world_load
+                .logged
+                .push(format!("{}: {e}", path.display()));
+        }
+    }
+}

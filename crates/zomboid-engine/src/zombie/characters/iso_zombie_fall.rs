@@ -162,7 +162,7 @@ impl IsoZombie {
         if !self.sp.become_crawler {
             // "Tutorial" game mode is not the mode: startReanimateTimer
             start_reanimate_timer(self, &mut world.rand);
-            // parameterZombieState.setState(Idle): an FMOD parameter
+            self.sp.notes.state = crate::zombie::audio::zombie_sounds::ZombieState::Idle;
         }
         Ok(())
     }
@@ -205,6 +205,7 @@ impl IsoZombie {
 
     /// zombie.ai.states.ZombieGetUpState.enter: remembers the previous AI state, `setOnFloor(true)`.
     pub(crate) fn get_up_enter(&mut self) -> Result<(), String> {
+        self.sp.notes.state = crate::zombie::audio::zombie_sounds::ZombieState::GettingUp;
         let previous = self.sp.previous_state;
         match previous {
             Some(

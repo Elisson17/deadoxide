@@ -672,11 +672,17 @@ pub fn global(name: &str) -> Option<Imp> {
         "pauseSoundAndMusic" => |s, _, _, n| {
             static_args(n, 0)?;
             s.state.menu_audio_paused.set(true);
+            if let Some(h) = s.state.audio.borrow().as_ref() {
+                h.system.borrow_mut().pause_sound_and_music();
+            }
             Ok(0)
         },
         "resumeSoundAndMusic" => |s, _, _, n| {
             static_args(n, 0)?;
             s.state.menu_audio_paused.set(false);
+            if let Some(h) = s.state.audio.borrow().as_ref() {
+                h.system.borrow_mut().resume_sound_and_music();
+            }
             Ok(0)
         },
         "setShowPausedMessage" => |s, _, cf, n| {
@@ -1013,12 +1019,13 @@ pub(super) fn resource_location_id(cf: &FrameRef, i: i32) -> Result<String, Fail
 /// The static methods this module owns.
 pub fn static_method(class: &str, name: &str) -> Option<Imp> {
     Some(match (class, name) {
-        // zombie.GameSounds.fix3DListenerPosition: nothing with `Core.soundDisabled`, as in this session (its sound
-        // manager is the DummySoundManager). PLACEHOLDER: the client's own sound keeps its listener at the player
-        // while the pause menu shows, where the original moves it to the origin.
-        ("zombie.GameSounds", "fix3DListenerPosition") => |_, _, cf, n| {
+        // zombie.GameSounds.fix3DListenerPosition: nothing with `Core.soundDisabled`
+        ("zombie.GameSounds", "fix3DListenerPosition") => |s, _, cf, n| {
             static_args(n, 1)?;
-            super::exposed_methods::bool_arg(cf, 0)?;
+            let in_menu = super::exposed_methods::bool_arg(cf, 0)?;
+            if let Some(h) = s.state.audio.borrow().as_ref() {
+                h.system.borrow_mut().fix_3d_listener_position(in_menu);
+            }
             Ok(0)
         },
         // IsoPlayer.getPlayers: `new ArrayList<>(Arrays.asList(players))`, the four slots (null where no player)

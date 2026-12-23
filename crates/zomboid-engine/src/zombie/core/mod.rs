@@ -24,6 +24,7 @@ pub mod performance_settings;
 pub mod properties;
 pub mod raknet;
 pub mod random;
+pub mod scene_shader_store;
 pub mod skinnedmodel;
 pub mod sprite_renderer;
 pub mod stash;

@@ -1439,6 +1439,9 @@ pub fn sound_manager(s: &Rc<JavaStatics>) -> Object {
     if s.state.client.borrow().is_none() {
         return Object::Nil;
     }
+    if let Some(o) = super::sound_host::sound_manager(s) {
+        return o;
+    }
     s.singleton("zombie.SoundManager", || {
         Object::Userdata(Rc::new(super::exposer::JavaObject {
             class: class_named("zombie.DummySoundManager"),

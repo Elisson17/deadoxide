@@ -35,6 +35,7 @@ static FILE_MAPS: Mutex<Vec<Weak<HashMap<String, String>>>> = Mutex::new(Vec::ne
 static ABSOLUTE_PATHS: Mutex<Vec<Weak<HashSet<String>>>> = Mutex::new(Vec::new());
 
 /// zombie.ZomboidFileSystem as far as the ported loaders use it.
+#[derive(Clone)]
 pub struct ZomboidFileSystem {
     /// `base.canonicalFile.getPath()`: the canonical game folder, '/'-separated.
     base: String,
@@ -807,6 +808,48 @@ impl ZomboidFileSystem {
         }
         ordered.push(mod_id.to_string());
         None
+    }
+
+    /// The files zombie.ZomboidFileSystem.loadModTileDefPropertyStrings and loadModTileDefs load, in order (the same
+    /// loop twice): each loaded mod's `tiledef`s with their file number. A number another file has, and a file the
+    /// file map does not know, are errors for the log. (IsoWorld's loaders catch their own exceptions, so a file that
+    /// fails still uses its number.)
+    pub fn mod_tile_defs(
+        &mut self,
+        cgi: &mut ChooseGameInfo,
+        tr: &mut Translator,
+        log: &mut Vec<String>,
+    ) -> Vec<(String, i32)> {
+        let mut used_file_numbers = HashSet::new();
+        let mut files = Vec::new();
+        for mod_id in self.mods.clone() {
+            let Some(info) = cgi.get_available_mod_details(self, tr, &mod_id) else {
+                continue;
+            };
+            for tile_def in self.mod_info(info).get_tile_defs() {
+                if used_file_numbers.contains(&tile_def.file_number) {
+                    log.push(format!(
+                        "tiledef fileNumber {} used by more than one mod",
+                        tile_def.file_number
+                    ));
+                    continue;
+                }
+                let rel = self
+                    .get_relative_file(&format!("media/{}.tiles", tile_def.name))
+                    .to_lowercase();
+                match self.active_file_map.get(&rel) {
+                    None => log.push(format!(
+                        "tiledef file \"{}\" needed by {mod_id} not found",
+                        tile_def.name
+                    )),
+                    Some(name) => {
+                        files.push((name.clone(), tile_def.file_number));
+                        used_file_numbers.insert(tile_def.file_number);
+                    }
+                }
+            }
+        }
+        files
     }
 
     /// zombie.ZomboidFileSystem.loadModsAux: `loadModAndRequired` for each id until one fails (its id returned).

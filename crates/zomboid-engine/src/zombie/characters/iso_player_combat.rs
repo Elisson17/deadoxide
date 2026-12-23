@@ -590,8 +590,19 @@ impl PlayerCombat {
 }
 
 impl IsoZombie {
+    /// zombie.characters.IsoZombie.getVoiceSoundName (`part` "Voice") and getBiteSoundName ("Bite")
+    pub fn voice_name<R: JavaRandom>(&mut self, rand: &mut RandAbstract<R>, part: &str) -> String {
+        let choice = self.voice_choice(rand);
+        let prefix = self
+            .character
+            .descriptor
+            .as_ref()
+            .map_or("", |d| d.voice_prefix.as_str());
+        crate::zombie::audio::zombie_sounds::voice_name(prefix, self.speed_type, choice, part)
+    }
+
     /// zombie.characters.IsoZombie.getVoiceChoice: drawn once, a sprinter never the third voice.
-    pub(crate) fn voice_choice(&mut self, rand: &mut RandAbstract<Box<dyn JavaRandom>>) -> i32 {
+    pub fn voice_choice<R: JavaRandom>(&mut self, rand: &mut RandAbstract<R>) -> i32 {
         if self.speed_type == -1 {
             return 1;
         }

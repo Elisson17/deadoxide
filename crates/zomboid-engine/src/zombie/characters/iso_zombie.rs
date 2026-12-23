@@ -14,7 +14,7 @@ use super::action::action_context::ActionContext;
 use super::action::action_group::ActionGroup;
 use super::iso_game_character::IsoGameCharacterBase;
 use super::survivor_factory::SurvivorFactory;
-use crate::java::{self, Random};
+use crate::java::{self, JavaRandom, Random};
 use crate::zombie::core::math::pz_math;
 use crate::zombie::core::random::rand_abstract::RandAbstract;
 use crate::zombie::core::skinnedmodel::advancedanimation::advanced_animator::{
@@ -80,8 +80,8 @@ impl Lore {
 
 /// What the original's singletons give the zombie code, made explicit: the global `Rand`, the thread's `OutfitRNG`,
 /// `SandboxOptions.instance.lore`, `SurvivorFactory`'s lists and `SurvivorDesc.idCount`.
-pub struct ZombieWorld {
-    pub rand: RandAbstract<Random>,
+pub struct ZombieWorld<R: JavaRandom = Random> {
+    pub rand: RandAbstract<R>,
     pub outfit_rng: OutfitRng,
     pub lore: Lore,
     pub survivors: SurvivorFactory,
@@ -506,6 +506,8 @@ pub struct SpState {
     pub bump: super::iso_zombie_climb::BumpFields,
     /// AttackState's `SKIP_TEST_DEFENCE` parameter
     pub attack_defence_tested: bool,
+    /// the sounds and the voice's state a client with sound plays (`audio::zombie_sounds`)
+    pub notes: crate::zombie::audio::zombie_sounds::ZombieNotes,
     /// `voiceChoice` (-1 until the first sound that needs one)
     pub voice_choice: i32,
     /// `eatBodyTarget`, `eatSpeed`, `bodyToEat`
@@ -604,6 +606,7 @@ impl Default for SpState {
             climb: Default::default(),
             bump: Default::default(),
             attack_defence_tested: false,
+            notes: Default::default(),
             voice_choice: -1,
             eat: Default::default(),
             sense: Default::default(),
@@ -619,14 +622,14 @@ impl IsoZombie {
     /// Not modelled: the cell and world registration, the grapple/died listeners and variable callbacks, the sprite
     /// instance's animation fields (`def.animFrameIncrease`, `setFrameSpeedPerFrame`: no draws), `setDefaultState`,
     /// `initializeStates`, the action group, worn and attached items, the aggro list and the FMOD parameters.
-    pub fn new(world: &mut ZombieWorld) -> Result<Self, String> {
+    pub fn new<R: JavaRandom>(world: &mut ZombieWorld<R>) -> Result<Self, String> {
         let inactive = zombie_inactivity_phase(&world.lore)?;
         Self::new_with_inactivity(world, inactive)
     }
 
     /// zombie.characters.IsoZombie(IsoCell cell) with an explicit `GameTime.isZombieInactivityPhase()` result
     /// so callers with a live `GameTime` / `ErosionSeason` can construct zombies for `ActiveOnly != 1`.
-    pub fn new_with_inactivity(world: &mut ZombieWorld, inactive: bool) -> Result<Self, String> {
+    pub fn new_with_inactivity<R: JavaRandom>(world: &mut ZombieWorld<R>, inactive: bool) -> Result<Self, String> {
         // super(cell, 0.0F, 0.0F, 0.0F): IsoGameCharacter(...) draws the patience
         let mut character = IsoGameCharacterBase::new(&mut world.rand, 0.0, 0.0, 0.0);
         character.health = 1.8 + world.rand.next_float(0.0, 0.3);
@@ -739,12 +742,12 @@ impl IsoZombie {
 
     /// zombie.characters.IsoZombie.InitSpritePartsZombie: the legs sprite takes the descriptor's torso name (not
     /// modelled), `zombieId = Rand.Next(10000)`.
-    fn init_sprite_parts_zombie(&mut self, world: &mut ZombieWorld) {
+    fn init_sprite_parts_zombie<R: JavaRandom>(&mut self, world: &mut ZombieWorld<R>) {
         self.zombie_id = world.rand.next(10000);
     }
 
     /// zombie.characters.IsoZombie.DoZombieStats
-    pub fn do_zombie_stats(&mut self, world: &mut ZombieWorld) -> Result<(), String> {
+    pub fn do_zombie_stats<R: JavaRandom>(&mut self, world: &mut ZombieWorld<R>) -> Result<(), String> {
         let lore = world.lore;
         let rand = &mut world.rand;
         if lore.cognition == 1 {
@@ -808,12 +811,12 @@ impl IsoZombie {
     }
 
     /// zombie.characters.IsoZombie.doZombieSpeed()
-    pub fn do_zombie_speed(&mut self, world: &mut ZombieWorld) {
+    pub fn do_zombie_speed<R: JavaRandom>(&mut self, world: &mut ZombieWorld<R>) {
         self.do_zombie_speed_internal(world, self.speed_type);
     }
 
     /// zombie.characters.IsoZombie.doZombieSpeedInternal
-    fn do_zombie_speed_internal(&mut self, world: &mut ZombieWorld, zombie_speed: i32) {
+    fn do_zombie_speed_internal<R: JavaRandom>(&mut self, world: &mut ZombieWorld<R>, zombie_speed: i32) {
         let zombie_speed = self.determine_zombie_speed(world, zombie_speed);
         let lore_speed = world.lore.speed;
         if self.crawling {
@@ -832,7 +835,7 @@ impl IsoZombie {
     }
 
     /// zombie.characters.IsoZombie.determineZombieSpeed
-    fn determine_zombie_speed(&self, world: &mut ZombieWorld, zombie_speed: i32) -> i32 {
+    fn determine_zombie_speed<R: JavaRandom>(&self, world: &mut ZombieWorld<R>, zombie_speed: i32) -> i32 {
         if zombie_speed != -1 {
             return zombie_speed;
         }
@@ -850,19 +853,19 @@ impl IsoZombie {
     }
 
     /// `this.speedMod = base; this.speedMod = this.speedMod + Rand.Next(1500) / 10000.0F;`
-    fn set_speed_mod(&mut self, world: &mut ZombieWorld, base: f32) {
+    fn set_speed_mod<R: JavaRandom>(&mut self, world: &mut ZombieWorld<R>, base: f32) {
         self.speed_mod = base;
         self.speed_mod += world.rand.next(1500) as f32 / 10000.0;
     }
 
     /// zombie.characters.IsoZombie.doCrawlerSpeed (`def.animFrameIncrease *= 0.8F` not modelled)
-    fn do_crawler_speed(&mut self, world: &mut ZombieWorld, zombie_speed: i32) {
+    fn do_crawler_speed<R: JavaRandom>(&mut self, world: &mut ZombieWorld<R>, zombie_speed: i32) {
         self.set_speed_mod(world, 0.3);
         self.do_zombie_speed_internal2(world, zombie_speed);
     }
 
     /// zombie.characters.IsoZombie.doSprinter (the sprite instance's frame speed is not modelled)
-    fn do_sprinter(&mut self, world: &mut ZombieWorld) {
+    fn do_sprinter<R: JavaRandom>(&mut self, world: &mut ZombieWorld<R>) {
         self.lunger = true;
         self.walk_variant = "ZombieWalk2".to_string();
         self.set_speed_mod(world, 0.85);
@@ -871,7 +874,7 @@ impl IsoZombie {
     }
 
     /// zombie.characters.IsoZombie.doFastShambler
-    fn do_fast_shambler(&mut self, world: &mut ZombieWorld) {
+    fn do_fast_shambler<R: JavaRandom>(&mut self, world: &mut ZombieWorld<R>) {
         self.lunger = true;
         self.walk_variant = "ZombieWalk2".to_string();
         self.set_speed_mod(world, 0.85);
@@ -880,14 +883,14 @@ impl IsoZombie {
     }
 
     /// zombie.characters.IsoZombie.doFakeShambler(int)
-    fn do_fake_shambler(&mut self, world: &mut ZombieWorld, zombie_speed: i32) {
+    fn do_fake_shambler<R: JavaRandom>(&mut self, world: &mut ZombieWorld<R>, zombie_speed: i32) {
         self.set_speed_mod(world, 0.55);
         self.walk_variant = "ZombieWalk1".to_string();
         self.do_zombie_speed_internal2(world, zombie_speed);
     }
 
     /// zombie.characters.IsoZombie.doShambler
-    fn do_shambler(&mut self, world: &mut ZombieWorld) {
+    fn do_shambler<R: JavaRandom>(&mut self, world: &mut ZombieWorld<R>) {
         self.set_speed_mod(world, 0.55);
         self.walk_variant = "ZombieWalk1".to_string();
         self.speed_type = 3;
@@ -895,7 +898,7 @@ impl IsoZombie {
     }
 
     /// zombie.characters.IsoZombie.doZombieSpeedInternal2(int): the walk type, `slow1..3`, `1..5` or `sprint1..5`.
-    fn do_zombie_speed_internal2(&mut self, world: &mut ZombieWorld, zombie_speed: i32) {
+    fn do_zombie_speed_internal2<R: JavaRandom>(&mut self, world: &mut ZombieWorld<R>, zombie_speed: i32) {
         let mut walk_type = if zombie_speed == 3 {
             format!("slow{}", world.rand.next(3) + 1)
         } else {
@@ -910,7 +913,7 @@ impl IsoZombie {
     }
 
     /// zombie.characters.IsoZombie.initCanCrawlUnderVehicle: `Rand.Next(100) < chance` for the option's chance.
-    fn init_can_crawl_under_vehicle(&mut self, world: &mut ZombieWorld) {
+    fn init_can_crawl_under_vehicle<R: JavaRandom>(&mut self, world: &mut ZombieWorld<R>) {
         let chance = match world.lore.crawl_under_vehicle {
             1 => 0,
             2 => 5,
@@ -1167,8 +1170,7 @@ impl IsoZombie {
 
     /// zombie.ai.states.ZombieIdleState.enter
     pub(crate) fn idle_enter(&mut self, world: &mut ZombieWorld) {
-        self.sp.sense.sound_source_target =
-            crate::zombie::world_sound_manager::SoundSource::None;
+        self.sp.sense.sound_source_target = crate::zombie::world_sound_manager::SoundSource::None;
         self.sp.sense.sound_attract = 0.0;
         self.movex = 0.0;
         self.movey = 0.0;
@@ -1202,7 +1204,9 @@ impl IsoZombie {
         self.movey = 0.0;
         // `if (!zombie.isReanimatedForGrappleOnly()) zombie.setOnFloor(zombie.crawling)`
         self.on_floor = self.crawling;
-        // (tickCount == 2 sets the audio parameter ParameterZombieState.Idle: not modelled)
+        if self.idle_tick_count == 2 {
+            self.sp.notes.state = crate::zombie::audio::zombie_sounds::ZombieState::Idle;
+        }
         self.idle_tick_count += 1;
         if self.character.moving.state_event_delay_timer <= 0.0 {
             self.character.moving.state_event_delay_timer = pick_random_wander_interval(world);

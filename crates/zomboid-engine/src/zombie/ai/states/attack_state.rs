@@ -239,7 +239,9 @@ impl IsoZombie {
             self.set_eat_body_target(rand, target, true);
             self.sp.target = false;
         }
-        // "SetState": the audio parameter ParameterZombieState.Attack, not modelled
+        if java::equals_ignore_case(name, "SetState") {
+            self.sp.notes.state = crate::zombie::audio::zombie_sounds::ZombieState::Attack;
+        }
         Ok(())
     }
 

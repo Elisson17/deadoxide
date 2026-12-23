@@ -463,6 +463,24 @@ impl Textures {
         }
     }
 
+    /// zombie.core.textures.Texture.collectAllIcons: (name, texture) of each shared "Item_" and "media/ui/Container_"
+    /// texture. The caller lower-cases the names; two that then clash keep the last of the original's HashMap order.
+    pub fn collect_all_icons(&self) -> Vec<(String, String)> {
+        let mut keys: Vec<&str> = self.shared.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        let order = crate::java::hash_map_order(&keys);
+        (order.into_iter())
+            .filter_map(|i| {
+                let key = keys[i];
+                let val = match key.strip_prefix("Item_") {
+                    Some(val) => val.to_string(),
+                    None => key.strip_prefix("media/ui/Container_")?.replace(".png", ""),
+                };
+                Some((val, key.to_string()))
+            })
+            .collect()
+    }
+
     /// zombie.core.textures.Texture.getWhite: made once, `white = new Texture(32, 32, "white", 0)` (a TextureID of a
     /// 32x32 ImageData, READY at once: its widthHw/heightHw are 32, so xEnd/yEnd are 1), then
     /// `RenderThread.invokeOnRenderContext` uploads its white pixels, then it goes in the shared table as

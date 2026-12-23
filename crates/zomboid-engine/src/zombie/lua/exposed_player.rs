@@ -604,10 +604,13 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             me(cf)?;
             ret(cf, Object::Nil)
         },
-        // IsoPlayer.triggerMusicIntensityEvent. PLACEHOLDER: nothing (MusicIntensityConfig is not ported)
-        "triggerMusicIntensityEvent" => |_, _, cf, n| {
+        // IsoPlayer.triggerMusicIntensityEvent
+        "triggerMusicIntensityEvent" => |s, _, cf, n| {
             want_args(n, true, 1)?;
             me(cf)?;
+            if let (Some(h), id @ Object::String(_)) = (&*s.state.audio.borrow(), cf.get(1)) {
+                h.ambience.borrow_mut().music.trigger(&id.java_to_string());
+            }
             Ok(0)
         },
         // IsoPlayer.getTorchStrength: getActiveLightItem's light. PLACEHOLDER: 0 (a lit torch in hand is not read)

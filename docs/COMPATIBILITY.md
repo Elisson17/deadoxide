@@ -1286,7 +1286,7 @@ linked or committed and a machine without them starts. The logic that decides wh
 - The client: the menu session's SoundManager (MusicState) drives the music each frame; each footstep event of the live
   player starts `HumanFootstepsCombined` at the player's position (FMOD gets z * 3, as FMODSoundEmitter) with
   FootstepMaterial, FootstepMaterial2, CharacterMovementSpeed and ShoeType of the square it steps on; the listener follows
-  the player with SoundListener.tick's orientation. `--mute` plays nothing; `--sound-log <file>` logs every VCA volume,
+  the player with SoundListener.tick's orientation. `--mute` runs FMOD without an output (since 2026-12-23; it played nothing before); `--sound-log <file>` logs every VCA volume,
   global parameter change and started event; `--sound-wav <file>` sets FMOD's WAV writer output.
 Measured (`screenshots/sound/`, not committed; the client built with `--features fmod`, a save copy, `--hold-keys S`
 from (8031.5, 11561.5)):
@@ -1303,7 +1303,7 @@ from (8031.5, 11561.5)):
   data is still loading: FMOD loads it asynchronously; whether the original loses them too is UNKNOWN).
 - Without FMOD (DLLs missing, no `fmod` feature, or the output device failing: `FMOD_Studio_System_Initialize` code 51
   measured with a locked WAV file) the client logs `sound: FMOD not available (...)` once and runs silent, the log still
-  written; `--mute` plays nothing. The published `libfmod` 2.222.6 (FMOD 2.02.22) fails against the game's DLLs with
+  written; `--mute` runs FMOD without an output (since 2026-12-23; it played nothing before). The published `libfmod` 2.222.6 (FMOD 2.02.22) fails against the game's DLLs with
   FMOD_ERR_HEADER_MISMATCH (code 20), hence the fork.
 - Exit: FMOD Studio is released explicitly before `main` returns (`sound::shutdown`); released from the thread-local's
   destructor (inside ExitProcess, under the loader lock) the process hung and could not be killed (measured).
@@ -4047,10 +4047,9 @@ The Info, Skills, Health, Protection and Temperature tabs run the game's own Lua
   leaves both stash lists empty, where the original keeps those before it.
 - NOT PORTED: applying the buildings of `player_buildings.bin`; `TemplateText.CreateBlanc`, `CreateCopy`, `RandNext` and building with a Java
   replace provider; `StashSystem.checkStashItem`, `doStashItem`, `prepareBuildingStash`, `doBuildingStash`, `visitedBuilding`;
-  `Stash.applyAnnotations`; `ZombiesZoneDefinition`'s picking and dressing; saving the mod data, statistics and trackers back to their files.
+  `Stash.applyAnnotations`; `ZombiesZoneDefinition`'s picking and dressing.
 - The 500 outfit seeds are now drawn from the game's `Rand` while loading, as in the original: later draws of a session differ from before.
-- Not in the client yet: `zomboid-client` never writes `map_worldgen.bin` (`GameWindow.save` does), so Continue and the renderer use the default
-  seed instead of the chosen one; the comment in `zomboid-scene` about the menu's load not placing basements is out of date.
+- `map_worldgen.bin` is written by the session's `GameWindow.save` since 2026-12-23, so the chosen seed is in the save; the comment in `zomboid-scene` about the menu's load not placing basements is out of date.
 - Checks: newworldstate, newgamerules, forageinit, mapzones, luaitems, luasprites, luadoors, luabody, luaclient, newgamesave,
   playerstart, basements, mapmeta, metagrid, moddata, outfits, savemeta, worldinit, loadingsteps, gameloading, gamestates, ingame,
   storyselect, luaboot, luagame, msstartup, menuscreens, mapzone, animalzones and chunkload identical. Engine tests pass but the
@@ -4087,3 +4086,123 @@ The Info, Skills, Health, Protection and Temperature tabs run the game's own Lua
   chunkload, zombiehit, zombieattack, luaboot, luadoors, luaclient, newgamesave, worldinit, gameloading, ingame, luasupers,
   loadingsteps and msstartup identical; the engine, scene and client tests pass. `menucharacter` still differs in its last two
   frames, as before. Not checked: `tests/lua_require_parity.sh`, the browser build.
+
+## The tile definitions and the climate of a loading world (2026-12-23)
+
+- Measured: `sh tools/oracle.sh worldstart`, 903 lines identical to the original classes on one save. Compared: the three window sprite
+  maps of `IsoWorld.loadedTileDefinitions` (244, 24 and 244 sprites); a new `ClimateManager` whose `OnClimateManagerInit` handler is the
+  game's own `ClimateMain.lua`, after `GameTime.load` and `init` (offsets, every colour the handler sets, the 40 forecasts, the 13 float
+  channels); `postCellLoadSetSnow` with the save's state replaced by 20 combinations of snow, winter sprites and the sandbox option
+  (the cell's target, `ErosionIceQueen`, the sprites with a snow sprite); `ImprovedFog.init` for four fog values; `WeatherFxMask.init`'s
+  sprites and flags; `ObjectRenderEffects`: 600 frames of the wind, rustle, door and tree-hit effects with fixed wind and seed.
+- `IsoWorld.init` now makes the tile definitions one step at a time, in the original's order (`TileDefinitionLoad`), and the session has one
+  `ClimateManager` from `GameLoadingState` on. `menu_session`'s new-game test asserts that none of these calls is reported.
+- `ZomboidFileSystem.loadModTileDefs` and its property strings read the active mods' files; the session never loads mods and no oracle covers it.
+- PLACEHOLDER: `zomboid-client`'s live climate still reads `ClimateMain.lua` as text (`climate_main_lua`), not through the event.
+- NOT PORTED: `HasLightOnSprite` (no texture is looked up here), the sprite model, tile depth and attached-animation parts of
+  `loadedTileDefinitions`; drawing the weather masks and the fog, `WeatherFxMask`'s 30,000 preallocated masks and GL texture ids; the
+  other getters of `ClimateColorInfo` and `WeatherPeriod`.
+- PORTED BUT NOT READ YET: the wind effects, the fog and the masks (the client draws its own).
+- Checks: worldstart, climate, tiledefs, newworldstate, forageinit, newgamerules, luasprites, worldinit and gameloading identical. Engine
+  tests pass but the path-dependent goldens `luagame` and `msstartup` in a worktree. Not checked: the client window, the
+  `zomboid-client` / `zomboid-scene` build.
+
+## The systems of a loading world: global objects, fish, spawn points, chunks (2026-12-23)
+
+- Measured: `sh tools/oracle.sh worldsystems`, 402 lines identical to the original classes on one save (22 crops). Compared: the campfire,
+  farming, trough, trap and rain barrel systems with the game's own Lua on both sides (load of `gos_*.bin`, the client's initial state, new,
+  changed and removed objects, the chunk and neighbour lookups, the commands each side gets through `SinglePlayerServer/Client.update`, the
+  saved bytes); `SpawnPoints.initSinglePlayer` (points, and the south east corner of each building); `FishSchoolManager` with and without
+  `fishingData.bin` (seeds, fish and trash of 225 squares, noise, chum, nine catches, four times of day, the saved bytes and zone).
+- Trap: Vineflower also prints a double constant that fits a float as one: `5.368709E8F` in `procedureRandomFloat` is the double
+  536870912.0. Check `javap -c` for a constant with `E..F` inside double arithmetic.
+- `SGlobalObjects`, `CGlobalObjects`, their systems and objects are real for Lua now; the messages run each frame. `GameTime.getModData` is live.
+- A new game's chunks are made by `IsoChunk.LoadChunk` as Continue's are: the tables take the dictionary `WorldDictionary.init` made. The new
+  player's square is asked to the cell (it was assumed). `IsoRoom.getFreeTile` is always null: nothing in the original fills `tileList`.
+- Wired without a new measurement: `IsoRegions.init` (the reader has the `isoregion` oracle), `MapItem.LoadWorldMap`, `PolygonalMap2.init`,
+  `PlayerSpawns.addSpawn`, `RecordedMedia.handleLegacyListenedLines`, `SafeHouse.init`, `WorldConverter.convert` (backup copy; one unit test).
+- Calls that leave nothing to port in a single player session answer with a comment that says why (`world_systems.rs`): the world streamer's and
+  the light's threads, `MapCollisionData.start`, `WorldMarkers.init`, `VehicleManager`, `PopulateCellWithSurvivors`.
+- NOT PORTED: `WorldConverter.convertchunks` (saves below version 14); zombies of `reanimated.bin`; `PlayerSpawns.update`; the regions built from
+  the isoregion flags; fishing splashes and the Lua side of `FishSchoolManager`; `OnIsoObjectChangedItself`, `OnModDataChangeItself` and
+  `chunkLoaded` of the global systems; saving the time's mod data (`GameWindow.save`), so what the crops'
+  Lua changes in a session is lost when it ends.
+
+## The radio and the recorded media of a loading world (2026-12-23)
+
+- Measured: `sh tools/oracle.sh radioinit`, 6856 lines identical to the original classes on one save: `ZomboidRadio.Init` for the save, for a new
+  game and for a new game with "time since the apocalypse" 3 months, each with the game's Lua handlers (`OnInitRecordedMedia`: 352 media;
+  `OnLoadRadioScripts`: the emergency channel at its random frequency). Compared: every channel, every medium's texts, the retail tapes' lines,
+  `recorded_media.bin`, the lines of `RADIO_SAVE.txt`, `getRandomFromCategory`, and the Lua API of channels, broadcasts and lines.
+- `RecordedMedia.getMediaDataFromIndex` always fails from Lua in the original ("expected argument of type short, got Double"); so does the port.
+- Items a chunk load creates now draw for the radio presets (`DeviceData.generatePresets`) with the session's channels.
+- The load writes no file: `recorded_media.bin` stays in `RadioState::media_file` until the session's `GameWindow.save`.
+- NOT PORTED: devices (`WaveSignalDevice`, `DeviceData`), `RadioScript` and `RadioData` as Lua objects, `GetChannelList` as a Lua map, the per-frame
+  `ZomboidRadio.update`. NOT WIRED: `instanceItem` still draws as with no channel registered (`instance_item.rs`).
+
+## The chat, the animal definitions, the save and the world's shaders of a loading game (2026-12-23)
+
+- `sh tools/oracle.sh chatinit`, 70 lines identical: the icons the chat allows (`ChatUtility.InitAllowedChatIcons`) and `ChatManager.init` in
+  single player. NOT PORTED: the chat's logger file, sending and showing messages, the server, faction, safehouse and whisper chats, the icons
+  after `Core.ResetLua`.
+- `sh tools/oracle.sh loaddefs`, 11808 lines identical: `AnimalDefinitions.getAnimalDefs` with the breeds, stages and genomes of the game's Lua,
+  `VirtualZombieManager.init` (its one reusable zombie), `GameEntityManager.Init`/`Save` over hand-made `entity_data.bin` files, and the trigger
+  file of `AnimationPlayerRecorder`. NOT PORTED: the animals' models, `getAnimalDefs` and the stages as Lua objects, taking and returning reusable
+  zombies, the ticks and the component state of the entity systems.
+- `sh tools/oracle.sh gamesave`, 2992 lines identical on one save, written back as loaded and again after changes: `map_zone.bin`,
+  `map_worldgen.bin`, `iTrack.bin` (Trove's order), `ItemTracker.log`, `metadata.bin`, `statistics.bin`, `reanimated.bin` without zombies,
+  `global_mod_data.bin`, `map_symbols.bin`. `GameWindow.save` of the session also writes, from writers measured by other cases (`worldsystems`,
+  `radioinit`, `loaddefs`) or by unit tests: `gos_*.bin`, `RADIO_SAVE.txt`, `recorded_media.bin`, `fishingData.bin`, `entity_data.bin`;
+  and `map.bin` (three constants of the cell, no oracle).
+- `map_zone.bin` is written only for a save without one. The world scene and the client keep `map_meta.bin`, `map_t.bin`, `map_sand.bin`,
+  `map_ver.bin`, the chunks and `players.db`. A zone made in a session gets a random id when it is saved, as `UUID.randomUUID` gives.
+- `map_visited.bin` is written only once a session has made `WorldMapVisited`, which nothing does yet.
+- NOT PORTED in the save: the thumbnail, `map_animals.bin` and `metagrid/`, zombies in `reanimated.bin` (a file that has some is left alone),
+  virtual vehicles, the statistics' setters (`computeIfAbsent` orders the map differently), and the native `AnimalPopulationManager` and `MapCollisionData`.
+- `sh tools/oracle.sh worldshaders`, 4995 lines identical: the GLSL text of every unit, the uniforms looked up and the texture units set, for
+  `SceneShaderStore.initShaders`, the default, water, puddles and sky shaders at every quality. The original ran against a `GL20` that only writes
+  down what it is given (tests/original_probe/glsource). NOT PORTED: compiling them (the client draws with its own WGSL, and has no shader for the
+  water, the puddles or the sky), the uniforms' values of each frame, the rewriting for a driver without OpenGL 3.3.
+- Still reported by a loading game because they are native: `MapCollisionData.init`, `ZombiePopulationManager.init`,
+  `AnimalPopulationManager.init`, `WorldSimulation.create`, `Bullet.startLoadingPhysicsMeshes`.
+
+## Sound effects, zombies, music tension and ambience (2026-12-23, 42.23)
+
+Everything goes through the game's own FMOD and banks; ported is what decides which event starts, where and with which parameters.
+A Lua session without audio attached is the original's `-nosound` client (the dummy classes); the oracles run that way.
+
+- Measured: `sh tools/oracle.sh soundemitter`, 28224 lines: the native FMOD calls the original SoundManager and FMODSoundEmitter make, in
+  order, against the port's, over a recording stand-in for the native library (no FMOD runs in it).
+- Measured: `sh tools/oracle.sh ambience`, 3368 lines: the wall, room, zone and water parameters on every square of 8016..8066 x
+  11540..11580, floors 0 and 1, with seven registered zones; then the music intensity and threat over random events.
+- Measured: `sh tools/oracle.sh metasounds`, 11138 lines, 8000 random commands with the count of random draws on each line: random dogs,
+  screams, owls and wolves, the day's gunfire, thunder, house alarms, the power cut and the building it sounds from, and the noise each
+  makes for the zombies. The probe takes out the draws loaded objects make when the power comes back.
+- Heard in FMOD's own mix (`--sound-wav`, no window, no speakers): the menu; with musicVolume=0, the ambience of the player trace and the
+  blows and zombies of the melee trace. The menu's `Music/Main` holds two parts: with musicVolume=0 its effects still sound, with
+  soundVolume=0 its music does, with both at 0 the file is silent.
+- Started, by `--sound-log` with `--mute`: button hover and click; footsteps; fence and window climbing, light landing; window
+  open and close; curtain add and remove, hammering, removing a barricade and broken glass; shove, stomp, swings of machete, knife, cleaver,
+  bat and hammer, bare-hand hit, blood, body fall; zombie voices, footsteps, head smash; doors, windows, light bulbs, ventilation
+  and a hot-dog machine as ambient objects; `World/Ambiance` and `Music/Main` with their global parameters.
+- Started in `--sound-trace` (new, headless; the trace itself sets off alarm, thunder and power cut): `WoodDoor/Open` and `Close`,
+  `HouseAlarm`, `Thunder` (strike and rumble), `ElectricityShutdown`, after which alarm, fridges and light bulbs stop.
+- Ported, not seen in any run: distant gunshots and animals in the client, an alarm set off by really opening a window or walking in,
+  the sounds of Lua timed actions (eating, drinking, equipping, crafting: the `--food-trace`, `--drink-trace`
+  and `--equipment-trace` runs stop at `IsoPlayer.getRole`, not ported, on main too), doors opened with the E key (`--door-trace` stops at an
+  "unexpected E target" before the end, on main too), pain, breathing, heavy falls, zombies thumping and eating, trees, taps, fridges.
+- Event sample data is loaded at an event's first use, not all at start as the original does: less memory, and a first sound can come late.
+- `not ported` lines that are gone: `playUISound`, `StopMusic`, `setMusicState`, `fix3DListenerPosition`, `AmbientStreamManager.init`,
+  `FMODAmbientWalls.update`, `ObjectAmbientEmitters.update`, `LoopedRangedWeaponSounds.update` (ported, no firearm loop seen in a run).
+  Still there: `checkHaveElectricity`, `FliesSound.update`, `CorpseFlies.update`, `ItemSoundManager.update`.
+- PLACEHOLDER: the distant sounds draw from a generator of their own; the power goes off as the shutdown sound starts, not at its timeline
+  marker; the client's lighting keeps its own power state; alarms are not saved; a zombie's window sets no alarm off; which trees, taps and fridges have a sound is drawn from the ambience's own generator, not the world's; grid power ignores
+  generators and derelict places; `SinkType`; a zombie is "seen" on a free line between squares, without view cone or light; snow
+  and puddles 0; `DragMaterial` Concrete; the file position and 3D reverb of `file =` sounds.
+- NOT PORTED: vehicles (none in the port), generators, lightning, the helicopter, cooking and alarm clocks
+  (`ItemSoundManager`), corpse flies (the client has no corpses in the world), light switches and curtains in the client's own context menu, key locks and padlocks there,
+  `ZombieRipClothing`, `playDropItemSound`, `playGainExperienceLevelSound`, `playBloodSplatterSound`, `startAttackLoopSound`, the music
+  events of unexplored rooms, weapons, vehicles and a zombie entering the player's building.
+- UNKNOWN: any comparison by ear or by recording with the original; the orientation the native shim gives an event. No oracle covers
+  the zombies' sounds, the player's cues, the ambient objects' emitters or the weather and clock parameters. Memory with FMOD loaded: 551 MB
+  peak in the headless menu (one run); the world was not measured.

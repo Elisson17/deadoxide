@@ -146,6 +146,7 @@ impl JavaStatics {
         for e in self.events.event_list.borrow().iter() {
             out.extend(e.callbacks.take().into_iter().map(Object::Closure));
         }
+        st.audio.take();
         st.squares.take();
         st.items.take();
         st.textures.take();

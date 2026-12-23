@@ -210,8 +210,6 @@ fn clicking_continue_reaches_the_loading_screen() {
     assert_eq!((w.world_gen.min_x_cell, w.world_gen.max_y_cell), (10, 20));
     assert_eq!(((g.min_x, g.min_y), (g.max_x, g.max_y)), (min, max));
     assert!(!g.buildings.is_empty());
-    // no map_t.bin in this save: GameTime.load reads nothing, as the original's FileNotFoundException branch
-    assert!(w.game_time.is_none());
     // a live player, but this made-up players.db has no position columns: LoadPlayerForInfo's query fails, is
     // logged, and the load stops there
     assert!(w.player.is_none());
@@ -348,8 +346,7 @@ fn continue_reads_a_save_the_game_wrote() {
             .expect("SandboxOptions.instance");
     assert_eq!(options.0.borrow().save(), sand);
 
-    // map_t.bin, map_meta.bin, map_zone.bin and map_animals.bin were read
-    assert!(w.game_time.is_some());
+    // map_meta.bin, map_zone.bin and map_animals.bin were read
     assert!(w.map_meta.is_some());
     assert!(w.map_zone.is_some());
     assert!(w.map_animals.is_some());
@@ -1173,10 +1170,56 @@ fn new_game_enters_rosewood_with_the_customized_character() {
         "iso.MetaTracker.load",
         "statistics.StatisticsManager",
         "PersistentOutfits.init",
+        // the tile definitions and the climate
+        "iso.sprite.IsoSpriteManager",
+        "ZomboidFileSystem.loadModTileDef",
+        "gameStates.GameLoadingState.gameLoadingString",
+        "core.textures.Texture.getSharedTexture",
+        "iso.weather.ClimateManager.getInstance",
+        "iso.weather.ClimateManager.init",
+        "iso.weather.ClimateManager.postCellLoadSetSnow",
+        "iso.weather.fog.ImprovedFog.init",
+        "iso.weather.fx.WeatherFxMask.init",
+        "iso.objects.ObjectRenderEffects.init",
+        "iso.IsoWorld.LoadTileDefinitions",
+        "iso.IsoWorld.SetCustomPropertyValues",
+        "iso.IsoWorld.GenerateTilePropertyLookupTables",
+        "iso.IsoWorld.registerFakeJumboTree",
+        "iso.IsoWorld.loadedTileDefinitions",
+        "Lua.LuaEventManager.triggerEvent(OnClimateManagerInit)",
         "vehicles.VehicleIDMap",
         "core.stash.StashSystem",
         "savefile.PlayerDB.setAllow(true)",
         "savefile.PlayerDB.isAllow",
+        "globalObjects.",
+        "iso.FishSchoolManager.",
+        "radio.ZomboidRadio.Init",
+        "chat.",
+        "GameWindow.save",
+        "core.SceneShaderStore.initShaders",
+        "iso.PuddlesShader",
+        "iso.WaterShader",
+        "iso.sprite.SkyBoxShader",
+        "characters.animals.AnimalDefinitions.getAnimalDefs",
+        "VirtualZombieManager.init",
+        "entity.GameEntityManager.Init",
+        "core.skinnedmodel.animation.debug.AnimationPlayerRecorder",
+        "iso.SpawnPoints.",
+        "iso.areas.isoregion.IsoRegions.init",
+        "iso.areas.SafeHouse.init",
+        "iso.IsoChunk.LoadChunk",
+        "iso.IsoChunk.loadInWorldStreamerThread",
+        "iso.IsoGridSquare.isFree",
+        "iso.IsoObjectPicker.Init",
+        "iso.WorldStreamer.create",
+        "iso.LightingThread.create",
+        "iso.WorldConverter.convert",
+        "iso.WorldMarkers.init",
+        "pathfind.PolygonalMap2.init",
+        "popman.ZombiePopulationManager.playerSpawnedAt",
+        "inventory.types.MapItem.LoadWorldMap",
+        "ReanimatedPlayers.loadReanimatedPlayers",
+        "new vehicles.VehicleManager",
     ] {
         let mut left = reported
             .iter()
@@ -1196,6 +1239,25 @@ fn new_game_enters_rosewood_with_the_customized_character() {
     for name in ["map_basements.bin", "z_outfits.bin"] {
         let size = std::fs::metadata(save.join(name)).map_or(0, |m| m.len());
         assert!(size > 1000, "{name}: {size} bytes");
+    }
+    // GameWindow.save of the new world
+    for name in [
+        "map_zone.bin",
+        "map_worldgen.bin",
+        "iTrack.bin",
+        "metadata.bin",
+        "statistics.bin",
+        "reanimated.bin",
+        "global_mod_data.bin",
+        "map_symbols.bin",
+        "map.bin",
+        "recorded_media.bin",
+        "radio/data/RADIO_SAVE.txt",
+        "fishingData.bin",
+        "entity_data.bin",
+        "gos_farming.bin",
+    ] {
+        assert!(save.join(name).is_file(), "{name}");
     }
     assert!(!session.world_load.basement_placements.is_empty());
     session

@@ -64,8 +64,12 @@ use zomboid_engine::{
         zomboid_file_system::ZomboidFileSystem,
     },
 };
+#[path = "ambience.rs"]
+pub(crate) mod ambience;
 #[path = "desktop_metal_context.rs"]
 mod metal_context;
+#[path = "player_sound.rs"]
+pub(crate) mod player_sound;
 use metal_context::DoorMetalJob;
 #[path = "desktop_door_context.rs"]
 mod door_context;
@@ -124,6 +128,7 @@ pub struct NewOutfit {
 pub struct DesktopPlayer {
     pub controller: PlayerController,
     pub inventory_ui: DesktopInventory,
+    ambience: ambience::AmbienceState,
     /// Set for a new character only.
     pub new_outfit: Option<NewOutfit>,
     saved_inventory_origin: Option<zomboid_engine::zombie::characters::iso_player::PlayerData>,
@@ -595,6 +600,7 @@ impl DesktopPlayer {
         Ok(Self {
             controller,
             inventory_ui,
+            ambience: ambience::AmbienceState::default(),
             new_outfit,
             saved_inventory_origin: None,
             saved_inventory_db: None,
@@ -2031,28 +2037,7 @@ impl DesktopPlayer {
         }
         // Use the original footstep event and its already-drawn noise radius.
         let footsteps = self.controller.take_footsteps();
-        let p = &self.controller.player.base.moving;
-        let (px, py, pz) = (p.x, p.y, p.z);
-        crate::sound::with(|sound| sound.set_listener(px, py, pz));
-        crate::sound::world_frame();
-        if !footsteps.is_empty() {
-            // ParameterShoeType: PLACEHOLDER Shoes for any worn shoes (the exact type needs the item's script name)
-            let shoes = zomboid_engine::zombie::scripting::objects::resource_location::ResourceLocation::of("Shoes")
-                .ok()
-                .and_then(|l| self.controller.player.inventory.equipment().worn_item(&l));
-            let shoe = if shoes.is_some() {
-                zomboid_engine::zombie::audio::footstep::ShoeType::Shoes
-            } else {
-                zomboid_engine::zombie::audio::footstep::ShoeType::Barefoot
-            };
-            for footstep in &footsteps {
-                let (sx, sy, sz) = footstep.position;
-                let params = crate::sound::FootstepParams::at(scene, sx, sy, sz, pz, shoe);
-                crate::sound::with(|sound| {
-                    sound.player_footstep(&footstep.kind, (px, py, pz), params)
-                });
-            }
-        }
+        self.update_sounds(scene, time, &footsteps);
         for footstep in footsteps {
             self.add_player_footstep(&footstep);
             log::trace!("player footstep: {:?}", footstep);

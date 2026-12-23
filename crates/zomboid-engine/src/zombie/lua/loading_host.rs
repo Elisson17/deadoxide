@@ -12,6 +12,7 @@ use std::rc::Rc;
 use super::client_boot::MenuSession;
 use super::exposer::JavaStatics;
 use crate::zombie::core::frame_buffers::FrameBuffers;
+use crate::zombie::core::scene_shader_store::{ShaderClass, WorldShader, SCENE_SHADERS};
 use crate::zombie::core::sprite_renderer::SpriteRenderer;
 use crate::zombie::core::textures::texture::TextureRef;
 use crate::zombie::game_states::game_loading_state::{GameLoadingHost, GameLoadingState};
@@ -20,8 +21,6 @@ use crate::zombie::iso::iso_puddles::IsoPuddles;
 use crate::zombie::iso::iso_water::IsoWater;
 use crate::zombie::iso::los_util::LosUtil;
 use crate::zombie::iso::sprite::sky_box::SkyBox;
-use crate::zombie::iso::weather::climate_main_lua::apply_climate_main;
-use crate::zombie::iso::weather::climate_manager::ClimateManager;
 use crate::zombie::ui::screen_fader::ScreenFader;
 use crate::zombie::ui::text_manager::TextManager;
 use crate::zombie::ui::tutorial_manager::TutorialManager;
@@ -53,6 +52,8 @@ pub struct Loading {
     pub frame_buffers: FrameBuffers,
     /// SkyBox.getInstance()'s instance
     pub sky_box: Option<SkyBox>,
+    /// SceneShaderStore's shaders and those of the water, the puddles and the sky
+    pub world_shaders: Vec<WorldShader>,
     /// LosUtil.sizeX, sizeY, sizeZ
     pub los_util: LosUtil,
     /// WorldDictionary.isNewGame (None: never set, the initialiser's true)
@@ -63,8 +64,6 @@ pub struct Loading {
     pub vehicle_textures: Vec<(String, Vec<SkinTextures<TextureRef>>)>,
     /// TutorialManager.instance (None is null)
     pub tutorial: Option<TutorialManager>,
-    /// ClimateManager.instance as made for this load, until `GameTime.load` reads the save into it
-    pub climate: Option<ClimateManager>,
 }
 
 /// Texture.getSharedTexture(name): null without a client's startup.
@@ -136,6 +135,27 @@ impl MenuSession {
         if self.loading.not_ported.insert(member.to_string()) {
             eprintln!("not ported: {member}");
         }
+    }
+
+    /// A shader of the world, made once: its sources and texture units. A shader that fails is logged and not kept, as
+    /// SceneShaderStore.initShaders leaves null.
+    fn world_shader(&mut self, class: ShaderClass, name: &str) {
+        let made = |s: &WorldShader| s.class == class && s.program.name == name;
+        if self.loading.world_shaders.iter().any(made) {
+            return;
+        }
+        let Some(client) = self.lm.statics.state.client.borrow().clone() else {
+            return;
+        };
+        let files = |file: &str| {
+            let path = client.fs.get_string(file).unwrap_or(file);
+            crate::vfs::read(std::path::Path::new(path)).map_err(|e| e.to_string())
+        };
+        match WorldShader::new(class, name, &files, "\n") {
+            Ok(shader) => self.loading.world_shaders.push(shader),
+            Err(e) => eprintln!("{e}"),
+        }
+        self.not_ported("core.opengl.ShaderProgram.compile (the driver's glCompileShader: the client has its own WGSL)");
     }
 
     /// Thread.sleep(millis) on the session: System.currentTimeMillis() moves on by `millis`, and stays ahead of the
@@ -341,10 +361,12 @@ impl GameLoadingHost for MenuSession {
         );
         println!("{line}");
     }
-    /// zombie.core.Core.initShaders: SceneShaderStore.initShaders (its seven GL programs: NOT PORTED, the client has
-    /// its own WGSL), then IsoPuddles.getInstance and IsoWater.getInstance.
+    /// zombie.core.Core.initShaders: SceneShaderStore.initShaders, then IsoPuddles.getInstance and
+    /// IsoWater.getInstance.
     fn init_shaders(&mut self) {
-        self.not_ported("core.SceneShaderStore.initShaders (GL programs)");
+        for (class, name) in SCENE_SHADERS {
+            self.world_shader(class, name);
+        }
         self.iso_puddles_instance();
         self.iso_water_instance();
     }
@@ -496,7 +518,7 @@ impl GameLoadingHost for MenuSession {
                 .get("perfSkyboxNew")
                 .int_value();
             let sky_box = SkyBox::new(&mut |name| shared_texture(s, name), perf);
-            self.not_ported(&format!("iso.sprite.SkyBoxShader({})", sky_box.effect));
+            self.world_shader(ShaderClass::SkyBox, sky_box.effect);
             self.loading.sky_box = Some(sky_box);
         }
     }
@@ -504,14 +526,14 @@ impl GameLoadingHost for MenuSession {
     fn iso_puddles_instance(&mut self) {
         let effect = iso_puddles(&self.lm.statics).effect;
         if let Some(effect) = effect {
-            self.not_ported(&format!("iso.PuddlesShader({effect})"));
+            self.world_shader(ShaderClass::Puddles, effect);
         }
     }
     /// zombie.iso.IsoWater.getInstance (`iso_water`)
     fn iso_water_instance(&mut self) {
         let effect = iso_water(&self.lm.statics).effect;
         if let Some(effect) = effect {
-            self.not_ported(&format!("iso.WaterShader({effect})"));
+            self.world_shader(ShaderClass::Water, effect);
         }
     }
     /// IsoChunkMap.CalcChunkWidth on the session's screen size. The World.ChunkMap.* sizes are debug-only options,
@@ -565,14 +587,17 @@ impl GameLoadingHost for MenuSession {
     fn set_music_state(&mut self, state: &str) {
         self.music_state(state);
     }
-    fn stop_music(&mut self, _name: &str) {
-        self.not_ported("SoundManager.StopMusic");
+    /// SoundManager.stopMusic (nothing without sound: the DummySoundManager)
+    fn stop_music(&mut self, name: &str) {
+        if let Some(h) = self.audio() {
+            h.system.borrow_mut().stop_music_named(Some(name));
+        }
     }
-    fn play_ui_sound(&mut self, _name: &str) {
-        self.not_ported("SoundManager.playUISound");
+    fn play_ui_sound(&mut self, name: &str) {
+        super::sound_host::play_ui_sound(&self.lm.statics, name);
     }
     fn ambient_stream_init(&mut self) {
-        self.not_ported("AmbientStreamManager.init");
+        // it only sets `initialized`: the ambience updates with the first frame of the world scene
     }
     fn current_time_millis(&self) -> i64 {
         self.lm.platform.current_time_millis.get()
@@ -897,30 +922,9 @@ impl GameLoadingHost for MenuSession {
         Ok(())
     }
     /// `ClimateManager.setInstance(new ClimateManager())`: the constructor draws from the session's `Rand` and fires
-    /// `OnClimateManagerInit`. That event is not fired in Lua (its ClimateColorInfo and WeatherPeriod are not exposed):
-    /// the game's one handler, ClimateMain.lua's, is replayed from the player's file (`apply_climate_main`).
+    /// `OnClimateManagerInit`.
     fn new_climate_manager(&mut self) -> Result<(), String> {
-        let client = self.lm.statics.state.client.borrow().clone();
-        let mut climate = match client.as_ref() {
-            Some(c) => ClimateManager::new(&mut *c.rand_standard.borrow_mut()),
-            None => ClimateManager::default(),
-        };
-        self.not_ported("Lua.LuaEventManager.triggerEvent(OnClimateManagerInit)");
-        let file = self
-            .lm
-            .loader
-            .borrow()
-            .game_root()
-            .join("media/lua/server/Climate/ClimateMain.lua");
-        let applied = std::fs::read_to_string(&file)
-            .map_err(|e| format!("{}: {e}", file.display()))
-            .and_then(|lua| apply_climate_main(&mut climate, &lua));
-        if let Err(e) = applied {
-            // as a handler's error: logged, the manager stays
-            self.boot_errors.push(format!("OnClimateManagerInit: {e}"));
-        }
-        super::exposed_game_time::new_climate(&self.lm.statics, &climate);
-        self.loading.climate = Some(climate);
+        super::world_start::new_climate_manager(self);
         Ok(())
     }
     /// IsoWorld.instance.getSpawnRegion()
@@ -958,14 +962,17 @@ impl GameLoadingHost for MenuSession {
         println!("{message}");
     }
     fn server_global_objects_init(&mut self) -> Result<(), String> {
-        self.stub("globalObjects.SGlobalObjects.initSystems")
+        self.trigger_event("OnSGlobalObjectSystemInit");
+        super::world_init_host::server_global_objects_init(self);
+        Ok(())
     }
     fn client_global_objects_init(&mut self) -> Result<(), String> {
         self.trigger_event("OnCGlobalObjectSystemInit");
         Ok(())
     }
     fn object_picker_init(&mut self) -> Result<(), String> {
-        self.stub("iso.IsoObjectPicker.Init")
+        // it empties the lists of what the last frame drew under the mouse: the session's screen has none
+        Ok(())
     }
     /// zombie.ui.TutorialManager.init: the original's body is empty.
     fn tutorial_init(&mut self) -> Result<(), String> {
@@ -975,19 +982,38 @@ impl GameLoadingHost for MenuSession {
         253
     }
     fn save_game(&mut self) -> Result<(), String> {
-        self.stub("GameWindow.save")
+        self.game_window_save()
     }
     fn init_allowed_chat_icons(&mut self) -> Result<(), String> {
-        self.stub("chat.ChatUtility.InitAllowedChatIcons")
+        let state = &self.lm.statics.state;
+        if let Some(c) = state.client.borrow().as_ref() {
+            let icons = c.textures.borrow().collect_all_icons();
+            state.chat_icons.borrow_mut().init_allowed_chat_icons(icons);
+        }
+        Ok(())
     }
     fn chat_manager_init(&mut self) -> Result<(), String> {
-        self.stub("chat.ChatManager.init")
+        // IsoPlayer.username's first value: IngameState.enter names the player after this
+        let mut chat = self.lm.statics.state.chat_manager.borrow_mut();
+        chat.init_single_player("Bob");
+        Ok(())
     }
     fn start_loading_physics_meshes(&mut self) -> Result<(), String> {
         self.stub("core.physics.Bullet.startLoadingPhysicsMeshes")
     }
-    fn load_texture(&mut self, _path: &str, _flags: Option<i32>) -> Result<(), String> {
-        self.stub("core.textures.Texture.getSharedTexture (world textures)")
+    /// Texture.getSharedTexture(path[, flags]): the texture enters the shared table. The flags are TextureID's (how the
+    /// image goes to GL), which the port's textures do not carry.
+    fn load_texture(&mut self, path: &str, _flags: Option<i32>) -> Result<(), String> {
+        let client = self.lm.statics.state.client.borrow().clone();
+        if let Some(c) = client {
+            c.textures
+                .borrow_mut()
+                .get_shared_texture(&c.fs, Some(path));
+        }
+        Ok(())
+    }
+    fn take_game_loading_string(&mut self) -> Option<String> {
+        self.world_load.start.game_loading_string.take()
     }
     fn fbo_game_loaded(&mut self) -> Result<(), String> {
         Ok(())

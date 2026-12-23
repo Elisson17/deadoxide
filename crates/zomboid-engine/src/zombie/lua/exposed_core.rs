@@ -93,6 +93,21 @@ fn color_arg(cf: &FrameRef, i: i32) -> Result<(f32, f32, f32, f32), Fail> {
     }
 }
 
+/// Core.setOptionSoundVolume and the like: the option, then SoundManager's volume (`v / 10.0F`)
+fn set_volume(s: &Rc<JavaStatics>, cf: &FrameRef, n: i32, field: &'static str) -> Ret {
+    let r = set(s, cf, n, field, 'i')?;
+    let volume = int_arg(cf, 1)? as f32 / 10.0;
+    if let Some(h) = s.state.audio.borrow().as_ref() {
+        let mut a = h.system.borrow_mut();
+        match field {
+            "optionSoundVolume" => a.set_sound_volume(volume),
+            "optionMusicVolume" => a.set_music_volume(volume),
+            _ => a.set_vehicle_engine_volume(volume),
+        }
+    }
+    Ok(r)
+}
+
 /// `Core.getXxxColor`: `option.getValueAsColorInfo(this.xxxColor)`, the Core's own ColorInfo returned.
 fn get_color(
     cf: &FrameRef,
@@ -373,12 +388,12 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             })
         },
         // Core.setOptionSoundVolume / setOptionMusicVolume / setOptionVehicleEngineVolume(int): the option's setValue,
-        // then `SoundManager.instance.setXVolume(v / 10.0F)` when there is one: the client's DummySoundManager, whose
-        // setters do nothing (null without a client startup)
-        "setOptionSoundVolume" => |s, _, cf, n| set(s, cf, n, "optionSoundVolume", 'i'),
-        "setOptionMusicVolume" => |s, _, cf, n| set(s, cf, n, "optionMusicVolume", 'i'),
+        // then `SoundManager.instance.setXVolume(v / 10.0F)` when there is one (without sound the DummySoundManager,
+        // whose setters do nothing)
+        "setOptionSoundVolume" => |s, _, cf, n| set_volume(s, cf, n, "optionSoundVolume"),
+        "setOptionMusicVolume" => |s, _, cf, n| set_volume(s, cf, n, "optionMusicVolume"),
         "setOptionVehicleEngineVolume" => {
-            |s, _, cf, n| set(s, cf, n, "optionVehicleEngineVolume", 'i')
+            |s, _, cf, n| set_volume(s, cf, n, "optionVehicleEngineVolume")
         }
         // Core.setFramerate(index): `PerformanceSettings.instance.setFramerateUncapped(index == 1)`, then the lock for
         // the index (1 and 10: 60; other indices keep it)

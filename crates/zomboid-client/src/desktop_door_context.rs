@@ -380,7 +380,11 @@ impl DesktopPlayer {
                         self.await_door_mutation(t);
                         false
                     })?,
-                    None => scene.toggle_door(t)?,
+                    None => {
+                        let changed = scene.toggle_door(t)?;
+                        crate::desktop_player::player_sound::door(scene, t, &Ok(changed));
+                        changed
+                    }
                 };
                 if changed {
                     crate::session_ui::push_door(scene, t);
@@ -427,6 +431,7 @@ impl DesktopPlayer {
                     Ok(false)
                 } else {
                     let changed = scene.toggle_door(t)?;
+                    crate::desktop_player::player_sound::door(scene, t, &Ok(changed));
                     if changed {
                         crate::session_ui::push_door(scene, t);
                     }

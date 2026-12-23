@@ -52,6 +52,8 @@
 //! measurement via tools/lua_expose_classes.d/item-tooltip.txt.
 //! HAND-SPLICED (2026-12-22): the classes of tools/lua_expose_classes.d/new-game-rules.txt and new-world-state.txt from the same measurement.
 //! HAND-SPLICED (2026-12-22): the classes of tools/lua_expose_classes.d/treatment.txt (312 to 318) from the same measurement.
+//! HAND-SPLICED (2026-12-23): the classes of tools/lua_expose_classes.d/sound.txt from a new Windows luaexpose
+//! measurement (the client with sound).
 #![allow(clippy::all)]
 //! HAND-SPLICED (2026-12-10): ResourceLocation, ItemVisual and ClothingItem are from the Windows luaexpose
 //! measurement via tools/lua_expose_classes.d/character-customization.txt and the generator scratch output.
@@ -63,7 +65,7 @@ use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 319] = [
+pub static JAVA_CLASSES: [JavaClass; 341] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -385,10 +387,32 @@ pub static JAVA_CLASSES: [JavaClass; 319] = [
     JavaClass { name: "zombie.entity.components.fluids.FluidType", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.entity.components.fluids.PoisonEffect", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.entity.components.fluids.SealedFluidProperties", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.iso.weather.ClimateColorInfo", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.iso.weather.WeatherPeriod", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.iso.weather.WeatherPeriod$WeatherStage", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.iso.weather.WeatherPeriod$StrLerpVal", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.globalObjects.SGlobalObject", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.globalObjects.CGlobalObject", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.radio.ZomboidRadio", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.radio.ChannelCategory", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.radio.media.RecordedMedia", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.radio.media.MediaData", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.radio.media.MediaData$MediaLineData", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.radio.scripting.RadioScriptManager", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.radio.scripting.RadioChannel", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.radio.scripting.DynamicRadioChannel", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.radio.scripting.RadioBroadCast", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.radio.scripting.RadioLine", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.characters.animals.datas.AnimalBreed", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.SoundManager", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.characters.CharacterSoundEmitter", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "fmod.fmod.FMODSoundEmitter", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "fmod.fmod.FMODAudio", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.SoundManager$AmbientSoundEffect", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 284] = [
+pub static CLASSES: [Exposed; 306] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -2376,6 +2400,160 @@ pub static CLASSES: [Exposed; 284] = [
         has_metatable: true,
         statics: &[("class", S::Class), ("Str_Fatigue", S::Str("Fatigue")), ("Str_Hunger", S::Str("Hunger")), ("Str_Stress", S::Str("Stress")), ("Str_Thirst", S::Str("Thirst")), ("Str_Unhappy", S::Str("Unhappy")), ("Str_Calories", S::Str("Calories")), ("Str_Carbohydrates", S::Str("Carbohydrates")), ("Str_Lipids", S::Str("Lipids")), ("Str_Proteins", S::Str("Proteins")), ("Str_Alcohol", S::Str("Alcohol")), ("Str_Flu", S::Str("FluReduction")), ("Str_Pain", S::Str("PainReduction")), ("Str_Endurance", S::Str("EnduranceChange")), ("Str_FoodSickness", S::Str("FoodSicknessChange")), ("new", S::Method(1))],
         methods: &[("load", 1), ("save", 1), ("getLipids", 1), ("getPoison", 1), ("getAlcohol", 1), ("getStressChange", 1), ("getProteins", 1), ("getFoodSicknessChange", 1), ("getCarbohydrates", 1), ("getFluReduction", 1), ("getEnduranceChange", 1), ("getThirstChange", 1), ("getFatigueChange", 1), ("getHungerChange", 1), ("getPainReduction", 1), ("getCalories", 1), ("getUnhappyChange", 1), ("hasProperties", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 319,
+        global: Some("ClimateColorInfo"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("writeColorInfoConfig", S::Method(1)), ("interp", S::Method(1)), ("new", S::Method(3))],
+        methods: &[("load", 1), ("scale", 1), ("write", 1), ("save", 1), ("read", 1), ("setTo", 1), ("setInterior", 2), ("getExterior", 1), ("setExterior", 2), ("getInterior", 1), ("interp", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 320,
+        global: Some("WeatherPeriod"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("getMaxTemperatureInfluence", S::Method(1)), ("STAGE_START", S::Object(124, "")), ("STAGE_SHOWERS", S::Object(124, "")), ("STAGE_HEAVY_PRECIP", S::Object(124, "")), ("STAGE_STORM", S::Object(124, "")), ("STAGE_CLEARING", S::Object(124, "")), ("STAGE_MODERATE", S::Object(124, "")), ("STAGE_DRIZZLE", S::Object(124, "")), ("STAGE_BLIZZARD", S::Object(124, "")), ("STAGE_TROPICAL_STORM", S::Object(124, "")), ("STAGE_INTERMEZZO", S::Object(124, "")), ("STAGE_MODDED", S::Object(124, "")), ("STAGE_KATEBOB_STORM", S::Object(124, "")), ("STAGE_MAX", S::Object(124, "")), ("FRONT_STRENGTH_THRESHOLD", S::Object(126, "")), ("new", S::Method(1)), ("WeatherStage", S::Nested("zombie.iso.weather.WeatherPeriod$WeatherStage")), ("StrLerpVal", S::Nested("zombie.iso.weather.WeatherPeriod$StrLerpVal"))],
+        methods: &[("update", 1), ("load", 1), ("save", 1), ("getDuration", 1), ("isBlizzard", 1), ("setDummy", 1), ("hasStorm", 1), ("isTropicalStorm", 1), ("isThunderStorm", 1), ("getCurrentStrength", 1), ("stopWeatherPeriod", 1), ("getWindAngleDegrees", 1), ("readNetWeatherData", 1), ("writeNetWeatherData", 1), ("setCloudColor", 1), ("setKateBobStormCoords", 1), ("endCreateModdedPeriod", 1), ("getCloudColorBlueish", 1), ("startCreateModdedPeriod", 1), ("setKateBobStormProgress", 1), ("createAndAddStage", 1), ("getTotalProgress", 1), ("getStageProgress", 1), ("hasTropical", 1), ("hasBlizzard", 1), ("hasHeavyRain", 1), ("getTotalStrength", 1), ("getStageForWorldAge", 1), ("getFrontType", 1), ("setPrintStuff", 1), ("getPrintStuff", 1), ("getCloudColorGreenish", 1), ("initSimulationDebug", 2), ("getFrontCache", 1), ("getCloudColorPurplish", 1), ("getCloudColorReddish", 1), ("getCloudColorTropical", 1), ("getCurrentStageID", 1), ("getWeatherNoise", 1), ("getRainThreshold", 1), ("getCurrentStage", 1), ("getCloudColorBlizzard", 1), ("getPrecipitationFinal", 1), ("getCloudColor", 1), ("createAndAddModdedStage", 1), ("getWeatherStages", 1), ("isRunning", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 321,
+        global: Some("WeatherStage"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(2))],
+        methods: &[("load", 1), ("save", 1), ("getStageID", 1), ("getLinearT", 1), ("setStageID", 1), ("getStageStart", 1), ("getStageCurrentStrength", 1), ("lerpEntryTo", 1), ("getStageDuration", 1), ("getStageEnd", 1), ("setTargetStrength", 1), ("setHasStartedCloud", 1), ("getParabolicT", 1), ("getHasStartedCloud", 1), ("getModID", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 322,
+        global: Some("StrLerpVal"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("values", S::Method(1)), ("valueOf", S::Method(2)), ("fromValue", S::Method(1)), ("Entry", S::Enum(322, "Entry", 0)), ("Target", S::Enum(322, "Target", 1)), ("NextTarget", S::Enum(322, "NextTarget", 2)), ("None", S::Enum(322, "None", 3))],
+        methods: &[("getValue", 1), ("name", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("compareTo", 2), ("describeConstable", 1), ("getDeclaringClass", 1), ("ordinal", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 323,
+        global: Some("SGlobalObject"),
+        has_metatable: true,
+        statics: &[("class", S::Class)],
+        methods: &[("load", 1), ("save", 1), ("getX", 1), ("getZ", 1), ("getY", 1), ("getIsoObject", 1), ("Reset", 1), ("getSquare", 1), ("getModData", 1), ("setLocation", 1), ("isValidIsoObject", 1), ("destroyThisObject", 1), ("getSystem", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 324,
+        global: Some("CGlobalObject"),
+        has_metatable: true,
+        statics: &[("class", S::Class)],
+        methods: &[("getX", 1), ("getZ", 1), ("getY", 1), ("getIsoObject", 1), ("Reset", 1), ("getSquare", 1), ("getModData", 1), ("setLocation", 1), ("isValidIsoObject", 1), ("destroyThisObject", 1), ("getSystem", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 325,
+        global: Some("ZomboidRadio"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("getInstance", S::Method(1)), ("isStaticSound", S::Method(1)), ("hasInstance", S::Method(1)), ("ObfuscateChannelCheck", S::Method(1)), ("SAVE_FILE", S::Str("RADIO_SAVE.txt")), ("DEBUG_MODE", S::Bool(false)), ("DEBUG_XML", S::Bool(false)), ("DEBUG_SOUND", S::Bool(false)), ("postRadioSilence", S::Bool(false)), ("disableBroadcasting", S::Bool(false)), ("louisvilleObfuscation", S::Bool(false))],
+        methods: &[("clone", 1), ("update", 1), ("Init", 1), ("getDisableMediaLineLearning", 1), ("setDisableMediaLineLearning", 1), ("Load", 1), ("RegisterDevice", 1), ("UnRegisterDevice", 1), ("getDevices", 1), ("WriteRadioServerDataPacket", 1), ("PlayerListensChannel", 1), ("Reset", 1), ("getGameMode", 1), ("getRecordedMedia", 1), ("render", 1), ("addChannelName", 2), ("setHasRecievedServerData", 1), ("GetChannelList", 1), ("getRandomBzztFzzt", 1), ("scrambleString", 1), ("DistributeTransmission", 1), ("UpdateScripts", 1), ("SendTransmission", 3), ("getRandomFrequency", 2), ("removeChannelName", 1), ("getFullChannelList", 1), ("getDisableBroadcasting", 1), ("getBroadcastDevices", 1), ("computerize", 1), ("getChannelName", 1), ("getDaysSinceStart", 1), ("getScriptManager", 1), ("setDisableBroadcasting", 1), ("Save", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 326,
+        global: Some("ChannelCategory"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("values", S::Method(1)), ("valueOf", S::Method(2)), ("Undefined", S::Enum(326, "Undefined", 0)), ("Radio", S::Enum(326, "Radio", 1)), ("Television", S::Enum(326, "Television", 2)), ("Military", S::Enum(326, "Military", 3)), ("Amateur", S::Enum(326, "Amateur", 4)), ("Bandit", S::Enum(326, "Bandit", 5)), ("Emergency", S::Enum(326, "Emergency", 6)), ("Other", S::Enum(326, "Other", 7))],
+        methods: &[("name", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("compareTo", 2), ("describeConstable", 1), ("getDeclaringClass", 1), ("ordinal", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 327,
+        global: Some("RecordedMedia"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("toAscii", S::Method(1)), ("receiveRequestData", S::Method(1)), ("getMediaTypeForCategory", S::Method(1)), ("disableLineLearning", S::Bool(false)), ("VERSION1", S::Object(124, "")), ("VERSION2", S::Object(124, "")), ("VERSION", S::Object(124, "")), ("SAVE_FILE", S::Str("recorded_media.bin")), ("new", S::Method(1))],
+        methods: &[("load", 1), ("register", 1), ("init", 1), ("save", 1), ("handleLegacyListenedLines", 1), ("getCategories", 1), ("getMediaDataFromIndex", 1), ("hasListenedToAll", 1), ("getMediaData", 1), ("getRandomFromCategory", 1), ("getAllMediaForCategory", 1), ("getAllMediaForType", 1), ("sendRequestData", 1), ("hasListenedToLine", 1), ("getIndexForMediaData", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 328,
+        global: Some("MediaData"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1)), ("MediaLineData", S::Nested("zombie.radio.media.MediaData$MediaLineData"))],
+        methods: &[("getId", 1), ("getIndex", 1), ("setExtra", 1), ("getTranslatedItemDisplayName", 1), ("getCategory", 1), ("getLine", 1), ("hasExtra", 1), ("hasAuthor", 1), ("hasTitle", 1), ("getTitleEN", 1), ("getExtraEN", 1), ("setTitle", 1), ("setAuthor", 1), ("getMediaType", 1), ("getTranslatedTitle", 1), ("getTranslatedSubTitle", 1), ("getTranslatedAuthor", 1), ("addLine", 1), ("getLineCount", 1), ("hasSubTitle", 1), ("getSubtitleEN", 1), ("getAuthorEN", 1), ("getTranslatedExtra", 1), ("getIndexForLua", 1), ("setSubtitle", 1), ("getSpawning", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 329,
+        global: Some("MediaLineData"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("getB", 1), ("getG", 1), ("getCodes", 1), ("getColor", 1), ("getR", 1), ("getTranslatedText", 1), ("getTextGuid", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 330,
+        global: Some("RadioScriptManager"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("getInstance", S::Method(1)), ("hasInstance", S::Method(1))],
+        methods: &[("reset", 1), ("update", 1), ("init", 1), ("Load", 1), ("AddChannel", 1), ("PlayerListensChannel", 1), ("getChannels", 1), ("simulateScriptsUntil", 1), ("getRadioChannel", 1), ("UpdateScripts", 1), ("simulateChannelUntil", 1), ("getCurrentTimeStamp", 1), ("RemoveChannel", 1), ("getChannelsList", 1), ("Save", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 331,
+        global: Some("RadioChannel"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(2))],
+        methods: &[("update", 1), ("GetName", 1), ("IsTv", 1), ("getGUID", 1), ("GetFrequency", 1), ("setActiveScriptNull", 1), ("getRadioData", 1), ("UpdateScripts", 1), ("setLouisvilleObfuscate", 1), ("AddRadioScript", 1), ("setTimeSynced", 1), ("getAiringBroadcast", 1), ("setActiveScript", 2), ("GetCategory", 1), ("getLastBroadcastID", 1), ("getCurrentScriptLoop", 1), ("SetPlayerIsListening", 1), ("getCurrentScriptMaxLoops", 1), ("isTimeSynced", 1), ("setRadioData", 1), ("getCurrentScript", 1), ("LoadAiringBroadcast", 1), ("getAirCounterMultiplier", 1), ("GetPlayerIsListening", 1), ("setAiringBroadcast", 1), ("setAirCounterMultiplier", 1), ("getLastAiredLine", 1), ("getRadioScript", 1), ("isVanilla", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 332,
+        global: Some("DynamicRadioChannel"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(2))],
+        methods: &[("LoadAiringBroadcast", 1), ("update", 1), ("GetName", 1), ("IsTv", 1), ("getGUID", 1), ("GetFrequency", 1), ("setActiveScriptNull", 1), ("getRadioData", 1), ("UpdateScripts", 1), ("setLouisvilleObfuscate", 1), ("AddRadioScript", 1), ("setTimeSynced", 1), ("getAiringBroadcast", 1), ("setActiveScript", 2), ("GetCategory", 1), ("getLastBroadcastID", 1), ("getCurrentScriptLoop", 1), ("SetPlayerIsListening", 1), ("getCurrentScriptMaxLoops", 1), ("isTimeSynced", 1), ("setRadioData", 1), ("getCurrentScript", 1), ("getAirCounterMultiplier", 1), ("GetPlayerIsListening", 1), ("setAiringBroadcast", 1), ("setAirCounterMultiplier", 1), ("getLastAiredLine", 1), ("getRadioScript", 1), ("isVanilla", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 333,
+        global: Some("RadioBroadCast"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("getID", 1), ("getLines", 1), ("getNextLine", 2), ("setPostSegment", 1), ("AddRadioLine", 1), ("setPreSegment", 1), ("getCurrentLineNumber", 1), ("getEndStamp", 1), ("getCurrentLine", 1), ("resetLineCounter", 2), ("PeekNextLineText", 1), ("setCurrentLineNumber", 1), ("getStartStamp", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 334,
+        global: Some("RadioLine"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(2))],
+        methods: &[("getText", 1), ("getB", 1), ("setText", 1), ("getG", 1), ("setAirTime", 1), ("getAirTime", 1), ("getR", 1), ("getEffectsString", 1), ("isCustomAirTime", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 335,
+        global: Some("AnimalBreed"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("getName", 1), ("getFeatherItem", 1), ("loadForcedGenes", 1), ("isSoundUndefined", 1), ("getWoolType", 1), ("getSound", 1), ("loadSounds", 1), ("isSoundDefined", 1), ("getMilkType", 1), ("getRottenTexture", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 336,
+        global: Some("SoundManager"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1)), ("AmbientSoundEffect", S::Nested("zombie.SoundManager$AmbientSoundEffect"))],
+        methods: &[("stop", 1), ("Start", 1), ("DoMusic", 1), ("Purge", 1), ("playMusic", 1), ("update2", 1), ("stopEvent", 1), ("Update", 1), ("StopMusic", 1), ("CacheSound", 1), ("StopSound", 1), ("update3", 1), ("startEvent", 1), ("update1", 1), ("stopMusic", 1), ("update4", 1), ("update3D", 1), ("PlayMusic", 1), ("PlaySound", 2), ("playAmbient", 1), ("getSoundVolume", 1), ("playImpactSound", 2), ("playDamageSound", 1), ("getAmbientVolume", 1), ("setAmbientVolume", 1), ("getMusicVolume", 1), ("setVehicleEngineVolume", 1), ("getVehicleEngineVolume", 1), ("PlayJukeboxSound", 1), ("BlendThenStart", 1), ("isPlayingMusic", 1), ("setMusicWakeState", 1), ("setSoundVolume", 1), ("isPlayingUISound", 2), ("CheckDoMusic", 1), ("FadeOutMusic", 1), ("getCurrentMusicName", 1), ("debugScriptSounds", 1), ("PlaySoundEvenSilent", 1), ("getAmbientPieces", 1), ("setMusicVolume", 1), ("resumeSoundAndMusic", 1), ("getCurrentMusicLibrary", 1), ("getMusicPosition", 1), ("playUISound", 1), ("setMusicState", 1), ("stopUISound", 1), ("registerEmitter", 1), ("unregisterEmitter", 1), ("IsMusicPlaying", 1), ("isListenerInRange", 1), ("playDestructionSound", 1), ("playMusicNonTriggered", 1), ("BlendVolume", 2), ("playNightAmbient", 1), ("PlayAsMusic", 2), ("pauseSoundAndMusic", 2), ("isRemastered", 1), ("PrepareMusic", 1), ("PlayWorldSoundWav", 3), ("PlaySoundWav", 3), ("PlayWorldSoundWavImpl", 1), ("PlayWorldSoundImpl", 1), ("getUIEmitter", 1), ("isUiSoundMuted", 1), ("updateEvent", 1), ("setUiSoundMuted", 1), ("getFMODParameters", 1), ("PlayWorldSound", 3), ("dumpEventInstancesToTextFile", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 337,
+        global: Some("CharacterSoundEmitter"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("isEmpty", 1), ("register", 1), ("set", 1), ("isClear", 1), ("unregister", 1), ("tick", 1), ("setPitch", 1), ("triggerCue", 1), ("stopSound", 1), ("isPlaying", 2), ("playSound", 3), ("stopAll", 1), ("setPos", 1), ("setVolume", 1), ("hasSustainPoints", 1), ("stopOrTriggerSoundLocal", 1), ("stopSoundDelayRelease", 1), ("stopSoundLocal", 1), ("playSoundImpl", 1), ("setParameterValueByName", 1), ("setParameterValue", 1), ("stopSoundByName", 1), ("hasSoundsToStart", 1), ("updatePositionsOnly", 1), ("playVocals", 1), ("playFootsteps", 1), ("stopOrTriggerSoundByName", 1), ("stopOrTriggerSound", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 338,
+        global: Some("FMODSoundEmitter"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("update", S::Method(1)), ("new", S::Method(1))],
+        methods: &[("isEmpty", 1), ("tick", 1), ("setPitch", 1), ("triggerCue", 1), ("set3D", 1), ("restart", 1), ("stopSound", 1), ("isPlaying", 2), ("playSound", 6), ("stopAll", 1), ("setPos", 1), ("playClip", 1), ("setVolume", 1), ("setVolumeAll", 1), ("setTimelinePosition", 1), ("hasSustainPoints", 1), ("stopOrTriggerSoundLocal", 1), ("playSoundLooped", 1), ("randomStart", 1), ("playAmbientLoopedImpl", 1), ("setPlayRemoteEvents", 1), ("playAmbientSound", 1), ("addParameter", 1), ("isUsingParameter", 1), ("stopSoundDelayRelease", 1), ("playSoundLoopedImpl", 1), ("stopSoundLocal", 1), ("clearParameters", 1), ("playSoundImpl", 3), ("setParameterValueByName", 1), ("setParameterValue", 1), ("stopSoundByName", 1), ("hasSoundsToStart", 1), ("updatePositionsOnly", 1), ("stopOrTriggerSoundByName", 1), ("stopOrTriggerSound", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 339,
+        global: Some("FMODAudio"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("getName", 1), ("start", 1), ("setName", 1), ("stop", 1), ("isPlaying", 1), ("setVolume", 1), ("pause", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 340,
+        global: Some("AmbientSoundEffect"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("update", 1), ("getName", 1), ("start", 1), ("setName", 1), ("stop", 1), ("isPlaying", 1), ("setVolume", 1), ("pause", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
     },
 ];
 

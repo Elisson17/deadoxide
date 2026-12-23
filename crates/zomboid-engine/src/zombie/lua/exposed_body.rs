@@ -758,8 +758,7 @@ fn body_part_clothing_defense(
 fn music_method(name: &str) -> Option<Imp> {
     Some(match name {
         // MusicIntensityConfig.checkHealthPanelVisible(IsoGameCharacter): the first time a bitten player looks at the
-        // panel, the player's mod data keeps the hour. PLACEHOLDER: triggerMusicIntensityEvent, whose music is not
-        // played.
+        // panel, the player's mod data keeps the hour
         "checkHealthPanelVisible" => |s, _, cf, n| {
             want_args(n, true, 1)?;
             let p = match cf.get(1) {
@@ -799,6 +798,9 @@ fn music_method(name: &str) -> Option<Imp> {
                 let mut hours = 0.0;
                 super::exposed_game_time::with_game_time(s, |g| hours = g.get_world_age_hours());
                 KahluaTableImpl::rawset(&table, mark, Object::Number(hours));
+                if let Some(h) = &*s.state.audio.borrow() {
+                    h.ambience.borrow_mut().music.trigger("HealthPanel_SeeBite");
+                }
             }
             Ok(0)
         },
