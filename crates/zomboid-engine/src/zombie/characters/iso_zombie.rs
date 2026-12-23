@@ -506,6 +506,8 @@ pub struct SpState {
     pub bump: super::iso_zombie_climb::BumpFields,
     /// AttackState's `SKIP_TEST_DEFENCE` parameter
     pub attack_defence_tested: bool,
+    /// the sounds and the voice's state a client with sound plays (`audio::zombie_sounds`)
+    pub notes: crate::zombie::audio::zombie_sounds::ZombieNotes,
     /// `voiceChoice` (-1 until the first sound that needs one)
     pub voice_choice: i32,
     /// `eatBodyTarget`, `eatSpeed`, `bodyToEat`
@@ -604,6 +606,7 @@ impl Default for SpState {
             climb: Default::default(),
             bump: Default::default(),
             attack_defence_tested: false,
+            notes: Default::default(),
             voice_choice: -1,
             eat: Default::default(),
             sense: Default::default(),
@@ -1167,8 +1170,7 @@ impl IsoZombie {
 
     /// zombie.ai.states.ZombieIdleState.enter
     pub(crate) fn idle_enter(&mut self, world: &mut ZombieWorld) {
-        self.sp.sense.sound_source_target =
-            crate::zombie::world_sound_manager::SoundSource::None;
+        self.sp.sense.sound_source_target = crate::zombie::world_sound_manager::SoundSource::None;
         self.sp.sense.sound_attract = 0.0;
         self.movex = 0.0;
         self.movey = 0.0;
@@ -1202,7 +1204,9 @@ impl IsoZombie {
         self.movey = 0.0;
         // `if (!zombie.isReanimatedForGrappleOnly()) zombie.setOnFloor(zombie.crawling)`
         self.on_floor = self.crawling;
-        // (tickCount == 2 sets the audio parameter ParameterZombieState.Idle: not modelled)
+        if self.idle_tick_count == 2 {
+            self.sp.notes.state = crate::zombie::audio::zombie_sounds::ZombieState::Idle;
+        }
         self.idle_tick_count += 1;
         if self.character.moving.state_event_delay_timer <= 0.0 {
             self.character.moving.state_event_delay_timer = pick_random_wander_interval(world);

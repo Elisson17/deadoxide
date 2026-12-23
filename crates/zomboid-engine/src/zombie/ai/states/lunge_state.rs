@@ -43,6 +43,9 @@ impl IsoZombie {
             }
         }
         let _ = rd;
+        if self.sp.lunge_tick_count == 2 {
+            self.sp.notes.state = crate::zombie::audio::zombie_sounds::ZombieState::LockTarget;
+        }
         self.sp.lunge_tick_count += 1;
         Ok(())
     }

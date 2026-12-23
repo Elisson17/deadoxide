@@ -336,9 +336,8 @@ impl IsoZombie {
         let target = self.sp.eat.get().target;
         if self.character.moving.state_event_delay_timer <= 0.0 {
             self.set_eat_body_target(&mut world.rand, None, false);
-        } else if !rd.world.sound_disabled {
-            // parameterZombieState.setState(Eating): an FMOD parameter
-            world.rand.next(adjust_for_framerate(15));
+        } else if !rd.world.sound_disabled && world.rand.next(adjust_for_framerate(15)) == 0 {
+            self.sp.notes.state = crate::zombie::audio::zombie_sounds::ZombieState::Eating;
         }
         self.time_since_seen_flesh = 0.0;
         // faceThisObject: a corpse is not among its square's objects (`getObjectIndex() == -1`), nothing happens
@@ -371,6 +370,10 @@ impl IsoZombie {
 
     /// zombie.ai.states.ZombieEatBodyState.exit
     pub(crate) fn eat_body_exit(&mut self) {
+        use crate::zombie::audio::zombie_sounds::ZombieState as Voice;
+        if self.sp.notes.state == Voice::Eating {
+            self.sp.notes.state = Voice::Idle;
+        }
         let mut e = self.sp.eat.get();
         if e.state_body.is_some() && e.listed == e.state_body.map(EatTarget::Body) {
             e.listed = None;

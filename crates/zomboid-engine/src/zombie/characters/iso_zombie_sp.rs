@@ -1712,7 +1712,7 @@ impl IsoZombie {
                 Ok(())
             }
             ZombieState::Reanimate => {
-                // `clearVariable("ReanimateAnim")`; `parameterZombieState.setState(Idle)` is an FMOD parameter
+                self.sp.notes.state = crate::zombie::audio::zombie_sounds::ZombieState::Idle;
                 self.sp_clear_variable("ReanimateAnim")
             }
         }
@@ -2092,6 +2092,7 @@ impl SpOwner<'_, '_> {
         file: Option<&str>,
         rand: &mut RandAbstract<Random>,
     ) -> Result<(), String> {
+        self.z.note_sound(file);
         play_sound_impl(self.rd.world.game_sounds.as_ref(), file, rand)
     }
 }
@@ -2118,6 +2119,19 @@ pub(crate) fn play_sound_impl(
         }
     }
     Ok(())
+}
+
+impl IsoZombie {
+    /// The sound of a `play_sound_impl` on the zombie's emitter, for the host
+    pub(crate) fn note_sound(&mut self, file: Option<&str>) {
+        if let Some(f) = file.filter(|f| !f.is_empty()) {
+            self.sp
+                .notes
+                .push(crate::zombie::audio::zombie_sounds::ZombieCue::Play(
+                    f.to_string(),
+                ));
+        }
+    }
 }
 
 impl IAnimationVariableSource for SpOwner<'_, '_> {
@@ -2177,8 +2191,15 @@ impl AnimatorOwner for SpOwner<'_, '_> {
                     }
                 }
                 // IsoZombie.DoFootstepSound(type): the sound manager's listener test and the zombie footstep manager's
-                // queue (audio only; no state, no random draw: the oracle's draw counts cover it)
-                (_, "footstep") => {}
+                // queue are the sound host's (no state, no random draw: the oracle's draw counts cover it)
+                (_, "footstep") => {
+                    self.z
+                        .sp
+                        .notes
+                        .push(crate::zombie::audio::zombie_sounds::ZombieCue::Footstep(
+                            event.parameter_value.clone().unwrap_or_default(),
+                        ))
+                }
                 // IsoGameCharacter.OnAnimEvent_PlaySound: `getEmitter().playSoundImpl(file, this)`
                 (_, "playsound") => self.play_sound_impl(event.parameter_value.as_deref(), rand)?,
                 // OnAnimEvent_PlaySoundNoBlend asks the layer whether it blends: no zombie animation raises it
@@ -2260,10 +2281,14 @@ impl AnimatorOwner for SpOwner<'_, '_> {
                 }
             }
             // StaggerBackState.animEvent: FallOnFront, SetState (an FMOD parameter)
-            if self.z.current_state == Some(ZombieState::StaggerBack)
-                && java::equals_ignore_case(name, "FallOnFront")
-            {
-                self.z.sp.fall_on_front = parse_boolean(event.parameter_value.as_deref());
+            if self.z.current_state == Some(ZombieState::StaggerBack) {
+                if java::equals_ignore_case(name, "FallOnFront") {
+                    self.z.sp.fall_on_front = parse_boolean(event.parameter_value.as_deref());
+                }
+                if java::equals_ignore_case(name, "SetState") {
+                    self.z.sp.notes.state =
+                        crate::zombie::audio::zombie_sounds::ZombieState::Pushed;
+                }
             }
         }
         Ok(())

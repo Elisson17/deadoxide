@@ -75,10 +75,11 @@ impl IsoZombie {
             "zombieturntoplayer"=>self.sp.hit_reaction_turn_to_player=value,
             "cancelknockdown" if value=>self.sp.knocked_down=false,
             "knockdown"=>{self.on_floor=true;self.sp.knocked_down=true;},
-            // SetState only sets FMOD ParameterZombieState.Hit (or RunOver
-            // for vehicle hits), not an AI transition. Like AttackState,
-            // audio parameter state is not yet represented in the port.
-            "setstate"|"activeanimfinishing"=>{},
+            // RunOver is a hit from a vehicle: none exists here
+            "setstate" => if !self.is_dead() {
+                self.sp.notes.state = crate::zombie::audio::zombie_sounds::ZombieState::Hit;
+            },
+            "activeanimfinishing"=>{},
             "dodeath" if value&&!self.is_dead()=>return Err("ZombieHitReactionState.DoDeath: animation-driven lethal attack attribution not ported".into()),
             "playdeathsound"=>return Err("ZombieHitReactionState.PlayDeathSound: lethal weapon sound attribution not ported".into()),
             "splatblood"=>return Err("ZombieHitReactionState.SplatBlood: animation blood/giblet lifecycle not ported".into()),
