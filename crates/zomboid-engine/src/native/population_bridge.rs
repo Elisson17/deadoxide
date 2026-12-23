@@ -1,11 +1,12 @@
 //! Host the player's original PZPopMan JNI library in the game's bundled JVM.
-//! No game classes, server, or save directory are opened. The native library's
+//! No game classes or server are opened; the native library reads and writes the
+//! save's own `zpop` and `chunkdata` folders, as in the game. Its
 //! randomness and wall clock remain native; this is not the deterministic Rust
 //! simulation and is not a port of the native C++ implementation.
 use std::fs;
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
@@ -16,12 +17,23 @@ const MAX_RECORDS: usize = 10_000_000;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(120);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
-const JAVA_MAIN: &str =
-    include_str!("../../../../tools/population_bridge/PopulationBridgeMain.java");
-const JAVA_COLLISION: &str =
-    include_str!("../../../../tools/population_bridge/zombie/MapCollisionData.java");
-const JAVA_POPULATION: &str =
-    include_str!("../../../../tools/population_bridge/zombie/popman/ZombiePopulationManager.java");
+/// The host's classes (`tools/population_bridge/build.sh`): the game ships a JRE, without javac.
+const CLASSES: [(&str, &[u8]); 3] = [
+    (
+        "PopulationBridgeMain.class",
+        include_bytes!("../../../../tools/population_bridge/classes/PopulationBridgeMain.class"),
+    ),
+    (
+        "zombie/MapCollisionData.class",
+        include_bytes!("../../../../tools/population_bridge/classes/zombie/MapCollisionData.class"),
+    ),
+    (
+        "zombie/popman/ZombiePopulationManager.class",
+        include_bytes!(
+            "../../../../tools/population_bridge/classes/zombie/popman/ZombiePopulationManager.class"
+        ),
+    ),
+];
 
 /// zombie.MapCollisionData.init: map cell and original map collision file.
 #[derive(Debug, Clone)]
@@ -46,6 +58,11 @@ pub struct MetaChunk {
 /// the actual sandbox preset and meta-grid extent for their world.
 #[derive(Debug, Clone)]
 pub struct PopulationConfig {
+    /// The world's save folder, whose `zpop` and `chunkdata` the library reads and `save` writes; without one, a
+    /// private folder that is thrown away.
+    pub save_dir: Option<PathBuf>,
+    /// Core.noSave: the save is read, never written.
+    pub no_save: bool,
     pub min_x: i32,
     pub min_y: i32,
     pub width: i32,
@@ -71,6 +88,8 @@ pub struct PopulationConfig {
 impl Default for PopulationConfig {
     fn default() -> Self {
         Self {
+            save_dir: None,
+            no_save: false,
             min_x: 0,
             min_y: 0,
             width: 0,
@@ -227,6 +246,14 @@ fn timeout_error() -> io::Error {
     )
 }
 
+/// `canonicalize` gives Windows' `\\?\C:\...`, which the JVM's class path does not read.
+fn plain(path: PathBuf) -> PathBuf {
+    match path.to_str().and_then(|p| p.strip_prefix(r"\\?\")) {
+        Some(p) if p.as_bytes().get(1) == Some(&b':') => PathBuf::from(p),
+        _ => path,
+    }
+}
+
 fn kill_and_reap(child: &mut Child) {
     if !matches!(child.try_wait(), Ok(Some(_))) {
         let _ = child.kill();
@@ -331,18 +358,6 @@ impl Drop for Watchdog {
     }
 }
 
-fn wait_until(child: &mut Child, deadline: Instant) -> io::Result<ExitStatus> {
-    loop {
-        if let Some(status) = child.try_wait()? {
-            return Ok(status);
-        }
-        if Instant::now() >= deadline {
-            return Err(timeout_error());
-        }
-        thread::sleep(Duration::from_millis(10));
-    }
-}
-
 /// Original native population service. Each instance owns a process and an isolated
 /// no-save cache. All calls are synchronous and serialized by &mut self.
 pub struct PopulationBridge {
@@ -358,8 +373,6 @@ pub struct PopulationBridge {
 
 impl PopulationBridge {
     /// zombie.MapCollisionData.init + zombie.popman.ZombiePopulationManager.init.
-    /// The game ships a JRE, not javac. A system JDK (or PZ_JAVAC) compiles the
-    /// embedded host sources; only the game's bundled JVM executes them.
     pub fn start(
         game_root: &Path,
         config: &PopulationConfig,
@@ -374,75 +387,64 @@ impl PopulationBridge {
         {
             return Err(invalid("invalid population meta-grid bounds"));
         }
-        let game_root = game_root.canonicalize()?;
-        let (java, library) = if cfg!(target_os = "linux") && cfg!(target_arch = "x86_64") {
+        let game_root = plain(game_root.canonicalize()?);
+        let (java, library) = if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
             (
                 game_root.join("jre64/bin/java"),
                 game_root.join("natives/libPZPopMan64.so"),
             )
+        } else if cfg!(all(windows, target_arch = "x86_64")) {
+            (
+                game_root.join("jre64/bin/java.exe"),
+                game_root.join("PZPopMan64.dll"),
+            )
         } else {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
-                "population bridge currently verified only on Linux x86_64",
+                "the population bridge runs on Windows and Linux x86_64 only",
             ));
         };
         if !java.is_file() || !library.is_file() {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
-                "game's bundled JVM or libPZPopMan64.so missing",
+                format!("missing {} or {}", java.display(), library.display()),
             ));
         }
         let cache = PrivateCache::create()?;
-        let source = cache.0.join("src");
         let classes = cache.0.join("classes");
-        fs::create_dir_all(source.join("zombie/popman"))?;
-        fs::create_dir(&classes)?;
-        let main = source.join("PopulationBridgeMain.java");
-        let collision = source.join("zombie/MapCollisionData.java");
-        let population = source.join("zombie/popman/ZombiePopulationManager.java");
-        fs::write(&main, JAVA_MAIN)?;
-        fs::write(&collision, JAVA_COLLISION)?;
-        fs::write(&population, JAVA_POPULATION)?;
-        let javac = std::env::var_os("PZ_JAVAC").unwrap_or_else(|| "javac".into());
-        let compiler_log = cache.0.join("javac.stderr");
-        let mut compiler = Command::new(javac)
-            .args(["--release", "17", "-d"])
-            .arg(&classes)
-            .args([&main, &collision, &population])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(fs::File::create(&compiler_log)?)
-            .current_dir(&cache.0)
-            .spawn()?;
-        let status = match wait_until(&mut compiler, Instant::now() + STARTUP_TIMEOUT) {
-            Ok(status) => status,
-            Err(error) => {
-                kill_and_reap(&mut compiler);
-                return Err(error);
-            }
-        };
-        if !status.success() {
-            let mut stderr = Vec::new();
-            fs::File::open(&compiler_log)?
-                .take(65536)
-                .read_to_end(&mut stderr)?;
-            return Err(io::Error::other(format!(
-                "population JNI host javac failed: {}",
-                String::from_utf8_lossy(&stderr)
-            )));
+        fs::create_dir_all(classes.join("zombie/popman"))?;
+        for (name, bytes) in CLASSES {
+            fs::write(classes.join(name), bytes)?;
         }
-        let mut child = Command::new(java)
-            .arg("--enable-native-access=ALL-UNNAMED")
+        let save_dir = match &config.save_dir {
+            Some(dir) => plain(dir.canonicalize()?),
+            None => cache.0.join("world"),
+        };
+        if !config.no_save {
+            for folder in ["chunkdata", "zpop"] {
+                fs::create_dir_all(save_dir.join(folder))?;
+            }
+        }
+        let mut command = Command::new(java);
+        // a small heap: the population lives in the native library
+        command
+            .args(["--enable-native-access=ALL-UNNAMED", "-Xmx128m"])
+            .args(["-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1"])
             .arg("-cp")
             .arg(&classes)
             .arg("PopulationBridgeMain")
             .arg(library)
-            .arg(&cache.0)
             .current_dir(&cache.0)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()?;
+            .stderr(Stdio::inherit());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            // CREATE_NO_WINDOW: no console pops up over a client that has none
+            command.creation_flags(0x0800_0000);
+        }
+        let mut child = command.spawn()?;
         let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
             let _ = child.kill();
             let _ = child.wait();
@@ -467,7 +469,7 @@ impl PopulationBridge {
             _cache: cache,
         };
         service.request(STARTUP_TIMEOUT, |service| {
-            service.initialize(&game_root, config, cells, chunks, outfits, origins)
+            service.initialize(&game_root, &save_dir, config, cells, chunks, outfits, origins)
         })?;
         Ok(service)
     }
@@ -509,9 +511,11 @@ impl PopulationBridge {
         result
     }
 
+    #[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
     fn initialize(
         &mut self,
         root: &Path,
+        save_dir: &Path,
         c: &PopulationConfig,
         cells: &[MetaCell],
         chunks: &[MetaChunk],
@@ -523,7 +527,17 @@ impl PopulationBridge {
             int(w, v)?;
         }
         string(w, &c.game_mode)?;
-        w.write_all(&[u8::from(c.last_stand)])?;
+        let (Some(parent), Some(name)) = (save_dir.parent(), save_dir.file_name()) else {
+            return Err(invalid("the save folder has no name"));
+        };
+        for part in [parent.as_os_str(), name] {
+            string(
+                w,
+                part.to_str()
+                    .ok_or_else(|| invalid("the save path is not UTF-8"))?,
+            )?;
+        }
+        w.write_all(&[u8::from(c.last_stand), u8::from(c.no_save)])?;
         int(w, c.distribution)?;
         int(w, c.zombies)?;
         w.write_all(&[u8::from(c.zombies_disabled)])?;
@@ -536,7 +550,8 @@ impl PopulationBridge {
             } else {
                 root.join(&cell.chunkdata_path)
             }
-            .canonicalize()?;
+            .canonicalize()
+            .map(plain)?;
             if !path.is_file() {
                 return Err(invalid("population chunkdata path is not a file"));
             }
@@ -768,6 +783,13 @@ impl PopulationBridge {
     }
 }
 
+impl PopulationBridge {
+    /// zombie.MapCollisionData.save after ZombiePopulationManager.updateRealZombies: `chunkdata` and `zpop`.
+    pub fn save(&mut self) -> io::Result<()> {
+        self.call(13, |_| Ok(()))
+    }
+}
+
 impl Drop for PopulationBridge {
     fn drop(&mut self) {
         if !self.failed {
@@ -880,6 +902,69 @@ mod transport_tests {
         assert!(lock(&child)
             .try_wait()?
             .is_some_and(|status| !status.success()));
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sha2::{Digest, Sha256};
+
+    #[test]
+    fn embedded_classes_are_current() {
+        let mut hash = Sha256::new();
+        for source in [
+            include_str!("../../../../tools/population_bridge/PopulationBridgeMain.java"),
+            include_str!("../../../../tools/population_bridge/zombie/MapCollisionData.java"),
+            include_str!(
+                "../../../../tools/population_bridge/zombie/popman/ZombiePopulationManager.java"
+            ),
+        ] {
+            hash.update(source.replace('\r', ""));
+        }
+        let built = include_str!("../../../../tools/population_bridge/classes/sources.sha256");
+        assert_eq!(
+            format!("{:x}", hash.finalize()),
+            built.trim(),
+            "run sh tools/population_bridge/build.sh"
+        );
+    }
+
+    /// The installed library: an empty one-cell world starts, ticks, writes its save and leaves no process or folder.
+    #[test]
+    fn original_library_runs_and_shuts_down() -> io::Result<()> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        if !root.join("projectzomboid.jar").is_file() {
+            return Ok(());
+        }
+        let config = PopulationConfig {
+            min_x: 32,
+            min_y: 45,
+            width: 1,
+            height: 1,
+            ..Default::default()
+        };
+        let chunk = MetaChunk {
+            cell_x: 32,
+            cell_y: 45,
+            chunk_x: 3,
+            chunk_y: 4,
+            intensity: 255,
+        };
+        let mut bridge = PopulationBridge::start(&root, &config, &[], &[chunk], &[], &[])?;
+        bridge.load_chunk(32 * 32 + 3, 45 * 32 + 4, true)?;
+        bridge.loaded_areas(&[[32 * 32 + 3, 45 * 32 + 4, 1, 1]])?;
+        let records = bridge.start_game(1.0, 0.0)?;
+        assert!(records
+            .iter()
+            .all(|r| (8216.0..8224.0).contains(&r.x) && (11552.0..11560.0).contains(&r.y)));
+        bridge.save()?;
+        let (child, cache) = (Arc::clone(&bridge.child), bridge._cache.0.clone());
+        assert!(cache.join("world/zpop/zpop_ids.bin").is_file());
+        drop(bridge);
+        assert!(lock(&child).try_wait()?.is_some_and(|s| s.success()));
+        assert!(!cache.exists());
         Ok(())
     }
 }

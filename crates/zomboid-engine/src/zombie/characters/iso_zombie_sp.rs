@@ -926,7 +926,9 @@ impl IsoZombie {
                     // `usePhysicsHitReaction` option, no ragdoll controller (`getRagdollController()` null, 0 active
                     // simulations of 20), worn clothing allows it, `canCurrentStateRagdoll()` = `hasCurrentState()`
                     // (IStateFlagsSource.canRagdoll is true; only ClimbOverFenceState/ClimbThroughWindowState differ)
-                    "canragdoll" => b(self.can_current_state_ragdoll()),
+                    // In the played game the ragdolls (Bullet) are NOT PORTED: every fall is the animated one, as in
+                    // the original with the option `usePhysicsHitReaction` off
+                    "canragdoll" => b(!self.path.live_enabled && self.can_current_state_ragdoll()),
                     // `canRagdoll() && vehicleCollision`: no vehicle ever hits the zombie here
                     "useragdollvehiclecollision" => b(false),
                     // no ragdoll controller: not upright, not on the back
@@ -1804,12 +1806,58 @@ impl IsoZombie {
         let children = anim.action_context.get_child_state_names();
         anim.animator.set_state_names(&root, &children)?;
         let ai = super::iso_zombie_states::ai_state_for(&root, self.sp.crawler_states)?;
-        if !children.is_empty() {
-            return Err(format!(
-                "IsoZombie.actionStateChanged: sub states {children:?} are not ported"
-            ));
+        let mut subs = Vec::new();
+        for child in &children {
+            let sub = super::iso_zombie_states::ai_state_for(child, self.sp.crawler_states)?;
+            // the only sub state of the zombie action groups; `state_execute` and `anim_event` know no other
+            if sub != ZombieState::CrawlingTurn {
+                return Err(format!(
+                    "IsoZombie.actionStateChanged: sub state '{child}' is not ported"
+                ));
+            }
+            subs.push(sub);
         }
-        self.change_root_state(Some(ai), world, rd)
+        self.change_root_state(Some(ai), world, rd)?;
+        self.change_sub_states(&subs, world, rd)
+    }
+
+    /// zombie.ai.StateMachine.changeState after the root state: `ensureSubstateActive` for each sub state, then
+    /// `removeSubstate` for the slots no longer wanted.
+    fn change_sub_states(
+        &mut self,
+        subs: &[ZombieState],
+        world: &mut ZombieWorld,
+        rd: &SpRead,
+    ) -> Result<(), String> {
+        let mut active = vec![false; self.sp.sub_states.len()];
+        for &sub in subs {
+            if Some(sub) == self.current_state {
+                continue;
+            }
+            if let Some(i) = self.sp.sub_states.iter().position(|s| *s == Some(sub)) {
+                active[i] = true;
+                continue;
+            }
+            match self.sp.sub_states.iter().position(Option::is_none) {
+                Some(i) => {
+                    self.sp.sub_states[i] = Some(sub);
+                    active[i] = true;
+                }
+                None => {
+                    self.sp.sub_states.push(Some(sub));
+                    active.push(true);
+                }
+            }
+            self.state_enter(sub, world, rd)?;
+        }
+        for (i, active) in active.into_iter().enumerate() {
+            if !active {
+                if let Some(gone) = self.sp.sub_states[i].take() {
+                    self.state_exit(gone, world, rd)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// IsoZombie.postupdate -> IsoGameCharacter.postUpdateInternal: on an animation update frame the animation
@@ -2045,14 +2093,16 @@ impl IsoZombie {
             )?;
         }
         if b_line_clear {
-            if let Some(cur) = Self::sp_square(rd.squares, mx, my, mz) {
-                if cur.has_stairs() {
-                    return Err(
-                        "IsoGameCharacter.pathToAux: the zombie stands on stairs (not ported)"
-                            .into(),
-                    );
-                }
+            if let Some(cur) = Self::sp_square(rd.squares, mx, my, mz).filter(|c| c.has_stairs()) {
+                let to = (
+                    pz_math::fastfloor(x),
+                    pz_math::fastfloor(y),
+                    pz_math::fastfloor(z),
+                );
+                b_line_clear = cur.is_same_staircase(&Sq(rd.squares), to);
             }
+        }
+        if b_line_clear {
             // CanUsePathfindState(): !GameServer.server
             self.sp_set_bool("bPathfind", false)?;
             self.sp_set_bool("bMoving", true)
@@ -2290,6 +2340,16 @@ impl AnimatorOwner for SpOwner<'_, '_> {
                         crate::zombie::audio::zombie_sounds::ZombieState::Pushed;
                 }
             }
+        }
+        // the sub states' animEvent, for an event of a sub layer or of no layer
+        if layer_depth != 0
+            && self
+                .z
+                .sp
+                .sub_states
+                .contains(&Some(ZombieState::CrawlingTurn))
+        {
+            self.z.crawling_turn_anim_event(event)?;
         }
         Ok(())
     }

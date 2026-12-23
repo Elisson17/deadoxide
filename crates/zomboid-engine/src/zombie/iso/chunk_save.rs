@@ -1052,10 +1052,11 @@ impl IsoObject {
             // zombie.iso.objects.IsoWaveSignal.load (IsoRadio, IsoTelevision; IsoTelevision.load then drops the
             // overlay sprite)
             ObjectKind::IsoRadio | ObjectKind::IsoTelevision => {
+                // without saved data the object keeps its `new DeviceData(this)`
                 let d = if b.get()? != 0 {
                     Some(DeviceData::load(b)?)
                 } else {
-                    None
+                    Some(DeviceData::new())
                 };
                 if matches!(self.kind, ObjectKind::IsoTelevision) {
                     s.overlay_sprite = None;

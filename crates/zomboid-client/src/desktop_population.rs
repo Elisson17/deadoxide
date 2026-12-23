@@ -1,6 +1,6 @@
 //! The actual original PZPopMan population service. Rust owns resident
-//! IsoZombie actors and the installed JNI library owns virtual population.
-//! This first integration is deliberately nonpersistent (private native cache).
+//! IsoZombie actors and the installed JNI library owns virtual population,
+//! with the world's own `zpop` and `chunkdata` save files.
 use super::DesktopPlayer;
 use std::{
     collections::{HashMap, HashSet},
@@ -41,7 +41,12 @@ pub(super) struct DesktopPopulation {
     started: bool,
 }
 
-fn config(meta: &IsoMetaGrid, s: &SandboxOptions) -> Result<PopulationConfig, String> {
+fn config(
+    meta: &IsoMetaGrid,
+    s: &SandboxOptions,
+    save_dir: Option<&std::path::Path>,
+    no_save: bool,
+) -> Result<PopulationConfig, String> {
     let integer = |name: &str| {
         s.get_int(name)
             .ok_or_else(|| format!("missing population sandbox integer {name}"))
@@ -51,6 +56,8 @@ fn config(meta: &IsoMetaGrid, s: &SandboxOptions) -> Result<PopulationConfig, St
         _ => Err(format!("missing population sandbox float {name}")),
     };
     Ok(PopulationConfig {
+        save_dir: save_dir.map(std::path::Path::to_path_buf),
+        no_save,
         min_x: meta.min_x,
         min_y: meta.min_y,
         width: meta.grid_x(),
@@ -88,7 +95,8 @@ fn meta_inputs(meta: &IsoMetaGrid) -> (Vec<MetaCell>, Vec<MetaChunk>) {
                     cells.push(MetaCell {
                         x: cx,
                         y: cy,
-                        chunkdata_path: path.clone(),
+                        // the game root is often relative (`..`), the bridge runs in another folder
+                        chunkdata_path: std::path::absolute(path).unwrap_or_else(|_| path.into()),
                     });
                 }
             }
@@ -406,41 +414,58 @@ impl DesktopPopulation {
             self.admit(player, scene, zombies, clock, r)?;
         }
         if self.last_push.elapsed() >= Duration::from_secs(5) || count > 0 {
-            let mut real = Vec::with_capacity(self.ids.len());
-            for (&slot, &pid) in &self.ids {
-                let r = player.export_population_actor(slot, pid)?;
-                real.push(RealZombie {
-                    persistent_id: pid,
-                    state: r.state,
-                    x: r.x,
-                    y: r.y,
-                    z: r.z,
-                });
-            }
-            self.bridge
-                .update_real_zombies(&real)
-                .map_err(|e| e.to_string())?;
-            self.last_push = Instant::now();
+            self.push_real_zombies(player)?;
         }
         Ok(count)
+    }
+
+    /// zombie.popman.ZombiePopulationManager.updateRealZombies.
+    fn push_real_zombies(&mut self, player: &DesktopPlayer) -> Result<(), String> {
+        let mut real = Vec::with_capacity(self.ids.len());
+        for (&slot, &pid) in &self.ids {
+            let r = player.export_population_actor(slot, pid)?;
+            real.push(RealZombie {
+                persistent_id: pid,
+                state: r.state,
+                x: r.x,
+                y: r.y,
+                z: r.z,
+            });
+        }
+        self.bridge
+            .update_real_zombies(&real)
+            .map_err(|e| e.to_string())?;
+        self.last_push = Instant::now();
+        Ok(())
+    }
+
+    /// zombie.MapCollisionData.save. The records this port cannot make an actor of go back to the library first.
+    fn save(&mut self, player: &DesktopPlayer) -> Result<(), String> {
+        for r in std::mem::take(&mut self.deferred) {
+            self.bridge.add_zombie(&r).map_err(|e| e.to_string())?;
+        }
+        self.push_real_zombies(player)?;
+        self.bridge.save().map_err(|e| e.to_string())
     }
 }
 
 impl DesktopPlayer {
-    /// Fresh worlds only until native zpop save ownership is wired into the
-    /// transaction/export path. No user save files are opened by the bridge.
+    /// zombie.MapCollisionData.init, ZombiePopulationManager.init and MapCollisionData.startGame: the population of the
+    /// world saved in `save_dir` (made anew where the save has none); `no_save` leaves that folder unwritten.
     pub(crate) fn start_population(
         &mut self,
         scene: &mut Scene,
         zombies: &mut Vec<Zombie>,
         clock: Option<&GameClock>,
+        save_dir: Option<&std::path::Path>,
+        no_save: bool,
     ) -> Result<(), String> {
         let st = scene
             .state
             .as_ref()
             .ok_or("population requires native scene")?;
         let sandbox = self.assets.inventory_sandbox();
-        let conf = config(&st.world.meta_grid, sandbox)?;
+        let conf = config(&st.world.meta_grid, sandbox, save_dir, no_save)?;
         if conf.zombies_disabled {
             return Ok(());
         }
@@ -523,6 +548,16 @@ impl DesktopPlayer {
         self.combat.population.is_some()
     }
 
+    /// The zombies' part of zombie.GameWindow.save; nothing without a population.
+    pub(crate) fn save_population(&mut self) -> Result<(), String> {
+        let Some(mut pop) = self.combat.population.take() else {
+            return Ok(());
+        };
+        let result = pop.save(self);
+        self.combat.population = Some(pop);
+        result
+    }
+
     pub(crate) fn update_population(
         &mut self,
         scene: &mut Scene,
@@ -532,15 +567,17 @@ impl DesktopPlayer {
         let Some(mut pop) = self.combat.population.take() else {
             return Ok(());
         };
-        let result = pop.update(self, scene, zombies, clock);
+        // a failed bridge is terminal: the population is dropped with it, its last save stays
+        pop.update(self, scene, zombies, clock)?;
         self.combat.population = Some(pop);
-        result.map(|_| ())
+        Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zomboid_engine::zombie::characters::iso_zombie_hit::HitWeapon;
     #[test]
     fn loaded_area_edge_matches_original_tiles() {
         let a = Some([10, 20, 3, 5]);
@@ -572,7 +609,7 @@ mod tests {
         let clock = p.fresh_world_clock()?;
         let mut zombies = Vec::new();
         p.init_live_zombies(&scene, &mut zombies, Some(&clock), None)?;
-        p.start_population(&mut scene, &mut zombies, Some(&clock))?;
+        p.start_population(&mut scene, &mut zombies, Some(&clock), None, false)?;
         for _ in 0..4 {
             std::thread::sleep(Duration::from_millis(110));
             p.update_population(&mut scene, &mut zombies, Some(&clock))?;
@@ -641,6 +678,156 @@ mod tests {
         assert!(
             returned > 0,
             "native virtualization did not return any original IDs"
+        );
+        Ok(())
+    }
+
+    /// A measurement, not a check: a crowd from the original library around the player for `PZ_SOAK` =
+    /// `x,y,ticks`. The log names what stops an actor ("suspended") or keeps one out ("deferred").
+    #[test]
+    #[ignore = "a measurement; requires the installed game (PZ_ROOT, PZ_SOAK)"]
+    fn population_soak() -> Result<(), String> {
+        let root = std::path::PathBuf::from(std::env::var_os("PZ_ROOT").ok_or("PZ_ROOT")?);
+        let soak = std::env::var("PZ_SOAK").map_err(|e| e.to_string())?;
+        let soak: Vec<f32> = soak.split(',').filter_map(|v| v.parse().ok()).collect();
+        let [x, y, ticks] = soak[..] else {
+            return Err("PZ_SOAK=x,y,ticks".into());
+        };
+        // a save whose world gets the corpses: the zombies are clubbed to death one by one
+        let save = std::env::var_os("PZ_SOAK_SAVE").map(std::path::PathBuf::from);
+        let _ = env_logger::builder()
+            .is_test(true)
+            .filter_level(log::LevelFilter::Warn)
+            .try_init();
+        let spawn = zomboid_scene::sim::Player { x, y, z: 0 };
+        let mut scene =
+            zomboid_scene::scene::load_streaming(&root, save.as_deref(), x, y, 4, save.is_some())
+                .map_err(|e| e.to_string())?;
+        let mut p = DesktopPlayer::new(&root, &scene, spawn, None)?;
+        let mut clock = p.fresh_world_clock()?;
+        let mut zombies = Vec::new();
+        p.init_live_zombies(&scene, &mut zombies, Some(&clock), None)?;
+        p.start_population(&mut scene, &mut zombies, Some(&clock), None, false)?;
+        let mut states: HashMap<String, usize> = HashMap::new();
+        let (mut worst, mut died, mut most) = (Duration::ZERO, 0, 0);
+        let (mut fallen, mut dressing) = (0, Duration::ZERO);
+        let begun = Instant::now();
+        for tick in 0..ticks as usize {
+            clock.advance(false);
+            if save.is_some() && tick % 60 == 30 {
+                let st = scene.state.as_ref().ok_or("no scene")?;
+                let bat = st.world.scripts.item("Base.BaseballBat").ok_or("no bat")?;
+                let bat = HitWeapon::from_item(bat)?;
+                p.sync_combat_world(&scene, false);
+                let combat = &mut p.combat;
+                let world = combat.world.as_mut().ok_or("no combat world")?;
+                let standing = combat.actors.iter_mut().enumerate().find_map(|(id, a)| {
+                    let a = a.as_mut()?;
+                    (!a.is_dead() && !a.sp.died_body).then_some((id, a))
+                });
+                if let Some((id, a)) = standing {
+                    if let Some(sp) = world.sp.as_mut() {
+                        sp.zombie_object_id = (id + 1) as i32;
+                    }
+                    a.character.health = a.character.health.min(0.01);
+                    a.hit_live_sp(world, st, &bat, 1.0, Default::default())?;
+                }
+            }
+            p.update_population(&mut scene, &mut zombies, Some(&clock))?;
+            let pos = p.position();
+            let near = p
+                .live_zombie_actors()
+                .filter(|(_, a)| !a.is_dead())
+                .map(|(_, a)| (a.character.moving.x - pos.x, a.character.moving.y - pos.y))
+                .min_by(|a, b| a.0.hypot(a.1).total_cmp(&b.0.hypot(b.1)))
+                .filter(|d| d.0.hypot(d.1) < 1.5);
+            let aim = near.map(|(dx, dy)| {
+                let l = dx.hypot(dy).max(0.001);
+                zomboid_engine::zombie::iso::vector2::Vector2 {
+                    x: dx / l,
+                    y: dy / l,
+                }
+            });
+            let mut keys = [false; 4];
+            keys[(tick / 90) % 4] = near.is_none() && !p.controller.player.is_dead();
+            let started = Instant::now();
+            p.tick_with_combat(
+                &scene,
+                keys,
+                true,
+                false,
+                false,
+                aim,
+                false,
+                aim.is_some() && tick % 20 == 0,
+                Some(&clock),
+                &mut zombies,
+                |_, _| {},
+            )
+            .map_err(|e| format!("tick {tick}: the player stopped: {e}"))?;
+            worst = worst.max(started.elapsed());
+            for corpse in p.take_corpses() {
+                fallen += 1;
+                let started = Instant::now();
+                scene.add_corpse_unrebuilt(&corpse)?;
+                dressing = dressing.max(started.elapsed());
+            }
+            if let Some(batch) = p.take_zombie_thump_batch() {
+                scene.apply_zombie_thump_batch(&batch)?;
+                p.acknowledge_zombie_thump()?;
+            }
+            let mut alive = 0;
+            for (_, a) in p.live_zombie_actors() {
+                *states.entry(format!("{:?}", a.current_state)).or_default() += 1;
+                alive += usize::from(!a.is_dead());
+            }
+            most = most.max(alive);
+            if p.controller.player.is_dead() && died == 0 {
+                died = tick;
+            }
+        }
+        let lying = |scene: &Scene| -> Vec<_> {
+            (scene.state.iter().flat_map(|st| &st.chunks))
+                .flat_map(|c| scene.corpses((c.wx, c.wy)))
+                .cloned()
+                .collect()
+        };
+        let corpses = lying(&scene);
+        let dressed: usize = corpses.iter().map(|b| b.item_visuals().len()).sum();
+        println!(
+            "corpses: {fallen} fell, {} lie in the loaded chunks with {dressed} pieces of clothing; the slowest took {:.1} ms",
+            corpses.len(),
+            dressing.as_secs_f32() * 1000.0,
+        );
+        if let Some(save) = &save {
+            scene.save_changed_chunks(true).map_err(|e| e.to_string())?;
+            let again = zomboid_scene::scene::load_streaming(&root, Some(save), x, y, 4, true)
+                .map_err(|e| e.to_string())?;
+            let bytes = |bodies: &[_]| -> Result<Vec<Vec<u8>>, String> {
+                let save =
+                    |b: &zomboid_engine::zombie::iso::objects::iso_dead_body::IsoDeadBody| {
+                        let mut w = zomboid_engine::java_nio::ByteBufferWriter::new();
+                        // a load drops the saved offsets
+                        let mut b = b.clone();
+                        (b.moving.offset_x, b.moving.offset_y) = (0.0, 0.0);
+                        b.save(&mut w).map(|()| w.bytes().to_vec())
+                    };
+                let mut all: Vec<_> = bodies.iter().map(save).collect::<Result<_, _>>()?;
+                all.sort();
+                Ok(all)
+            };
+            if bytes(&lying(&again))? != bytes(&corpses)? {
+                return Err("the corpses are not those saved".into());
+            }
+        }
+        let mut states: Vec<_> = states.into_iter().collect();
+        states.sort_by_key(|s| std::cmp::Reverse(s.1));
+        println!(
+            "SOAK at ({x},{y}): {ticks} ticks in {:.1}s, worst {:.1} ms; most alive {most}, suspended {}, deferred {}, player died at {died}; states {states:?}",
+            begun.elapsed().as_secs_f32(),
+            worst.as_secs_f32() * 1000.0,
+            p.combat.suspended.len(),
+            p.combat.population.as_ref().map_or(0, |p| p.deferred.len()),
         );
         Ok(())
     }

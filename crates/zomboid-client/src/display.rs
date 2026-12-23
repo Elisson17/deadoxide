@@ -141,7 +141,9 @@ pub fn window_attributes(
     monitor: Option<&MonitorHandle>,
     desktop: Mode,
 ) -> WindowAttributes {
-    let attrs = WindowAttributes::default();
+    // diagnostic: ZOMBOID_BACKGROUND opens the window without taking the focus
+    let attrs =
+        WindowAttributes::default().with_active(std::env::var_os("ZOMBOID_BACKGROUND").is_none());
     if req.fullscreen {
         if let Some((full, size)) = monitor.and_then(|m| exclusive(req, m, desktop)) {
             return attrs.with_inner_size(size).with_fullscreen(Some(full));

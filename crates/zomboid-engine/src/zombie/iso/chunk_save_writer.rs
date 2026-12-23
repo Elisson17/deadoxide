@@ -882,12 +882,6 @@ fn write_square(
     if s.world_objects.iter().any(|&i| i >= sq.objects.len()) {
         return Err("stale saved world-object ordinal".into());
     }
-    if !s.static_moving_objects.is_empty() {
-        return Err(format!(
-            "unsupported square extra state at {},{},{}",
-            sq.x, sq.y, sq.z
-        ));
-    }
     let mut erosion = Vec::new();
     if let Some(e) = &sq.erosion {
         e.save(&mut erosion);
@@ -921,6 +915,13 @@ fn write_square(
     }
     // IsoGridSquare.save always reserves a nested byte BitHeader and rewinds if empty.
     let mut extra = BitHeaderWrite::alloc_write(HeaderSize::Byte, w);
+    if !s.static_moving_objects.is_empty() {
+        extra.add_flags(1);
+        w.put_short(as_short(s.static_moving_objects.len(), "bodies")?);
+        for body in &s.static_moving_objects {
+            body.save(w)?;
+        }
+    }
     if let Some(table) = s.mod_data.as_ref().filter(|t| !t.entries.is_empty()) {
         extra.add_flags(2);
         table.save(w);

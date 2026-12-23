@@ -215,6 +215,20 @@ impl IsoGridSquare {
         self.objects.push(obj);
     }
 
+    /// `IsoGridSquare.getStaticMovingObjects().add(corpse)`
+    pub fn add_static_moving_object(&mut self, body: super::objects::iso_dead_body::IsoDeadBody) {
+        let overlay_done = self.overlay_done;
+        self.save
+            .get_or_insert_with(|| {
+                Box::new(crate::zombie::iso::chunk_save::SquareSave {
+                    overlay_done,
+                    ..Default::default()
+                })
+            })
+            .static_moving_objects
+            .push(body);
+    }
+
     /// Insert a non-world-item object while keeping native square membership indexes.
     pub fn insert_object(&mut self, index: usize, object: IsoObject) {
         self.objects.insert(index, object);
@@ -2053,6 +2067,39 @@ impl IsoGridSquare {
         } else {
             z / 100.0
         }
+    }
+
+    /// zombie.iso.IsoGridSquare.isSameStaircase
+    pub fn is_same_staircase(&self, g: &impl GetSquare, (x, y, z): (i32, i32, i32)) -> bool {
+        if z != self.z {
+            return false;
+        }
+        let (mut min_x, mut min_y) = (self.x, self.y);
+        let (mut max_x, mut max_y) = (min_x, min_y);
+        if self.has_type(T::stairsTN) {
+            max_y = min_y + 2;
+        } else if self.has_type(T::stairsMN) {
+            min_y -= 1;
+            max_y += 1;
+        } else if self.has_type(T::stairsBN) {
+            min_y -= 2;
+        } else if self.has_type(T::stairsTW) {
+            max_x = min_x + 2;
+        } else if self.has_type(T::stairsMW) {
+            min_x -= 1;
+            max_x += 1;
+        } else {
+            if !self.has_type(T::stairsBW) {
+                return false;
+            }
+            min_x -= 2;
+        }
+        x >= min_x
+            && y >= min_y
+            && x <= max_x
+            && y <= max_y
+            && g.get_grid_square(x, y, z)
+                .is_some_and(IsoGridSquare::has_stairs)
     }
 
     /// zombie.iso.IsoGridSquare.getApparentZ: the height a character stands at on this square at the point (dx, dy)

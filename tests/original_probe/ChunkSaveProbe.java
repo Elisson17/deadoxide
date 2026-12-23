@@ -359,6 +359,21 @@ public class ChunkSaveProbe {
         }
         humanVisual(sb, (HumanVisual) g(d, "baseVisual"));
         if (d.getContainer() != null) container(sb, d.getContainer());
+        sb.append("DW");
+        d.getWornItems().forEach(w -> sb.append('\t').append(w.getLocation()).append('=').append(w.getItem().getID()));
+        sb.append('\n');
+        // what IsoDeadBody.save writes for the corpse just loaded, in a single-player game (the harness is a server).
+        // Without its items: loading them gives each a `customName` in its modData and a new wetness time.
+        d.container = null;
+        ByteBuffer bb = ByteBuffer.allocate(1 << 20);
+        boolean server = zombie.network.GameServer.server;
+        zombie.network.GameServer.server = false;
+        try {
+            d.save(bb, false);
+        } finally {
+            zombie.network.GameServer.server = server;
+        }
+        sb.append("DB\t").append(java.util.HexFormat.of().formatHex(bb.array(), 0, bb.position())).append('\n');
     }
 
     static final String[] DEVICE_FIELDS = {"twoWay", "transmitRange", "micRange", "micIsMuted", "baseVolumeRange", "deviceVolume", "isPortable", "isTelevision",

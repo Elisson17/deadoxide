@@ -1,8 +1,10 @@
 //! Authoritative scene handoff for native IsoZombie thump damage. The
 //! WorldStreamer, not the render-side copy, owns the streamed chunks.
-use super::{GetSquare, IsoChunk, IsoGridSquare, Scene, SceneState};
+use super::{GetSquare, InventoryItemFactory, IsoChunk, IsoGridSquare, Scene, SceneState};
 use std::collections::HashMap;
 use zomboid_engine::zombie::characters::iso_zombie_thump::{LiveThumpBatch, SquaresMut};
+use zomboid_engine::zombie::inventory::runtime::{Scripts, World};
+use zomboid_engine::zombie::sandbox_options::SandboxOptions;
 
 /// Borrow the square store independently of the sprite definitions and alias
 /// table. This also keeps the engine mutation independent of rendering.
@@ -59,6 +61,50 @@ impl SceneState {
         };
         batch.apply(&mut squares, &self.world.sprites, &self.world.alias)
     }
+
+    /// `IsoGridSquare.AddWorldInventoryItem` of what a destroyed door left, with the values the zombie's `Rand` gave. The
+    /// items need the save's dictionary: a world without a save gets none.
+    fn drop_thump_items(&mut self, batch: &LiveThumpBatch) -> Result<(), String> {
+        let Some(stream) = self.stream.as_mut().filter(|_| !batch.items.is_empty()) else {
+            return Ok(());
+        };
+        let Some(sv) = stream.save.as_ref() else {
+            return Ok(());
+        };
+        let factory = InventoryItemFactory::new(
+            &sv.dictionary,
+            &sv.scripts,
+            sv.recorded_media.clone(),
+            &sv.recorded_media_lua,
+        );
+        let scripts = Scripts::from_dictionary(&sv.scripts, &sv.dictionary);
+        for &((x, y, z), item) in &batch.items {
+            // the multiplier is read by weights only; the seed by nothing the item keeps (id and turn are set below)
+            let mut w = World::new(&scripts, SandboxOptions::new(), 1.0, i64::from(item.id));
+            (w.game_time.nights_survived, w.game_time.time_of_day) = batch.clock;
+            let id = w
+                .create_item(item.full_type)?
+                .ok_or_else(|| format!("no item {}", item.full_type))?;
+            w.items[id].id = item.id;
+            w.items[id].world_z_rotation = item.rotation as f32;
+            let key = (x.div_euclid(8), y.div_euclid(8));
+            let chunk = match self.chunk_index.get(&key) {
+                Some(&i) => self.chunks.get_mut(i),
+                None => stream.parked.get_mut(&key),
+            };
+            let sq = chunk
+                .and_then(|c| c.get_grid_square_mut(x.rem_euclid(8), y.rem_euclid(8), z))
+                .ok_or("dropped item square no longer resident")?;
+            sq.add_world_inventory_item(
+                &mut w,
+                &mut self.world.sprites,
+                &factory,
+                id,
+                (item.xoff, item.yoff, 0.0),
+            )?;
+        }
+        Ok(())
+    }
 }
 
 impl Scene {
@@ -75,6 +121,7 @@ impl Scene {
         }
         let state = self.state.as_mut().ok_or("no authoritative thump scene")?;
         state.apply_thump_batch(batch)?;
+        state.drop_thump_items(batch)?;
         for at in batch.affected_squares() {
             self.touch_window_square(at);
         }
@@ -189,6 +236,7 @@ mod tests {
             }],
             glass,
             identities,
+            ..Default::default()
         };
         // Reproduce the streamer-ahead race with the exact same authored
         // window, before applying the ordinary resident path below.
@@ -353,6 +401,7 @@ mod tests {
             }],
             glass,
             identities,
+            ..Default::default()
         };
         worker.queue_zombie_thump_batch(batch.clone())?;
         // Enqueuing the asynchronous impact must not speculatively mutate the foreground.

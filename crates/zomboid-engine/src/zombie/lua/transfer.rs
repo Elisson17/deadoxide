@@ -26,7 +26,6 @@ use crate::zombie::iso::chunk_save::ClassSave;
 use crate::zombie::iso::iso_directions::VALUES as DIRECTIONS;
 use crate::zombie::iso::iso_grid_square::{GetSquare, IsoGridSquare};
 use crate::zombie::iso::sprite_details::iso_flag_type::IsoFlagType;
-use crate::zombie::iso::sprite_details::iso_object_type::IsoObjectType as T;
 use crate::zombie::scripting::objects::resource_location::ResourceLocation;
 
 /// Runs `f` on the receiver square.
@@ -64,39 +63,6 @@ fn has_fire_object(sq: &IsoGridSquare) -> bool {
             Some(ClassSave::Fireplace { lit: true, .. } | ClassSave::Barbecue { lit: true, .. })
         )
     })
-}
-
-/// zombie.iso.IsoGridSquare.isSameStaircase
-fn is_same_staircase(sq: &IsoGridSquare, g: &impl GetSquare, (x, y, z): (i32, i32, i32)) -> bool {
-    if z != sq.z {
-        return false;
-    }
-    let (mut min_x, mut min_y) = (sq.x, sq.y);
-    let (mut max_x, mut max_y) = (min_x, min_y);
-    if sq.has_type(T::stairsTN) {
-        max_y = min_y + 2;
-    } else if sq.has_type(T::stairsMN) {
-        min_y -= 1;
-        max_y += 1;
-    } else if sq.has_type(T::stairsBN) {
-        min_y -= 2;
-    } else if sq.has_type(T::stairsTW) {
-        max_x = min_x + 2;
-    } else if sq.has_type(T::stairsMW) {
-        min_x -= 1;
-        max_x += 1;
-    } else {
-        if !sq.has_type(T::stairsBW) {
-            return false;
-        }
-        min_x -= 2;
-    }
-    x >= min_x
-        && y >= min_y
-        && x <= max_x
-        && y <= max_y
-        && g.get_grid_square(x, y, z)
-            .is_some_and(IsoGridSquare::has_stairs)
 }
 
 pub(super) fn square_method(name: &str) -> Option<Imp> {
@@ -151,7 +117,7 @@ pub(super) fn square_method(name: &str) -> Option<Imp> {
         "isSameStaircase" => |s, _, cf, n| {
             want_args(n, true, 3)?;
             let at = (int_arg(cf, 1)?, int_arg(cf, 2)?, int_arg(cf, 3)?);
-            let v = on_square(s, cf, |sq, g, _| is_same_staircase(sq, g, at))?;
+            let v = on_square(s, cf, |sq, g, _| sq.is_same_staircase(g, at))?;
             ret_bool(cf, v)
         },
         "getTotalWeightOfItemsOnFloor" => |s, _, cf, n| {

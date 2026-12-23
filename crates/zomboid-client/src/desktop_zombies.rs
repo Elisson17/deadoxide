@@ -2,6 +2,7 @@
 //! the IsoZombie instances, including those receiving hits. Scene markers are
 //! projections of these actors, not a second movement or health simulation.
 use crate::character_renderer::{CharacterRenderer, CharacterView};
+use crate::desktop_corpses::{Corpse, Corpses};
 use crate::zombie_outfit_visual::{ZombieOutfitVisual, ZombieOutfitVisualLoader};
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
 use std::{collections::HashMap, path::Path, rc::Rc};
@@ -15,7 +16,10 @@ use zomboid_engine::{
     zombie::{
         characters::iso_zombie::{IsoZombie, ZombieState, ZombieWorld},
         core::skinnedmodel::{
-            animation::animation_clips::AnimationClips,
+            animation::{
+                animation_clips::AnimationClips, animation_track::AnimationTrack,
+                pose::SkeletonPose,
+            },
             model::{
                 jassimp::{
                     imported_skinned_mesh::ImportedSkinnedMesh,
@@ -456,6 +460,9 @@ pub struct ZombieRenderers {
     results: Receiver<Result<ZombieOutfitVisual, String>>,
     pending: Option<(usize, VisualKey)>,
     actors: HashMap<usize, (VisualKey, CharacterRenderer)>,
+    pub corpses: Corpses,
+    /// `Zombie_Idle_FloorOnBack` and `Zombie_Idle_FloorOnFront` at time 0
+    corpse_poses: [Option<SkeletonPose>; 2],
     pub uploaded: u32,
     pub rendered: u32,
     pub prepare_ms: f64,
@@ -463,7 +470,7 @@ pub struct ZombieRenderers {
 }
 
 #[derive(Clone)]
-struct VisualKey {
+pub(crate) struct VisualKey {
     generation: i32,
     female: bool,
     human: HumanVisual,
@@ -484,6 +491,21 @@ impl VisualKey {
             human,
             items,
         })
+    }
+    /// The look of a corpse; it belongs to no living descriptor.
+    pub(crate) fn of_body(
+        body: &zomboid_engine::zombie::iso::objects::iso_dead_body::IsoDeadBody,
+        items: Vec<ItemVisual>,
+    ) -> Self {
+        Self {
+            generation: 0,
+            female: body.female,
+            human: body.human_visual.clone(),
+            items,
+        }
+    }
+    fn same_look(&self, other: &Self) -> bool {
+        self.female == other.female && self.human == other.human && self.items == other.items
     }
     fn matches(&self, actor: &IsoZombie) -> bool {
         Self::generation(actor) == Some(self.generation)
@@ -560,6 +582,8 @@ impl ZombieRenderers {
             results,
             pending: None,
             actors: HashMap::new(),
+            corpses: Corpses::default(),
+            corpse_poses: [None, None],
             uploaded: 0,
             rendered: 0,
             prepare_ms: 0.,
@@ -567,10 +591,23 @@ impl ZombieRenderers {
         })
     }
 
+    /// A zombie that became a corpse: its model goes with it, so nothing is loaded again.
+    pub fn launch_corpse(&mut self, drop: &zomboid_scene::scene::corpses::CorpseDrop) {
+        let id = self.corpses.launch(drop);
+        let generation = drop.body.desc.as_ref().map(|d| d.id);
+        let slot = (self.actors.iter())
+            .find(|(id, (key, _))| !Corpses::is_corpse(**id) && Some(key.generation) == generation)
+            .map(|(id, _)| *id);
+        if let Some(model) = slot.and_then(|slot| self.actors.remove(&slot)) {
+            self.actors.insert(id, model);
+        }
+    }
+
     /// Prepare existing residents before the first interactive frame, and
     /// thereafter submit at most one completed outfit per redraw. A damage
     /// update retains its last complete visual until the new one is ready.
     /// The descriptor generation prevents showing a recycled slot's outfit.
+    #[allow(clippy::too_many_arguments)]
     pub fn prepare(
         &mut self,
         device: &wgpu::Device,
@@ -578,6 +615,7 @@ impl ZombieRenderers {
         format: wgpu::TextureFormat,
         player: &crate::desktop_player::DesktopPlayer,
         shared: &CharacterRenderer,
+        seen_corpses: &[Rc<Corpse>],
         blocking: bool,
     ) -> Result<(), String> {
         let start = std::time::Instant::now();
@@ -588,7 +626,11 @@ impl ZombieRenderers {
                 .live_zombie_actors()
                 .filter(|(_, a)| !a.sp.died_body && !a.sp.population_virtualization_pending)
         };
+        let corpses = &self.corpses;
         self.actors.retain(|id, (key, _)| {
+            if Corpses::is_corpse(*id) {
+                return corpses.get(*id).is_some();
+            }
             player.resident_visual_actor(*id).is_some_and(|a| {
                 VisualKey::generation(a) == Some(key.generation) && a.character.female == key.female
             })
@@ -614,10 +656,14 @@ impl ZombieRenderers {
                     break;
                 };
                 let (id, key) = self.pending.take().expect("pending visual");
-                if player
-                    .resident_visual_actor(id)
-                    .is_some_and(|actor| key.matches(actor))
-                {
+                let wanted = if Corpses::is_corpse(id) {
+                    self.corpses.get(id).is_some()
+                } else {
+                    player
+                        .resident_visual_actor(id)
+                        .is_some_and(|actor| key.matches(actor))
+                };
+                if wanted {
                     let visual = result?;
                     for omitted in &visual.omitted {
                         log::warn!("zombie {id} outfit: {omitted}");
@@ -652,10 +698,23 @@ impl ZombieRenderers {
                         .then_with(|| dist(a).total_cmp(&dist(b)))
                         .then_with(|| id.cmp(other))
                 });
-            let Some((id, actor)) = next else {
-                break;
+            let (id, key) = match next {
+                Some((id, actor)) => (id, VisualKey::new(actor)?),
+                None => {
+                    // then the corpses in view; one the game never gave a skin has none to load
+                    let next = seen_corpses.iter().find(|c| {
+                        c.visual.human.skin_texture_name.is_some()
+                            && self
+                                .actors
+                                .get(&c.id)
+                                .is_none_or(|(key, _)| !key.same_look(&c.visual))
+                    });
+                    match next {
+                        Some(c) => (c.id, c.visual.clone()),
+                        None => break,
+                    }
+                }
             };
-            let key = VisualKey::new(actor)?;
             self.jobs
                 .send(key.clone())
                 .map_err(|_| "zombie visual worker stopped")?;
@@ -705,9 +764,63 @@ impl ZombieRenderers {
         Ok((mesh, skin))
     }
 
+    /// zombie.core.skinnedmodel.DeadBodyAtlas: a corpse lies in the first frame of its `onground` animation.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_corpse(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        depth: &wgpu::TextureView,
+        corpse: &Corpse,
+        view: CharacterView,
+    ) -> Result<(), String> {
+        let Some((key, renderer)) = self.actors.get_mut(&corpse.id) else {
+            return Ok(());
+        };
+        let source = self
+            .clips
+            .skinning_data()
+            .ok_or("missing native zombie skinning")?;
+        let pose = match &mut self.corpse_poses[usize::from(corpse.on_front)] {
+            Some(pose) => pose,
+            none => {
+                let name = if corpse.on_front {
+                    "Zombie_Idle_FloorOnFront"
+                } else {
+                    "Zombie_Idle_FloorOnBack"
+                };
+                let clip = (self.clips.get_full(name)?).ok_or(format!("missing clip {name}"))?;
+                let mut track = AnimationTrack::alloc(1);
+                track.start_clip(clip, true, 0.0);
+                track.set_blend_weight(1.0);
+                none.insert(SkeletonPose::sample_bound_pose(
+                    source,
+                    &[track],
+                    None,
+                    true,
+                    None,
+                )?)
+            }
+        };
+        let skin = if key.female { &self.female.1 } else { source };
+        let palette = pose.skin_transforms(source, skin)?;
+        renderer.render_equipped(
+            device,
+            queue,
+            encoder,
+            target,
+            &palette,
+            view,
+            Some(depth),
+            pose,
+            source,
+        )
+    }
+
     /// Draw into the same world depth attachment as the player and terrain.
-    /// Dead actors' final poses are only available until native becomeCorpse;
-    /// corpse world registration/rendering is a separate missing slice.
+    /// A dead actor is drawn here until it becomes a corpse (`draw_corpse`).
     #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &mut self,
@@ -722,9 +835,7 @@ impl ZombieRenderers {
         mut view: CharacterView,
         depth_center: [f32; 2],
     ) -> Result<(), String> {
-        // The original corpse leaves the live animated population. Do not
-        // retain its old GPU equipment and skin allocation indefinitely.
-        // Corpse meshes are a separate (still unsupported) render pipeline.
+        // The original corpse leaves the live animated population.
         if actor.sp.died_body {
             self.actors.remove(&id);
             return Ok(());

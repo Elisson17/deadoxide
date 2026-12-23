@@ -22,7 +22,7 @@ zomboid-client .. 32_45 --no-zombies --profile --profile-frames 1500 --profile-o
 ```
 
 (Run a copy of the exe from a temp folder when other sessions build in the same `target/`: a running exe cannot be
-overwritten on Windows and their build fails. A fresh world needs `--no-zombies` on Windows, see Known problems.)
+overwritten on Windows and their build fails.)
 
 | Configuration | mean fps | p50 | p95 | max |
 |---|---|---|---|---|
@@ -118,9 +118,15 @@ When each of these is ported, port it the original way first (oracle), then cons
 
 ### Known problems found while measuring
 
-- On Windows a fresh world without `--no-zombies` exits at start: `PopulationBridge::start` returns "population bridge
-  currently verified only on Linux x86_64" (`crates/zomboid-engine/src/native/population_bridge.rs`). `play.cmd` opens the
-  menu since 2026-12-22 and passes `--no-zombies` for a bare cell or save.
+- Fixed 2026-12-23: a fresh world without `--no-zombies` did not start on Windows. Zombies now run there. Standing in a West Point street,
+  `--no-vsync`, 1280x720, Radeon RX 9070 XT, a build without LTO, about 15-18 s of play each:
+
+  | | mean fps | frame p50 | p95 | p99 | max | simulation p99 |
+  |---|---|---|---|---|---|---|
+  | 53 zombies | 121 | 7.2 ms | 13.2 ms | 17.9 ms | 21.2 ms | 7.1 ms |
+  | `--no-zombies` | 195 | 5.0 ms | 6.7 ms | 8.0 ms | 10.4 ms | 0.4 ms |
+
+  The population's `java.exe` takes 240 MB of private memory, beside about 2.7 GB of the client.
 
 ## Run and diagnose
 

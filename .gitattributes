@@ -2,3 +2,5 @@
 tests/**/*.txt text eol=lf
 tests/golden/** text eol=lf
 tools/*.sh text eol=lf
+tools/population_bridge/** text=auto eol=lf
+*.class binary

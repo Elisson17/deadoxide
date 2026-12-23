@@ -73,11 +73,22 @@ impl World<'_> {
                         script_complex(script, "bodylocation").ok_or("missing body location")?;
                     ResourceLocation::of(crate::java::trim(raw))?
                 }
-                _ => {
-                    return Err(format!(
-                        "not ported: Dressup of {full_type} (not a Clothing item)"
-                    ))
-                }
+                // AlarmClockClothing is a Clothing; else `setItem(item.canBeEquipped(), item)`
+                _ => match script_complex(
+                    self.scripts.item(item.script),
+                    if matches!(&item.kind, Kind::AlarmClockClothing(..)) {
+                        "bodylocation"
+                    } else {
+                        "canbeequipped"
+                    },
+                ) {
+                    Some(raw) => ResourceLocation::of(crate::java::trim(raw))?,
+                    None => {
+                        return Err(format!(
+                            "not ported: Dressup of {full_type} (not worn anywhere)"
+                        ))
+                    }
+                },
             };
             self.items[id] = item;
             if slots.iter().any(|(l, _)| *l == location) {
@@ -220,34 +231,45 @@ pub fn player_inventory_blob<'a>(
     let (mut left, mut right) = (-1_i32, -1_i32);
     let (mut primary, mut secondary) = (-1_i16, -1_i16);
     let saved_offset = outfit_groups.saved.len();
-    live.with_equipment_world(scripts, sandbox, game_time, equipped_multiplier, |w, equipment| {
-        let items = w.containers[root].items.clone();
-        live_groups = w.saved_groups(&items)?;
-        let c = &w.containers[root];
-        container = (c.type_name.clone(), c.explored, c.has_been_looted, c.capacity);
-        let item_index = |id: Option<ItemId>| {
-            id.and_then(|id| items.iter().position(|i| *i == id))
-                .map_or(-1, |i| (outfit_items + i) as i32)
-        };
-        let saved_index = |id: Option<ItemId>| {
-            id.and_then(|id| live_groups.saved.iter().position(|i| *i == id))
-                .map_or(-1, |i| (saved_offset + i) as i16)
-        };
-        left = item_index(equipment.primary());
-        right = item_index(equipment.secondary());
-        primary = saved_index(equipment.primary());
-        secondary = saved_index(equipment.secondary());
-        if !equipment.worn().is_empty() && !worn.is_empty() {
-            return Err(
-                "not ported: live worn items beside the new character's outfit (group order)"
-                    .into(),
+    live.with_equipment_world(
+        scripts,
+        sandbox,
+        game_time,
+        equipped_multiplier,
+        |w, equipment| {
+            let items = w.containers[root].items.clone();
+            live_groups = w.saved_groups(&items)?;
+            let c = &w.containers[root];
+            container = (
+                c.type_name.clone(),
+                c.explored,
+                c.has_been_looted,
+                c.capacity,
             );
-        }
-        for entry in equipment.worn() {
-            worn.push((entry.location.to_string(), saved_index(Some(entry.item))));
-        }
-        Ok(())
-    })?;
+            let item_index = |id: Option<ItemId>| {
+                id.and_then(|id| items.iter().position(|i| *i == id))
+                    .map_or(-1, |i| (outfit_items + i) as i32)
+            };
+            let saved_index = |id: Option<ItemId>| {
+                id.and_then(|id| live_groups.saved.iter().position(|i| *i == id))
+                    .map_or(-1, |i| (saved_offset + i) as i16)
+            };
+            left = item_index(equipment.primary());
+            right = item_index(equipment.secondary());
+            primary = saved_index(equipment.primary());
+            secondary = saved_index(equipment.secondary());
+            if !equipment.worn().is_empty() && !worn.is_empty() {
+                return Err(
+                    "not ported: live worn items beside the new character's outfit (group order)"
+                        .into(),
+                );
+            }
+            for entry in equipment.worn() {
+                worn.push((entry.location.to_string(), saved_index(Some(entry.item))));
+            }
+            Ok(())
+        },
+    )?;
     let bytes = join_container(
         &container.0,
         container.1,

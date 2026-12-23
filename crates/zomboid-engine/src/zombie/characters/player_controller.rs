@@ -2730,6 +2730,24 @@ impl AnimatorOwner for Owner<'_> {
                 // Unlike playVocals this allocates a random long sound handle.
                 let _ = rand.next_long(i64::MAX);
             }
+            "attackanim"
+            | "attackcollisioncheck"
+            | "blockmovement"
+            | "blockturn"
+            | "pistolwhipanim"
+            | "playswingsound"
+            | "setmeleedelay"
+            | "shoveanim"
+            | "stompanim"
+                if !layer_state_name.is_some_and(|s| {
+                    ["melee", "shove", "stomp"]
+                        .iter()
+                        .any(|swipe| s.to_ascii_lowercase().starts_with(swipe))
+                }) =>
+            {
+                // The tail of a swing cut by a hit or death: only SwipeStatePlayer listens to these
+                // (StateMachine.stateAnimEvent gives them to the current state, which has no listener).
+            }
             _ => {
                 return Err(not_ported(&format!(
                     "player locomotion animation event {name}"

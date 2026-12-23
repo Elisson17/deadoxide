@@ -41,6 +41,7 @@ enum Command {
         target: DoorTarget,
     },
     Object(WorldRequest),
+    Corpse(Box<crate::scene::corpses::CorpseDrop>),
     CloseMetalDoor {
         target: DoorMetalTarget,
     },
@@ -352,6 +353,13 @@ impl AsyncWorldStreamer {
     pub fn set_object(&self, r: WorldRequest) -> Result<(), String> {
         self.sender
             .send(Command::Object(r))
+            .map_err(|e| format!("world streaming thread stopped: {e}"))
+    }
+
+    /// A corpse for the scene that owns the chunks, published like the other changes.
+    pub fn add_corpse(&self, drop: crate::scene::corpses::CorpseDrop) -> Result<(), String> {
+        self.sender
+            .send(Command::Corpse(Box::new(drop)))
             .map_err(|e| format!("world streaming thread stopped: {e}"))
     }
 
@@ -794,6 +802,13 @@ fn handle_command(
             Ok(()) => publish(scene, cache, tx, StreamReport::default(), false),
             Err(e) => {
                 log::error!("a script's change of the world, {r:?}: {e}");
+                true
+            }
+        },
+        Command::Corpse(drop) => match scene.add_corpse_unrebuilt(&drop) {
+            Ok(()) => publish(scene, cache, tx, StreamReport::default(), false),
+            Err(e) => {
+                log::error!("a corpse at {:?}: {e}", drop.at);
                 true
             }
         },

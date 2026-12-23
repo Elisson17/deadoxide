@@ -65,13 +65,28 @@ pub const DOOR_DROPS: [&str; 10] = [
     "Base.Hinge",
 ];
 
+/// The item of an `AddWorldItem`, as the zombie's `Rand` made it: its id, its turn on the ground and its place on the tile.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DroppedItem {
+    pub full_type: &'static str,
+    pub id: i32,
+    pub rotation: i32,
+    pub xoff: f32,
+    pub yoff: f32,
+}
+
 /// What the world's squares are to take over from a tick: the owner of the chunks applies it after the update.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SquareEdit {
     /// `IsoGridSquare.RemoveTileObject` of a destroyed door, with the recalculation of the squares around it
     RemoveObject(ThumpTarget),
     /// `IsoGridSquare.AddWorldInventoryItem`: an `IsoWorldInventoryObject` on the floor
-    AddWorldItem { x: i32, y: i32, z: i32 },
+    AddWorldItem {
+        x: i32,
+        y: i32,
+        z: i32,
+        item: DroppedItem,
+    },
     /// `IsoWindow.smashWindow`: `destroyed`, and the smashed sprite
     SmashWindow(ThumpTarget),
     /// `IsoBarricade.chooseSprite` after a plank broke: the sprite of the planks left
@@ -98,9 +113,8 @@ impl SquareEdit {
             SquareEdit::RemoveObject(t)
             | SquareEdit::SmashWindow(t)
             | SquareEdit::SetSprite { target: t, .. } => (t.x, t.y, t.z),
-            SquareEdit::AddWorldItem { x, y, z } | SquareEdit::AddBrokenGlass { x, y, z, .. } => {
-                (x, y, z)
-            }
+            SquareEdit::AddWorldItem { x, y, z, .. }
+            | SquareEdit::AddBrokenGlass { x, y, z, .. } => (x, y, z),
         };
         let sq = squares
             .get_grid_square_mut(x, y, z)
@@ -417,6 +431,10 @@ pub struct LiveThumpSquareIdentity {
 pub struct LiveThumpBatch {
     pub changes: Vec<LiveThumpChange>,
     pub glass: Vec<((i32, i32, i32), i32)>,
+    /// What a destroyed door left on the floor: the scene that owns the save makes the items.
+    pub items: Vec<((i32, i32, i32), DroppedItem)>,
+    /// `GameTime`'s nights survived and time of day at the tick: the items' drop time
+    pub clock: (i32, f32),
     pub identities: Vec<LiveThumpSquareIdentity>,
 }
 
@@ -506,6 +524,7 @@ impl LiveThumpState {
     fn is_removed(&self) -> bool {
         matches!(self, Self::Barricade { planks, metal_health, metal_bar_health, .. }
             if *metal_health <= 0 && *metal_bar_health <= 0 && planks.iter().all(|h| *h <= 0))
+            || matches!(self, Self::Door { health, .. } if *health <= 0)
     }
 
     fn changed_sprite(
@@ -524,7 +543,7 @@ impl LiveThumpState {
                 Self::Door {
                     health, max_health, ..
                 },
-            ) if *health > 0 && *health <= *old && max_health == old_max => Ok(None),
+            ) if *health <= *old && max_health == old_max => Ok(None),
             (
                 Self::Window {
                     health: old,
@@ -826,9 +845,6 @@ impl ThumpWorld {
                 LiveThumpState::Door {
                     health, max_health, ..
                 } => {
-                    if state.destroyed || state.health <= 0 {
-                        return Err("native door destruction/drop publication is not ported".into());
-                    }
                     *health = state.health;
                     *max_health = state.max_health;
                 }
@@ -878,8 +894,9 @@ impl ThumpWorld {
                     add_identity((x, y, z))?;
                     batch.glass.push(((x, y, z), variant));
                 }
-                SquareEdit::AddWorldItem { .. } => {
-                    return Err("native zombie door item drop publication is not ported".into())
+                SquareEdit::AddWorldItem { x, y, z, item } => {
+                    add_identity((x, y, z))?;
+                    batch.items.push(((x, y, z), item));
                 }
                 _ => {} // represented by full final health/sprite state above
             }
@@ -933,6 +950,51 @@ impl Default for ThumpFields {
 
 fn square<'a>(rd: &'a SpRead, x: i32, y: i32, z: i32) -> Option<&'a IsoGridSquare> {
     rd.squares.get_grid_square(x, y, z)
+}
+
+/// zombie.iso.LosUtil.lineClearCollide(x1, y1, z, x0, y0, z, false) on one level: whether something between the squares
+/// blocks.
+fn line_clear_collide(rd: &SpRead, to: (i32, i32, i32), from: (i32, i32, i32)) -> bool {
+    let (x1, y1, _) = to;
+    let (mut x0, mut y0, z) = from;
+    let g = super::iso_zombie_sp::Sq(rd.squares);
+    let (dx, dy) = (x1 - x0, y1 - y0);
+    let blocked = |a: Option<&IsoGridSquare>, b: Option<&IsoGridSquare>| {
+        a.zip(b).is_some_and(|(a, b)| {
+            a.calculate_collide(&rd.world.alias, Some(b), false, false, true, true, &g)
+                || a.is_door_blocked_to(b, &g)
+        })
+    };
+    let mut b = square(rd, x0, y0, z);
+    let mut t = 0.5f32;
+    if dx.abs() > dy.abs() {
+        let step = if dx < 0 { -1 } else { 1 };
+        let m = dy as f32 / dx as f32 * step as f32;
+        t += y0 as f32;
+        while x0 != x1 {
+            x0 += step;
+            t += m;
+            let a = square(rd, x0, pz_math::fastfloor(t), z);
+            if blocked(a, b) {
+                return true;
+            }
+            b = a;
+        }
+    } else if dy != 0 {
+        let step = if dy < 0 { -1 } else { 1 };
+        let m = dx as f32 / dy as f32 * step as f32;
+        t += x0 as f32;
+        while y0 != y1 {
+            y0 += step;
+            t += m;
+            let a = square(rd, pz_math::fastfloor(t), y0, z);
+            if blocked(a, b) {
+                return true;
+            }
+            b = a;
+        }
+    }
+    false
 }
 
 /// The target's object while it is on its square.
@@ -1111,7 +1173,8 @@ fn is_barricaded(rd: &SpRead, t: ThumpTarget, north: bool) -> bool {
 
 /// InventoryItemFactory.CreateItem(type) -> Item.InstanceItem: the random draws of making one of a door's drops (the
 /// outfit seed, the model index when the script lists models by index, the item id).
-fn create_item_draws(world: &mut ZombieWorld, rd: &SpRead, name: &str) -> Result<(), String> {
+/// Returns the item's `id`.
+fn create_item_draws(world: &mut ZombieWorld, rd: &SpRead, name: &str) -> Result<i32, String> {
     let items = rd
         .world
         .dropped_items
@@ -1125,18 +1188,23 @@ fn create_item_draws(world: &mut ZombieWorld, rd: &SpRead, name: &str) -> Result
     if let Some(n) = models {
         let _ = world.rand.next(*n);
     }
-    let _ = world.rand.next(2146250223);
-    Ok(())
+    Ok(world.rand.next(2146250223).wrapping_add(1233423))
 }
 
 /// `new IsoWorldInventoryObject(item, square, x, y, 0)`: the item's turn, and a random place for a zero offset.
-fn world_item(world: &mut ZombieWorld, rd: &SpRead, t: ThumpTarget, x: f32, y: f32) {
-    let _ = world.rand.next_range(0, 360);
+fn world_item(
+    world: &mut ZombieWorld,
+    rd: &SpRead,
+    t: ThumpTarget,
+    (full_type, id): (&'static str, i32),
+    (mut x, mut y): (f32, f32),
+) {
+    let rotation = world.rand.next_range(0, 360);
     if x == 0.0 {
-        let _ = world.rand.next(1000);
+        x = world.rand.next(1000) as f32 / 1000.0f32;
     }
     if y == 0.0 {
-        let _ = world.rand.next(1000);
+        y = world.rand.next(1000) as f32 / 1000.0f32;
     }
     rd.world
         .thump
@@ -1146,6 +1214,13 @@ fn world_item(world: &mut ZombieWorld, rd: &SpRead, t: ThumpTarget, x: f32, y: f
             x: t.x,
             y: t.y,
             z: t.z,
+            item: DroppedItem {
+                full_type,
+                id,
+                rotation,
+                xoff: x,
+                yoff: y,
+            },
         });
 }
 
@@ -1154,10 +1229,10 @@ fn drop_item(
     world: &mut ZombieWorld,
     rd: &SpRead,
     t: ThumpTarget,
-    name: &str,
+    name: &'static str,
 ) -> Result<(), String> {
-    create_item_draws(world, rd, name)?;
-    world_item(world, rd, t, 0.0, 0.0);
+    let id = create_item_draws(world, rd, name)?;
+    world_item(world, rd, t, (name, id), (0.0, 0.0));
     Ok(())
 }
 
@@ -1422,15 +1497,21 @@ impl IsoZombie {
                     self.climb_through_window(rd, target)?;
                     return Ok(());
                 }
-                ObjectKind::IsoDoor(d) if d.open || thumped_state(rd, target)?.destroyed => {
-                    self.lunge_through_door(rd, target, d.north)?;
+                ObjectKind::IsoDoor(d)
+                    if (d.open || thumped_state(rd, target)?.destroyed)
+                        && self.lunge_through_door(rd, target, d.north) =>
+                {
+                    return Ok(());
                 }
                 _ => {}
             }
             if self.sp.last_target_seen_x != -1 {
-                return Err(
-                    "ThumpState.execute: the path to the last seen target is not ported".into(),
+                let (x, y, z) = (
+                    self.sp.last_target_seen_x,
+                    self.sp.sense.last_target_seen_y,
+                    self.sp.sense.last_target_seen_z,
                 );
+                self.path_to_location(x, y, z, rd)?;
             }
         }
         Ok(())
@@ -1767,17 +1848,11 @@ impl IsoZombie {
             if world.lore.strength == 1 {
                 state.health -= surrounding * 2;
             }
-            if state.health <= 0 && rd.world.thump.borrow().live_scene_bridge {
-                return Err("IsoDoor.destroy: native door drop publication is not ported".into());
-            }
             rd.world.thump.borrow_mut().put(t, state);
         }
         // WorldSoundManager.addSound; `setRenderEffect(Hit_Door, true)` -> a new effect: `Rand.Next(15.0F, 30.0F)`
         let _ = world.rand.next_float(15.0, 30.0);
         if state.health <= 0 {
-            if rd.world.thump.borrow().live_scene_bridge {
-                return Err("IsoDoor.destroy: native door drop publication is not ported".into());
-            }
             let door = object(rd, t)
                 .ok_or("IsoDoor.Thump: the door is gone")?
                 .clone();
@@ -1830,7 +1905,7 @@ impl IsoZombie {
             .filter_map(|m| props.get(&rd.world.alias, m))
             .filter(|m| !m.is_empty())
             .collect();
-        let drop = |world: &mut ZombieWorld, name: &str| drop_item(world, rd, t, name);
+        let drop = |world: &mut ZombieWorld, name: &'static str| drop_item(world, rd, t, name);
         if materials.is_empty() {
             let planks = world.rand.next(2) + 1;
             for _ in 0..planks {
@@ -1840,11 +1915,11 @@ impl IsoZombie {
             // IsoObject.addItemsFromProperties
             let has = |m: &str| materials.contains(&m);
             // `AddWorldInventoryItem(CreateItem(type), Rand.Next(0.0F, 0.5F), Rand.Next(0.0F, 0.5F), 0.0F)`
-            let scattered = |world: &mut ZombieWorld, name: &str| {
-                create_item_draws(world, rd, name)?;
+            let scattered = |world: &mut ZombieWorld, name: &'static str| {
+                let id = create_item_draws(world, rd, name)?;
                 let x = world.rand.next_float(0.0, 0.5);
                 let y = world.rand.next_float(0.0, 0.5);
-                world_item(world, rd, t, x, y);
+                world_item(world, rd, t, (name, id), (x, y));
                 Ok::<(), String>(())
             };
             if has("Wood") {
@@ -1885,9 +1960,9 @@ impl IsoZombie {
         rd.world.crowd.count_near(m.x, m.y)
     }
 
-    /// `ThumpState.lungeThroughDoor`: a player by the square on the door's other side would become the target (not
-    /// ported: `Err`); without one nothing happens.
-    fn lunge_through_door(&self, rd: &SpRead, t: ThumpTarget, north: bool) -> Result<(), String> {
+    /// `ThumpState.lungeThroughDoor`: a player by the square on the door's other side, with nothing between, becomes the
+    /// target.
+    fn lunge_through_door(&mut self, rd: &SpRead, t: ThumpTarget, north: bool) -> bool {
         let door = (t.x, t.y, t.z);
         // IsoDoor.getOppositeSquare
         let other = if north {
@@ -1898,18 +1973,15 @@ impl IsoZombie {
         if square(rd, door.0, door.1, door.2).is_none()
             || square(rd, other.0, other.1, other.2).is_none()
         {
-            return Ok(());
+            return false;
         }
         let north = door.1 > other.1;
         let far = if self.sp.current == Some(door) {
-            Some(other)
+            other
         } else if self.sp.current == Some(other) {
-            Some(door)
+            door
         } else {
-            None
-        };
-        let Some(far) = far else {
-            return Ok(());
+            return false;
         };
         // findPlayer's block around the far square (the two branches of the original use the same shapes)
         let (x1, x2, y1, y2) = match (far == other, north) {
@@ -1919,18 +1991,26 @@ impl IsoZombie {
             (false, false) => (far.0, far.0 + 1, far.1 - 1, far.1 + 1),
         };
         let p = &rd.world.player;
-        let (px, py, pz) = (
+        let at = (
             pz_math::fastfloor(p.x),
             pz_math::fastfloor(p.y),
             pz_math::fastfloor(p.z),
         );
-        if (x1..=x2).contains(&px) && (y1..=y2).contains(&py) && pz == far.2 {
-            return Err(
-                "ThumpState.lungeThroughDoor: the lunge at a player behind the door is not ported"
-                    .into(),
-            );
+        if !(x1..=x2).contains(&at.0)
+            || !(y1..=y2).contains(&at.1)
+            || at.2 != far.2
+            || line_clear_collide(rd, far, at)
+        {
+            return false;
         }
-        Ok(())
+        self.sp.target = true;
+        self.sp.vector_to_target.x = p.x;
+        self.sp.vector_to_target.y = p.y;
+        self.sp.vector_to_target.x -= self.character.moving.x;
+        self.sp.vector_to_target.y -= self.character.moving.y;
+        self.time_since_seen_flesh = 0.0;
+        self.sp.thump.target.set(None);
+        true
     }
 
     fn validate_smash_attachments(&self, rd: &SpRead, t: ThumpTarget) -> Result<(), String> {

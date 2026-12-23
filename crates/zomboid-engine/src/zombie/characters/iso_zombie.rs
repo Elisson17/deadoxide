@@ -450,6 +450,8 @@ pub struct SpState {
     pub target_seen_time: f32,
     /// `StateMachine.previousState`
     pub previous_state: Option<ZombieState>,
+    /// `StateMachine.subStates` (a `None` is an empty slot)
+    pub sub_states: Vec<Option<ZombieState>>,
     /// `getActionContext().peekPreviousStateName()` as of the last change of the action states
     pub previous_action_state: String,
     /// `walkVariantUse`
@@ -570,6 +572,7 @@ impl Default for SpState {
             lunge_timer: 0.0,
             target_seen_time: 0.0,
             previous_state: None,
+            sub_states: Vec::new(),
             previous_action_state: "idle".to_string(),
             walk_variant_use: None,
             last_target_seen_x: -1,

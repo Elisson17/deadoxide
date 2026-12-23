@@ -44,6 +44,7 @@ use zomboid_engine::zombie::scripting::script_manager::ScriptManager;
 use zomboid_engine::zombie::world::dictionary_data::DictionaryData;
 mod construction_zones;
 mod context_path;
+pub mod corpses;
 mod double_door;
 #[path = "fbo_render_info.rs"]
 mod fbo_render_info;

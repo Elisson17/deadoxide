@@ -255,6 +255,9 @@ impl IsoZombie {
             return Ok(());
         };
         if current.has_stairs() {
+            if self.path.live_enabled {
+                return Ok(()); // NOT PORTED: the hop from a staircase
+            }
             return Err("IsoGridSquare.isPlayerAbleToHopWallTo: on stairs (not ported)".into());
         }
         let wall = match dir {
@@ -267,7 +270,8 @@ impl IsoZombie {
             return Ok(());
         }
         // BentFences.checkDamageHoppableFence: enabled and the hoppable object between them is bendable
-        if rd.world.fence_thumpers_required >= 1 {
+        // (in the live world the climb goes on and the fence takes no damage)
+        if rd.world.fence_thumpers_required >= 1 && !self.path.live_enabled {
             if let Some(h) = get_hoppable_to(rd, current, opposite) {
                 if rd.world.is_bendable_name(h) {
                     return Err(

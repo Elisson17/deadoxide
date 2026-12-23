@@ -3518,6 +3518,25 @@ pub mod save_dump {
         if let Some(c) = &d.container {
             container(sb, dict, c);
         }
+        sb.push_str("DW");
+        let items = d.container.as_ref().map_or(&[][..], |c| &c.items);
+        for (location, i) in &d.worn_items {
+            if let Some(it) = usize::try_from(*i).ok().and_then(|i| items.get(i)) {
+                let _ = write!(sb, "\t{location}={}", it.id);
+            }
+        }
+        sb.push('\n');
+        // what `IsoDeadBody.save` writes for the corpse just loaded, without its items
+        let mut d = d.clone();
+        d.container = None;
+        let mut w = zomboid_engine::java_nio::ByteBufferWriter::new();
+        let _ = match d.save(&mut w) {
+            Ok(()) => {
+                let hex: String = w.bytes().iter().map(|v| format!("{v:02x}")).collect();
+                writeln!(sb, "DB\t{hex}")
+            }
+            Err(e) => writeln!(sb, "DB\tFAIL\t{e}"),
+        };
     }
 
     /// The text ChunkSaveProbe.java prints for one loaded chunk.
@@ -3641,11 +3660,11 @@ pub fn saved_mannequins(root: &Path, save: &Path) -> Result<String, String> {
 }
 
 fn saved_chunks(root: &Path, save: &Path, mannequins: bool) -> Result<String, String> {
-    use zomboid_engine::zombie::iso::chunk_save_writer::native_object_record;
-    use zomboid_engine::zombie::iso::iso_object::{IsoObject, ObjectKind};
     use zomboid_engine::zombie::basements::Basements;
     use zomboid_engine::zombie::inventory::inventory_item_factory::InventoryItemFactory;
     use zomboid_engine::zombie::iso::chunk_save::SaveLoadContext;
+    use zomboid_engine::zombie::iso::chunk_save_writer::native_object_record;
+    use zomboid_engine::zombie::iso::iso_object::{IsoObject, ObjectKind};
     use zomboid_engine::zombie::radio::media::recorded_media::RecordedMedia;
     use zomboid_engine::zombie::scripting::script_manager::ScriptManager;
     use zomboid_engine::zombie::world::dictionary_data::DictionaryData;

@@ -4292,3 +4292,30 @@ mask, front to back), `UIManager`/`IngameState` give the click to Lua (`OnObject
 - The paint colour of `getWallCoveringParams` is a Lua number here and a `java.lang.Float` in the original; its blue repeats the green, as there.
 - NOT PORTED: placing the object. `IsoCell.DoBuilding` does not send `OnDoTileBuilding_Keyboard`, so there is no ghost under the pointer
   and a click builds nothing (`RenderGhostTileColor`, `ISBuildAction`, `IsoThumpable.new`, `GameEntityFactory`); workbenches (`CraftBench`).
+
+## Zombies in a normal game on Windows (2026-12-23, 42.23)
+
+A new game and Continue have the original's zombies on Windows, as on Linux. `native/population_bridge.rs` runs the game's own `PZPopMan64.dll` in the
+game's own `jre64/bin/java.exe`, from classes built ahead and embedded (no JDK on the player's machine), without a console window, over the
+world's own `zpop/` and `chunkdata/`.
+
+- By oracle: the zombie, path and mannequin cases that existed stay identical (all of `oracle_hashes`: 179 of 181 in the worktree; `luagame` and
+  `msstartup` print the folder's path, and `sh tools/oracle.sh` gives OK for both there). New: `corpsesave` (`PZ_CORPSE_SAVE=<save>`, no golden hash because
+  the zombies are random). The ORIGINAL loads a save whose chunks the port wrote after 24 killed zombies, and its state is the port's, 20273 lines:
+  corpses, descriptors, visuals, clothes, worn order, and the bytes of `IsoDeadBody.save` without the container. It found that the port wrote
+  corpses without a profession, which made the original refuse the whole chunk.
+- In the window (West Point 11900,6900; 1280x720, Radeon RX 9070 XT, a build without LTO): a fresh world took 56 native records and 55 actors; closed and
+  continued, 55 and 55. A zombie walked to the player and bit. The window closes in about 1 s and leaves no `java.exe`, which takes 240 MB of
+  private memory while it runs. Frame rates: PERFORMANCE.md.
+- By test (`population_soak`, one zombie clubbed to death every 60 ticks): Muldraugh, West Point and Rosewood, 1800 ticks each, no zombie frozen, 83
+  corpses saved and read back with the same bytes, at most 19.1 ms a tick.
+- A world with no saved device data gives a radio the original's `new DeviceData()` (found by the same case).
+- UNKNOWN: the buttons of the menu itself were not clicked. The new game was made by `--new-game-trace` (the menu's own Lua) and opened with the
+  arguments the menu passes. The sub state of crawlers (`CrawlingTurn`), zombies on stairs and the drawing of corpses have no oracle.
+- NOT PORTED: ragdolls (`canRagdoll` is false in the played game: every fall is the animated one, as with `usePhysicsHitReaction` off); a
+  crawler going under a vehicle; the lunge through a window at the player; sprinters vaulting; falling in a climb; double and garage doors, bent
+  fences and metal barricades under attack; the house alarm; the sound of a hit heard by other zombies; the change of activity by day and
+  night; a zombie that dies without being hit; `reanimated.bin`; fake dead and grappled zombies.
+- NOT PORTED, corpses: attached items, `itemsToSpawnAtDeath`, the owner's name on items, exclusive body locations, garments with a fluid
+  container (`Base.Bag_HydrationBackpack`, left out with a warning), the corpse atlas and shadow, skeletons and later rot stages, flies, eating
+  a corpse, looting it from the UI.
