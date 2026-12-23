@@ -2055,6 +2055,39 @@ impl IsoGridSquare {
         }
     }
 
+    /// zombie.iso.IsoGridSquare.isSameStaircase
+    pub fn is_same_staircase(&self, g: &impl GetSquare, (x, y, z): (i32, i32, i32)) -> bool {
+        if z != self.z {
+            return false;
+        }
+        let (mut min_x, mut min_y) = (self.x, self.y);
+        let (mut max_x, mut max_y) = (min_x, min_y);
+        if self.has_type(T::stairsTN) {
+            max_y = min_y + 2;
+        } else if self.has_type(T::stairsMN) {
+            min_y -= 1;
+            max_y += 1;
+        } else if self.has_type(T::stairsBN) {
+            min_y -= 2;
+        } else if self.has_type(T::stairsTW) {
+            max_x = min_x + 2;
+        } else if self.has_type(T::stairsMW) {
+            min_x -= 1;
+            max_x += 1;
+        } else {
+            if !self.has_type(T::stairsBW) {
+                return false;
+            }
+            min_x -= 2;
+        }
+        x >= min_x
+            && y >= min_y
+            && x <= max_x
+            && y <= max_y
+            && g.get_grid_square(x, y, z)
+                .is_some_and(IsoGridSquare::has_stairs)
+    }
+
     /// zombie.iso.IsoGridSquare.getApparentZ: the height a character stands at on this square at the point (dx, dy)
     /// inside it: a staircase rises in three squares (bottom, middle, top) towards north or west. `fbo_render_chunk` is
     /// `PerformanceSettings.fboRenderChunk`, which shifts the steps by 0.1.

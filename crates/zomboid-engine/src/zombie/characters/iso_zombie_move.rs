@@ -324,8 +324,8 @@ impl IsoZombie {
     /// IsoMovingObject.checkBreakHoppable + checkHitHoppable + checkBreakBendableFence(current) after a collision
     /// (`last` is the square the zombie was on). A walking zombie that hit a hoppable fence head on climbs it
     /// (`climbOverFence`, from the current square). A crawling zombie thumping a hoppable object or window frame and a
-    /// zombie thumping a bendable fence are not ported: an `Err` when the flags that would start it are on the collided
-    /// edge.
+    /// zombie thumping a bendable fence are not ported: an `Err` headless when the flags that would start it are on the
+    /// collided edge; in the live world the fence stands like one that cannot be thumped.
     fn check_collision_edge_effects(&mut self, rd: &SpRead) -> Result<(), String> {
         let state = self.current_state;
         if matches!(
@@ -370,6 +370,7 @@ impl IsoZombie {
             };
             // checkBreakHoppable (crawlers): `getHoppableTo` finds a hoppable object or a window frame
             if self.crawling
+                && !self.path.live_enabled
                 && state != Some(ZombieState::CrawlingTurn)
                 && (holder.has(hop) || holder.has(frame))
             {
@@ -395,7 +396,8 @@ impl IsoZombie {
                 self.climb_over_fence(rd, dir)?;
             }
             // checkBreakBendableFence: an unbent bendable fence on the edge
-            if state != Some(ZombieState::CrawlingTurn)
+            if !self.path.live_enabled
+                && state != Some(ZombieState::CrawlingTurn)
                 && rd.world.fence_thumpers_required >= 1
                 && holder.objects.iter().any(|o| rd.world.is_bendable_name(o))
             {
@@ -641,8 +643,8 @@ impl IsoZombie {
         self.set_x(new_x);
         let new_y = self.character.moving.y + dy;
         self.set_y(new_y);
-        self.do_stairs(rd)?;
-        self.handle_sloped_surface(rd)?;
+        self.do_stairs(world, rd);
+        self.handle_sloped_surface(rd);
         self.sp.current = self.find_current_grid_square(rd);
         self.snap_z_to_current_square(rd);
         // setMovingSquare(current): the moving-object lists matter to `separate`, not ported
@@ -801,47 +803,116 @@ impl IsoZombie {
         Ok(())
     }
 
-    /// IsoMovingObject.doStairs: `Err` when the zombie is on or next to a staircase (not ported); else only `lz` follows
-    /// `z`.
-    fn do_stairs(&mut self, rd: &SpRead) -> Result<(), String> {
-        let (Some(cur), Some(last)) = (
+    /// IsoMovingObject.doStairs: the height from the staircase under the zombie, the whole level after a top stair, and
+    /// the zombie kept off the open side of a stairwell. (`math` in the comments: `x - Math.floor(x)` is a double.)
+    fn do_stairs(&mut self, world: &ZombieWorld, rd: &SpRead) {
+        use crate::zombie::iso::sprite_details::iso_object_type::IsoObjectType as T;
+        let (Some(mut cur), Some(last)) = (
             self.move_current(rd),
             self.sp.last.and_then(|p| Self::move_square(rd, p)),
         ) else {
-            return Ok(());
+            return;
         };
-        use crate::zombie::iso::sprite_details::iso_object_type::IsoObjectType as T;
-        let stairs = |s: &IsoGridSquare| {
-            s.has_type(T::stairsTN)
-                || s.has_type(T::stairsTW)
-                || s.has_type(T::stairsMN)
-                || s.has_type(T::stairsMW)
-                || s.has_type(T::stairsBN)
-                || s.has_type(T::stairsBW)
-        };
-        if stairs(cur) || stairs(last) || cur.has_stairs() {
-            return Err("IsoMovingObject.doStairs: a staircase is in reach (not ported)".into());
-        }
-        // `if (Math.abs(z - this.getZ()) < 0.95F) this.setZ(z)` with z == getZ()
+        let sq = |x: i32, y: i32, z: i32| rd.squares.get_grid_square(x, y, z);
+        let top = |s: &IsoGridSquare| s.has_type(T::stairsTN) || s.has_type(T::stairsTW);
+        let has = |s: Option<&IsoGridSquare>, t: T| s.is_some_and(|s| s.has_type(t));
+        let round = |v: f32| (f64::from(v) + 0.5).floor() as f32;
+        let frac = |v: f32| f64::from(v) - f64::from(v).floor();
+        let (low, high) = (f64::from(0.2f32), f64::from(0.8f32));
         let z = self.character.moving.z;
-        self.set_z(z);
-        Ok(())
-    }
-
-    /// IsoMovingObject.handleSlopedSurface: `Err` for a sloped surface under or behind the zombie (not ported).
-    fn handle_sloped_surface(&mut self, rd: &SpRead) -> Result<(), String> {
-        let Some(cur) = self.move_current(rd) else {
-            return Ok(());
-        };
-        let last = self.sp.last.and_then(|p| Self::move_square(rd, p));
-        if cur.get_sloped_surface_direction(&rd.world.alias).is_some()
-            || last.is_some_and(|l| l.get_sloped_surface_direction(&rd.world.alias).is_some())
-        {
-            return Err(
-                "IsoMovingObject.handleSlopedSurface: a sloped surface (not ported)".into(),
+        if top(cur) && z - (pz_math::fastfloor(z) as f32) < 0.1f32 {
+            if let Some(below) = sq(cur.x, cur.y, cur.z - 1).filter(|b| top(b)) {
+                cur = below;
+            }
+        }
+        if top(last) {
+            self.set_z(round(z));
+        }
+        let mut z = self.character.moving.z;
+        if cur.has_stairs() {
+            z = cur.get_apparent_z(
+                &rd.world.alias,
+                self.character.moving.x - cur.x as f32,
+                self.character.moving.y - cur.y as f32,
+                true,
             );
         }
-        Ok(())
+        let up = sq(last.x, last.y, last.z + 1);
+        if last.has_type(T::stairsTN) && up.is_some_and(|u| u.has(F::WallN)) {
+            let x = self.character.moving.x;
+            if frac(x) > high && !has(sq(last.x + 1, last.y, last.z), T::stairsTN) {
+                self.set_x(x.floor() + 0.8f32);
+            }
+            if !cur.has_stairs() {
+                self.set_y(round(self.character.moving.y));
+            }
+        }
+        if last.has_type(T::stairsTW) && up.is_some_and(|u| u.has(F::WallW)) {
+            let y = self.character.moving.y;
+            if frac(y) > high && !has(sq(last.x, last.y + 1, last.z), T::stairsTW) {
+                self.set_y(y.floor() + 0.8f32);
+            }
+            if !cur.has_stairs() {
+                self.set_x(round(self.character.moving.x));
+            }
+        }
+        let down = |dx: i32, dy: i32| sq(cur.x + dx, cur.y + dy, cur.z - 1);
+        if cur.has(F::WallN) && has(down(0, 0), T::stairsTN) {
+            let x = self.character.moving.x;
+            if frac(x) > high && !has(down(1, 0), T::stairsTN) {
+                self.set_x(x.floor() + 0.8f32);
+            }
+            let x = self.character.moving.x;
+            if frac(x) < low && !has(down(-1, 0), T::stairsTN) {
+                self.set_x(x.floor() + 0.2f32);
+            }
+        }
+        if cur.has(F::WallW) && has(down(0, 0), T::stairsTW) {
+            let y = self.character.moving.y;
+            if frac(y) > high && !has(down(0, 1), T::stairsTW) {
+                self.set_y(y.floor() + 0.8f32);
+            }
+            let y = self.character.moving.y;
+            if frac(y) < low && !has(down(0, -1), T::stairsTW) {
+                self.set_y(y.floor() + 0.2f32);
+            }
+        }
+        let own = self.character.moving.z;
+        if matches!(
+            self.current_state,
+            Some(ZombieState::ClimbFence) | Some(ZombieState::ClimbWindow)
+        ) {
+            if cur.has_stairs() && own > z {
+                self.set_z(z.max(own - 0.075f32 * world.multiplier));
+            }
+            return;
+        }
+        if (z - own).abs() < 0.95f32 {
+            self.set_z(z);
+        }
+    }
+
+    /// IsoMovingObject.handleSlopedSurface: the height of the slope under the zombie, the whole level after a slope that
+    /// reaches the level above.
+    fn handle_sloped_surface(&mut self, rd: &SpRead) {
+        let Some(cur) = self.move_current(rd) else {
+            return;
+        };
+        let alias = &rd.world.alias;
+        if self.sp.last != self.sp.current {
+            if let Some(last) = self.sp.last.and_then(|p| Self::move_square(rd, p)) {
+                if last.has_sloped_surface(alias)
+                    && last.get_sloped_surface_height_max(alias) == 1.0f32
+                {
+                    self.set_z((f64::from(self.character.moving.z) + 0.5).floor() as f32);
+                }
+            }
+        }
+        let m = &self.character.moving;
+        let dz = cur.get_sloped_surface_height_at(alias, m.x % 1.0f32, m.y % 1.0f32);
+        if dz > 0.0 {
+            self.set_z(cur.z as f32 + dz);
+        }
     }
 
     /// IsoMovingObject.snapZToCurrentSquare: `setZ(setLastZ(min(z, current.z + 0.99999F)))`.

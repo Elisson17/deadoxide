@@ -4,7 +4,7 @@
 //! Headless requests deliberately never complete (oracle zombieai).
 
 use super::{
-    path::{Mover, Path, PathFindRequest},
+    path::{Mover, Path, PathFindRequest, PathNode},
     polygonal_map2::PolygonalMap2,
 };
 
@@ -208,7 +208,7 @@ impl PathFindBehavior2 {
     }
 
     /// Accept only the still-current request, never an earlier target's path.
-    /// The bounded follower admits ordinary same-level, non-crawl path nodes.
+    /// The bounded follower admits non-crawl path nodes.
     pub fn accept_live_result(&mut self, result: &PathFindRequest) -> bool {
         if self.live_request != Some(result.id) {
             return false;
@@ -217,12 +217,11 @@ impl PathFindBehavior2 {
         self.live_path.clear();
         if result.cancel
             || result.path.nodes.len() < 2
-            || result.path.nodes.iter().any(|n| {
-                n.flags != 0
-                    || !n.x.is_finite()
-                    || !n.y.is_finite()
-                    || n.z.floor() != self.start_z.floor()
-            })
+            || result
+                .path
+                .nodes
+                .iter()
+                .any(|n| n.flags != 0 || !n.x.is_finite() || !n.y.is_finite() || !n.z.is_finite())
         {
             self.finder_progress = PathFindProgress::Failed;
         } else {
@@ -233,30 +232,48 @@ impl PathFindBehavior2 {
         true
     }
 
-    /// The ordinary flat `closestPointOnPath` projection, with the caller's
-    /// original ghost-collision predicate for adjacent projected squares.
+    /// zombie.pathfind.PathFindBehavior2.closestPointOnPath: the segment (with a node on the mover's level) nearest to
+    /// (x, y, z), and how far along it. `permits` is the original's ghost-collision test of an adjacent projected square;
+    /// `apparent_z` is `PolygonalMap2.getApparentZ` of a node's square (the node's own z without one).
     pub fn closest_live_segment(
         &self,
-        x: f32,
-        y: f32,
-        mut permits: impl FnMut(f32, f32) -> bool,
+        (x, y, z): (f32, f32, f32),
+        mut permits: impl FnMut(f64, f64) -> bool,
+        apparent_z: impl Fn(&PathNode) -> f32,
     ) -> Option<(usize, f32)> {
+        let floor = |v: f32| v.floor() as i32;
         let mut closest = f32::MAX;
         let mut result = None;
         for (i, segment) in self.live_path.nodes.windows(2).enumerate() {
-            let (a, b) = (segment[0], segment[1]);
-            let (dx, dy) = (b.x - a.x, b.y - a.y);
-            let denom = f64::from(dx).powi(2) + f64::from(dy).powi(2);
-            if denom == 0.0 {
+            let (a, b) = (&segment[0], &segment[1]);
+            if floor(a.z) != floor(z) && floor(b.z) != floor(z) {
                 continue;
             }
-            let u = (f64::from((x - a.x) * dx + (y - a.y) * dy) / denom).clamp(0.0, 1.0);
-            let px = (f64::from(a.x) + u * f64::from(dx)) as f32;
-            let py = (f64::from(a.y) + u * f64::from(dy)) as f32;
+            let (dx, dy) = (b.x - a.x, b.y - a.y);
+            // a float numerator over a double denominator; NaN for two nodes at one place, which no comparison takes
+            let mut u = f64::from((x - a.x) * dx + (y - a.y) * dy)
+                / (f64::from(dx).powi(2) + f64::from(dy).powi(2));
+            let mut px = f64::from(a.x) + u * f64::from(dx);
+            let mut py = f64::from(a.y) + u * f64::from(dy);
+            if u <= 0.0 {
+                (px, py, u) = (f64::from(a.x), f64::from(a.y), 0.0);
+            } else if u >= 1.0 {
+                (px, py, u) = (f64::from(b.x), f64::from(b.y), 1.0);
+            }
             if !permits(px, py) {
                 continue;
             }
-            let d = (f64::from(x - px).powi(2) + f64::from(y - py).powi(2)) as f32;
+            let near = (px.floor() as i32 - floor(x)).abs() <= 1
+                && (py.floor() as i32 - floor(y)).abs() <= 1;
+            let closest_z = if near {
+                let (z1, z2) = (apparent_z(a), apparent_z(b));
+                z1 + (z2 - z1) * u as f32
+            } else {
+                z
+            };
+            // IsoUtils.DistanceToSquared
+            let (ex, ey, ez) = (x - px as f32, y - py as f32, z - closest_z);
+            let d = ex * ex + ey * ey + ez * ez;
             if d < closest {
                 closest = d;
                 result = Some((i, u as f32));
@@ -464,9 +481,12 @@ mod tests {
         b.live_path.add_node(0., 0., 0., 0);
         b.live_path.add_node(4., 0., 0., 0);
         b.live_path.add_node(4., 4., 0., 0);
-        assert_eq!(b.closest_live_segment(2., 1., |_, _| true), Some((0, 0.5)));
         assert_eq!(
-            b.closest_live_segment(2., 1., |_, py| py != 0.),
+            b.closest_live_segment((2., 1., 0.), |_, _| true, |n| n.z),
+            Some((0, 0.5))
+        );
+        assert_eq!(
+            b.closest_live_segment((2., 1., 0.), |_, py| py != 0., |n| n.z),
             Some((1, 0.25))
         );
     }

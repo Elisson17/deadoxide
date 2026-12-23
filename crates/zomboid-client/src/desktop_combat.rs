@@ -1330,12 +1330,10 @@ impl DesktopPlayer {
             ("CrawlerBite", AttackSide::Left) => PlayerHitReaction::CrawlerBiteRight,
             ("CrawlerBite", AttackSide::Right) => PlayerHitReaction::CrawlerBiteLeft,
             ("CrawlerBite", _) => PlayerHitReaction::CrawlerBite,
-            _ => {
-                return Err(format!(
-                    "unsupported zombie attack reaction {:?}",
-                    c.reaction
-                ))
-            }
+            // The attack was left and entered again while the bite plays: `PlayerHitReaction` is cleared, and
+            // AddRandomDamageFromZombie reads an empty reaction as "Bite". (From a side the original's is a bare "LEFT" or
+            // "RIGHT", which picks the player's `hitreaction` state: NOT PORTED, the bite's animation plays.)
+            _ => PlayerHitReaction::Bite,
         };
         let drag_down_attackers = self.surrounding_attackers(matches!(
             sb.get("ZombieLore.ZombiesCrawlersDragDown"),
@@ -2871,10 +2869,12 @@ impl DesktopPlayer {
                 .ok_or("missing native live thump world")?
                 .thump
                 .clone();
-            let batch =
+            let mut batch =
                 thump
                     .borrow_mut()
                     .take_live_mutations(st, &st.world.sprites, &st.world.alias)?;
+            let now = Self::inventory_clock(clock);
+            batch.clock = (now.nights_survived, now.time_of_day);
             if !batch.is_empty() {
                 self.combat.thump_waiting = true;
                 self.combat.thump_batch = Some(batch);

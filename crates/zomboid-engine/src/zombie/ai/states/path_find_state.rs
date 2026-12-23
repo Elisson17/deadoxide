@@ -115,20 +115,19 @@ impl IsoZombie {
         self.sp_set_bool("bMoving", true)?;
         self.path.live_path_attached = true;
         let zi = pz_math::fastfloor(z);
-        // Same-level ordinary closestPointOnPath. For adjacent projected
-        // squares the original ghost zombie still checks the static collision
-        // matrix and special objects. Missing squares are outside this slice.
-        let closest = self.path.closest_live_segment(x, y, |px, py| {
+        // For adjacent projected squares the original ghost zombie still checks the static collision matrix and
+        // special objects.
+        let permits = |px: f64, py: f64| {
             let (sx, sy) = (pz_math::fastfloor(x), pz_math::fastfloor(y));
-            let (dx, dy) = (pz_math::fastfloor(px) - sx, pz_math::fastfloor(py) - sy);
+            let (dx, dy) = (px.floor() as i32 - sx, py.floor() as i32 - sy);
             if (dx == 0 && dy == 0) || dx.abs() > 1 || dy.abs() > 1 {
                 return true;
             }
             let Some(a) = rd.squares.get_grid_square(sx, sy, zi) else {
-                return false;
+                return true;
             };
             let Some(b) = rd.squares.get_grid_square(sx + dx, sy + dy, zi) else {
-                return false;
+                return true;
             };
             a.collide_matrix != -1
                 && a.collide_matrix & (1 << ((dx + 1) + (dy + 1) * 3 + 9)) == 0
@@ -139,7 +138,29 @@ impl IsoZombie {
                     &Sq(rd.squares),
                 )
                 .is_none()
-        });
+        };
+        // PolygonalMap2.getApparentZ(IsoGridSquare)
+        let apparent_z = |n: &crate::zombie::pathfind::path::PathNode| {
+            use crate::zombie::iso::sprite_details::iso_object_type::IsoObjectType as T;
+            let at = [n.x, n.y, n.z].map(pz_math::fastfloor);
+            let Some(sq) = rd.squares.get_grid_square(at[0], at[1], at[2]) else {
+                return n.z;
+            };
+            let any = |a, b| sq.has_type(a) || sq.has_type(b);
+            sq.z as f32
+                + if any(T::stairsTW, T::stairsTN) {
+                    0.75f32
+                } else if any(T::stairsMW, T::stairsMN) {
+                    0.5f32
+                } else if any(T::stairsBW, T::stairsBN) {
+                    0.25f32
+                } else {
+                    0.0
+                }
+        };
+        let closest = self
+            .path
+            .closest_live_segment((x, y, z), permits, apparent_z);
         let Some((mut index, u)) = closest else {
             return Ok(BehaviorResult::Failed);
         };
@@ -167,19 +188,6 @@ impl IsoZombie {
             self.path.path_index = index as i32;
         }
         let node = self.path.live_path.nodes[index + 1];
-        let Some(square) =
-            rd.squares
-                .get_grid_square(pz_math::fastfloor(node.x), pz_math::fastfloor(node.y), zi)
-        else {
-            return Ok(BehaviorResult::Failed);
-        };
-        if square.has_stairs()
-            || square
-                .get_sloped_surface_direction(&rd.world.alias)
-                .is_some()
-        {
-            return Err("live path-following stairs/slopes not ported".into());
-        }
         self.path.live_next = Some([node.x, node.y]);
         self.path.path_next_is_set = true;
         let mut dir = Vector2::new(node.x - x, node.y - y);

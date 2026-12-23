@@ -2045,14 +2045,16 @@ impl IsoZombie {
             )?;
         }
         if b_line_clear {
-            if let Some(cur) = Self::sp_square(rd.squares, mx, my, mz) {
-                if cur.has_stairs() {
-                    return Err(
-                        "IsoGameCharacter.pathToAux: the zombie stands on stairs (not ported)"
-                            .into(),
-                    );
-                }
+            if let Some(cur) = Self::sp_square(rd.squares, mx, my, mz).filter(|c| c.has_stairs()) {
+                let to = (
+                    pz_math::fastfloor(x),
+                    pz_math::fastfloor(y),
+                    pz_math::fastfloor(z),
+                );
+                b_line_clear = cur.is_same_staircase(&Sq(rd.squares), to);
             }
+        }
+        if b_line_clear {
             // CanUsePathfindState(): !GameServer.server
             self.sp_set_bool("bPathfind", false)?;
             self.sp_set_bool("bMoving", true)
