@@ -28,8 +28,8 @@ pub struct StashSystem {
 }
 
 impl StashSystem {
-    /// zombie.core.stash.StashSystem.load: the three lists replace what `init()` built. `init()` itself (the
-    /// `StashDescriptions` Lua table) is not part of this.
+    /// zombie.core.stash.StashSystem.load: the three lists replace what `init()` built (`stash::Stash::init_all_stashes`
+    /// from the `StashDescriptions` Lua table, not called here).
     pub fn load(b: &mut ByteBuffer, _world_version: i32) -> Result<Self, String> {
         let mut s = StashSystem::default();
         for _ in 0..b.get_int()? {

@@ -524,6 +524,21 @@ fn xp_for_level(
     }
 }
 
+/// PerkFactory.Perk.getTotalXpForLevel: the sum, as an int, of getXpForLevel(1..level) other than -1
+pub(super) fn total_xp_for_level(
+    p: Option<&crate::zombie::characters::skills::perk_factory::Perk>,
+    level: i32,
+) -> f32 {
+    let mut total = 0i32;
+    for i in 1..=level {
+        let xp = xp_for_level(p, i);
+        if xp != -1.0 {
+            total = (total as f32 + xp) as i32;
+        }
+    }
+    total as f32
+}
+
 /// A PerkFactory.Perk's `xp<level>`, an int.
 fn perk_xp(
     s: &Rc<super::exposer::JavaStatics>,
@@ -588,20 +603,11 @@ fn perk_method(name: &str) -> Option<Imp> {
             let v = with_perk(s, cf, |_, p| xp_for_level(p, level))?;
             ret_float(cf, v)
         },
-        // PerkFactory.Perk.getTotalXpForLevel(int): the sum, as an int, of getXpForLevel(1..level) other than -1
+        // PerkFactory.Perk.getTotalXpForLevel(int)
         "getTotalXpForLevel" => |s, _, cf, n| {
             want_args(n, true, 1)?;
             let level = int_arg(cf, 1)?;
-            let v = with_perk(s, cf, |_, p| {
-                let mut total = 0i32;
-                for i in 1..=level {
-                    let xp = xp_for_level(p, i);
-                    if xp != -1.0 {
-                        total = (total as f32 + xp) as i32;
-                    }
-                }
-                total as f32
-            })?;
+            let v = with_perk(s, cf, |_, p| total_xp_for_level(p, level))?;
             ret_float(cf, v)
         },
         _ => return None,

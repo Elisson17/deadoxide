@@ -275,6 +275,29 @@ impl From<&HumanVisual> for LiveHumanVisual {
     }
 }
 
+impl From<&LiveHumanVisual> for HumanVisual {
+    /// zombie.core.skinnedmodel.visual.HumanVisual.copyFrom, into the values a save keeps (colours as bytes). The body
+    /// visuals are not carried.
+    fn from(v: &LiveHumanVisual) -> Self {
+        let bytes = |c: &ImmutableColor| [c.r, c.g, c.b].map(|v| (v * 255.0) as i32);
+        Self {
+            skin_color: v.skin_color.as_ref().map(bytes),
+            skin_texture: v.skin_texture,
+            skin_texture_name: v.skin_texture_name.clone(),
+            zombie_rot_stage: v.zombie_rot_stage,
+            hair_color: v.hair_color.as_ref().map(bytes),
+            beard_color: v.beard_color.as_ref().map(bytes),
+            natural_hair_color: v.natural_hair_color.as_ref().map(bytes),
+            natural_beard_color: v.natural_beard_color.as_ref().map(bytes),
+            hair_model: v.hair_model.clone(),
+            beard_model: v.beard_model.clone(),
+            body_hair: v.body_hair,
+            non_attached_hair: v.non_attached_hair.clone(),
+            ..HumanVisual::default()
+        }
+    }
+}
+
 impl Default for LiveHumanVisual {
     /// zombie.core.skinnedmodel.visual.HumanVisual(IHumanVisual): the field initialisers.
     fn default() -> Self {

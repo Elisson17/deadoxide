@@ -379,6 +379,25 @@ pub fn write_string(w: &mut ByteBufferWriter, s: Option<&str>) {
     }
 }
 
+/// java.io.DataOutputStream.writeUTF: an unsigned short byte count, then "modified UTF-8" (see `read_utf`). A string of
+/// more than 65535 bytes is the original's `UTFDataFormatException`; none written here comes near it.
+pub fn write_utf(w: &mut ByteBufferWriter, s: &str) {
+    let mut bytes = Vec::with_capacity(s.len());
+    for c in s.encode_utf16() {
+        match c {
+            1..=0x7F => bytes.push(c as u8),
+            0 | 0x80..=0x7FF => bytes.extend([0xC0 | (c >> 6) as u8, 0x80 | (c & 0x3F) as u8]),
+            _ => bytes.extend([
+                0xE0 | (c >> 12) as u8,
+                0x80 | ((c >> 6) & 0x3F) as u8,
+                0x80 | (c & 0x3F) as u8,
+            ]),
+        }
+    }
+    w.put_short(bytes.len() as i16);
+    w.put_bytes(&bytes);
+}
+
 /// zombie.GameWindow.WriteString(DataOutputStream, String): an int UTF-16 code-unit count, then each `char` big-endian.
 pub fn write_string_stream(w: &mut ByteBufferWriter, s: Option<&str>) {
     match s {

@@ -24,6 +24,12 @@ pub struct GameTime {
     pub day: i32,
     pub month: i32,
     pub year: i32,
+    /// `startDay`, `startMonth`, `startYear`, `startTimeOfDay`: what `init` starts the clock from. No save holds them;
+    /// SandboxOptions.applySettings sets them.
+    pub start_day: i32,
+    pub start_month: i32,
+    pub start_year: i32,
+    pub start_time_of_day: f32,
     pub helicopter_day1: i32,
     pub helicopter_time1_start: i32,
     pub helicopter_time1_end: i32,
@@ -51,6 +57,10 @@ impl Default for GameTime {
             day: 22,
             month: 7,
             year: 2012,
+            start_day: 22,
+            start_month: 7,
+            start_year: 2012,
+            start_time_of_day: 9.0,
             helicopter_day1: 0,
             helicopter_time1_start: 0,
             helicopter_time1_end: 0,
@@ -94,6 +104,22 @@ impl GameTime {
         self.minutes_stamp = (self.get_world_age_hours() as i64)
             .wrapping_mul(60)
             .wrapping_add(i64::from(self.get_minutes()));
+    }
+
+    /// zombie.GameTime.init: the clock set to the start date and time, the first helicopter's day and hours drawn unless
+    /// the `helicopter` sandbox option is 1 (never). `next(min, max)` is `Rand.Next(int, int)`, `next(0, max)` for
+    /// `Rand.Next(int)`: both are one `nextInt(max - min)`.
+    pub fn init(&mut self, helicopter: i32, next: &mut dyn FnMut(i32, i32) -> i32) {
+        self.day = self.start_day;
+        self.time_of_day = self.start_time_of_day;
+        self.month = self.start_month;
+        self.year = self.start_year;
+        if helicopter != 1 {
+            self.helicopter_day1 = next(6, 10);
+            self.helicopter_time1_start = next(9, 19);
+            self.helicopter_time1_end = self.helicopter_time1_start + next(0, 4) + 1;
+        }
+        self.set_minutes_stamp();
     }
 
     /// zombie.GameTime.getDayPlusOne

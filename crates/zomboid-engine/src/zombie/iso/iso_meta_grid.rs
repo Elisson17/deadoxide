@@ -405,6 +405,25 @@ impl IsoMetaGrid {
         errors
     }
 
+    /// zombie.iso.IsoMetaGrid.processZones: the most zones on one chunk, for its log line. The two compactions only trim
+    /// the arrays' spare room, which the port's lists do not have.
+    pub fn process_zones(&self) -> String {
+        let mut max_zone = 0;
+        for x in self.min_x..=self.max_x {
+            for y in self.min_y..=self.max_y {
+                let Some(cell) = self.get_cell_data(x, y) else {
+                    continue;
+                };
+                for i in 0..32 * 32 {
+                    if let Some(chunk) = cell.chunk(i) {
+                        max_zone = max_zone.max(chunk.get_zones_size());
+                    }
+                }
+            }
+        }
+        format!("Max #ZONES on one chunk is {max_zone}")
+    }
+
     /// zombie.iso.IsoMetaGrid.MetaGridLoaderThread.loadCell (MapFiles, int, int): reads one lotheader (tile names, size,
     /// levels, zombie intensity) and appends its rooms and buildings to the cell.
     ///

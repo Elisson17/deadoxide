@@ -52,5 +52,6 @@ pub mod survivor_desc;
 pub mod survivor_factory;
 pub mod traits;
 pub mod worn_items;
+pub mod zombies_zone_definition;
 
 pub mod player_firearm_hit;

@@ -2,7 +2,9 @@
 //! (`sandbox_options_table.rs`); this module holds values, parsing and the `map_sand.bin` reader.
 use std::collections::HashMap;
 
+use super::config::config_file::ConfigFile;
 use super::core::translator::Translator;
+use super::game_time::GameTime;
 use super::sandbox_options_table::OPTIONS;
 use crate::java;
 use crate::java_formatter::{self, FormatArg};
@@ -669,6 +671,67 @@ impl SandboxOptions {
         }
         self.preset = string(&mut p)?;
         Ok(())
+    }
+
+    /// zombie.SandboxOptions.updateFromLua: every option takes its value of the Lua `SandboxVars`, then the settings go
+    /// to GameTime. `multiplierBias` follows the field `speed`, which nothing changes from 3: 1.0. The original also
+    /// sets `VirtualZombieManager.maxRealZombies` (always to 1 in the end); the port has no such object.
+    pub fn update_from_lua(&mut self, sandbox_vars: &TableRef, time: &mut GameTime) -> R<()> {
+        for i in 0..self.get_num_options() {
+            self.from_table(i, sandbox_vars)?;
+        }
+        time.multiplier_bias = 1.0;
+        self.apply_settings(time);
+        Ok(())
+    }
+
+    /// zombie.SandboxOptions.applySettings: the start date, the day length and the start time of day.
+    pub fn apply_settings(&self, time: &mut GameTime) {
+        let int = |name: &str| self.get_int(name).unwrap_or(1);
+        // getFirstYear() is 1993
+        time.start_year = 1993 + int("StartYear") - 1;
+        time.start_month = int("StartMonth") - 1;
+        time.start_day = int("StartDay") - 1;
+        time.minutes_per_day = self.get_day_length_minutes() as f32;
+        time.start_time_of_day = match int("StartTime") {
+            1 => 7.0,
+            3 => 12.0,
+            4 => 14.0,
+            5 => 17.0,
+            6 => 21.0,
+            7 => 0.0,
+            8 => 2.0,
+            9 => 5.0,
+            _ => 9.0,
+        };
+    }
+
+    /// zombie.SandboxOptions.getDayLengthMinutes
+    pub fn get_day_length_minutes(&self) -> i32 {
+        match self.get_int("DayLength").unwrap_or(1) {
+            1 => 15,
+            2 => 30,
+            3 => 60,
+            4 => 90,
+            28 => 1,
+            29 => 2,
+            30 => 5,
+            value => (value - 3) * 60,
+        }
+    }
+
+    /// zombie.SandboxOptions.handleOldZombiesFile1: the options of an old save's `zombies.ini`, each parsed into the
+    /// `ZombieConfig` option of that name.
+    pub fn handle_old_zombies_file1(&mut self, file_name: &str) {
+        let mut file = ConfigFile::default();
+        if file.read(file_name) {
+            for option in file.get_options() {
+                let name = format!("ZombieConfig.{}", option.get_name());
+                if let Some(i) = self.get_option_by_name(&name) {
+                    self.parse(i, option.get_value_as_string());
+                }
+            }
+        }
     }
 
     /// zombie.SandboxOptions.save (ByteBuffer): `"SAND"`, world version 253, options version 6,

@@ -1,6 +1,7 @@
 pub mod ai;
 pub mod audio;
 pub mod basements;
+pub mod building_rooms;
 pub mod characters;
 pub mod chat;
 pub mod chunk_map_filenames;

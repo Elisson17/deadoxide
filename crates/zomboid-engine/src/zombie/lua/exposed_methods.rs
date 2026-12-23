@@ -103,6 +103,10 @@ pub struct State {
     pub world_requests: RefCell<Vec<super::exposed_doors::WorldRequest>>,
     /// What the `OnLoadMapZones` handlers register into
     pub map_zones: RefCell<super::exposed_map_zones::MapZones>,
+    /// GlobalModData.instance, and the statics of TemplateText and StashSystem
+    pub world_state: RefCell<super::world_state::WorldState>,
+    /// zombie.characters.HaloTextHelper's statics
+    pub halo_text: RefCell<super::new_game_player::HaloText>,
     /// ErosionMain.instance
     pub erosion: RefCell<Option<crate::zombie::erosion::erosion_main::ErosionMain>>,
     /// SearchMode.instance (made by getInstance, null again after reset)
@@ -773,6 +777,9 @@ pub fn global(name: &str) -> Option<Imp> {
     if let Some(f) = super::exposed_map_zones::global(name) {
         return Some(f);
     }
+    if let Some(f) = super::new_game_player::global(name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_spawn_select::global(name) {
         return Some(f);
     }
@@ -1166,6 +1173,12 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::exposed_map_zones::static_method(class, name) {
         return Some(f);
     }
+    if let Some(f) = super::world_state::static_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::new_game_player::static_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_spawn_select::static_method(class, name) {
         return Some(f);
     }
@@ -1340,6 +1353,9 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::instance_item::instance_method(class, name) {
         return Some(f);
     }
+    if let Some(f) = super::world_state::instance_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_sprites::instance_method(class, name) {
         return Some(f);
     }
@@ -1392,6 +1408,9 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         return Some(f);
     }
     if let Some(f) = super::exposed_map_zones::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::new_game_player::instance_method(class, name) {
         return Some(f);
     }
     if let Some(f) = super::exposed_spawn_select::instance_method(class, name) {

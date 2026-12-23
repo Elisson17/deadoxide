@@ -286,19 +286,15 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             )?;
             Ok(0)
         },
-        ("zombie.iso.BrokenFences", "addBrokenTiles") => |s, _, cf, n| {
+        ("zombie.iso.BrokenFences", "addBrokenTiles") => |_, _, cf, n| {
             want_args(n, true, 1)?;
             let t = table_impl_arg(cf, 1)?.ok_or_else(npe)?;
-            let log = with_this!(
+            with_this!(
                 cf,
                 BrokenFencesObject,
                 o,
                 o.0.borrow_mut().add_broken_tiles(&t)
             )?;
-            s.loader
-                .borrow_mut()
-                .log
-                .extend(log.into_iter().map(|l| format!("Sound: {l}")));
             Ok(0)
         },
         ("zombie.iso.BrokenFences", "addDebrisTiles") => |_, _, cf, n| {
