@@ -1286,7 +1286,7 @@ linked or committed and a machine without them starts. The logic that decides wh
 - The client: the menu session's SoundManager (MusicState) drives the music each frame; each footstep event of the live
   player starts `HumanFootstepsCombined` at the player's position (FMOD gets z * 3, as FMODSoundEmitter) with
   FootstepMaterial, FootstepMaterial2, CharacterMovementSpeed and ShoeType of the square it steps on; the listener follows
-  the player with SoundListener.tick's orientation. `--mute` plays nothing; `--sound-log <file>` logs every VCA volume,
+  the player with SoundListener.tick's orientation. `--mute` runs FMOD without an output (since 2026-12-23; it played nothing before); `--sound-log <file>` logs every VCA volume,
   global parameter change and started event; `--sound-wav <file>` sets FMOD's WAV writer output.
 Measured (`screenshots/sound/`, not committed; the client built with `--features fmod`, a save copy, `--hold-keys S`
 from (8031.5, 11561.5)):
@@ -1303,7 +1303,7 @@ from (8031.5, 11561.5)):
   data is still loading: FMOD loads it asynchronously; whether the original loses them too is UNKNOWN).
 - Without FMOD (DLLs missing, no `fmod` feature, or the output device failing: `FMOD_Studio_System_Initialize` code 51
   measured with a locked WAV file) the client logs `sound: FMOD not available (...)` once and runs silent, the log still
-  written; `--mute` plays nothing. The published `libfmod` 2.222.6 (FMOD 2.02.22) fails against the game's DLLs with
+  written; `--mute` runs FMOD without an output (since 2026-12-23; it played nothing before). The published `libfmod` 2.222.6 (FMOD 2.02.22) fails against the game's DLLs with
   FMOD_ERR_HEADER_MISMATCH (code 20), hence the fork.
 - Exit: FMOD Studio is released explicitly before `main` returns (`sound::shutdown`); released from the thread-local's
   destructor (inside ExitProcess, under the loader lock) the process hung and could not be killed (measured).
@@ -4056,3 +4056,37 @@ The Info, Skills, Health, Protection and Temperature tabs run the game's own Lua
   storyselect, luaboot, luagame, msstartup, menuscreens, mapzone, animalzones and chunkload identical. Engine tests pass but the
   path-dependent goldens `luagame` and `msstartup` in a worktree. Not checked: the client window, the `zomboid-client` /
   `zomboid-scene` build.
+
+## Sound effects, zombies, music tension and ambience (2026-12-23, 42.23)
+
+Everything goes through the game's own FMOD and banks; ported is what decides which event starts, where and with which parameters.
+A Lua session without audio attached is the original's `-nosound` client (the dummy classes); the oracles run that way.
+
+- Measured: `sh tools/oracle.sh soundemitter`, 28224 lines: the native FMOD calls the original SoundManager and FMODSoundEmitter make, in
+  order, against the port's, over a recording stand-in for the native library (no FMOD runs in it).
+- Measured: `sh tools/oracle.sh ambience`, 3368 lines: the wall, room, zone and water parameters on every square of 8016..8066 x
+  11540..11580, floors 0 and 1, with seven registered zones; then the music intensity and threat over random events.
+- Heard in FMOD's own mix (`--sound-wav`, no window, no speakers): the menu; with musicVolume=0, the ambience of the player trace and the
+  blows and zombies of the melee trace. The menu's `Music/Main` holds two parts: with musicVolume=0 its effects still sound, with
+  soundVolume=0 its music does, with both at 0 the file is silent.
+- Started, by `--sound-log` with `--mute`: button hover and click; footsteps; fence and window climbing, light landing; window
+  open and close; curtain add and remove, hammering, removing a barricade and broken glass; shove, stomp, swings of machete, knife, cleaver,
+  bat and hammer, bare-hand hit, blood, body fall; zombie voices, footsteps, head smash; doors, windows, light bulbs, ventilation
+  and a hot-dog machine as ambient objects; `World/Ambiance` and `Music/Main` with their global parameters.
+- Ported, not seen in any run: the sounds of Lua timed actions (eating, drinking, equipping, crafting: the `--food-trace`, `--drink-trace`
+  and `--equipment-trace` runs stop at `IsoPlayer.getRole`, not ported, on main too), doors by the player (`--door-trace` stops at an
+  "unexpected E target" before the end, on main too), pain, breathing, heavy falls, zombies thumping and eating, trees, taps, fridges.
+- Event sample data is loaded at an event's first use, not all at start as the original does: less memory, and a first sound can come late.
+- `not ported` lines that are gone: `playUISound`, `StopMusic`, `setMusicState`, `fix3DListenerPosition`, `AmbientStreamManager.init`,
+  `FMODAmbientWalls.update`, `ObjectAmbientEmitters.update`, `LoopedRangedWeaponSounds.update` (ported, no firearm loop seen in a run).
+  Still there: `checkHaveElectricity`, `FliesSound.update`, `CorpseFlies.update`, `ItemSoundManager.update`.
+- PLACEHOLDER: which trees, taps and fridges have a sound is drawn from the ambience's own generator, not the world's; grid power ignores
+  generators and derelict places; `SinkType`; a zombie is "seen" on a free line between squares, without view cone or light; snow
+  and puddles 0; `DragMaterial` Concrete; the file position and 3D reverb of `file =` sounds.
+- NOT PORTED: vehicles (none in the port), generators, thunder, distant gunshots and alarms (`Ambient`), the power-cut sound, cooking and alarm
+  clocks, corpse flies, light switches and curtains in the client's own context menu, key locks and padlocks there,
+  `ZombieRipClothing`, `playDropItemSound`, `playGainExperienceLevelSound`, `playBloodSplatterSound`, `startAttackLoopSound`, the music
+  events of unexplored rooms, weapons, vehicles and a zombie entering the player's building.
+- UNKNOWN: any comparison by ear or by recording with the original; the orientation the native shim gives an event. No oracle covers
+  the zombies' sounds, the player's cues, the ambient objects' emitters or the weather and clock parameters. Memory with FMOD loaded: 551 MB
+  peak in the headless menu (one run); the world was not measured.
