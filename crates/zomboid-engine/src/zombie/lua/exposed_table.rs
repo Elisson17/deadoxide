@@ -62,7 +62,7 @@ use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 312] = [
+pub static JAVA_CLASSES: [JavaClass; 316] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -377,10 +377,14 @@ pub static JAVA_CLASSES: [JavaClass; 312] = [
     JavaClass { name: "zombie.core.stash.StashSystem", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.core.stash.Stash", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.core.stash.StashBuilding", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.iso.weather.ClimateColorInfo", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.iso.weather.WeatherPeriod", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.iso.weather.WeatherPeriod$WeatherStage", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.iso.weather.WeatherPeriod$StrLerpVal", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 277] = [
+pub static CLASSES: [Exposed; 281] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -2319,6 +2323,34 @@ pub static CLASSES: [Exposed; 277] = [
         has_metatable: true,
         statics: &[("class", S::Class), ("new", S::Method(1))],
         methods: &[("getName", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 312,
+        global: Some("ClimateColorInfo"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("writeColorInfoConfig", S::Method(1)), ("interp", S::Method(1)), ("new", S::Method(3))],
+        methods: &[("load", 1), ("scale", 1), ("write", 1), ("save", 1), ("read", 1), ("setTo", 1), ("setInterior", 2), ("getExterior", 1), ("setExterior", 2), ("getInterior", 1), ("interp", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 313,
+        global: Some("WeatherPeriod"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("getMaxTemperatureInfluence", S::Method(1)), ("STAGE_START", S::Object(124, "")), ("STAGE_SHOWERS", S::Object(124, "")), ("STAGE_HEAVY_PRECIP", S::Object(124, "")), ("STAGE_STORM", S::Object(124, "")), ("STAGE_CLEARING", S::Object(124, "")), ("STAGE_MODERATE", S::Object(124, "")), ("STAGE_DRIZZLE", S::Object(124, "")), ("STAGE_BLIZZARD", S::Object(124, "")), ("STAGE_TROPICAL_STORM", S::Object(124, "")), ("STAGE_INTERMEZZO", S::Object(124, "")), ("STAGE_MODDED", S::Object(124, "")), ("STAGE_KATEBOB_STORM", S::Object(124, "")), ("STAGE_MAX", S::Object(124, "")), ("FRONT_STRENGTH_THRESHOLD", S::Object(126, "")), ("new", S::Method(1)), ("WeatherStage", S::Nested("zombie.iso.weather.WeatherPeriod$WeatherStage")), ("StrLerpVal", S::Nested("zombie.iso.weather.WeatherPeriod$StrLerpVal"))],
+        methods: &[("update", 1), ("load", 1), ("save", 1), ("getDuration", 1), ("isBlizzard", 1), ("setDummy", 1), ("hasStorm", 1), ("isTropicalStorm", 1), ("isThunderStorm", 1), ("getCurrentStrength", 1), ("stopWeatherPeriod", 1), ("getWindAngleDegrees", 1), ("readNetWeatherData", 1), ("writeNetWeatherData", 1), ("setCloudColor", 1), ("setKateBobStormCoords", 1), ("endCreateModdedPeriod", 1), ("getCloudColorBlueish", 1), ("startCreateModdedPeriod", 1), ("setKateBobStormProgress", 1), ("createAndAddStage", 1), ("getTotalProgress", 1), ("getStageProgress", 1), ("hasTropical", 1), ("hasBlizzard", 1), ("hasHeavyRain", 1), ("getTotalStrength", 1), ("getStageForWorldAge", 1), ("getFrontType", 1), ("setPrintStuff", 1), ("getPrintStuff", 1), ("getCloudColorGreenish", 1), ("initSimulationDebug", 2), ("getFrontCache", 1), ("getCloudColorPurplish", 1), ("getCloudColorReddish", 1), ("getCloudColorTropical", 1), ("getCurrentStageID", 1), ("getWeatherNoise", 1), ("getRainThreshold", 1), ("getCurrentStage", 1), ("getCloudColorBlizzard", 1), ("getPrecipitationFinal", 1), ("getCloudColor", 1), ("createAndAddModdedStage", 1), ("getWeatherStages", 1), ("isRunning", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 314,
+        global: Some("WeatherStage"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(2))],
+        methods: &[("load", 1), ("save", 1), ("getStageID", 1), ("getLinearT", 1), ("setStageID", 1), ("getStageStart", 1), ("getStageCurrentStrength", 1), ("lerpEntryTo", 1), ("getStageDuration", 1), ("getStageEnd", 1), ("setTargetStrength", 1), ("setHasStartedCloud", 1), ("getParabolicT", 1), ("getHasStartedCloud", 1), ("getModID", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 315,
+        global: Some("StrLerpVal"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("values", S::Method(1)), ("valueOf", S::Method(2)), ("fromValue", S::Method(1)), ("Entry", S::Enum(315, "Entry", 0)), ("Target", S::Enum(315, "Target", 1)), ("NextTarget", S::Enum(315, "NextTarget", 2)), ("None", S::Enum(315, "None", 3))],
+        methods: &[("getValue", 1), ("name", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("compareTo", 2), ("describeConstable", 1), ("getDeclaringClass", 1), ("ordinal", 1), ("getClass", 1)],
     },
 ];
 

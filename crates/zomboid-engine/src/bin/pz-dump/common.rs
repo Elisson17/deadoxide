@@ -3798,55 +3798,46 @@ pub fn uuid_string(id: (i64, i64)) -> String {
     )
 }
 
-/// ClimateProbe.java's scenarios on the ported ClimateManager: the same clock core, season timer and
-/// `ClimateManager.update` per tick, printing the same lines (floats as `Float.toString`).
-///
-/// The inputs the probe reads from the booted original dedicated server and prints in its SETUP line (the sandbox's
-/// Rain, climate and fog cycles, day/night cycle, fog quality, the meta grid bounds of the harness's world, the game
-/// mode) are fixed here to what that line shows; the diff checks them against the original.
-pub fn climate(root: &Path, scenarios: &[String]) -> Result<String, String> {
-    use zomboid_engine::java::{double_to_string as d, float_to_string as f};
-    use zomboid_engine::zombie::erosion::season::erosion_season::erosion_main_season;
-    use zomboid_engine::zombie::game_time::GameTime;
-    use zomboid_engine::zombie::iso::weather::climate_color_info::ClimateColorInfo;
-    use zomboid_engine::zombie::iso::weather::climate_forecaster::ForecastValue;
-    use zomboid_engine::zombie::iso::weather::climate_main_lua::apply_climate_main;
-    use zomboid_engine::zombie::iso::weather::climate_manager::{
-        AirFront, ClimateEnv, ClimateManager, BOOL_IS_SNOW, COLOR_GLOBAL_LIGHT, COLOR_NEW_FOG,
-        FLOAT_MAX,
-    };
-    use zomboid_engine::zombie::iso::weather::weather_period::WeatherPeriod;
+use zomboid_engine::java::{double_to_string, float_to_string};
+use zomboid_engine::zombie::iso::weather::climate_manager::ClimateManager;
 
-    let lua_path = root.join("media/lua/server/Climate/ClimateMain.lua");
-    let lua =
-        std::fs::read_to_string(&lua_path).map_err(|e| format!("{}: {e}", lua_path.display()))?;
-    let b = |v: bool| u8::from(v);
-    let col = |c: &ClimateColorInfo| {
-        format!(
-            "{} {} {} {} {} {} {} {}",
-            f(c.interior[0]),
-            f(c.interior[1]),
-            f(c.interior[2]),
-            f(c.interior[3]),
-            f(c.exterior[0]),
-            f(c.exterior[1]),
-            f(c.exterior[2]),
-            f(c.exterior[3])
-        )
-    };
-    let front = |fr: &AirFront| {
-        format!(
-            "{} {} {} {} {} {} {} {}",
-            fr.type_,
-            f(fr.strength),
-            f(fr.days),
-            f(fr.max_noise),
-            f(fr.total_noise),
-            f(fr.noise_cache[0]),
-            f(fr.noise_cache[1]),
-            f(fr.front_wind_angle_degrees)
-        )
-    };
+fn clim_bool(v: bool) -> u8 {
+    u8::from(v)
+}
+
+fn clim_col(
+    c: &zomboid_engine::zombie::iso::weather::climate_color_info::ClimateColorInfo,
+) -> String {
+    let all: Vec<String> = c
+        .interior
+        .iter()
+        .chain(&c.exterior)
+        .map(|v| float_to_string(*v))
+        .collect();
+    all.join(" ")
+}
+
+fn clim_front(fr: &zomboid_engine::zombie::iso::weather::climate_manager::AirFront) -> String {
+    let f = float_to_string;
+    format!(
+        "{} {} {} {} {} {} {} {}",
+        fr.type_,
+        f(fr.strength),
+        f(fr.days),
+        f(fr.max_noise),
+        f(fr.total_noise),
+        f(fr.noise_cache[0]),
+        f(fr.noise_cache[1]),
+        f(fr.front_wind_angle_degrees)
+    )
+}
+
+/// The 40 forecasts, as ClimateProbe.forecasts prints them.
+pub(crate) fn climate_forecasts(sb: &mut String, cm: &ClimateManager) {
+    use zomboid_engine::zombie::iso::weather::climate_forecaster::ForecastValue;
+    use zomboid_engine::zombie::iso::weather::weather_period::WeatherPeriod;
+    let (d, f) = (double_to_string, float_to_string);
+    let (b, front) = (clim_bool, clim_front);
     let fv = |v: &ForecastValue| {
         [
             v.day_min,
@@ -3872,55 +3863,124 @@ pub fn climate(root: &Path, scenarios: &[String]) -> Result<String, String> {
             .collect();
         format!("[{}]", l.join(","))
     };
-    let forecasts = |sb: &mut String, cm: &ClimateManager| {
-        let fc = &cm.climate_forecaster;
-        for (i, &id) in fc.forecasts.iter().enumerate() {
-            let df = &fc.days[id];
-            let wp = &df.weather_period;
-            let list: Vec<String> = df.weather_stages.iter().map(|x| x.to_string()).collect();
-            let _ = writeln!(
-                sb,
-                "FC {i} offset={} starts={} start={} end={} snow={} front={} fog={} fogStr={} fogDur={} overlap={} heavy={} storm={} tropical={} blizzard={} dawn={} dusk={} daylight={} stages=[{}]",
-                df.index_offset,
-                b(df.weather_starts),
-                f(df.weather_start_time),
-                f(df.weather_end_time),
-                b(df.chance_on_snow),
-                df.air_front_string,
-                b(df.has_fog),
-                f(df.fog_strength),
-                f(df.fog_duration),
-                fc.index_of(df.weather_overlap),
-                b(df.has_heavy_rain),
-                b(df.has_storm),
-                b(df.has_tropical_storm),
-                b(df.has_blizzard),
-                f(df.dawn),
-                f(df.dusk),
-                f(df.day_light_hours),
-                list.join(", ")
-            );
-            let _ = writeln!(
-                sb,
-                " FCA {} wp={} dur={} str={} angle={} {}",
-                front(&df.air_front),
-                b(wp.is_running),
-                d(wp.duration),
-                f(wp.get_total_strength()),
-                f(wp.get_wind_angle_degrees()),
-                stages(wp)
-            );
-            let _ = writeln!(
-                sb,
-                " FCV t={} h={} wd={} wp={} c={}",
-                fv(&df.temperature),
-                fv(&df.humidity),
-                fv(&df.wind_direction),
-                fv(&df.wind_power),
-                fv(&df.cloudiness)
-            );
+    let fc = &cm.climate_forecaster;
+    for (i, &id) in fc.forecasts.iter().enumerate() {
+        let df = &fc.days[id];
+        let wp = &df.weather_period;
+        let list: Vec<String> = df.weather_stages.iter().map(|x| x.to_string()).collect();
+        let _ = writeln!(
+            sb,
+            "FC {i} offset={} starts={} start={} end={} snow={} front={} fog={} fogStr={} fogDur={} overlap={} heavy={} storm={} tropical={} blizzard={} dawn={} dusk={} daylight={} stages=[{}]",
+            df.index_offset,
+            b(df.weather_starts),
+            f(df.weather_start_time),
+            f(df.weather_end_time),
+            b(df.chance_on_snow),
+            df.air_front_string,
+            b(df.has_fog),
+            f(df.fog_strength),
+            f(df.fog_duration),
+            fc.index_of(df.weather_overlap),
+            b(df.has_heavy_rain),
+            b(df.has_storm),
+            b(df.has_tropical_storm),
+            b(df.has_blizzard),
+            f(df.dawn),
+            f(df.dusk),
+            f(df.day_light_hours),
+            list.join(", ")
+        );
+        let _ = writeln!(
+            sb,
+            " FCA {} wp={} dur={} str={} angle={} {}",
+            front(&df.air_front),
+            b(wp.is_running),
+            d(wp.duration),
+            f(wp.get_total_strength()),
+            f(wp.get_wind_angle_degrees()),
+            stages(wp)
+        );
+        let _ = writeln!(
+            sb,
+            " FCV t={} h={} wd={} wp={} c={}",
+            fv(&df.temperature),
+            fv(&df.humidity),
+            fv(&df.wind_direction),
+            fv(&df.wind_power),
+            fv(&df.cloudiness)
+        );
+    }
+}
+
+/// The colours OnClimateManagerInit sets, as ClimateProbe.colours prints them.
+pub(crate) fn climate_colours(sb: &mut String, cm: &ClimateManager) -> Result<(), String> {
+    let col = clim_col;
+    let _ = writeln!(
+        sb,
+        "COL night {} | noMoon {} | moon {}",
+        col(&cm.col_night),
+        col(&cm.col_night_no_moon),
+        col(&cm.col_night_moon)
+    );
+    let _ = writeln!(
+        sb,
+        "COL fog {} | legacy {} | new {}",
+        col(&cm.col_fog),
+        col(&cm.col_fog_legacy),
+        col(&cm.col_fog_new)
+    );
+    let _ = writeln!(
+        sb,
+        "COL storm {} | tropical {}",
+        col(&cm.fog_tint_storm),
+        col(&cm.fog_tint_tropical)
+    );
+    let wpm = &cm.weather_period;
+    let _ = writeln!(
+        sb,
+        "COL clouds {} | {} | {} | {} | {} | {}",
+        col(&wpm.cloud_color_reddish),
+        col(&wpm.cloud_color_greenish),
+        col(&wpm.cloud_color_blueish),
+        col(&wpm.cloud_color_purplish),
+        col(&wpm.cloud_color_tropical),
+        col(&wpm.cloud_color_blizzard)
+    );
+    for seg in 0..3i32 {
+        for temp in 0..3usize {
+            for s in 0..4usize {
+                let c = cm
+                    .get_season_color(seg, temp, s)
+                    .ok_or("season colour out of range")?;
+                let _ = writeln!(sb, "SEASONCOL {seg} {temp} {s} {}", col(c));
+            }
         }
+    }
+    Ok(())
+}
+
+/// ClimateProbe.java's scenarios on the ported ClimateManager: the same clock core, season timer and
+/// `ClimateManager.update` per tick, printing the same lines (floats as `Float.toString`).
+///
+/// The inputs the probe reads from the booted original dedicated server and prints in its SETUP line (the sandbox's
+/// Rain, climate and fog cycles, day/night cycle, fog quality, the meta grid bounds of the harness's world, the game
+/// mode) are fixed here to what that line shows; the diff checks them against the original.
+pub fn climate(root: &Path, scenarios: &[String]) -> Result<String, String> {
+    use zomboid_engine::java::{double_to_string as d, float_to_string as f};
+    use zomboid_engine::zombie::erosion::season::erosion_season::erosion_main_season;
+    use zomboid_engine::zombie::game_time::GameTime;
+    use zomboid_engine::zombie::iso::weather::climate_main_lua::apply_climate_main;
+    use zomboid_engine::zombie::iso::weather::climate_manager::{
+        ClimateEnv, BOOL_IS_SNOW, COLOR_GLOBAL_LIGHT, COLOR_NEW_FOG, FLOAT_MAX,
     };
+
+    let lua_path = root.join("media/lua/server/Climate/ClimateMain.lua");
+    let lua =
+        std::fs::read_to_string(&lua_path).map_err(|e| format!("{}: {e}", lua_path.display()))?;
+    let b = clim_bool;
+    let col = clim_col;
+    let front = clim_front;
+    let forecasts = climate_forecasts;
 
     let mut sb = String::new();
     for spec in scenarios {
@@ -4045,47 +4105,7 @@ pub fn climate(root: &Path, scenarios: &[String]) -> Result<String, String> {
             ts.map_max_y,
             rand.id()
         );
-        let _ = writeln!(
-            sb,
-            "COL night {} | noMoon {} | moon {}",
-            col(&cm.col_night),
-            col(&cm.col_night_no_moon),
-            col(&cm.col_night_moon)
-        );
-        let _ = writeln!(
-            sb,
-            "COL fog {} | legacy {} | new {}",
-            col(&cm.col_fog),
-            col(&cm.col_fog_legacy),
-            col(&cm.col_fog_new)
-        );
-        let _ = writeln!(
-            sb,
-            "COL storm {} | tropical {}",
-            col(&cm.fog_tint_storm),
-            col(&cm.fog_tint_tropical)
-        );
-        let wpm = &cm.weather_period;
-        let _ = writeln!(
-            sb,
-            "COL clouds {} | {} | {} | {} | {} | {}",
-            col(&wpm.cloud_color_reddish),
-            col(&wpm.cloud_color_greenish),
-            col(&wpm.cloud_color_blueish),
-            col(&wpm.cloud_color_purplish),
-            col(&wpm.cloud_color_tropical),
-            col(&wpm.cloud_color_blizzard)
-        );
-        for seg in 0..3i32 {
-            for temp in 0..3usize {
-                for s in 0..4usize {
-                    let c = cm
-                        .get_season_color(seg, temp, s)
-                        .ok_or("season colour out of range")?;
-                    let _ = writeln!(sb, "SEASONCOL {seg} {temp} {s} {}", col(c));
-                }
-            }
-        }
+        climate_colours(&mut sb, &cm)?;
         forecasts(&mut sb, &cm);
 
         let mut minutes_mod = ((gt.time_of_day - gt.time_of_day as i32 as f32) * 60.0) as i32 / 10;
@@ -5657,38 +5677,90 @@ pub enum MenuFrame {
 /// ClockDrawProbe's scenarios: size, 24 h, date format, celsius, time of day, day, month, digital, alarm set,
 /// ringing, a clock player, the air temperature.
 #[allow(clippy::type_complexity)]
-const CLOCK_SCENARIOS: [(i32, bool, i32, bool, f32, i32, i32, bool, bool, bool, bool, f32); 9] = [
-    (2, false, 1, true, 9.5, 12, 6, false, false, false, false, 0.0),
-    (2, false, 2, true, 15.75, 0, 0, true, true, false, false, 0.0),
-    (1, true, 1, true, 0.25, 30, 11, true, false, true, false, 0.0),
-    (1, false, 1, true, 12.0, 4, 1, false, false, false, false, 0.0),
-    (2, false, 1, true, 13.99, 5, 2, true, false, false, true, -3.5),
+const CLOCK_SCENARIOS: [(
+    i32,
+    bool,
+    i32,
+    bool,
+    f32,
+    i32,
+    i32,
+    bool,
+    bool,
+    bool,
+    bool,
+    f32,
+); 9] = [
+    (
+        2, false, 1, true, 9.5, 12, 6, false, false, false, false, 0.0,
+    ),
+    (
+        2, false, 2, true, 15.75, 0, 0, true, true, false, false, 0.0,
+    ),
+    (
+        1, true, 1, true, 0.25, 30, 11, true, false, true, false, 0.0,
+    ),
+    (
+        1, false, 1, true, 12.0, 4, 1, false, false, false, false, 0.0,
+    ),
+    (
+        2, false, 1, true, 13.99, 5, 2, true, false, false, true, -3.5,
+    ),
     (2, true, 2, false, 23.5, 8, 9, true, true, false, true, 21.3),
-    (1, false, 1, false, 6.2, 17, 3, true, false, false, true, 35.0),
-    (1, false, 1, true, 18.0, 27, 7, true, false, false, true, 104.2),
-    (2, false, 1, true, 10.0, 1, 1, true, false, false, false, 0.0),
+    (
+        1, false, 1, false, 6.2, 17, 3, true, false, false, true, 35.0,
+    ),
+    (
+        1, false, 1, true, 18.0, 27, 7, true, false, false, true, 104.2,
+    ),
+    (
+        2, false, 1, true, 10.0, 1, 1, true, false, false, false, 0.0,
+    ),
 ];
 
 /// ClockDrawProbe: the Rust zombie::ui::clock::Clock for each scenario, the TextureDraws it queued.
-fn clock_scenarios(lm: &zomboid_engine::zombie::lua::lua_manager::LuaManager) -> Result<String, String> {
+fn clock_scenarios(
+    lm: &zomboid_engine::zombie::lua::lua_manager::LuaManager,
+) -> Result<String, String> {
     use zomboid_engine::zombie::ui::clock::{Clock, ClockEnv, ClockState, ClockTextures};
     let client = lm.statics.state.client.borrow();
     let c = client.as_ref().ok_or("no client startup")?;
     let mut textures = c.textures.borrow_mut();
     // the textures the clock asks for, loaded before the frame (ClockDrawProbe does the same by hand)
     for f in [
-        "ClockLargeBackground", "ClockSmallBackground", "ClockDivideLarge", "ClockDivideMedium", "DateDivideMedium",
-        "DateDivideSmall", "ClockDigitsMediumMinus", "ClockDigitsSmallMinus", "ClockDigitsMediumDot",
-        "ClockDigitsSmallDot", "ClockDigitsMediumC", "ClockDigitsSmallC", "ClockDigitsMediumF", "ClockDigitsSmallF",
-        "ClockDigitsMediumE", "ClockDigitsSmallE", "ClockAmLarge", "ClockAmMedium", "ClockPmLarge", "ClockPmMedium",
-        "ClockAlarmLargeSet", "ClockAlarmMediumSet", "ClockAlarmLargeSound", "ClockAlarmMediumSound",
+        "ClockLargeBackground",
+        "ClockSmallBackground",
+        "ClockDivideLarge",
+        "ClockDivideMedium",
+        "DateDivideMedium",
+        "DateDivideSmall",
+        "ClockDigitsMediumMinus",
+        "ClockDigitsSmallMinus",
+        "ClockDigitsMediumDot",
+        "ClockDigitsSmallDot",
+        "ClockDigitsMediumC",
+        "ClockDigitsSmallC",
+        "ClockDigitsMediumF",
+        "ClockDigitsSmallF",
+        "ClockDigitsMediumE",
+        "ClockDigitsSmallE",
+        "ClockAmLarge",
+        "ClockAmMedium",
+        "ClockPmLarge",
+        "ClockPmMedium",
+        "ClockAlarmLargeSet",
+        "ClockAlarmMediumSet",
+        "ClockAlarmLargeSound",
+        "ClockAlarmMediumSound",
     ] {
         let _ = textures.get_shared_texture(&c.fs, Some(&format!("media/ui/ClockAssets/{f}.png")));
     }
     for sz in ["Large", "Medium", "Small"] {
         for d in 0..10 {
-            let _ = textures
-                .get_shared_texture(&c.fs, Some(&format!("media/ui/ClockAssets/ClockDigits{sz}{d}.png")));
+            let _ = textures.get_shared_texture(
+                &c.fs,
+                Some(&format!("media/ui/ClockAssets/ClockDigits{sz}{d}.png")),
+            );
         }
     }
     textures.finish_loading();
@@ -5716,7 +5788,10 @@ fn clock_scenarios(lm: &zomboid_engine::zombie::lua::lua_manager::LuaManager) ->
         };
         let (from_ui, from_main) = {
             let sr = lm.statics.state.sprite_renderer.borrow();
-            (sr.populating.state_ui.num_sprites, sr.populating.main.num_sprites)
+            (
+                sr.populating.state_ui.num_sprites,
+                sr.populating.main.num_sprites,
+            )
         };
         {
             let mut sr = lm.statics.state.sprite_renderer.borrow_mut();

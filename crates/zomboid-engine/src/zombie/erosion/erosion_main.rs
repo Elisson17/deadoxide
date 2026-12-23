@@ -208,6 +208,11 @@ impl ErosionMain {
         }
     }
 
+    /// `ErosionIceQueen.instance.setSnow(isSnow)`
+    pub fn ice_queen_set_snow(&mut self, sm: &mut IsoSpriteManager, is_snow: bool) {
+        self.ice_queen.set_snow(sm, is_snow);
+    }
+
     /// zombie.erosion.ErosionMain.isSnow
     pub fn ice_queen_is_snow(&self) -> bool {
         self.ice_queen.is_snow()

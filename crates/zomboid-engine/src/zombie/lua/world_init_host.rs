@@ -59,7 +59,6 @@ use crate::zombie::iso::map_meta::{MapMeta, MetaSide};
 use crate::zombie::iso::map_zone::MapZone;
 use crate::zombie::iso::meta_tracker::{self, Alarm, Helicopter};
 use crate::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager;
-use crate::zombie::iso::weather::climate_manager::ClimateManager;
 use crate::zombie::iso::world_init::{IsoWorldInit, WorldInitHost};
 use crate::zombie::iso::world_streamer::{ChunkLoadHost, WorldStreamer};
 use crate::zombie::iso::worldgen::world_gen_params::{LoadResult, WorldGenParams};
@@ -157,8 +156,8 @@ pub struct WorldLoad {
     pub meta_grid: Option<IsoMetaGrid>,
     /// WorldGenParams.INSTANCE after its load
     pub world_gen: WorldGenParams,
-    /// GameTime.instance and ClimateManager after `GameTime.load` (None: no `map_t.bin`)
-    pub game_time: Option<(GameTime, ClimateManager)>,
+    /// The state of the singletons `world_start` answers for
+    pub start: super::world_start::WorldStart,
     /// What `IsoMetaGrid.load` read from `map_meta.bin` besides the grid's rooms and buildings (None: no file)
     pub map_meta: Option<MapMeta>,
     /// What `IsoMetaGrid.load("map_zone.bin", loadZone)` read (None: no file)
@@ -252,7 +251,7 @@ impl Default for WorldLoad {
             world: Default::default(),
             meta_grid: None,
             world_gen: Default::default(),
-            game_time: None,
+            start: Default::default(),
             map_meta: None,
             map_zone: None,
             map_animals: None,
@@ -440,9 +439,9 @@ impl ChunkLoadHost for ChunkHost<'_> {
     }
 }
 
-struct Session<'a> {
-    s: &'a mut MenuSession,
-    load: &'a mut WorldLoad,
+pub(super) struct Session<'a> {
+    pub(super) s: &'a mut MenuSession,
+    pub(super) load: &'a mut WorldLoad,
 }
 
 fn base(label: &str) -> &str {
@@ -585,7 +584,7 @@ impl Session<'_> {
     }
 
     /// SandboxOptions.instance (made on first use, as the Lua sees it).
-    fn sandbox(
+    pub(super) fn sandbox(
         &mut self,
     ) -> Result<std::rc::Rc<super::exposed_methods::SandboxOptionsObject>, String> {
         let lm = &mut self.s.lm;
@@ -655,7 +654,9 @@ impl Session<'_> {
     }
 
     /// The session's ScriptManager.instance.
-    fn client(&self) -> Result<std::rc::Rc<crate::zombie::game_window::ClientStartup>, String> {
+    pub(super) fn client(
+        &self,
+    ) -> Result<std::rc::Rc<crate::zombie::game_window::ClientStartup>, String> {
         let client = self.s.lm.statics.state.client.borrow().clone();
         client
             .filter(|c| c.shared.get().is_some())
@@ -1160,29 +1161,27 @@ impl Session<'_> {
             return;
         };
         let mut gt = self.s.game_time();
-        let mut cm = self.s.loading.climate.take().unwrap_or_default();
         let mut core = std::mem::take(&mut self.load.poisonous);
         let mut log = Vec::new();
-        let r = gt.load(
-            &data,
-            self.load.world.saved_world_version,
-            MetaSide::SinglePlayer,
-            &mut core,
-            &mut cm,
-            &mut log,
-        );
+        let version = self.load.world.saved_world_version;
+        let statics = self.s.lm.statics.clone();
+        let r = super::exposed_game_time::with_climate(&statics, |cm| {
+            gt.load(
+                &data,
+                version,
+                MetaSide::SinglePlayer,
+                &mut core,
+                cm,
+                &mut log,
+            )
+        })
+        .and_then(|r| r);
         self.load.poisonous = core;
         self.load.logged.extend(log);
         if let Err(e) = r {
             self.load.logged.push(e);
         }
-        let statics = &self.s.lm.statics;
-        super::exposed_game_time::with_game_time(statics, |g| *g = gt.clone());
-        super::exposed_game_time::set_climate(
-            statics,
-            super::exposed_game_time::ClimateReading::of(&cm),
-        );
-        self.load.game_time = Some((gt, cm));
+        super::exposed_game_time::with_game_time(&statics, |g| *g = gt);
     }
 
     /// zombie.vehicles.VehiclesDB2.init on the save's folder; without a save name (the forced `--loading` preview) as
@@ -1374,7 +1373,7 @@ impl Session<'_> {
         self.s.fire("OnInitSeasons", &[season])
     }
 
-    fn ensure_chunk_tables(&mut self) {
+    pub(super) fn ensure_chunk_tables(&mut self) {
         if self.load.chunk_tables.borrow().is_some() {
             return;
         }
@@ -1395,14 +1394,24 @@ impl Session<'_> {
             .and_then(|c| c.shared.get())
             .map(|s| &s.scripts)
             .ok_or("ScriptManager.instance before GameWindow.initShared")?;
-        let (mut sprites, alias, tile_definitions, log) =
-            IsoWorld::load_tile_definition_tables(&root, scripts, &|_| false)?;
+        // IsoWorld.init's own steps up to here, else (a caller that did not go through them) all of them now
+        let (sprites, alias, tile_definitions, log) = match self.load.start.tiles.take() {
+            Some(mut t) => {
+                t.post_tile_definitions(scripts);
+                self.load.start.tiles_to_finish = true;
+                (t.sprites, t.alias, t.tile_definitions, t.log)
+            }
+            None => {
+                let (mut sprites, alias, definitions, mut log) =
+                    IsoWorld::load_tile_definition_tables(&root, scripts, &|_| false)?;
+                // TileGeometryManager.loadedTileDefinitions: a server never reads the file (GameWindow.init does)
+                log.extend(tile_geometry_file::load(&root, &mut sprites, &alias).err());
+                (sprites, alias, definitions, log)
+            }
+        };
         self.load.sprite_config_errors =
             log.iter().any(|l| l.starts_with("SpriteConfig of entity "));
         self.load.logged.extend(log);
-        // TileGeometryManager.loadedTileDefinitions: a server never reads the file (GameWindow.init does)
-        let geometry = tile_geometry_file::load(&root, &mut sprites, &alias);
-        self.load.logged.extend(geometry.err());
         let dictionary = match self.read_save_file("WorldDictionary.bin") {
             Some(data) => Some(DictionaryData::load_from_byte_buffer(&data)?),
             None => None,
@@ -1664,6 +1673,9 @@ impl WorldInitHost for Session<'_> {
         {
             self.s.lm.statics.state.game.borrow_mut().game_map = map.to_string();
             return Ok(());
+        }
+        if let Some(r) = self.world_start_call(label) {
+            return r;
         }
         match label {
             "Lua.LuaEventManager.triggerEvent(OnInitWorld)" => {
@@ -2062,6 +2074,10 @@ impl WorldInitHost for Session<'_> {
                 self.sandbox()?;
                 return Ok(true);
             }
+            "iso.sprite.IsoSpriteManager.AddSprite" => {
+                self.add_missing_tile_sprite();
+                return Ok(true);
+            }
             "iso.IsoGridSquare.getRoom" => return Ok(self.spawn_room().is_some()),
             // IsoRoom.building and SurvivorDesc's profession are never null here
             "iso.areas.IsoRoom.getBuilding"
@@ -2074,6 +2090,7 @@ impl WorldInitHost for Session<'_> {
             "core.Core.getInstance"
             | "GameTime.getInstance"
             | "basements.Basements.getInstance"
+            | "iso.weather.ClimateManager.getInstance"
             | "buildingRooms.BuildingRoomsEditor.getInstance"
             | "iso.BrokenFences.getInstance"
             | "statistics.StatisticsManager.getInstance" => return Ok(true),
@@ -2207,6 +2224,18 @@ pub(super) fn iso_world_init(s: &mut MenuSession) -> Result<(), String> {
 }
 
 impl MenuSession {
+    /// One call of IsoWorld.init (its label in `iso::world_init`) again on this session's world, for the oracle cases.
+    pub fn world_init_call(&mut self, label: &str) -> Result<(), String> {
+        let mut load = std::mem::take(&mut self.world_load);
+        let mut session = Session {
+            s: self,
+            load: &mut load,
+        };
+        let r = session.call(label);
+        self.world_load = load;
+        r
+    }
+
     /// The player row `sql_id` of `db`, read as IsoCell.LoadPlayer reads it.
     pub(super) fn read_saved_player(&mut self, db: &Path, sql_id: i32) -> Option<IsoPlayer> {
         let mut load = std::mem::take(&mut self.world_load);

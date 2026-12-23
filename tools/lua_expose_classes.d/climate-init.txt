@@ -1,0 +1,3 @@
+# OnClimateManagerInit (ClimateMain.lua): the colours it sets
+zombie.iso.weather.ClimateColorInfo
+zombie.iso.weather.WeatherPeriod

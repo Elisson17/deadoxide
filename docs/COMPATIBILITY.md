@@ -4056,3 +4056,23 @@ The Info, Skills, Health, Protection and Temperature tabs run the game's own Lua
   storyselect, luaboot, luagame, msstartup, menuscreens, mapzone, animalzones and chunkload identical. Engine tests pass but the
   path-dependent goldens `luagame` and `msstartup` in a worktree. Not checked: the client window, the `zomboid-client` /
   `zomboid-scene` build.
+
+## The tile definitions and the climate of a loading world (2026-12-23)
+
+- Measured: `sh tools/oracle.sh worldstart`, 903 lines identical to the original classes on one save. Compared: the three window sprite
+  maps of `IsoWorld.loadedTileDefinitions` (244, 24 and 244 sprites); a new `ClimateManager` whose `OnClimateManagerInit` handler is the
+  game's own `ClimateMain.lua`, after `GameTime.load` and `init` (offsets, every colour the handler sets, the 40 forecasts, the 13 float
+  channels); `postCellLoadSetSnow` with the save's state replaced by 20 combinations of snow, winter sprites and the sandbox option
+  (the cell's target, `ErosionIceQueen`, the sprites with a snow sprite); `ImprovedFog.init` for four fog values; `WeatherFxMask.init`'s
+  sprites and flags; `ObjectRenderEffects`: 600 frames of the wind, rustle, door and tree-hit effects with fixed wind and seed.
+- `IsoWorld.init` now makes the tile definitions one step at a time, in the original's order (`TileDefinitionLoad`), and the session has one
+  `ClimateManager` from `GameLoadingState` on. `menu_session`'s new-game test asserts that none of these calls is reported.
+- `ZomboidFileSystem.loadModTileDefs` and its property strings read the active mods' files; the session never loads mods and no oracle covers it.
+- PLACEHOLDER: `zomboid-client`'s live climate still reads `ClimateMain.lua` as text (`climate_main_lua`), not through the event.
+- NOT PORTED: `HasLightOnSprite` (no texture is looked up here), the sprite model, tile depth and attached-animation parts of
+  `loadedTileDefinitions`; drawing the weather masks and the fog, `WeatherFxMask`'s 30,000 preallocated masks and GL texture ids; the
+  other getters of `ClimateColorInfo` and `WeatherPeriod`.
+- PORTED BUT NOT READ YET: the wind effects, the fog and the masks (the client draws its own).
+- Checks: worldstart, climate, tiledefs, newworldstate, forageinit, newgamerules, luasprites, worldinit and gameloading identical. Engine
+  tests pass but the path-dependent goldens `luagame` and `msstartup` in a worktree. Not checked: the client window, the
+  `zomboid-client` / `zomboid-scene` build.

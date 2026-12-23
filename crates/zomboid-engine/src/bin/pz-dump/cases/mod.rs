@@ -152,6 +152,7 @@ cases! {
     worlditem,
     worldinit,
     worldmapview,
+    worldstart,
     xui,
     zombie,
     zombieai,

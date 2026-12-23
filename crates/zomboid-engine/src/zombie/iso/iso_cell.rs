@@ -25,6 +25,8 @@ pub struct IsoCell {
     pub temp_player_cutaway_room_ids: [Vec<i64>; 4],
     /// IsoCell.tempPrevPlayerCutawayRoomIds
     pub temp_prev_player_cutaway_room_ids: [Vec<i64>; 4],
+    /// IsoCell.snowFracTarget
+    pub snow_frac_target: i32,
 }
 
 impl IsoCell {
@@ -47,7 +49,13 @@ impl IsoCell {
             player_cutaways_dirty: [false; 4],
             temp_player_cutaway_room_ids: Default::default(),
             temp_prev_player_cutaway_room_ids: Default::default(),
+            snow_frac_target: 0,
         }
+    }
+
+    /// zombie.iso.IsoCell.setSnowTarget, `enable_snow_on_ground`: SandboxOptions.instance.enableSnowOnGround.
+    pub fn set_snow_target(&mut self, target: i32, enable_snow_on_ground: bool) {
+        self.snow_frac_target = if enable_snow_on_ground { target } else { 0 };
     }
 
     /// zombie.iso.IsoCell.setCacheChunk(IsoChunk): reads GameServer.server and returns on both branches (bytecode

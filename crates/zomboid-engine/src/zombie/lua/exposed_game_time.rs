@@ -8,6 +8,8 @@ use super::exposed_methods::{hash, ret, ret_float, ud, want_args, with_this};
 use super::exposer::{class_named, Imp, JavaStatics};
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, Userdata};
 use crate::zombie::game_time::GameTime;
+use crate::zombie::iso::weather::climate_main_lua::Target;
+use crate::zombie::iso::weather::climate_manager::ClimateManager;
 
 const GAME_TIME: &str = "zombie.GameTime";
 
@@ -27,7 +29,7 @@ impl Userdata for GameTimeObject {
     }
 }
 
-const CLIMATE_MANAGER: &str = "zombie.iso.weather.ClimateManager";
+pub(super) const CLIMATE_MANAGER: &str = "zombie.iso.weather.ClimateManager";
 
 impl ClimateReading {
     pub const ZERO: ClimateReading = ClimateReading {
@@ -120,12 +122,18 @@ fn climate(s: &Rc<JavaStatics>) -> ClimateReading {
     };
     u.as_any()
         .downcast_ref::<ClimateManagerObject>()
-        .map_or(ClimateReading::ZERO, |c| c.0.get())
+        .map_or(ClimateReading::ZERO, |c| c.reading.get())
 }
 
-/// zombie.iso.weather.ClimateManager.instance as a Lua value: the readings the world scene sets each frame.
+/// zombie.iso.weather.ClimateManager.instance as a Lua value: the readings the world scene sets each frame, and the
+/// manager itself as the load made it (its colours and forecast; the scene's own one goes on from the save).
 #[derive(Default)]
-pub struct ClimateManagerObject(std::cell::Cell<ClimateReading>);
+pub struct ClimateManagerObject {
+    reading: std::cell::Cell<ClimateReading>,
+    pub(super) manager: RefCell<ClimateManager>,
+    /// The Lua values of its colours and of its WeatherPeriod (None), made at first use
+    pub(super) parts: RefCell<Vec<(Option<Target>, Object)>>,
+}
 
 impl Userdata for ClimateManagerObject {
     fn class(&self) -> &'static JavaClass {
@@ -144,7 +152,7 @@ pub fn set_climate(s: &Rc<JavaStatics>, reading: ClimateReading) {
     if let Object::Userdata(u) = super::exposed_methods::singleton(s, class_named(CLIMATE_MANAGER))
     {
         if let Some(c) = u.as_any().downcast_ref::<ClimateManagerObject>() {
-            c.0.set(reading);
+            c.reading.set(reading);
         }
     }
 }
@@ -154,14 +162,37 @@ pub(super) fn new_game_time(s: &JavaStatics) {
     s.set_singleton(GAME_TIME, ud(Rc::new(GameTimeObject::default())));
 }
 
-/// `ClimateManager.setInstance(new ClimateManager())`: a new Lua value, reading `manager`.
-pub(super) fn new_climate(
-    s: &JavaStatics,
-    manager: &crate::zombie::iso::weather::climate_manager::ClimateManager,
-) {
-    let object = ClimateManagerObject::default();
-    object.0.set(ClimateReading::of(manager));
-    s.set_singleton(CLIMATE_MANAGER, ud(Rc::new(object)));
+/// A ClimateManager as a new Lua value.
+pub(super) fn climate_object(manager: ClimateManager) -> Object {
+    ud(Rc::new(ClimateManagerObject {
+        reading: std::cell::Cell::new(ClimateReading::of(&manager)),
+        manager: RefCell::new(manager),
+        parts: RefCell::default(),
+    }))
+}
+
+/// `ClimateManager.setInstance(object)`
+pub(super) fn set_climate_instance(s: &JavaStatics, object: Object) {
+    s.set_singleton(CLIMATE_MANAGER, object);
+}
+
+/// Runs `f` on `ClimateManager.instance`; what the Lua reads of it follows. `Err`: the instance is not one.
+pub fn with_climate<R>(
+    s: &Rc<JavaStatics>,
+    f: impl FnOnce(&mut ClimateManager) -> R,
+) -> Result<R, String> {
+    let instance = super::exposed_methods::singleton(s, class_named(CLIMATE_MANAGER));
+    let Object::Userdata(u) = &instance else {
+        return Err("no ClimateManager".into());
+    };
+    let c = u
+        .as_any()
+        .downcast_ref::<ClimateManagerObject>()
+        .ok_or("no ClimateManager")?;
+    let mut manager = c.manager.borrow_mut();
+    let r = f(&mut manager);
+    c.reading.set(ClimateReading::of(&manager));
+    Ok(r)
 }
 
 /// The ClimateManager getters (NOT PORTED: the current day's season, the wind's angle, the colours and the character temperature).
@@ -170,7 +201,7 @@ fn climate_method(name: &str) -> Option<Imp> {
         ($f:ident) => {
             |_, _, cf, n| {
                 want_args(n, true, 0)?;
-                let v = with_this!(cf, ClimateManagerObject, c, c.0.get().$f);
+                let v = with_this!(cf, ClimateManagerObject, c, c.reading.get().$f);
                 ret_float(cf, v)
             }
         };
@@ -186,7 +217,7 @@ fn climate_method(name: &str) -> Option<Imp> {
         // ClimateManager.getSeason: `currentDay`'s season, else `season` (ErosionMain's) while there is no day yet
         "getSeason" => |s, _, cf, n| {
             want_args(n, true, 0)?;
-            let day = with_this!(cf, ClimateManagerObject, c, c.0.get().has_current_day);
+            let day = with_this!(cf, ClimateManagerObject, c, c.reading.get().has_current_day);
             if day {
                 return Err(super::item_place::not_ported("DayInfo.season"));
             }

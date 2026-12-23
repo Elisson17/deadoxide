@@ -1422,6 +1422,9 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::exposed_server_settings::instance_method(class, name) {
         return Some(f);
     }
+    if let Some(f) = super::exposed_climate::instance_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_game_time::instance_method(class, name) {
         return Some(f);
     }

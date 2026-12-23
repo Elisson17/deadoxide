@@ -20,8 +20,6 @@ use crate::zombie::iso::iso_puddles::IsoPuddles;
 use crate::zombie::iso::iso_water::IsoWater;
 use crate::zombie::iso::los_util::LosUtil;
 use crate::zombie::iso::sprite::sky_box::SkyBox;
-use crate::zombie::iso::weather::climate_main_lua::apply_climate_main;
-use crate::zombie::iso::weather::climate_manager::ClimateManager;
 use crate::zombie::ui::screen_fader::ScreenFader;
 use crate::zombie::ui::text_manager::TextManager;
 use crate::zombie::ui::tutorial_manager::TutorialManager;
@@ -63,8 +61,6 @@ pub struct Loading {
     pub vehicle_textures: Vec<(String, Vec<SkinTextures<TextureRef>>)>,
     /// TutorialManager.instance (None is null)
     pub tutorial: Option<TutorialManager>,
-    /// ClimateManager.instance as made for this load, until `GameTime.load` reads the save into it
-    pub climate: Option<ClimateManager>,
 }
 
 /// Texture.getSharedTexture(name): null without a client's startup.
@@ -897,30 +893,9 @@ impl GameLoadingHost for MenuSession {
         Ok(())
     }
     /// `ClimateManager.setInstance(new ClimateManager())`: the constructor draws from the session's `Rand` and fires
-    /// `OnClimateManagerInit`. That event is not fired in Lua (its ClimateColorInfo and WeatherPeriod are not exposed):
-    /// the game's one handler, ClimateMain.lua's, is replayed from the player's file (`apply_climate_main`).
+    /// `OnClimateManagerInit`.
     fn new_climate_manager(&mut self) -> Result<(), String> {
-        let client = self.lm.statics.state.client.borrow().clone();
-        let mut climate = match client.as_ref() {
-            Some(c) => ClimateManager::new(&mut *c.rand_standard.borrow_mut()),
-            None => ClimateManager::default(),
-        };
-        self.not_ported("Lua.LuaEventManager.triggerEvent(OnClimateManagerInit)");
-        let file = self
-            .lm
-            .loader
-            .borrow()
-            .game_root()
-            .join("media/lua/server/Climate/ClimateMain.lua");
-        let applied = std::fs::read_to_string(&file)
-            .map_err(|e| format!("{}: {e}", file.display()))
-            .and_then(|lua| apply_climate_main(&mut climate, &lua));
-        if let Err(e) = applied {
-            // as a handler's error: logged, the manager stays
-            self.boot_errors.push(format!("OnClimateManagerInit: {e}"));
-        }
-        super::exposed_game_time::new_climate(&self.lm.statics, &climate);
-        self.loading.climate = Some(climate);
+        super::world_start::new_climate_manager(self);
         Ok(())
     }
     /// IsoWorld.instance.getSpawnRegion()
@@ -986,8 +961,19 @@ impl GameLoadingHost for MenuSession {
     fn start_loading_physics_meshes(&mut self) -> Result<(), String> {
         self.stub("core.physics.Bullet.startLoadingPhysicsMeshes")
     }
-    fn load_texture(&mut self, _path: &str, _flags: Option<i32>) -> Result<(), String> {
-        self.stub("core.textures.Texture.getSharedTexture (world textures)")
+    /// Texture.getSharedTexture(path[, flags]): the texture enters the shared table. The flags are TextureID's (how the
+    /// image goes to GL), which the port's textures do not carry.
+    fn load_texture(&mut self, path: &str, _flags: Option<i32>) -> Result<(), String> {
+        let client = self.lm.statics.state.client.borrow().clone();
+        if let Some(c) = client {
+            c.textures
+                .borrow_mut()
+                .get_shared_texture(&c.fs, Some(path));
+        }
+        Ok(())
+    }
+    fn take_game_loading_string(&mut self) -> Option<String> {
+        self.world_load.start.game_loading_string.take()
     }
     fn fbo_game_loaded(&mut self) -> Result<(), String> {
         Ok(())
