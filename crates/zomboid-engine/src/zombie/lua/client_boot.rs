@@ -831,6 +831,10 @@ impl MenuSession {
         if self.lm.statics.state.forced_loading.take() {
             self.start_loading();
         }
+        // GameWindow.logic: SinglePlayerServer.update and SinglePlayerClient.update, an exception logged
+        let statics = self.lm.statics.clone();
+        let r = super::exposed_global_objects::single_player_update(&statics, &mut self.lm.thread);
+        self.world_load.logged.extend(r.err());
         self.with_states(|m, s| m.update(s))?;
         // SpeedControls.SetCurrentGameSpeed's SoundManager.setMusicState
         let music = super::exposed_ui::ui_manager(&self.lm.statics)

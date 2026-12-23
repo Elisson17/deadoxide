@@ -1,6 +1,6 @@
 //! The exposed API the game's `media/lua/server` reaches while loading: the tile, container and fence registries
 //! (TileOverlays, ContainerOverlays, BentFences, BrokenFences), MapObjects, WorldGenUtils, ItemPickerJava.KeyNamer,
-//! RandomizedWorldBase's clutter lists (through getWorld()), LuaEventManager.AddEvent, SGlobalObjects and the
+//! RandomizedWorldBase's clutter lists (through getWorld()), LuaEventManager.AddEvent and the
 //! character state singletons. Same conventions as `exposed_methods`.
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -190,16 +190,6 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
         ("zombie.Lua.MapObjects", "OnLoadWithSprite") => {
             |s, _, cf, n| map_objects_add(s, cf, n, true)
         }
-        // No system is registered before the game starts (OnSGlobalObjectSystemInit).
-        ("zombie.globalObjects.SGlobalObjects", "getSystemCount") => |_, _, cf, _| ret_int(cf, 0),
-        ("zombie.globalObjects.SGlobalObjects", "getSystemByIndex") => |_, _, cf, _| {
-            int_arg(cf, 0)?;
-            ret(cf, Object::Nil)
-        },
-        ("zombie.globalObjects.SGlobalObjects", "getSystemByName") => |_, _, cf, _| {
-            string_arg(cf, 0)?;
-            ret(cf, Object::Nil)
-        },
         _ => return None,
     })
 }

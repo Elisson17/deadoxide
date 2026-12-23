@@ -62,7 +62,7 @@ use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 316] = [
+pub static JAVA_CLASSES: [JavaClass; 318] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -381,10 +381,12 @@ pub static JAVA_CLASSES: [JavaClass; 316] = [
     JavaClass { name: "zombie.iso.weather.WeatherPeriod", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.iso.weather.WeatherPeriod$WeatherStage", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.iso.weather.WeatherPeriod$StrLerpVal", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.globalObjects.SGlobalObject", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.globalObjects.CGlobalObject", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 281] = [
+pub static CLASSES: [Exposed; 283] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -2351,6 +2353,20 @@ pub static CLASSES: [Exposed; 281] = [
         has_metatable: true,
         statics: &[("class", S::Class), ("values", S::Method(1)), ("valueOf", S::Method(2)), ("fromValue", S::Method(1)), ("Entry", S::Enum(315, "Entry", 0)), ("Target", S::Enum(315, "Target", 1)), ("NextTarget", S::Enum(315, "NextTarget", 2)), ("None", S::Enum(315, "None", 3))],
         methods: &[("getValue", 1), ("name", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("compareTo", 2), ("describeConstable", 1), ("getDeclaringClass", 1), ("ordinal", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 316,
+        global: Some("SGlobalObject"),
+        has_metatable: true,
+        statics: &[("class", S::Class)],
+        methods: &[("load", 1), ("save", 1), ("getX", 1), ("getZ", 1), ("getY", 1), ("getIsoObject", 1), ("Reset", 1), ("getSquare", 1), ("getModData", 1), ("setLocation", 1), ("isValidIsoObject", 1), ("destroyThisObject", 1), ("getSystem", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 317,
+        global: Some("CGlobalObject"),
+        has_metatable: true,
+        statics: &[("class", S::Class)],
+        methods: &[("getX", 1), ("getZ", 1), ("getY", 1), ("getIsoObject", 1), ("Reset", 1), ("getSquare", 1), ("getModData", 1), ("setLocation", 1), ("isValidIsoObject", 1), ("destroyThisObject", 1), ("getSystem", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
     },
 ];
 

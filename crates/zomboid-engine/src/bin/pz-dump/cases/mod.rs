@@ -153,6 +153,7 @@ cases! {
     worldinit,
     worldmapview,
     worldstart,
+    worldsystems,
     xui,
     zombie,
     zombieai,

@@ -81,8 +81,8 @@ pub struct State {
     pub squares: RefCell<HashMap<(i32, i32, i32), Rc<super::exposed_player::GridSquareObject>>>,
     /// The chunks (wx, wy) with a vehicle row the World Streamer loaded (`IsoChunk.vehicles` is NOT PORTED)
     pub vehicle_chunks: RefCell<Vec<(i32, i32)>>,
-    /// zombie.globalObjects.CGlobalObjects.systems
-    pub c_global_systems: RefCell<Vec<Rc<super::exposed_client::CGlobalObjectSystemObject>>>,
+    /// The systems of zombie.globalObjects, their objects and messages
+    pub global_objects: RefCell<super::exposed_global_objects::GlobalObjects>,
     /// The world load's tables (the sprites the squares' objects use), set with `world_grid`
     pub world_tables: RefCell<Option<super::world_init_host::SharedTables>>,
     /// The same of a new game until its WorldDictionary.bin is written
@@ -1170,6 +1170,9 @@ pub(super) fn registry_id(cf: &FrameRef) -> Result<&'static str, Fail> {
 }
 
 fn static_method(class: &str, name: &str) -> Option<Imp> {
+    if let Some(f) = super::exposed_global_objects::static_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_map_zones::static_method(class, name) {
         return Some(f);
     }
@@ -1420,6 +1423,9 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         return Some(f);
     }
     if let Some(f) = super::exposed_server_settings::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_global_objects::instance_method(class, name) {
         return Some(f);
     }
     if let Some(f) = super::exposed_climate::instance_method(class, name) {

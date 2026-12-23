@@ -4076,3 +4076,24 @@ The Info, Skills, Health, Protection and Temperature tabs run the game's own Lua
 - Checks: worldstart, climate, tiledefs, newworldstate, forageinit, newgamerules, luasprites, worldinit and gameloading identical. Engine
   tests pass but the path-dependent goldens `luagame` and `msstartup` in a worktree. Not checked: the client window, the
   `zomboid-client` / `zomboid-scene` build.
+
+## The systems of a loading world: global objects, fish, spawn points, chunks (2026-12-23)
+
+- Measured: `sh tools/oracle.sh worldsystems`, 402 lines identical to the original classes on one save (22 crops). Compared: the campfire,
+  farming, trough, trap and rain barrel systems with the game's own Lua on both sides (load of `gos_*.bin`, the client's initial state, new,
+  changed and removed objects, the chunk and neighbour lookups, the commands each side gets through `SinglePlayerServer/Client.update`, the
+  saved bytes); `SpawnPoints.initSinglePlayer` (points, and the south east corner of each building); `FishSchoolManager` with and without
+  `fishingData.bin` (seeds, fish and trash of 225 squares, noise, chum, nine catches, four times of day, the saved bytes and zone).
+- Trap: Vineflower also prints a double constant that fits a float as one: `5.368709E8F` in `procedureRandomFloat` is the double
+  536870912.0. Check `javap -c` for a constant with `E..F` inside double arithmetic.
+- `SGlobalObjects`, `CGlobalObjects`, their systems and objects are real for Lua now; the messages run each frame. `GameTime.getModData` is live.
+- A new game's chunks are made by `IsoChunk.LoadChunk` as Continue's are: the tables take the dictionary `WorldDictionary.init` made. The new
+  player's square is asked to the cell (it was assumed). `IsoRoom.getFreeTile` is always null: nothing in the original fills `tileList`.
+- Wired without a new measurement: `IsoRegions.init` (the reader has the `isoregion` oracle), `MapItem.LoadWorldMap`, `PolygonalMap2.init`,
+  `PlayerSpawns.addSpawn`, `RecordedMedia.handleLegacyListenedLines`, `SafeHouse.init`, `WorldConverter.convert` (backup copy; one unit test).
+- Calls that leave nothing to port in a single player session answer with a comment that says why (`world_systems.rs`): the world streamer's and
+  the light's threads, `MapCollisionData.start`, `WorldMarkers.init`, `VehicleManager`, `PopulateCellWithSurvivors`.
+- NOT PORTED: `WorldConverter.convertchunks` (saves below version 14); zombies of `reanimated.bin`; `PlayerSpawns.update`; the regions built from
+  the isoregion flags; fishing splashes and the Lua side of `FishSchoolManager`; `OnIsoObjectChangedItself`, `OnModDataChangeItself` and
+  `chunkLoaded` of the global systems; saving `gos_*.bin`, `fishingData.bin` and the time's mod data (`GameWindow.save`), so what the crops'
+  Lua changes in a session is lost when it ends.

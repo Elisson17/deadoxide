@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 pub mod fmod;
 pub mod generation;
+pub mod gnu;
 pub mod java;
 pub mod java_calendar;
 pub mod java_chars;

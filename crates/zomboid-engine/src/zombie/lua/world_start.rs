@@ -106,7 +106,7 @@ impl Session<'_> {
     }
 
     /// Runs `f` on this world's tables, with or without their dictionary (a new game's comes later).
-    fn with_tables<R>(&mut self, f: impl FnOnce(&mut ChunkTables) -> R) -> Option<R> {
+    pub(super) fn with_tables<R>(&mut self, f: impl FnOnce(&mut ChunkTables) -> R) -> Option<R> {
         self.ensure_chunk_tables();
         let mut loaded = self.load.chunk_tables.borrow_mut();
         let mut made = self.load.tables_without_dictionary.borrow_mut();

@@ -15,7 +15,11 @@ const GAME_TIME: &str = "zombie.GameTime";
 
 /// zombie.GameTime as a Lua value.
 #[derive(Default)]
-pub struct GameTimeObject(pub RefCell<GameTime>);
+pub struct GameTimeObject(
+    pub RefCell<GameTime>,
+    /// GameTime.table as Lua has it, made from the saved one by the first getModData
+    RefCell<Option<crate::se::krka::kahlua::vm::object::TableRef>>,
+);
 
 impl Userdata for GameTimeObject {
     fn class(&self) -> &'static JavaClass {
@@ -246,8 +250,18 @@ pub fn frame_step(s: &Rc<JavaStatics>, delta_time_seconds: f64) {
     }
 }
 
+/// GameTime.load gave `GameTime.instance` this state.
+pub(super) fn set_loaded_game_time(s: &Rc<JavaStatics>, loaded: GameTime) {
+    if let Object::Userdata(u) = instance(s) {
+        if let Some(g) = u.as_any().downcast_ref::<GameTimeObject>() {
+            *g.0.borrow_mut() = loaded;
+            *g.1.borrow_mut() = None;
+        }
+    }
+}
+
 /// Runs `f` on `GameTime.instance`'s state.
-pub(super) fn with_game_time(s: &Rc<JavaStatics>, f: impl FnOnce(&mut GameTime)) {
+pub fn with_game_time(s: &Rc<JavaStatics>, f: impl FnOnce(&mut GameTime)) {
     if let Object::Userdata(u) = instance(s) {
         if let Some(g) = u.as_any().downcast_ref::<GameTimeObject>() {
             f(&mut g.0.borrow_mut());
@@ -362,6 +376,19 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             want_args(n, true, 0)?;
             let h = with_this!(cf, GameTimeObject, g, g.0.borrow().get_world_age_hours());
             ret(cf, Object::Number(h))
+        },
+        // GameTime.getModData. NOT PORTED: what Lua writes there is not saved (GameWindow.save)
+        (GAME_TIME, "getModData") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let t = with_this!(cf, GameTimeObject, g, {
+                let mut live = g.1.borrow_mut();
+                let saved = || match &g.0.borrow().table {
+                    Some(t) => t.to_live(),
+                    None => s.platform.new_table(),
+                };
+                live.get_or_insert_with(saved).clone()
+            });
+            ret(cf, Object::Table(t))
         },
         (GAME_TIME, "getMonth") => |_, _, cf, n| {
             want_args(n, true, 0)?;

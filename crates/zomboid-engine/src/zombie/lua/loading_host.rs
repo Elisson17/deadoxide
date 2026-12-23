@@ -933,14 +933,17 @@ impl GameLoadingHost for MenuSession {
         println!("{message}");
     }
     fn server_global_objects_init(&mut self) -> Result<(), String> {
-        self.stub("globalObjects.SGlobalObjects.initSystems")
+        self.trigger_event("OnSGlobalObjectSystemInit");
+        super::world_init_host::server_global_objects_init(self);
+        Ok(())
     }
     fn client_global_objects_init(&mut self) -> Result<(), String> {
         self.trigger_event("OnCGlobalObjectSystemInit");
         Ok(())
     }
     fn object_picker_init(&mut self) -> Result<(), String> {
-        self.stub("iso.IsoObjectPicker.Init")
+        // it empties the lists of what the last frame drew under the mouse: the session's screen has none
+        Ok(())
     }
     /// zombie.ui.TutorialManager.init: the original's body is empty.
     fn tutorial_init(&mut self) -> Result<(), String> {

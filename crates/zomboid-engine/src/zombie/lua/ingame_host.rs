@@ -164,6 +164,12 @@ impl IngameHost for MenuSession {
                 state.world_state.borrow_mut().template_text.reset();
                 return Ok(());
             }
+            // both sides at once: the messages between them go too
+            "globalObjects.CGlobalObjects.Reset" => {
+                super::exposed_global_objects::reset(&self.lm.statics);
+                return Ok(());
+            }
+            "globalObjects.SGlobalObjects.Reset" => return Ok(()),
             "vehicles.VehicleIDMap.Reset" => {
                 self.world_load.vehicle_ids.reset();
                 return Ok(());
