@@ -1207,7 +1207,7 @@ impl Session<'_> {
     }
 
     /// `LuaEventManager.triggerEvent(name, params)` on the loading thread, which owns the Lua state: run at once.
-    fn trigger(&mut self, name: &str, params: &[Object]) -> Result<(), String> {
+    pub(super) fn trigger(&mut self, name: &str, params: &[Object]) -> Result<(), String> {
         if let Err(e) = self.s.fire(name, params) {
             eprintln!("{e}");
         }
@@ -1561,6 +1561,8 @@ impl Session<'_> {
             .as_ref()
             .and_then(|c| c.shared.get())
             .map(|s| &s.scripts);
+        let statics = self.s.lm.statics.clone();
+        let radio = statics.state.radio.borrow();
         let load = &mut *self.load;
         let tables = load.chunk_tables.clone();
         let mut tables = tables.borrow_mut();
@@ -1587,10 +1589,10 @@ impl Session<'_> {
                     recorded_media.clone(),
                     recorded_media_lua,
                 );
-                // the sprites Moveable.ReadFromWorldSprite draws a flatpack colour for. NOT WIRED: the session's
-                // ZomboidRadio channel lists (`set_radio_channels`): a radio item a chunk load creates misses its
-                // DeviceData.generatePresets draws here.
+                // the sprites Moveable.ReadFromWorldSprite draws a flatpack colour for, and the channels
+                // DeviceData.generatePresets draws for
                 items.set_flatpack_sprites(sprites, alias);
+                items.set_radio_channels(&radio.radio.names);
                 Some(ChunkData {
                     items,
                     sprites,

@@ -83,6 +83,8 @@ pub struct State {
     pub vehicle_chunks: RefCell<Vec<(i32, i32)>>,
     /// The systems of zombie.globalObjects, their objects and messages
     pub global_objects: RefCell<super::exposed_global_objects::GlobalObjects>,
+    /// ZomboidRadio.instance and its RecordedMedia
+    pub radio: RefCell<super::exposed_radio::RadioState>,
     /// The world load's tables (the sprites the squares' objects use), set with `world_grid`
     pub world_tables: RefCell<Option<super::world_init_host::SharedTables>>,
     /// The same of a new game until its WorldDictionary.bin is written
@@ -792,6 +794,9 @@ pub fn global(name: &str) -> Option<Imp> {
     if let Some(f) = super::exposed_input::global(name) {
         return Some(f);
     }
+    if let Some(f) = super::exposed_radio::global(name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_io::global(name) {
         return Some(f);
     }
@@ -1173,6 +1178,9 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::exposed_global_objects::static_method(class, name) {
         return Some(f);
     }
+    if let Some(f) = super::exposed_radio::static_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_map_zones::static_method(class, name) {
         return Some(f);
     }
@@ -1426,6 +1434,9 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         return Some(f);
     }
     if let Some(f) = super::exposed_global_objects::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_radio::instance_method(class, name) {
         return Some(f);
     }
     if let Some(f) = super::exposed_climate::instance_method(class, name) {

@@ -165,6 +165,10 @@ impl IngameHost for MenuSession {
                 return Ok(());
             }
             // both sides at once: the messages between them go too
+            "radio.ZomboidRadio.Reset" => {
+                super::exposed_radio::reset(&self.lm.statics);
+                return Ok(());
+            }
             "globalObjects.CGlobalObjects.Reset" => {
                 super::exposed_global_objects::reset(&self.lm.statics);
                 return Ok(());

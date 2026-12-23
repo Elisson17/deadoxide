@@ -1193,6 +1193,7 @@ fn new_game_enters_rosewood_with_the_customized_character() {
         "savefile.PlayerDB.isAllow",
         "globalObjects.",
         "iso.FishSchoolManager.",
+        "radio.ZomboidRadio.Init",
         "iso.SpawnPoints.",
         "iso.areas.isoregion.IsoRegions.init",
         "iso.areas.SafeHouse.init",

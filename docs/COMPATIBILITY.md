@@ -4097,3 +4097,15 @@ The Info, Skills, Health, Protection and Temperature tabs run the game's own Lua
   the isoregion flags; fishing splashes and the Lua side of `FishSchoolManager`; `OnIsoObjectChangedItself`, `OnModDataChangeItself` and
   `chunkLoaded` of the global systems; saving `gos_*.bin`, `fishingData.bin` and the time's mod data (`GameWindow.save`), so what the crops'
   Lua changes in a session is lost when it ends.
+
+## The radio and the recorded media of a loading world (2026-12-23)
+
+- Measured: `sh tools/oracle.sh radioinit`, 6856 lines identical to the original classes on one save: `ZomboidRadio.Init` for the save, for a new
+  game and for a new game with "time since the apocalypse" 3 months, each with the game's Lua handlers (`OnInitRecordedMedia`: 352 media;
+  `OnLoadRadioScripts`: the emergency channel at its random frequency). Compared: every channel, every medium's texts, the retail tapes' lines,
+  `recorded_media.bin`, the lines of `RADIO_SAVE.txt`, `getRandomFromCategory`, and the Lua API of channels, broadcasts and lines.
+- `RecordedMedia.getMediaDataFromIndex` always fails from Lua in the original ("expected argument of type short, got Double"); so does the port.
+- Items a chunk load creates now draw for the radio presets (`DeviceData.generatePresets`) with the session's channels.
+- The load writes no file: `recorded_media.bin` stays in `RadioState::media_file` for the host that saves.
+- NOT PORTED: devices (`WaveSignalDevice`, `DeviceData`), `RadioScript` and `RadioData` as Lua objects, `GetChannelList` as a Lua map, the per-frame
+  `ZomboidRadio.update`. NOT WIRED: `instanceItem` still draws as with no channel registered (`instance_item.rs`).

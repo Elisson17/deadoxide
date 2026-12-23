@@ -28,6 +28,7 @@ pub mod exposed_map_zones;
 pub mod exposed_methods;
 pub mod exposed_player;
 pub mod exposed_radial_menu;
+pub mod exposed_radio;
 pub mod exposed_search_mode;
 pub mod exposed_server_settings;
 pub mod exposed_speed_controls;

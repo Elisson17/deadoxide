@@ -81,7 +81,7 @@ pub(super) fn static_args(n: i32, params: i32) -> Result<(), Fail> {
 }
 
 /// An enum constant `name` of `class` as the exposer published it (one object per constant); nil for null.
-fn enum_constant(s: &Rc<JavaStatics>, class: &str, name: Option<&str>) -> Object {
+pub(super) fn enum_constant(s: &Rc<JavaStatics>, class: &str, name: Option<&str>) -> Object {
     name.map_or(Object::Nil, |n| s.field(class, n))
 }
 

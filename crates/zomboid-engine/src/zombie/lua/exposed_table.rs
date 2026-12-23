@@ -62,7 +62,7 @@ use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 318] = [
+pub static JAVA_CLASSES: [JavaClass; 328] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -383,10 +383,20 @@ pub static JAVA_CLASSES: [JavaClass; 318] = [
     JavaClass { name: "zombie.iso.weather.WeatherPeriod$StrLerpVal", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.globalObjects.SGlobalObject", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.globalObjects.CGlobalObject", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.radio.ZomboidRadio", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.radio.ChannelCategory", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.radio.media.RecordedMedia", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.radio.media.MediaData", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.radio.media.MediaData$MediaLineData", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.radio.scripting.RadioScriptManager", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.radio.scripting.RadioChannel", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.radio.scripting.DynamicRadioChannel", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.radio.scripting.RadioBroadCast", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.radio.scripting.RadioLine", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 283] = [
+pub static CLASSES: [Exposed; 293] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -2367,6 +2377,76 @@ pub static CLASSES: [Exposed; 283] = [
         has_metatable: true,
         statics: &[("class", S::Class)],
         methods: &[("getX", 1), ("getZ", 1), ("getY", 1), ("getIsoObject", 1), ("Reset", 1), ("getSquare", 1), ("getModData", 1), ("setLocation", 1), ("isValidIsoObject", 1), ("destroyThisObject", 1), ("getSystem", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 318,
+        global: Some("ZomboidRadio"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("getInstance", S::Method(1)), ("isStaticSound", S::Method(1)), ("hasInstance", S::Method(1)), ("ObfuscateChannelCheck", S::Method(1)), ("SAVE_FILE", S::Str("RADIO_SAVE.txt")), ("DEBUG_MODE", S::Bool(false)), ("DEBUG_XML", S::Bool(false)), ("DEBUG_SOUND", S::Bool(false)), ("postRadioSilence", S::Bool(false)), ("disableBroadcasting", S::Bool(false)), ("louisvilleObfuscation", S::Bool(false))],
+        methods: &[("clone", 1), ("update", 1), ("Init", 1), ("getDisableMediaLineLearning", 1), ("setDisableMediaLineLearning", 1), ("Load", 1), ("RegisterDevice", 1), ("UnRegisterDevice", 1), ("getDevices", 1), ("WriteRadioServerDataPacket", 1), ("PlayerListensChannel", 1), ("Reset", 1), ("getGameMode", 1), ("getRecordedMedia", 1), ("render", 1), ("addChannelName", 2), ("setHasRecievedServerData", 1), ("GetChannelList", 1), ("getRandomBzztFzzt", 1), ("scrambleString", 1), ("DistributeTransmission", 1), ("UpdateScripts", 1), ("SendTransmission", 3), ("getRandomFrequency", 2), ("removeChannelName", 1), ("getFullChannelList", 1), ("getDisableBroadcasting", 1), ("getBroadcastDevices", 1), ("computerize", 1), ("getChannelName", 1), ("getDaysSinceStart", 1), ("getScriptManager", 1), ("setDisableBroadcasting", 1), ("Save", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 319,
+        global: Some("ChannelCategory"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("values", S::Method(1)), ("valueOf", S::Method(2)), ("Undefined", S::Enum(319, "Undefined", 0)), ("Radio", S::Enum(319, "Radio", 1)), ("Television", S::Enum(319, "Television", 2)), ("Military", S::Enum(319, "Military", 3)), ("Amateur", S::Enum(319, "Amateur", 4)), ("Bandit", S::Enum(319, "Bandit", 5)), ("Emergency", S::Enum(319, "Emergency", 6)), ("Other", S::Enum(319, "Other", 7))],
+        methods: &[("name", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("compareTo", 2), ("describeConstable", 1), ("getDeclaringClass", 1), ("ordinal", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 320,
+        global: Some("RecordedMedia"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("toAscii", S::Method(1)), ("receiveRequestData", S::Method(1)), ("getMediaTypeForCategory", S::Method(1)), ("disableLineLearning", S::Bool(false)), ("VERSION1", S::Object(124, "")), ("VERSION2", S::Object(124, "")), ("VERSION", S::Object(124, "")), ("SAVE_FILE", S::Str("recorded_media.bin")), ("new", S::Method(1))],
+        methods: &[("load", 1), ("register", 1), ("init", 1), ("save", 1), ("handleLegacyListenedLines", 1), ("getCategories", 1), ("getMediaDataFromIndex", 1), ("hasListenedToAll", 1), ("getMediaData", 1), ("getRandomFromCategory", 1), ("getAllMediaForCategory", 1), ("getAllMediaForType", 1), ("sendRequestData", 1), ("hasListenedToLine", 1), ("getIndexForMediaData", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 321,
+        global: Some("MediaData"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1)), ("MediaLineData", S::Nested("zombie.radio.media.MediaData$MediaLineData"))],
+        methods: &[("getId", 1), ("getIndex", 1), ("setExtra", 1), ("getTranslatedItemDisplayName", 1), ("getCategory", 1), ("getLine", 1), ("hasExtra", 1), ("hasAuthor", 1), ("hasTitle", 1), ("getTitleEN", 1), ("getExtraEN", 1), ("setTitle", 1), ("setAuthor", 1), ("getMediaType", 1), ("getTranslatedTitle", 1), ("getTranslatedSubTitle", 1), ("getTranslatedAuthor", 1), ("addLine", 1), ("getLineCount", 1), ("hasSubTitle", 1), ("getSubtitleEN", 1), ("getAuthorEN", 1), ("getTranslatedExtra", 1), ("getIndexForLua", 1), ("setSubtitle", 1), ("getSpawning", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 322,
+        global: Some("MediaLineData"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("getB", 1), ("getG", 1), ("getCodes", 1), ("getColor", 1), ("getR", 1), ("getTranslatedText", 1), ("getTextGuid", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 323,
+        global: Some("RadioScriptManager"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("getInstance", S::Method(1)), ("hasInstance", S::Method(1))],
+        methods: &[("reset", 1), ("update", 1), ("init", 1), ("Load", 1), ("AddChannel", 1), ("PlayerListensChannel", 1), ("getChannels", 1), ("simulateScriptsUntil", 1), ("getRadioChannel", 1), ("UpdateScripts", 1), ("simulateChannelUntil", 1), ("getCurrentTimeStamp", 1), ("RemoveChannel", 1), ("getChannelsList", 1), ("Save", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 324,
+        global: Some("RadioChannel"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(2))],
+        methods: &[("update", 1), ("GetName", 1), ("IsTv", 1), ("getGUID", 1), ("GetFrequency", 1), ("setActiveScriptNull", 1), ("getRadioData", 1), ("UpdateScripts", 1), ("setLouisvilleObfuscate", 1), ("AddRadioScript", 1), ("setTimeSynced", 1), ("getAiringBroadcast", 1), ("setActiveScript", 2), ("GetCategory", 1), ("getLastBroadcastID", 1), ("getCurrentScriptLoop", 1), ("SetPlayerIsListening", 1), ("getCurrentScriptMaxLoops", 1), ("isTimeSynced", 1), ("setRadioData", 1), ("getCurrentScript", 1), ("LoadAiringBroadcast", 1), ("getAirCounterMultiplier", 1), ("GetPlayerIsListening", 1), ("setAiringBroadcast", 1), ("setAirCounterMultiplier", 1), ("getLastAiredLine", 1), ("getRadioScript", 1), ("isVanilla", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 325,
+        global: Some("DynamicRadioChannel"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(2))],
+        methods: &[("LoadAiringBroadcast", 1), ("update", 1), ("GetName", 1), ("IsTv", 1), ("getGUID", 1), ("GetFrequency", 1), ("setActiveScriptNull", 1), ("getRadioData", 1), ("UpdateScripts", 1), ("setLouisvilleObfuscate", 1), ("AddRadioScript", 1), ("setTimeSynced", 1), ("getAiringBroadcast", 1), ("setActiveScript", 2), ("GetCategory", 1), ("getLastBroadcastID", 1), ("getCurrentScriptLoop", 1), ("SetPlayerIsListening", 1), ("getCurrentScriptMaxLoops", 1), ("isTimeSynced", 1), ("setRadioData", 1), ("getCurrentScript", 1), ("getAirCounterMultiplier", 1), ("GetPlayerIsListening", 1), ("setAiringBroadcast", 1), ("setAirCounterMultiplier", 1), ("getLastAiredLine", 1), ("getRadioScript", 1), ("isVanilla", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 326,
+        global: Some("RadioBroadCast"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("getID", 1), ("getLines", 1), ("getNextLine", 2), ("setPostSegment", 1), ("AddRadioLine", 1), ("setPreSegment", 1), ("getCurrentLineNumber", 1), ("getEndStamp", 1), ("getCurrentLine", 1), ("resetLineCounter", 2), ("PeekNextLineText", 1), ("setCurrentLineNumber", 1), ("getStartStamp", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 327,
+        global: Some("RadioLine"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(2))],
+        methods: &[("getText", 1), ("getB", 1), ("setText", 1), ("getG", 1), ("setAirTime", 1), ("getAirTime", 1), ("getR", 1), ("getEffectsString", 1), ("isCustomAirTime", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
     },
 ];
 

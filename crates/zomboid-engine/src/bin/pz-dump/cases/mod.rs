@@ -121,6 +121,7 @@ cases! {
     player_window_lock,
     playercamera,
     radio,
+    radioinit,
     randomizedworld,
     recipes,
     sandbox,

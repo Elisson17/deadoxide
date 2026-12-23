@@ -100,6 +100,15 @@ impl Session<'_> {
                 self.legacy_listened_lines(!label.ends_with("(null)"));
                 Ok(())
             }
+            "radio.ZomboidRadio.Init" => {
+                let version = label
+                    .trim_end_matches(')')
+                    .rsplit('(')
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .ok_or_else(|| label.to_string());
+                version.and_then(|v| self.radio_init(v))
+            }
             "ReanimatedPlayers.loadReanimatedPlayers" => {
                 self.load_reanimated_players();
                 Ok(())
