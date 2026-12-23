@@ -218,6 +218,45 @@ fn footstep_matches_original() {
     check("footstep", &[]);
 }
 
+/// The sound emitters, SoundManager and GameSounds with sound on, over the recording stand-in of FMOD.
+#[test]
+fn soundemitter_matches_original() {
+    check("soundemitter", &["-", "6000"]);
+}
+
+/// The ambience's parameters around the save's player, and the music's intensity and threat.
+#[test]
+fn ambience_matches_original() {
+    let Some(save) = profile_save() else {
+        eprintln!("SKIPPED ambience: the isolated profile's save is not present");
+        return;
+    };
+    check(
+        "ambience",
+        &[
+            &save,
+            "8036",
+            "11561",
+            "19",
+            "0",
+            "0",
+            "77",
+            "62",
+            "8016",
+            "11540",
+            "8066",
+            "11580",
+            "DeepForest,,7940,11500,60,60",
+            "FarmLand,,8060,11530,30,20",
+            "BirchForest,,8030,11590,20,10",
+            "Nav,,8000,11545,70,6",
+            "Vegitation,,8040,11555,10,10",
+            "TownZone,Town,8034,11554,8,12",
+            "TrailerPark,,7990,11560,20,20",
+        ],
+    );
+}
+
 /// The zombie.randomizedWorld stories (tools/oracle.d/1810-randomizedworld.sh).
 #[test]
 fn randomizedworld_matches_original() {

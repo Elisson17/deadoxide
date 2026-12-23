@@ -830,12 +830,17 @@ fn handle(cf: &FrameRef, i: i32) -> Result<i64, Fail> {
     }
 }
 
+/// `getEmitter().playSound(file)` of the character: the CharacterSoundEmitter of a client with sound, else
 /// zombie.characters.DummyCharacterSoundEmitter.playSound: `Rand.Next(Integer.MAX_VALUE)`, kept with the file.
 pub(super) fn play_sound(
     s: &Rc<JavaStatics>,
     p: &IsoPlayerObject,
     file: String,
 ) -> Result<i64, Fail> {
+    let audio = s.state.audio.borrow().clone();
+    if let Some(a) = audio {
+        return Ok(a.play_player(&file));
+    }
     let client = s.state.client.borrow().clone().ok_or_else(npe)?;
     let id = i64::from(client.rand_standard.borrow_mut().next(i32::MAX));
     p.actions.sounds.borrow_mut().insert(id, file);
@@ -1075,9 +1080,14 @@ pub(super) fn player_method(name: &str) -> Option<Imp> {
             super::exposed_character::part(cf, &*player(cf)?, MOODLES)
         },
         // IsoGameCharacter.getEmitter: the DummyCharacterSoundEmitter of a client without sound
-        "getEmitter" => |_, _, cf, n| {
+        "getEmitter" => |s, _, cf, n| {
             want_args(n, true, 0)?;
-            super::exposed_character::part(cf, &*player(cf)?, EMITTER)
+            let class = if s.state.audio.borrow().is_some() {
+                super::sound_host::CHARACTER_EMITTER
+            } else {
+                EMITTER
+            };
+            super::exposed_character::part(cf, &*player(cf)?, class)
         },
         // IsoGameCharacter.playSound: getEmitter().playSound(file)
         "playSound" => |s, _, cf, n| {
@@ -1085,9 +1095,17 @@ pub(super) fn player_method(name: &str) -> Option<Imp> {
             let id = play_sound(s, &*player(cf)?, string_arg(cf, 1)?.unwrap_or_default())?;
             ret(cf, Object::Number(id as f64))
         },
-        "stopOrTriggerSound" => |_, _, cf, n| {
+        "stopOrTriggerSound" => |s, _, cf, n| {
             want_args(n, true, 1)?;
             let (p, id) = (player(cf)?, handle(cf, 1)?);
+            if let Some(a) = s.state.audio.borrow().as_ref() {
+                let system = &mut a.system.borrow_mut();
+                a.player
+                    .borrow()
+                    .emitter
+                    .each(system, |e, core| e.stop_or_trigger_sound(core, id));
+                return Ok(0);
+            }
             p.actions.sounds.borrow_mut().remove(&id);
             Ok(0)
         },

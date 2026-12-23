@@ -51,6 +51,8 @@
 //! HAND-SPLICED (2026-12-22): zombie.ui.ObjectTooltip (302), its Layout (303) and LayoutItem (304), from the same
 //! measurement via tools/lua_expose_classes.d/item-tooltip.txt.
 //! HAND-SPLICED (2026-12-22): the classes of tools/lua_expose_classes.d/new-game-rules.txt and new-world-state.txt from the same measurement.
+//! HAND-SPLICED (2026-12-23): the classes of tools/lua_expose_classes.d/sound.txt from a new Windows luaexpose
+//! measurement (the client with sound).
 #![allow(clippy::all)]
 //! HAND-SPLICED (2026-12-10): ResourceLocation, ItemVisual and ClothingItem are from the Windows luaexpose
 //! measurement via tools/lua_expose_classes.d/character-customization.txt and the generator scratch output.
@@ -62,7 +64,7 @@ use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 312] = [
+pub static JAVA_CLASSES: [JavaClass; 317] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -377,10 +379,15 @@ pub static JAVA_CLASSES: [JavaClass; 312] = [
     JavaClass { name: "zombie.core.stash.StashSystem", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.core.stash.Stash", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.core.stash.StashBuilding", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.SoundManager", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.characters.CharacterSoundEmitter", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "fmod.fmod.FMODSoundEmitter", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "fmod.fmod.FMODAudio", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.SoundManager$AmbientSoundEffect", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 277] = [
+pub static CLASSES: [Exposed; 282] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -2319,6 +2326,41 @@ pub static CLASSES: [Exposed; 277] = [
         has_metatable: true,
         statics: &[("class", S::Class), ("new", S::Method(1))],
         methods: &[("getName", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 312,
+        global: Some("SoundManager"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1)), ("AmbientSoundEffect", S::Nested("zombie.SoundManager$AmbientSoundEffect"))],
+        methods: &[("stop", 1), ("Start", 1), ("DoMusic", 1), ("Purge", 1), ("playMusic", 1), ("update2", 1), ("stopEvent", 1), ("Update", 1), ("StopMusic", 1), ("CacheSound", 1), ("StopSound", 1), ("update3", 1), ("startEvent", 1), ("update1", 1), ("stopMusic", 1), ("update4", 1), ("update3D", 1), ("PlayMusic", 1), ("PlaySound", 2), ("playAmbient", 1), ("getSoundVolume", 1), ("playImpactSound", 2), ("playDamageSound", 1), ("getAmbientVolume", 1), ("setAmbientVolume", 1), ("getMusicVolume", 1), ("setVehicleEngineVolume", 1), ("getVehicleEngineVolume", 1), ("PlayJukeboxSound", 1), ("BlendThenStart", 1), ("isPlayingMusic", 1), ("setMusicWakeState", 1), ("setSoundVolume", 1), ("isPlayingUISound", 2), ("CheckDoMusic", 1), ("FadeOutMusic", 1), ("getCurrentMusicName", 1), ("debugScriptSounds", 1), ("PlaySoundEvenSilent", 1), ("getAmbientPieces", 1), ("setMusicVolume", 1), ("resumeSoundAndMusic", 1), ("getCurrentMusicLibrary", 1), ("getMusicPosition", 1), ("playUISound", 1), ("setMusicState", 1), ("stopUISound", 1), ("registerEmitter", 1), ("unregisterEmitter", 1), ("IsMusicPlaying", 1), ("isListenerInRange", 1), ("playDestructionSound", 1), ("playMusicNonTriggered", 1), ("BlendVolume", 2), ("playNightAmbient", 1), ("PlayAsMusic", 2), ("pauseSoundAndMusic", 2), ("isRemastered", 1), ("PrepareMusic", 1), ("PlayWorldSoundWav", 3), ("PlaySoundWav", 3), ("PlayWorldSoundWavImpl", 1), ("PlayWorldSoundImpl", 1), ("getUIEmitter", 1), ("isUiSoundMuted", 1), ("updateEvent", 1), ("setUiSoundMuted", 1), ("getFMODParameters", 1), ("PlayWorldSound", 3), ("dumpEventInstancesToTextFile", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 313,
+        global: Some("CharacterSoundEmitter"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("isEmpty", 1), ("register", 1), ("set", 1), ("isClear", 1), ("unregister", 1), ("tick", 1), ("setPitch", 1), ("triggerCue", 1), ("stopSound", 1), ("isPlaying", 2), ("playSound", 3), ("stopAll", 1), ("setPos", 1), ("setVolume", 1), ("hasSustainPoints", 1), ("stopOrTriggerSoundLocal", 1), ("stopSoundDelayRelease", 1), ("stopSoundLocal", 1), ("playSoundImpl", 1), ("setParameterValueByName", 1), ("setParameterValue", 1), ("stopSoundByName", 1), ("hasSoundsToStart", 1), ("updatePositionsOnly", 1), ("playVocals", 1), ("playFootsteps", 1), ("stopOrTriggerSoundByName", 1), ("stopOrTriggerSound", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 314,
+        global: Some("FMODSoundEmitter"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("update", S::Method(1)), ("new", S::Method(1))],
+        methods: &[("isEmpty", 1), ("tick", 1), ("setPitch", 1), ("triggerCue", 1), ("set3D", 1), ("restart", 1), ("stopSound", 1), ("isPlaying", 2), ("playSound", 6), ("stopAll", 1), ("setPos", 1), ("playClip", 1), ("setVolume", 1), ("setVolumeAll", 1), ("setTimelinePosition", 1), ("hasSustainPoints", 1), ("stopOrTriggerSoundLocal", 1), ("playSoundLooped", 1), ("randomStart", 1), ("playAmbientLoopedImpl", 1), ("setPlayRemoteEvents", 1), ("playAmbientSound", 1), ("addParameter", 1), ("isUsingParameter", 1), ("stopSoundDelayRelease", 1), ("playSoundLoopedImpl", 1), ("stopSoundLocal", 1), ("clearParameters", 1), ("playSoundImpl", 3), ("setParameterValueByName", 1), ("setParameterValue", 1), ("stopSoundByName", 1), ("hasSoundsToStart", 1), ("updatePositionsOnly", 1), ("stopOrTriggerSoundByName", 1), ("stopOrTriggerSound", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 315,
+        global: Some("FMODAudio"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("getName", 1), ("start", 1), ("setName", 1), ("stop", 1), ("isPlaying", 1), ("setVolume", 1), ("pause", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 316,
+        global: Some("AmbientSoundEffect"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("update", 1), ("getName", 1), ("start", 1), ("setName", 1), ("stop", 1), ("isPlaying", 1), ("setVolume", 1), ("pause", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
     },
 ];
 

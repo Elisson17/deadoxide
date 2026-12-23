@@ -230,7 +230,7 @@ pub fn hud_button_on_mouse_move_outside(u: &Rc<dyn Userdata>) -> Result<(), Fail
 
 /// zombie.ui.HUDButton.onMouseUp: after a press, `display.ButtonClicked(name)` (the display is the parent: a
 /// SpeedControls, or a NewWindow, whose ButtonClicked hides it for "close"); `clicked` off; true. The activate sound
-/// (SoundManager.playUISound) is NOT PORTED here: the session's sound manager is the dummy one.
+/// plays first.
 pub fn hud_button_on_mouse_up(s: &Rc<JavaStatics>, u: &Rc<dyn Userdata>) -> Result<bool, Fail> {
     let b = hud_button(u)?;
     let (clicked, name) = {
@@ -238,6 +238,8 @@ pub fn hud_button_on_mouse_up(s: &Rc<JavaStatics>, u: &Rc<dyn Userdata>) -> Resu
         (b.clicked, b.name.clone())
     };
     if clicked {
+        // activateSoundName: "UIActivateButton", which nothing changes
+        super::sound_host::play_ui_sound(s, "UIActivateButton");
         if let Some(display) = b.element.0.borrow().parent() {
             if let Some(sc) = display.as_any().downcast_ref::<SpeedControlsObject>() {
                 button_clicked(s, sc, &name);

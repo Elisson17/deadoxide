@@ -565,14 +565,17 @@ impl GameLoadingHost for MenuSession {
     fn set_music_state(&mut self, state: &str) {
         self.music_state(state);
     }
-    fn stop_music(&mut self, _name: &str) {
-        self.not_ported("SoundManager.StopMusic");
+    /// SoundManager.stopMusic (nothing without sound: the DummySoundManager)
+    fn stop_music(&mut self, name: &str) {
+        if let Some(h) = self.audio() {
+            h.system.borrow_mut().stop_music_named(Some(name));
+        }
     }
-    fn play_ui_sound(&mut self, _name: &str) {
-        self.not_ported("SoundManager.playUISound");
+    fn play_ui_sound(&mut self, name: &str) {
+        super::sound_host::play_ui_sound(&self.lm.statics, name);
     }
     fn ambient_stream_init(&mut self) {
-        self.not_ported("AmbientStreamManager.init");
+        // it only sets `initialized`: the ambience updates with the first frame of the world scene
     }
     fn current_time_millis(&self) -> i64 {
         self.lm.platform.current_time_millis.get()

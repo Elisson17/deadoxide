@@ -41,7 +41,7 @@ fn mask_channels(lines: &str) -> String {
     out
 }
 
-fn parse_zone(s: &str) -> Result<Zone, String> {
+pub fn parse_zone(s: &str) -> Result<Zone, String> {
     let p: Vec<&str> = s.split(',').collect();
     let n = |i: usize| {
         let v = p.get(i).and_then(|v| v.parse::<i32>().ok());
