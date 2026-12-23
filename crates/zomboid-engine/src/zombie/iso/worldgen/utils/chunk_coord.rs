@@ -13,7 +13,7 @@ impl ChunkCoord {
         ChunkCoord { x, y }
     }
 
-    /// zombie.iso.worldgen.utils.ChunkCoord.hashCode: the record's generated ObjectMethods hash -
+    /// zombie.iso.worldgen.utils.ChunkCoord: the record's generated ObjectMethods hashCode -
     /// `h = 0; h = 31 * h + Integer.hashCode(x); h = 31 * h + y` (records start at 0, unlike
     /// Objects.hash/Arrays.hashCode which start at 1), wrapping like the int arithmetic it is.
     pub fn java_hash_code(&self) -> i32 {

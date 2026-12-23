@@ -46,5 +46,6 @@ pub mod vehicles;
 pub mod vispoly;
 pub mod world;
 pub mod world_map;
+pub mod world_sound_manager;
 pub mod zomboid_file_system;
 pub mod zomboid_globals;
