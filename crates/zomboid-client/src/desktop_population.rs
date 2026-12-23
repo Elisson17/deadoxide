@@ -95,7 +95,8 @@ fn meta_inputs(meta: &IsoMetaGrid) -> (Vec<MetaCell>, Vec<MetaChunk>) {
                     cells.push(MetaCell {
                         x: cx,
                         y: cy,
-                        chunkdata_path: path.clone(),
+                        // the game root is often relative (`..`), the bridge runs in another folder
+                        chunkdata_path: std::path::absolute(path).unwrap_or_else(|_| path.into()),
                     });
                 }
             }
