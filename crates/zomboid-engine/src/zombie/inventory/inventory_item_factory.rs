@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::inventory_item::{ItemFactory, ItemTemplate, ItemType};
+use super::item_picker_roll::MoveableSprite;
 use crate::java;
 use crate::zombie::game_window::ClientStartup;
 use crate::zombie::radio::media::recorded_media::RecordedMedia;
@@ -235,6 +236,10 @@ impl ItemFactory for InventoryItemFactory<'_> {
         Ok(self.create_item(registry_id))
     }
 
+    fn moveable_weight(&self, sprite: &str) -> Option<f32> {
+        self.env.moveable_weights.get(sprite).copied()
+    }
+
     fn is_obsolete(&self, full_type: &str) -> bool {
         self.scripts.get(full_type).is_some_and(|s| s.obsolete)
     }
@@ -354,6 +359,8 @@ pub(crate) struct CreateEnv {
     /// The sprites whose `Moveable.ReadFromWorldSprite` draws a flatpack colour: in `IsoSpriteManager.namedMap`,
     /// `IsMoveAble`, no `CustomItem`, part of a sprite grid. Empty: no sprite draws (the item_picker_roll headless case).
     pub(crate) flatpack_sprites: HashSet<String>,
+    /// The weight `ReadFromWorldSprite` gives an item of each `IsMoveAble` sprite.
+    pub(crate) moveable_weights: HashMap<String, f32>,
     /// `ZomboidRadio.GetChannelList(category)`: the frequencies of each category (their order only picks the preset a
     /// radio tunes to, which is not modelled). Empty: no category is registered (no preset draw).
     pub(crate) radio_channels: HashMap<String, Vec<i32>>,
@@ -402,6 +409,9 @@ impl InventoryItemFactory<'_> {
                     && spr.sprite_grid.is_some()
             })
             .map(|(n, _)| n.clone())
+            .collect();
+        self.env.moveable_weights = (sm.named_map.iter())
+            .filter_map(|(n, r)| Some((n.clone(), MoveableSprite::of(sm, alias, *r)?.weight)))
             .collect();
     }
 

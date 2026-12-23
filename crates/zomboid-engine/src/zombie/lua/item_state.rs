@@ -293,30 +293,32 @@ pub(super) fn endurance_change(f: &FoodSave) -> f32 {
 /// InventoryItem.getR / getG / getB: `col`, which InventoryItem.synchWithVisual (run by Clothing.load and
 /// InventoryContainer.load) sets to the visual's tint, else to colorRed / Green / Blue. NOT PORTED: the asset of an
 /// alternate model name (the script's own is used).
-fn colour(s: &Rc<JavaStatics>, cf: &FrameRef, n: i32, k: usize) -> super::exposer::Ret {
-    want_args(n, true, 0)?;
-    let u = item_arg(cf, 0)?;
-    let synched = read_item(&u, |i| {
+pub(super) fn item_colour(s: &Rc<JavaStatics>, u: &Rc<dyn Userdata>) -> Result<[f32; 3], Fail> {
+    let synched = read_item(u, |i| {
         Ok(i.visual.is_some() && matches!(i.kind, ItemKind::Clothing(..) | ItemKind::Container(_)))
     })?;
     if !synched {
-        return ret_float(cf, read_item(&u, |i| Ok(i.col[k]))?);
+        return read_item(u, |i| Ok([i.col[0], i.col[1], i.col[2]]));
     }
     super::exposed_boot::load_clothing_assets(s)?;
     let client = s.state.client.borrow().clone().ok_or_else(npe)?;
     let shared = client.shared.get().ok_or_else(npe)?;
-    let v = read_item(&u, |i| {
+    read_item(u, |i| {
         let assets = s.state.menu_clothing_assets.borrow();
         let index = shared.item_by_full_type.get(&i.full_type);
         let asset = index.and_then(|at| assets.as_ref()?.0.get(*at)?.as_ref());
         let tinted = asset.ok_or_else(npe)?.allow_random_tint && !i.custom_color;
         Ok(match i.visual.as_ref().and_then(|v| v.tint) {
-            Some(t) if tinted => t[k] as f32 / 255.0f32,
+            Some(t) if tinted => [0, 1, 2].map(|k| t[k] as f32 / 255.0f32),
             None if tinted => return Err(npe()),
-            _ => [i.color_red, i.color_green, i.color_blue][k],
+            _ => [i.color_red, i.color_green, i.color_blue],
         })
-    })?;
-    ret_float(cf, v)
+    })
+}
+
+fn colour(s: &Rc<JavaStatics>, cf: &FrameRef, n: i32, k: usize) -> super::exposer::Ret {
+    want_args(n, true, 0)?;
+    ret_float(cf, item_colour(s, &item_arg(cf, 0)?)?[k])
 }
 
 fn is_corpse(i: &InventoryItem) -> bool {
@@ -334,7 +336,7 @@ fn holder(u: &Rc<dyn Userdata>) -> Result<Option<Rc<IsoPlayerObject>>, Fail> {
     }))
 }
 
-fn equipped_by(u: &Rc<dyn Userdata>) -> Result<Option<Rc<IsoPlayerObject>>, Fail> {
+pub(super) fn equipped_by(u: &Rc<dyn Userdata>) -> Result<Option<Rc<IsoPlayerObject>>, Fail> {
     let id = super::item_place::id_of(u)?;
     Ok(holder(u)?.filter(|p| equipped_ids(&p.player.borrow()).contains(&id)))
 }
@@ -626,6 +628,38 @@ pub(super) fn method(class: &str, name: &str) -> Option<Imp> {
         "getProteins" => food!(ret_float, |f: &FoodSave| f.proteins),
         "setProteins" => set_food!(float_arg, proteins),
         "isFrozen" => food!(ret_bool, |f: &FoodSave| f.frozen),
+        // Food.isTainted: not saved, so false after a load. NOT PORTED: setTainted
+        "isTainted" => food!(ret_bool, |_| false),
+        // DrainableComboItem.getHeat: not saved either. PLACEHOLDER: the heat of a drainable near a fire
+        "getHeat" if matches!(class, "DrainableComboItem" | "WeaponPart") => {
+            get!(ret_float, |_| 1.0)
+        }
+        "isIsCookable" | "isCookable" if class == "Food" => {
+            food!(ret_bool, |f: &FoodSave| f.is_cookable)
+        }
+        "getCookingTime" if class == "Food" => food!(ret_float, |f: &FoodSave| f.cooking_time),
+        "getFreezingTime" if class == "Food" => food!(ret_float, |f: &FoodSave| f.freezing_time),
+        // InventoryItem.getMinutesToCook / getMinutesToBurn: the script's (InstanceItem)
+        "getMinutesToCook" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_script_and_all(s, &item_arg(cf, 0)?, |_, i, _| {
+                script_int(i, "minutesToCook")
+            })?;
+            ret_float(cf, v as f32)
+        },
+        "getMinutesToBurn" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_script_and_all(s, &item_arg(cf, 0)?, |_, i, _| {
+                script_int(i, "minutesToBurn")
+            })?;
+            ret_float(cf, v as f32)
+        },
+        // Food.getInvHeat
+        "getInvHeat" if class == "Food" => food!(ret_float, |f: &FoodSave| if f.heat > 1.0 {
+            (f.heat - 1.0) / 2.0
+        } else {
+            1.0 - (f.heat - 0.2) / 0.8
+        }),
         "isRotten" => food!(ret_bool, rotten),
         "isFresh" => food!(ret_bool, |f: &FoodSave| f.age < f.off_age as f32),
         "getHeat" if class == "Food" => food!(ret_float, |f: &FoodSave| f.heat),

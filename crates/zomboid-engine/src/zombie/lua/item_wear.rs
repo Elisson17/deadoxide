@@ -162,6 +162,35 @@ fn location_of(
         .map(|(location, _)| location.clone()))
 }
 
+/// A worn item's Lua object and where it is worn.
+type WornObject = (ResourceLocation, Rc<dyn Userdata>);
+
+/// The character's WornItems: (location, item).
+pub(super) fn worn_values(
+    p: &Rc<IsoPlayerObject>,
+) -> Result<Vec<WornObject>, Fail> {
+    let worn = p.player.borrow().worn_items.clone();
+    let mut out = Vec::new();
+    for (location, i) in worn {
+        if let Object::Userdata(u) = saved_item_object(p, i)? {
+            out.push((location, u));
+        }
+    }
+    out.extend(p.away.borrow().worn.iter().cloned());
+    Ok(out)
+}
+
+/// `chr.getBodyLocationGroup().isExclusive(a, b)`
+pub(super) fn is_exclusive(
+    s: &Rc<JavaStatics>,
+    a: &ResourceLocation,
+    b: &ResourceLocation,
+) -> Result<bool, Fail> {
+    use super::exposed_boot::body_location_object as location;
+    let group = s.state.body_locations.borrow_mut().get_group("Human")?;
+    Ok(group.is_exclusive(&location(s, a), &location(s, b))?)
+}
+
 pub(super) fn item_method(name: &str) -> Option<Imp> {
     Some(match name {
         // InventoryItem.getBodyLocation: the script's

@@ -48,6 +48,10 @@ pub fn ui_element(u: &Rc<dyn Userdata>) -> Option<&UIElementObject> {
                 any.downcast_ref::<super::speed_controls::SpeedControlsObject>()
                     .map(|c| &c.element)
             })
+            .or_else(|| {
+                any.downcast_ref::<crate::zombie::lua::object_tooltip::ObjectTooltipObject>()
+                    .map(|t| &t.element)
+            })
     })
 }
 

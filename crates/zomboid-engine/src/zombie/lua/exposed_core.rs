@@ -584,8 +584,12 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         }
         // Core.setOptionUIFBO: the option; `UIManager.useUiFbo` only changes in the IngameState
         "setOptionUIFBO" => |s, _, cf, n| set(s, cf, n, "optionUiFbo", 'z'),
-        // Core.setOptionTooltipFont: the option, then ObjectTooltip.checkFont (NOT PORTED: no tooltip object here)
-        "setOptionTooltipFont" => |s, _, cf, n| set(s, cf, n, "optionTooltipFont", 's'),
+        // Core.setOptionTooltipFont: the option, then ObjectTooltip.checkFont
+        "setOptionTooltipFont" => |s, _, cf, n| {
+            let r = set(s, cf, n, "optionTooltipFont", 's')?;
+            super::object_tooltip::check_font(s)?;
+            Ok(r)
+        },
         // Core.setOptionScreenFilter: `optionScreenFilter.parse(value == null ? "" : value)`; `screenFilter` (GL_LINEAR
         // for "linear", else GL_NEAREST) is NOT PORTED (getScreenFilter is not exposed by the port yet)
         "setOptionScreenFilter" => |s, _, cf, n| zoom_levels_set(s, cf, n, "optionScreenFilter"),

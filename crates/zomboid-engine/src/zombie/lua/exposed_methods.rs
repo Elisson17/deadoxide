@@ -186,6 +186,8 @@ pub struct State {
     pub style_objects: RefCell<super::exposed_creation::StyleObjects>,
     /// The VoiceStyle objects handed to Lua, by index in VoiceStyles.instance.styles.
     pub voice_style_objects: RefCell<HashMap<usize, Rc<super::exposed_boot::VoiceStyleObject>>>,
+    /// ObjectTooltip's statics.
+    pub tooltip: RefCell<super::object_tooltip::TooltipStatics>,
     /// VideoTexture.successfullyLoaded: the video objects by media path.
     pub video_textures: RefCell<HashMap<String, Rc<super::exposed_io::VideoTextureObject>>>,
     /// The trait (false) and profession (true) definition objects handed to Lua, by index.
@@ -2010,6 +2012,25 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 l,
                 ret_bool(cf, l.0.borrow().iter().any(|y| java_equals(y, &x)))
             )
+        },
+        // AbstractCollection.containsAll, of another ArrayList
+        ("java.util.ArrayList", "containsAll") => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let of = match cf.get(1) {
+                Object::Userdata(u) => match u.as_any().downcast_ref::<ArrayListObject>() {
+                    Some(l) => l.0.borrow().clone(),
+                    None => {
+                        return Err(Fail::Lua(Throwable::runtime(
+                            "not ported: java.util.ArrayList.containsAll of another collection",
+                        )))
+                    }
+                },
+                _ => return Err(npe()),
+            };
+            with_this!(cf, ArrayListObject, l, {
+                let l = l.0.borrow();
+                ret_bool(cf, of.iter().all(|x| l.iter().any(|y| java_equals(y, x))))
+            })
         },
         // ArrayList.remove(Object): the first element `equals` to it removed, true; false when none. A number
         // argument would also match remove(int), whose choice by MultiLuaJavaInvoker is not measured: not ported

@@ -12,13 +12,17 @@ use super::exposed_methods::{
 use super::exposed_player::{equipped_ids, script_of, IsoPlayerObject};
 use super::exposer::JavaStatics;
 use super::exposer::{class_named, Fail, Imp, JavaObject};
+use crate::java;
 use crate::java_formatter::FormatArg;
-use crate::java_nio::{read_string, BitHeaderRead, ByteBuffer, HeaderSize};
+use crate::java_nio::{
+    read_string, unpack_byte_to_float_unit, BitHeaderRead, ByteBuffer, HeaderSize,
+};
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, Throwable, Userdata};
 use crate::zombie::core::textures::texture::TextureRef;
 use crate::zombie::inventory::inventory_item::{InventoryItem, ItemKind, ItemType};
 use crate::zombie::inventory::item_container::ItemContainer;
+use crate::zombie::inventory::item_picker_roll::MoveableSprite;
 use crate::zombie::inventory::item_picker_roll::{
     has_tag, script_complex, script_float, script_int, script_str,
 };
@@ -476,6 +480,11 @@ fn texture(
             .borrow_mut()
             .get_shared_texture(&client.fs, Some("media/inventory/Question_On.png"))
     };
+    if let ItemKind::Moveable(m) = &item.kind {
+        if let Some(t) = moveable_texture(s, script, &m.world_sprite)? {
+            return Ok(Some(t));
+        }
+    }
     // InventoryItem.synchWithVisual: `getIconsForTexture().get(modelIndex)` (each piece trimmed by DoParam)
     let icons: Vec<&str> = script_complex(script, "iconsfortexture")
         .map(|i| {
@@ -485,6 +494,20 @@ fn texture(
                 .collect()
         })
         .unwrap_or_default();
+    // the second half of synchWithVisual: a piece of clothing or a bag whose look picks one of several textures
+    if let (Some(v), ItemKind::Clothing(..) | ItemKind::Container(_)) = (&item.visual, &item.kind) {
+        super::exposed_boot::load_clothing_assets(s)?;
+        let assets = s.state.menu_clothing_assets.borrow();
+        let index = shared.item_by_full_type.get(&item.full_type);
+        let asset = index.and_then(|at| assets.as_ref()?.0.get(*at)?.as_ref());
+        if asset.ok_or_else(npe)?.base_textures.len() > 1 || v.texture_choice > -1 {
+            let pick = |i: i32| usize::try_from(i).ok().and_then(|i| icons.get(i).copied());
+            let icon = pick(v.base_texture).or_else(|| pick(v.texture_choice));
+            if let Some(icon) = icon.filter(|i| !java::trim(i).is_empty()) {
+                return Ok(try_get_texture(s, &format!("Item_{icon}"))?.or_else(question));
+            }
+        }
+    }
     if item.model_index != -1 && !icons.is_empty() {
         let icon = usize::try_from(item.model_index)
             .ok()
@@ -547,6 +570,147 @@ fn texture(
     Ok(textures.get_shared_texture(&client.fs, Some("media/inventory/Question_On.png")))
 }
 
+/// The texture zombie.inventory.types.Moveable.ReadFromWorldSprite (and getCustomIcon) gives an item: the flatpack's
+/// for a part of a grid; for the others the tile's own icon, or one by `MoveType`, when the script's icon is the
+/// plain one. None: the script's stays.
+pub(super) fn moveable_texture(
+    s: &Rc<JavaStatics>,
+    script: &Item,
+    sprite: &str,
+) -> Result<Option<TextureRef>, Fail> {
+    let read = super::exposed_sprites::with_sprites(s, |t| {
+        let Some(r) = t.sprites.named_map.get(sprite).copied() else {
+            return Ok(None);
+        };
+        let p = &t.sprites.sprite(r).properties;
+        let move_type = p.get(&t.alias, "MoveType").map(str::to_string);
+        Ok(MoveableSprite::of(&t.sprites, &t.alias, r).map(|m| (m.flatpack, move_type)))
+    });
+    // no world loaded: no sprite
+    let Some((flatpack, move_type)) = read.unwrap_or(None) else {
+        return Ok(None);
+    };
+    let client = s.state.client.borrow().clone().ok_or_else(npe)?;
+    let shared = |name: &str| {
+        let mut textures = client.textures.borrow_mut();
+        textures.get_shared_texture(&client.fs, Some(name))
+    };
+    if flatpack {
+        return Ok(shared("Item_Flatpack").or(question_texture(s)?));
+    }
+    if let Some(icon) = script_complex(script, "icon") {
+        if icon != "Moveable_object" && try_get_texture(s, &format!("Item_{icon}"))?.is_some() {
+            return Ok(None);
+        }
+    }
+    if let Some(t) = shared(sprite) {
+        return Ok(Some(client.textures.borrow_mut().split_icon(&t)));
+    }
+    let name = match move_type.as_deref() {
+        None => "Item_Moveable_object",
+        Some("WallObject") => "Item_Moveable_wallobject",
+        Some("WindowObject") => "Item_Moveable_windowobject",
+        Some("Window") => "Item_Moveable_window",
+        Some("FloorTile") => "Item_Moveable_floortile",
+        Some("FloorRug") => "Item_Moveable_floorrug",
+        Some("Vegitation") => "Item_Moveable_vegitation",
+        Some(_) => sprite,
+    };
+    Ok(shared(name).or(question_texture(s)?))
+}
+
+/// zombie.inventory.types.Moveable.getName, with the names ReadFromWorldSprite gives an item of a sprite without a
+/// `CustomItem`: `GroupName CustomName` and, for a part of a grid, ` (n/count)`. Radio's ReadFromWorldSprite names none.
+fn moveable_name(
+    s: &Rc<JavaStatics>,
+    t: &mut crate::zombie::core::translator::Translator,
+    item: &InventoryItem,
+    script: &Item,
+    sprite: &str,
+    name: String,
+) -> Result<String, Fail> {
+    let read = super::exposed_sprites::with_sprites(s, |t| {
+        let named = t.sprites.named_map.get(sprite).copied();
+        let Some(r) = named.filter(|r| MoveableSprite::of(&t.sprites, &t.alias, *r).is_some())
+        else {
+            return Ok(None);
+        };
+        let spr = t.sprites.sprite(r);
+        let p = &spr.properties;
+        if p.has_str(&t.alias, "CustomItem") {
+            return Ok(None);
+        }
+        let custom = match (p.get(&t.alias, "GroupName"), p.get(&t.alias, "CustomName")) {
+            (Some(g), Some(c)) => format!("{g} {c}"),
+            (None, Some(c)) => c.to_string(),
+            _ => "Moveable Object".to_string(),
+        };
+        let part = spr.sprite_grid.map_or(String::new(), |g| {
+            let g = t.sprites.grid(g);
+            if p.has_str(&t.alias, "ForceSingleItem") {
+                return " (1/1)".to_string();
+            }
+            let id = g.get_sprite_index(r).map_or(0, |i| i + 1);
+            format!(" ({id}/{})", g.get_sprite_count())
+        });
+        Ok(Some((custom, part)))
+    });
+    let read = read
+        .unwrap_or(None)
+        .filter(|_| matches!(item.kind, ItemKind::Moveable(_)));
+    let own = match &read {
+        Some((custom, part)) => format!("{custom}{part}"),
+        None => name,
+    };
+    if matches!(&item.kind, ItemKind::Radio(_, r) if r.device_data.as_ref().is_some_and(|d| d.is_turned_on))
+    {
+        let on = t
+            .get_text("Tooltip_activated", &[])
+            .map_err(|e| not_ported(&e))?;
+        return t
+            .get_text(
+                "IGUI_ClothingNaming",
+                &[FormatArg::Str(on), FormatArg::Str(own)],
+            )
+            .map_err(|e| not_ported(&e));
+    }
+    if has_tag(script, "base:usedisplayname") {
+        let shown = script_str(script, "displayName").map(str::to_string);
+        return Ok(shown.unwrap_or_else(|| script.full_name()));
+    }
+    Ok(match read {
+        Some((custom, part)) if custom != "Moveable Object" => {
+            t.get_moveable_display_name(&custom) + &part
+        }
+        _ => own,
+    })
+}
+
+/// InventoryItem.getFullType of a loaded item: Moveable.load renames an item after its world sprite, unless the
+/// sprite names a `CustomItem`.
+fn full_type(s: &Rc<JavaStatics>, item: &InventoryItem) -> String {
+    let (ItemKind::Moveable(m) | ItemKind::Radio(m, _)) = &item.kind else {
+        return item.full_type.clone();
+    };
+    let custom = super::exposed_sprites::with_sprites(s, |t| {
+        let r = t.sprites.named_map.get(&m.world_sprite).copied();
+        let has = |r| (t.sprites.sprite(r).properties).has_str(&t.alias, "CustomItem");
+        Ok(r.is_some_and(has))
+    });
+    let (module, ty) = item
+        .full_type
+        .split_once('.')
+        .unwrap_or(("", &item.full_type));
+    // no world loaded: nothing is known of the sprite
+    if custom.unwrap_or(true)
+        || java::trim(&m.world_sprite).is_empty()
+        || ty.eq_ignore_ascii_case(&m.world_sprite)
+    {
+        return item.full_type.clone();
+    }
+    format!("{module}.{}", m.world_sprite)
+}
+
 /// zombie.characters.IsoGameCharacter.isKnownPoison(InventoryItem). PLACEHOLDER: false for a Food with poison power (the
 /// herbalist recipe, the Cooking level and `addedPoisonBy` are not read).
 pub(super) fn is_known_poison(s: &Rc<JavaStatics>, cf: &FrameRef, i: i32) -> Result<bool, Fail> {
@@ -561,37 +725,51 @@ pub(super) fn is_known_poison(s: &Rc<JavaStatics>, cf: &FrameRef, i: i32) -> Res
     })
 }
 
-/// What UIElement.DrawItemIcon draws of item `u`: `getTex()` and its colour, white under a colour mask. PLACEHOLDER: the
-/// colour mask and the fluid mask over the icon are not drawn.
-pub(super) fn item_icon(
+/// InventoryItem.getTex of a loaded item
+pub(super) fn item_tex(
     s: &Rc<JavaStatics>,
     u: &Rc<dyn Userdata>,
-) -> Result<(Option<TextureRef>, [f64; 3]), Fail> {
-    let o = u
-        .as_any()
-        .downcast_ref::<LoadedItemObject>()
-        .ok_or_else(|| not_ported("UIElement.DrawItemIcon of this item"))?;
-    let client = s
-        .state
-        .client
-        .borrow()
-        .clone()
-        .ok_or_else(|| not_ported("ScriptManager"))?;
-    let shared = client
-        .shared
-        .get()
-        .ok_or_else(|| not_ported("ScriptManager"))?;
-    let at = o.place();
-    at.owner.read(|c, _| {
-        let item = item_at(&c.items, &at.path).ok_or_else(npe)?;
-        let script = script_of(&shared.scripts, item).map_err(|e| not_ported(&e))?;
-        let col = if script_complex(script, "iconcolormask").is_some() {
-            [1.0; 3]
-        } else {
-            [item.col[0], item.col[1], item.col[2]].map(f64::from)
+) -> Result<Option<TextureRef>, Fail> {
+    super::item_place::read_item(u, |i| texture(s, i, u.class().name))
+}
+
+/// Translator.getFluidText
+pub(super) fn script_fluid_text(s: &Rc<JavaStatics>, key: &str) -> Result<String, Fail> {
+    let client = s.state.client.borrow().clone().ok_or_else(npe)?;
+    let text = client.translator.borrow().get_fluid_text(key);
+    Ok(text)
+}
+
+/// What UIElement.DrawItemIcon reads of an item.
+pub(super) struct ItemIcon {
+    /// getTex()
+    pub tex: Option<TextureRef>,
+    /// getR(), getG(), getB()
+    pub color: [f32; 3],
+    /// getTextureColorMask()
+    pub color_mask: Option<TextureRef>,
+    /// getTextureFluidMask() with the fluid container's amount over its capacity and colour
+    pub fluid_mask: Option<(TextureRef, f32, [f32; 3])>,
+}
+
+pub(super) fn item_icon(s: &Rc<JavaStatics>, u: &Rc<dyn Userdata>) -> Result<ItemIcon, Fail> {
+    if !u.as_any().is::<LoadedItemObject>() {
+        return Err(not_ported("UIElement.DrawItemIcon of this item"));
+    }
+    let color = super::item_state::item_colour(s, u)?;
+    super::container_items::with_script_and_all(s, u, |item, script, _| {
+        use super::item_tooltip::{icon_fluid, mask_texture};
+        let fluid = match mask_texture(s, script_complex(script, "iconfluidmask"))? {
+            Some(mask) => icon_fluid(s, item)?.map(|(ratio, c)| (mask, ratio, c)),
+            None => None,
         };
-        Ok((texture(s, item, u.class().name)?, col))
-    })
+        Ok(ItemIcon {
+            tex: texture(s, item, u.class().name)?,
+            color,
+            color_mask: mask_texture(s, script_str(script, "iconColorMask"))?,
+            fluid_mask: fluid,
+        })
+    })?
 }
 
 /// `name`: the saved one, else `originalName` (the script's translated display name).
@@ -605,22 +783,48 @@ fn display_name(item: &InventoryItem, script: &Item) -> String {
     }
 }
 
+/// BloodClothingType.getCoveredParts of the script's BloodLocation; None without one.
+fn blood_parts(script: &Item) -> Result<Option<Vec<usize>>, Fail> {
+    use crate::zombie::inventory::runtime::clothing::{covered_parts, parse_blood_location};
+    script_complex(script, "bloodlocation")
+        .map(|v| covered_parts(&parse_blood_location(v)).map_err(|e| not_ported(&e)))
+        .transpose()
+}
+
+/// The sum of ItemVisual.getBlood or getDirt of the parts, each times `scale`.
+fn part_sum(bytes: &Option<[i8; 18]>, parts: &[usize], scale: f32) -> f32 {
+    let Some(b) = bytes else {
+        return 0.0;
+    };
+    let of = |p: &usize| f32::from(b[*p] as u8) / 255.0f32 * scale;
+    parts.iter().fold(0.0f32, |sum, p| sum + of(p))
+}
+
 /// zombie.inventory.types.Clothing.getName: Dirty (`dirtyness > 15`), Bloody (`bloodLevel > 25`), Soaked
 /// (`wetness >= 100`) or Wet (`> 25`), Broken or Worn (`condition < conditionMax / 3`), joined through
 /// IGUI_ClothingNaming (the fields as loaded; a fluid container was refused above).
 fn clothing_name(
     client: &crate::zombie::game_window::ClientStartup,
     item: &InventoryItem,
+    script: &Item,
     c: &ClothingSave,
     name: String,
 ) -> Result<String, Fail> {
     let mut t = client.translator.borrow_mut();
     let mut text = |k: &str| t.get_text(k, &[]).map_err(|e| not_ported(&e));
     let mut prefix = String::new();
-    if c.dirtyness.unwrap_or(0.0) > 15.0f32 {
+    let mut dirtyness = c.dirtyness.unwrap_or(0.0);
+    let mut blood_level = c.blood_level.unwrap_or(0.0);
+    // InventoryItem.synchWithVisual, which ends Clothing.load: BloodClothingType.calcTotalBloodLevel, calcTotalDirtLevel
+    let parts = blood_parts(script)?;
+    if let (Some(v), Some(parts)) = (&item.visual, parts) {
+        blood_level = part_sum(&v.blood, &parts, 100.0) / parts.len().max(1) as f32;
+        dirtyness = part_sum(&v.dirt, &parts, 100.0) / parts.len().max(1) as f32;
+    }
+    if dirtyness > 15.0f32 {
         prefix += &(text("IGUI_ClothingName_Dirty")? + ", ");
     }
-    if c.blood_level.unwrap_or(0.0) > 25.0f32 {
+    if blood_level > 25.0f32 {
         prefix += &(text("IGUI_ClothingName_Bloody")? + ", ");
     }
     if c.wetness >= 100.0f32 {
@@ -676,15 +880,14 @@ pub(super) fn item_name(s: &Rc<JavaStatics>, item: &InventoryItem) -> Result<Str
         .ok_or_else(|| not_ported("ScriptManager"))?;
     let script = script_of(&shared.scripts, item).map_err(|e| not_ported(&e))?;
     let name = display_name(item, script);
-    let mut t = client.translator.borrow_mut();
-    let mut text = |k: &str| t.get_text(k, &[]).map_err(|e| not_ported(&e));
     if let Some(f) = fluid_of(item) {
-        return fluid_name(&mut t, &f, has_tag(script, "base:omitemptyfromname"));
+        return fluid_name(s, &f, has_tag(script, "base:omitemptyfromname"));
     }
     if let ItemKind::Clothing(c, _) = &item.kind {
-        drop(t);
-        return clothing_name(&client, item, c, name);
+        return clothing_name(&client, item, script, c, name);
     }
+    let mut t = client.translator.borrow_mut();
+    let mut text = |k: &str| t.get_text(k, &[]).map_err(|e| not_ported(&e));
     if let ItemKind::Food(f) = &item.kind {
         let mut prefix = String::new();
         let mut add = |k: &str| -> Result<(), Fail> {
@@ -718,10 +921,8 @@ pub(super) fn item_name(s: &Rc<JavaStatics>, item: &InventoryItem) -> Result<Str
         }
         return prefixed(&mut t, "IGUI_FoodNaming", prefix, name);
     }
-    // Moveable.getName / Radio: `name` until ReadFromWorldSprite names it after a world sprite. PLACEHOLDER for those
-    // and for a radio that is on
-    if matches!(item.kind, ItemKind::Moveable(..) | ItemKind::Radio(..)) {
-        return Ok(name);
+    if let ItemKind::Moveable(m) | ItemKind::Radio(m, _) = &item.kind {
+        return moveable_name(s, &mut t, item, script, &m.world_sprite, name);
     }
     if item.remote_control_id != -1 {
         return t
@@ -736,8 +937,15 @@ pub(super) fn item_name(s: &Rc<JavaStatics>, item: &InventoryItem) -> Result<Str
         None
     };
     let mut prefix = String::new();
-    // InventoryItem.getBloodLevel. PLACEHOLDER: a bag's blood is not read
-    if matches!(&item.kind, ItemKind::Weapon(w) if w.blood_level > 0.25f32) {
+    // getBloodLevel: 0, HandWeapon's and InventoryContainer's
+    let blood_level = match (&item.kind, &item.visual) {
+        (ItemKind::Weapon(w), _) => w.blood_level,
+        (ItemKind::Container(_), Some(v)) => {
+            part_sum(&v.blood, &blood_parts(script)?.unwrap_or_default(), 1.0)
+        }
+        _ => 0.0,
+    };
+    if blood_level > 0.25f32 {
         prefix += &(text("IGUI_ClothingName_Bloody")? + ", ");
     }
     if item.broken.unwrap_or(false) {
@@ -745,7 +953,17 @@ pub(super) fn item_name(s: &Rc<JavaStatics>, item: &InventoryItem) -> Result<Str
     } else if (item.condition as f32) < item.condition_max as f32 / 3.0f32 {
         prefix += &(text("IGUI_Name_Worn")? + ", ");
     }
-    // PLACEHOLDER: a blunt or dull blade is not marked (the Sharpness attribute of the saved component is not read)
+    let attributes = super::item_tooltip::Attributes::of(item);
+    let sharpness = attributes.sharpness(item);
+    if !item.broken.unwrap_or(false) && attributes.sharpness.is_some() && sharpness < 0.33333334f32
+    {
+        let key = if sharpness <= 0.0 {
+            "Tooltip_blunt"
+        } else {
+            "Tooltip_dull"
+        };
+        prefix += &(text(key)? + ", ");
+    }
     if matches!(item.item_type, ItemType::Drainable | ItemType::WeaponPart)
         && item.uses as f32 * script_float(script, "useDelta") <= 0.0f32
     {
@@ -772,6 +990,9 @@ pub struct LoadedFluid {
     pub can_player_empty: bool,
     /// (`FluidType` name, amount)
     pub fluids: Vec<(String, f32)>,
+    /// The colour each fluid was saved with (None: the fluid's own)
+    pub colors: Vec<Option<[f32; 3]>>,
+    pub capacity: f32,
 }
 
 /// zombie.entity.components.fluids.FluidContainer.load of the item's saved component (id 2) up to the container's
@@ -783,10 +1004,13 @@ pub fn fluid_of(item: &InventoryItem) -> Option<LoadedFluid> {
 
 fn load_fluid(b: &mut ByteBuffer) -> Result<Option<LoadedFluid>, String> {
     let header = BitHeaderRead::alloc_read(HeaderSize::Short, b)?;
-    if header.has_flags(1)? {
-        b.get_float()?; // capacity
-    }
+    let capacity = if header.has_flags(1)? {
+        b.get_float()?
+    } else {
+        1.0
+    };
     let mut fluids = Vec::new();
+    let mut colors = Vec::new();
     if header.has_flags(2)? {
         let count = if header.has_flags(4)? { 1 } else { b.get()? };
         for _ in 0..count {
@@ -799,14 +1023,19 @@ fn load_fluid(b: &mut ByteBuffer) -> Result<Option<LoadedFluid>, String> {
             } else {
                 None
             };
+            let mut color = None;
             if h.has_flags(4)? {
-                for _ in 0..3 {
-                    b.get()?; // Color.loadCompactNoAlpha
+                // Color.loadCompactNoAlpha
+                let mut c = [0.0f32; 3];
+                for c in &mut c {
+                    *c = unpack_byte_to_float_unit(b.get()?);
                 }
+                color = Some(c);
             }
             let amount = b.get_float()?;
             if let Some(name) = name {
                 fluids.push((name, amount));
+                colors.push(color);
             }
         }
     }
@@ -822,6 +1051,8 @@ fn load_fluid(b: &mut ByteBuffer) -> Result<Option<LoadedFluid>, String> {
         container_name,
         can_player_empty: header.has_flags(64)?,
         fluids,
+        colors,
+        capacity,
     }))
 }
 
@@ -863,43 +1094,104 @@ fn fluid_type_name(id: i8) -> Option<&'static str> {
     })
 }
 
-/// zombie.entity.components.fluids.FluidContainer.getUiName with `EnableTaintedWaterText` on (its default).
-/// PLACEHOLDER: a poison of two fluids is named like any other, and three or more are "mixed fluids" (the fluids'
-/// categories are not read).
-fn fluid_name(
-    t: &mut crate::zombie::core::translator::Translator,
-    f: &LoadedFluid,
-    omit_empty: bool,
-) -> Result<String, Fail> {
-    let container = t.get_fluid_text(&format!("Fluid_Container_{}", f.container_name));
-    let of = |t: &crate::zombie::core::translator::Translator, name: &str| {
-        FormatArg::Str(t.get_fluid_text(&format!("Fluid_Name_{name}")))
-    };
-    let (key, args) = match f.fluids.as_slice() {
-        [] if omit_empty => return Ok(container),
-        [] => ("Fluid_HoldingNone", vec![]),
-        [(one, _)] => ("Fluid_HoldingOneType", vec![of(t, one)]),
-        [(a, x), (b, y)] => {
-            let (less, more) = if x < y { (a, b) } else { (b, a) };
-            ("Fluid_HoldingTwoTypes", vec![of(t, less), of(t, more)])
-        }
-        _ => (
-            "Fluid_HoldingOneType",
-            vec![FormatArg::Str(t.get_fluid_text("Fluid_Mixed_Fluids"))],
-        ),
-    };
-    let mut all = vec![FormatArg::Str(container)];
-    all.extend(args);
-    let mut name = t.get_text(key, &all).map_err(|e| not_ported(&e))?;
-    if let [(one, _)] = f.fluids.as_slice() {
-        if one == "TaintedWater" {
-            name = name + " " + &t.get_fluid_text("Fluid_Tainted");
-        }
-        if !f.can_player_empty {
-            name = name + " " + &t.get_fluid_text("Fluid_Sealed");
+/// zombie.entity.components.fluids.FluidContainer.getUiName
+fn fluid_name(s: &Rc<JavaStatics>, f: &LoadedFluid, omit_empty: bool) -> Result<String, Fail> {
+    use super::item_tooltip::{fluid_def, tainted_water_text, FluidDef};
+    let text = |key: &str| script_fluid_text(s, key);
+    let container = text(&format!("Fluid_Container_{}", f.container_name))?;
+    let mut visible: Vec<(&str, f32, FluidDef)> = Vec::new();
+    for (name, amount) in &f.fluids {
+        if let Some(def) = fluid_def(s, name)? {
+            visible.push((name, *amount, def));
         }
     }
-    Ok(name)
+    // isPoisonous, contains(TaintedWater) and getPoisonEffect() != None (a script's Poison block names an effect)
+    let poisonous = visible.iter().any(|v| v.2.poisonous);
+    let has_tainted = visible.iter().any(|v| v.0 == "TaintedWater");
+    let show_tainted = tainted_water_text(s);
+    let mut ui_is_poisonous = poisonous;
+    if !show_tainted {
+        let tainted = visible.iter().rposition(|v| v.0 == "TaintedWater");
+        let real_poison =
+            (visible.iter()).any(|v| v.0 != "TaintedWater" && (v.2.is("Poisons") || v.2.poisonous));
+        if let Some(i) = tainted {
+            let name = &visible[i].2.display_name;
+            let same =
+                (visible.iter().enumerate()).any(|(k, v)| k != i && v.2.display_name == *name);
+            if same {
+                visible.remove(i);
+            }
+        }
+        if !real_poison {
+            ui_is_poisonous = false;
+        }
+    }
+    let named = |key: &str, args: &[&str]| {
+        let mut all = vec![FormatArg::Str(container.clone())];
+        all.extend(args.iter().map(|a| FormatArg::Str(a.to_string())));
+        super::exposed_methods::translator_get_text(s, key, &all)
+    };
+    let one = |name: &str| named("Fluid_HoldingOneType", &[name]);
+    let tainted_end = |name: String, tainted: bool| {
+        Ok(if tainted && show_tainted {
+            name + " " + &text("Fluid_Tainted")?
+        } else {
+            name
+        })
+    };
+    match visible.as_slice() {
+        [] if omit_empty => Ok(container),
+        [] => named("Fluid_HoldingNone", &[]),
+        [(_, _, def)] => {
+            // getPrimaryFluid: of every fluid, the first with the largest amount
+            let mut primary = f.fluids.first();
+            for x in &f.fluids {
+                if primary.is_some_and(|p| x.1 > p.1) {
+                    primary = Some(x);
+                }
+            }
+            let tainted = primary.is_some_and(|p| p.0 == "TaintedWater");
+            let name = tainted_end(one(&def.display_name)?, tainted)?;
+            Ok(if f.can_player_empty {
+                name
+            } else {
+                name + " " + &text("Fluid_Sealed")?
+            })
+        }
+        [a, b] if ui_is_poisonous => {
+            let shown = if a.2.is("Poisons") { b } else { a };
+            tainted_end(one(&shown.2.display_name)?, has_tainted && poisonous)
+        }
+        [a, b] => {
+            let (less, more) = if a.1 < b.1 { (a, b) } else { (b, a) };
+            let names = [less.2.display_name.as_str(), more.2.display_name.as_str()];
+            let name = if names[0] == names[1] {
+                one(names[0])?
+            } else {
+                named("Fluid_HoldingTwoTypes", &names)?
+            };
+            tainted_end(name, has_tainted && poisonous)
+        }
+        fluids => {
+            let mut all_beverages = true;
+            let mut alcoholics = 0;
+            for (_, _, d) in fluids {
+                if !d.is("Beverage") {
+                    all_beverages = d.is("Poisons");
+                }
+                if d.is("Beverage") && d.is("Alcoholic") {
+                    alcoholics += 1;
+                }
+            }
+            one(&text(if !all_beverages {
+                "Fluid_Mixed_Fluids"
+            } else if alcoholics >= 2 {
+                "Fluid_Cocktail"
+            } else {
+                "Fluid_Mixed_Beverages"
+            })?)
+        }
+    }
 }
 
 /// The Lua object of the item at index `saved` of the player's `saved_items` (worn and hand indexes point there): the
@@ -1177,24 +1469,24 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     let new = super::item_uses::method(name)
         .or_else(|| super::item_wear::item_method(name))
         .or_else(|| super::item_state::method(class, name))
+        .or_else(|| super::item_tooltip::method(name))
         .or_else(|| super::transfer::item_method(name))
         .or_else(|| super::floor_items::item_method(name));
     if new.is_some() {
         return new;
     }
     Some(match name {
-        "getFullType" => |_, _, cf, n| {
+        "getFullType" => |s, _, cf, n| {
             want_args(n, true, 0)?;
-            let t = with_item(cf, |i, _| Ok(i.full_type.clone()))?;
+            let t = with_item(cf, |i, _| Ok(full_type(s, i)))?;
             ret_str(cf, Some(&t))
         },
         // InventoryItem.getType: the script name without the module
-        "getType" => |_, _, cf, n| {
+        "getType" => |s, _, cf, n| {
             want_args(n, true, 0)?;
             let t = with_item(cf, |i, _| {
-                Ok(i.full_type
-                    .split_once('.')
-                    .map_or(i.full_type.clone(), |(_, t)| t.into()))
+                let full = full_type(s, i);
+                Ok(full.split_once('.').map_or(full.clone(), |(_, t)| t.into()))
             })?;
             ret_str(cf, Some(&t))
         },
@@ -1268,22 +1560,63 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             })?;
             ret_int(cf, v)
         },
-        // Literature.getLearnedRecipes. PLACEHOLDER: always null, so a read magazine shows no tick
-        "getLearnedRecipes" => |_, _, cf, n| {
+        "getLearnedRecipes" => |s, _, cf, n| {
             want_args(n, true, 0)?;
-            with_item(cf, |_, _| Ok(()))?;
-            ret(cf, Object::Nil)
+            let u = item_arg(cf, 0)?;
+            let l = super::container_items::with_script_and_all(s, &u, |i, script, _| {
+                match &i.kind {
+                    ItemKind::Literature(l) => {
+                        Ok(super::item_tooltip::learned_recipes(i, l, script))
+                    }
+                    _ => Err(npe()),
+                }
+            })??;
+            let list = |l: Vec<String>| {
+                let l = l.iter().map(|r| Object::str(r)).collect();
+                Object::Userdata(Rc::new(super::exposed_methods::ArrayListObject(
+                    RefCell::new(l),
+                )))
+            };
+            ret(cf, l.map_or(Object::Nil, list))
         },
-        // InventoryItem.hasBeenSeen / hasBeenHeard: false without recorded media. PLACEHOLDER: false with it too
-        // (RecordedMedia.hasListenedToAll)
-        "hasBeenSeen" | "hasBeenHeard" => |_, _, cf, n| {
+        "hasBeenSeen" => |s, _, cf, n| {
             want_args(n, true, 1)?;
-            with_item(cf, |_, _| Ok(()))?;
-            ret_bool(cf, false)
+            let p = super::timed_action::character_arg(cf, 1)?;
+            let b = super::container_items::with_script_and_all(
+                s,
+                &item_arg(cf, 0)?,
+                |i, script, _| super::item_tooltip::has_been_played(s, i, script, &p, true),
+            )??;
+            ret_bool(cf, b)
         },
-        // InventoryItem.isNoRecipes / isFavouriteRecipeInput. PLACEHOLDER: false (no recipe preference is kept yet)
-        // isUnwanted reads the player's mod data: PLACEHOLDER false too
-        "isNoRecipes" | "isFavouriteRecipeInput" | "isUnwanted" => |_, _, cf, n| {
+        "hasBeenHeard" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let p = super::timed_action::character_arg(cf, 1)?;
+            let b = super::container_items::with_script_and_all(
+                s,
+                &item_arg(cf, 0)?,
+                |i, script, _| super::item_tooltip::has_been_played(s, i, script, &p, false),
+            )??;
+            ret_bool(cf, b)
+        },
+        "isNoRecipes" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let p = super::timed_action::character_arg(cf, 1)?;
+            ret_bool(
+                cf,
+                with_item(cf, |i, _| Ok(super::item_tooltip::is_no_recipes(i, &p)))?,
+            )
+        },
+        "isUnwanted" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let p = super::timed_action::character_arg(cf, 1)?;
+            ret_bool(
+                cf,
+                with_item(cf, |i, _| super::item_tooltip::is_unwanted(i, &p))?,
+            )
+        },
+        // InventoryItem.isFavouriteRecipeInput. PLACEHOLDER: false (`usedInRecipes` is not kept)
+        "isFavouriteRecipeInput" => |_, _, cf, n| {
             want_args(n, true, 1)?;
             with_item(cf, |_, _| Ok(()))?;
             ret_bool(cf, false)

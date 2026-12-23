@@ -133,6 +133,11 @@ pub trait ItemFactory {
     fn is_obsolete(&self, full_type: &str) -> bool;
     /// `ZomboidRadio.getInstance().getRecordedMedia().getMediaDataFromIndex(index)`: the media id, `None` for null.
     fn media_data_from_index(&self, index: i16) -> Option<String>;
+    /// The weight zombie.inventory.types.Moveable.ReadFromWorldSprite gives an item of this sprite: `None` for a sprite
+    /// it does not read, or where the caller has no sprites.
+    fn moveable_weight(&self, _sprite: &str) -> Option<f32> {
+        None
+    }
     /// `Rand.Next(max)` for a load that draws (Key.setKeyId(-1)); `None` where the caller has no Rand to give (the
     /// draw is not modelled there and the id stays -1).
     fn rand_next(&self, _max: i32) -> Option<i32> {
@@ -217,6 +222,8 @@ pub struct InventoryItem {
     pub byte_data: Option<Vec<u8>>,
     /// Registry ids of `extraItems` (field initialiser: an empty list).
     pub extra_items: Vec<i16>,
+    /// The full types of `extra_items` the factory knows (the list the original keeps).
+    pub extra_item_types: Vec<String>,
     pub custom_name: bool,
     /// `actualWeight` where the save sets a custom weight.
     pub custom_weight: Option<f32>,
@@ -506,6 +513,7 @@ impl InventoryItem {
             name: None,
             byte_data: None,
             extra_items: Vec::new(),
+            extra_item_types: Vec::new(),
             custom_name: false,
             custom_weight: None,
             key_id: -1,
@@ -646,6 +654,12 @@ impl InventoryItem {
             }
             ItemType::Animal | ItemType::KeyRing => ItemKind::Plain,
         };
+        // Moveable.load: ReadFromWorldSprite (Radio's own leaves the weight)
+        if let ItemKind::Moveable(m) = &self.kind {
+            if let Some(weight) = factory.moveable_weight(&m.world_sprite) {
+                self.custom_weight = Some(weight);
+            }
+        }
         Ok(())
     }
 
@@ -762,8 +776,12 @@ impl InventoryItem {
                 let it = b.get_int()?;
                 if it > 0 {
                     self.extra_items.clear();
+                    self.extra_item_types.clear();
                     for _ in 0..it {
-                        self.extra_items.push(b.get_short()?);
+                        let id = b.get_short()?;
+                        self.extra_items.push(id);
+                        let made = factory.create_item(id);
+                        self.extra_item_types.extend(made.map(|t| t.full_type));
                     }
                 }
             }

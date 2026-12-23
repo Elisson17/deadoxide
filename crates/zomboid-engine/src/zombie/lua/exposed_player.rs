@@ -624,6 +624,19 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 super::exposed_character::part(cf, p, super::exposed_character::SURVIVOR_DESC)
             })
         },
+        // IsoGameCharacter.getKnownRecipes. NOT PORTED: the list is a copy, so what the Lua adds to it is lost
+        "getKnownRecipes" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, {
+                let known = p.player.borrow();
+                let known = known.character.known_recipes.iter();
+                let l = RefCell::new(known.map(|r| Object::str(r)).collect());
+                ret(
+                    cf,
+                    Object::Userdata(Rc::new(super::exposed_methods::ArrayListObject(l))),
+                )
+            })
+        },
         // IsoGameCharacter.isRecipeActuallyKnown(String): isRecipeKnown(name, true). ScriptManager.getRecipe finds
         // nothing: the game has no `recipe` script. NOT PORTED: (CraftRecipe)
         "isRecipeActuallyKnown" => |_, _, cf, n| {
@@ -926,11 +939,43 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             let b = super::exposed_inventory_item::is_known_poison(s, cf, 1)?;
             ret_bool(cf, b)
         },
-        // IsoGameCharacter.hasReadMap: false unless the item is a MapItem. PLACEHOLDER: false for a map too
+        // IsoGameCharacter.hasReadMap: false unless the item is a MapItem
         "hasReadMap" => |_, _, cf, n| {
             want_args(n, true, 1)?;
-            super::exposed_inventory_item::item_arg(cf, 1)?;
-            ret_bool(cf, false)
+            let item = super::exposed_inventory_item::item_arg(cf, 1)?;
+            player!(cf, p, {
+                let read = super::item_place::read_item(&item, |i| {
+                    Ok(
+                        matches!(&i.kind, ItemKind::Map(m) if super::item_tooltip::has_read_map(p, i, m)),
+                    )
+                })?;
+                ret_bool(cf, read)
+            })
+        },
+        "isLiteratureRead" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let Object::String(title) = cf.get(1) else {
+                return ret_bool(cf, false);
+            };
+            let title = String::from_utf16_lossy(&title);
+            player!(
+                cf,
+                p,
+                ret_bool(cf, super::item_tooltip::is_literature_read(s, p, &title)?)
+            )
+        },
+        // IsoGameCharacter.getAlreadyReadPages: of `readBooks`
+        "getAlreadyReadPages" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let Object::String(ty) = cf.get(1) else {
+                return super::exposed_methods::ret_int(cf, 0);
+            };
+            let ty = String::from_utf16_lossy(&ty);
+            player!(cf, p, {
+                let read = &p.player.borrow().character.read_books;
+                let pages = read.iter().find(|b| b.0 == ty).map_or(0, |b| b.1);
+                super::exposed_methods::ret_int(cf, pages)
+            })
         },
         // IsoGameCharacter.isPrintMediaRead: `readPrintMedia.contains(mediaId)`
         "isPrintMediaRead" => |_, _, cf, n| {
@@ -1114,13 +1159,19 @@ pub(super) fn weight_of_script(scripts: &ScriptManager, module: &str, name: &str
 
 /// zombie.inventory.InventoryItem.getActualWeight (getActualWeightUnmodded): 0 when the display name equals the full
 /// type, else `actualWeight` (the save's custom weight, else the script's); and the Food and HandWeapon overrides.
-/// NOT PORTED: Food's extra items' weight (left out) and a weapon part's WeightModifier.
 pub(super) fn actual_weight(scripts: &ScriptManager, item: &InventoryItem) -> Result<f32, String> {
     let script = script_of(scripts, item)?;
     let own = script_actual_weight(script);
-    if matches!(item.kind, ItemKind::Weapon(_)) {
-        return Ok(own);
+    if let ItemKind::Weapon(w) = &item.kind {
+        // `for (WeaponPart part : this.attachments.values()) weight += getWeaponPartWeightModifier(part)`
+        let parts = w.parts.iter().filter_map(|p| scripts.item(p));
+        return Ok(parts.fold(own, |weight, p| weight + script_float(p, "weightModifier")));
     }
+    // Item.InstanceItem: a Moveable's script takes the item's weight, 1.0F when ReadFromWorldSprite did not read one
+    let own = match item.kind {
+        ItemKind::Moveable(_) => 1.0,
+        _ => own,
+    };
     // originalName is the script's display name (InventoryItemFactory.CreateItem); a saved custom name replaces it
     let display = match &item.name {
         Some(n) => n.clone(),
@@ -1145,7 +1196,29 @@ pub(super) fn actual_weight(scripts: &ScriptManager, item: &InventoryItem) -> Re
             f.hung_change / f.base_hunger
         };
         let empty = empty.unwrap_or(0.0);
-        return Ok((unmodded - empty) * used + empty);
+        // InventoryItem.getExtraItemsWeight: each as InventoryItemFactory.CreateItem makes it (a Food's own used delta
+        // is 1 within the rounding of `hungerChange / 100 * 100 / hungerChange`)
+        let mut extra = 0.0f32;
+        for i in item.extra_item_types.iter().filter_map(|t| scripts.item(t)) {
+            let mut weight = script_actual_weight(i);
+            let change = [
+                script_float(i, "hungerChange"),
+                script_float(i, "thirstChange"),
+            ];
+            if script_item_type(i)? == ItemType::Food {
+                if let Some(c) = change.into_iter().find(|c| *c < 0.0) {
+                    let empty = script_str(i, "replaceOnUse")
+                        .and_then(|r| weight_of_script(scripts, &i.module, r))
+                        .unwrap_or(0.0);
+                    weight = (weight - empty) * (c / 100.0f32 * 100.0f32 / c) + empty;
+                }
+            }
+            if weight > 0.0 {
+                extra += weight;
+            }
+        }
+        let actual = unmodded + extra * 0.6f32;
+        return Ok((actual - empty) * used + empty);
     }
     if item.custom_weight.is_some() {
         return Ok(unmodded);
@@ -1242,7 +1315,10 @@ pub(super) fn script_of<'a>(
 
 /// InventoryItem.getContentsWeight (the rounds, else the fluid's amount), HandWeapon's (the chambered round and the
 /// magazine first) and InventoryContainer's (the inner container's contents plus the fluid).
-fn contents_weight(scripts: &ScriptManager, item: &InventoryItem) -> Result<f32, String> {
+pub(super) fn contents_weight(
+    scripts: &ScriptManager,
+    item: &InventoryItem,
+) -> Result<f32, String> {
     let script = script_of(scripts, item)?;
     let fluid = || {
         super::exposed_inventory_item::fluid_of(item)

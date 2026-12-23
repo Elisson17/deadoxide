@@ -217,7 +217,7 @@ pub fn texture_pack_sub_textures(pack_name: &str, filename: &Path) -> Result<Sub
 }
 
 /// zombie.core.textures.Texture, the fields a texture without pixels has.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Texture {
     /// Texture.name: the sub-texture's name, or the file's path
     pub name: String,
@@ -573,6 +573,26 @@ impl Textures {
             t.y_end = t.height as f32 / t.height_hw as f32;
             t.ready = true;
         }
+    }
+
+    /// zombie.core.textures.Texture.splitIcon: the texture's region without its offset and original size, kept under
+    /// `<name>_Icon`.
+    pub fn split_icon(&mut self, t: &TextureRef) -> TextureRef {
+        let t = t.borrow();
+        let name = format!("{}_Icon", t.name);
+        if let Some(i) = self.shared.get(&name) {
+            return i.clone();
+        }
+        let icon = Rc::new(RefCell::new(Texture {
+            name: name.clone(),
+            offset_x: 0,
+            offset_y: 0,
+            width_orig: 0,
+            height_orig: 0,
+            ..t.clone()
+        }));
+        self.shared.insert(name, icon.clone());
+        icon
     }
 
     /// zombie.GameWindow.LoadTexturePack(String, int): FileSystem.mountTexturePack of `media/texturepacks/<pack>.pack`

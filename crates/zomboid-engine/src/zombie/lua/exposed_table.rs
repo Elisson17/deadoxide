@@ -48,6 +48,8 @@
 //! Regenerate the whole file from a macOS measurement with the current CLASSES list before adding a class.
 //! HAND-SPLICED (2026-12-22, branch feat/map-zones): zombie.basements.Basements (298), zombie.basements.BasementsV1 (299), zombie.iso.zones.Zone (300), zombie.iso.zones.VehicleZone (301)
 //! from the Windows luaexpose measurement, for the OnLoadMapZones handlers.
+//! HAND-SPLICED (2026-12-22): zombie.ui.ObjectTooltip (302), its Layout (303) and LayoutItem (304), from the same
+//! measurement via tools/lua_expose_classes.d/item-tooltip.txt.
 #![allow(clippy::all)]
 //! HAND-SPLICED (2026-12-10): ResourceLocation, ItemVisual and ClothingItem are from the Windows luaexpose
 //! measurement via tools/lua_expose_classes.d/character-customization.txt and the generator scratch output.
@@ -59,7 +61,7 @@ use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 302] = [
+pub static JAVA_CLASSES: [JavaClass; 305] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -364,10 +366,13 @@ pub static JAVA_CLASSES: [JavaClass; 302] = [
     JavaClass { name: "zombie.basements.BasementsV1", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.iso.zones.Zone", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.iso.zones.VehicleZone", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.ui.ObjectTooltip", superclass: Some(&JAVA_CLASSES[72]), interfaces: &[] },
+    JavaClass { name: "zombie.ui.ObjectTooltip$Layout", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.ui.ObjectTooltip$LayoutItem", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 267] = [
+pub static CLASSES: [Exposed; 270] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -2236,6 +2241,27 @@ pub static CLASSES: [Exposed; 267] = [
         has_metatable: true,
         statics: &[("class", S::Class), ("isPreferredZoneForSquare", S::Method(1)), ("VZF_FaceDirection", S::Object(183, "")), ("new", S::Method(1))],
         methods: &[("isFaceDirection", 1), ("toString", 1), ("load", 2), ("getName", 1), ("contains", 1), ("setName", 1), ("save", 2), ("getType", 1), ("difference", 1), ("intersects", 1), ("setType", 1), ("getX", 1), ("getZ", 1), ("getY", 1), ("getRandomUnseenSquareInZone", 1), ("getPolylineOutlineTriangles", 1), ("getClippedSegmentOfPolyline", 1), ("getRandomSquareInZone", 1), ("removeSquare", 1), ("getHeight", 1), ("setY", 1), ("setX", 1), ("setHaveConstruction", 1), ("getHoursSinceLastSeen", 1), ("getOriginalName", 1), ("setOriginalName", 1), ("isRectangle", 1), ("pickRandomLocation", 1), ("getPolygonTriangles", 1), ("getRandomFreeSquareInZone", 1), ("getZombieDensity", 1), ("getTotalArea", 1), ("setPickedXForZoneStory", 1), ("getPointsToLua", 1), ("setPickedYForZoneStory", 1), ("isFullyStreamed", 1), ("setHourSeenToCurrent", 1), ("setW", 1), ("getSquares", 1), ("setH", 1), ("hasWaterSquare", 1), ("getPolylineLength", 1), ("setLastActionTimestamp", 1), ("getLastActionTimestamp", 1), ("isPoint", 1), ("haveCons", 1), ("sendToServer", 1), ("addSquare", 1), ("getWidth", 1), ("Dispose", 1), ("isPolyline", 1), ("isPolygon", 1), ("equals", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 302,
+        global: Some("ObjectTooltip"),
+        has_metatable: true,
+        statics: &[("Layout", S::Nested("zombie.ui.ObjectTooltip$Layout")), ("class", S::Class), ("checkFont", S::Method(1)), ("alphaStep", S::Number(0x3fb99999a0000000)), ("new", S::Method(1)), ("LayoutItem", S::Nested("zombie.ui.ObjectTooltip$LayoutItem"))],
+        methods: &[("update", 1), ("adjustWidth", 1), ("render", 1), ("getCharacter", 1), ("DrawValueRight", 1), ("DrawProgressBar", 1), ("setMeasureOnly", 1), ("isMeasureOnly", 1), ("DrawValueRightNoPlus", 2), ("setWeightOfStack", 1), ("beginLayout", 1), ("endLayout", 1), ("getFont", 1), ("getLineSpacing", 1), ("getWeightOfStack", 1), ("DrawText", 4), ("onMouseMoveOutside", 1), ("DrawTextRight", 2), ("onMouseMove", 1), ("DrawTextureScaledAspect", 1), ("DrawTextCentre", 2), ("DrawTextureScaled", 1), ("getTexture", 1), ("show", 1), ("hide", 1), ("setCharacter", 1), ("toString", 1), ("getParent", 2), ("isEnabled", 1), ("getTable", 1), ("setParent", 1), ("getX", 1), ("getY", 1), ("DrawTexture_FlippedXIgnoreOffset", 1), ("DrawTexturePercentageBottomUp", 1), ("isVisible", 1), ("getHeight", 1), ("setY", 1), ("setX", 1), ("isBackMost", 1), ("setVisible", 1), ("isCapture", 1), ("onKeyPress", 1), ("getXScroll", 1), ("getYScroll", 1), ("onMouseUp", 1), ("setXScroll", 1), ("setYScroll", 1), ("AddChild", 1), ("onResize", 1), ("backMost", 1), ("DrawLine", 1), ("onresize", 1), ("bringToTop", 1), ("setUIName", 1), ("setCapture", 1), ("BringToTop", 1), ("EndOutline", 1), ("onExtendMouseMoveOutside", 1), ("onConsumeMouseButtonUp", 1), ("onMouseButtonUpOutside", 1), ("isMouseOver", 1), ("onConsumeKeyRelease", 1), ("isWantKeyEvents", 1), ("onConsumeKeyPress", 1), ("onConsumeKeyRepeat", 1), ("onConsumeMouseMove", 1), ("isModalVisible", 1), ("isOverElement", 1), ("isAlwaysOnTop", 1), ("isPointOver", 1), ("setRenderThisPlayerOnly", 1), ("onConsumeMouseWheel", 1), ("isFollowGameWorld", 1), ("DrawTexture", 2), ("getMaxDrawHeight", 1), ("isIgnoreLossControl", 1), ("isDefaultDraw", 1), ("onConsumeMouseButtonDown", 1), ("onMouseButtonDownOutside", 1), ("onKeyRepeat", 1), ("onKeyRelease", 1), ("DrawTextureCol", 1), ("getAbsoluteY", 1), ("DrawTextureColor", 1), ("DrawTextureScaledColor", 1), ("getAbsoluteX", 1), ("getXScrolled", 1), ("DrawTextureAngle", 2), ("DrawTextureIconMask", 1), ("getScrollChildren", 1), ("getScrollWithParent", 1), ("getYScrolled", 1), ("DrawTextureIcon", 1), ("DrawTextureScaledCol", 2), ("DrawSubTextureRGBA", 1), ("getControls", 1), ("setClickedValue", 1), ("isKeyConsumed", 1), ("onMouseDown", 1), ("onMouseWheel", 1), ("clampToParentX", 1), ("repaintStencilRect", 1), ("isReallyVisible", 1), ("clampToParentY", 1), ("setMaxDrawHeight", 1), ("clearMaxDrawHeight", 1), ("onMouseButtonDown", 1), ("ButtonClicked", 1), ("onMouseUpOutside", 1), ("setAlwaysOnTop", 1), ("DrawTextUntrimmed", 1), ("drawTextWithBackground", 1), ("DrawTextureScaledUniform", 1), ("isConsumeMouseEvents", 1), ("DrawTextureScaledAspect2", 1), ("DrawTextureScaledAspect3", 1), ("getScrollHeight", 1), ("DrawPolygon", 1), ("DrawScriptItemIcon", 1), ("ClearChildren", 1), ("DrawItemIcon", 1), ("setScrollHeight", 1), ("setConsumeMouseEvents", 1), ("DrawTexturePercentage", 1), ("DrawTextureTiled", 1), ("onRightMouseUp", 1), ("RemoveChild", 1), ("DrawTextureTiledX", 1), ("onRightMouseDown", 1), ("setControls", 1), ("setForceCursorVisible", 1), ("setStencilCircle", 1), ("setWantExtraMouseEvents", 1), ("DrawTextureIgnoreOffset", 1), ("setPlayerContext", 1), ("getRenderThisPlayerOnly", 1), ("setHeightSilent", 1), ("setHeightOnly", 1), ("ignoreHeightChange", 1), ("isAnchorLeft", 1), ("DrawTextureTiledYOffset", 1), ("RemoveControl", 1), ("resumeStencil", 1), ("setWidthOnly", 1), ("ignoreWidthChange", 1), ("isAnchorBottom", 1), ("getPlayerContext", 1), ("isAnchorTop", 1), ("setWantKeyEvents", 1), ("isWantExtraMouseEvents", 1), ("getClickedValue", 1), ("setFollowGameWorld", 1), ("setAnchorRight", 1), ("DrawUVSliceTexture", 1), ("suspendStencil", 1), ("setAnchorLeft", 1), ("setStencilRect", 1), ("DrawTexture_FlippedX", 1), ("setIgnoreLossControl", 1), ("setWidthSilent", 1), ("clearStencilRect", 1), ("isAnchorRight", 1), ("setAnchorTop", 1), ("setAnchorBottom", 1), ("DrawTextureTiledY", 1), ("setScrollWithParent", 1), ("setScrollChildren", 1), ("setRenderClippedChildren", 1), ("setDefaultDraw", 1), ("StartOutline", 1), ("setEnabled", 1), ("getUIName", 1), ("setTable", 1), ("getWidth", 1), ("setWidth", 1), ("setHeight", 1), ("isForceCursorVisible", 1), ("equals", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 303,
+        global: Some("Layout"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("free", 1), ("render", 1), ("setMinLabelWidth", 1), ("setMinValueWidth", 1), ("addItem", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 304,
+        global: Some("LayoutItem"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("reset", 1), ("setValue", 1), ("render", 1), ("setProgress", 1), ("setLabel", 1), ("setValueRightNoPlus", 2), ("setValueRight", 1), ("calcSizes", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
     },
 ];
 

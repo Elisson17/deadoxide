@@ -349,6 +349,7 @@ live_or_ported!(
         "DrawTextureScaledCol",
         "DrawTextureScaledAspect",
         "DrawTextureScaledColor",
+        "DrawItemIcon",
         "isMouseOver",
         "isPointOver",
         "setStencilRect",
@@ -360,6 +361,9 @@ live_or_ported!(
 );
 
 fn ported_static_method(class: &str, name: &str) -> Option<Imp> {
+    if let Some(m) = super::object_tooltip::static_method(class, name) {
+        return Some(m);
+    }
     Some(match (class, name) {
         // UIElement() and UIElement(KahluaTable) (a MultiLuaJavaInvoker: the table one for one argument).
         ("zombie.ui.UIElement", "new") => |_, _, cf, n| {
@@ -575,7 +579,11 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             return Some(m);
         }
     }
+    if let Some(m) = super::object_tooltip::instance_method(class, name) {
+        return Some(m);
+    }
     if class != "zombie.ui.UIElement"
+        && class != "zombie.ui.ObjectTooltip"
         && class != "zombie.ui.NewHealthPanel"
         && class != "zombie.ui.RadialMenu"
         && class != "zombie.ui.VehicleGauge"
@@ -1306,8 +1314,27 @@ fn ported_element_method(name: &str) -> Option<Imp> {
                 .map(|i| double_arg(cf, i))
                 .collect::<Result<_, _>>()?;
             let u = me(cf)?;
-            let (tex, [r, g, b]) = super::exposed_inventory_item::item_icon(s, &item)?;
-            draw_texture_scaled_aspect(s, &u, tex, [v[0], v[1], v[3], v[4]], [r, g, b, v[2]])?;
+            if !ui_element(&u).ok_or_else(npe)?.0.borrow().visible {
+                return Ok(0);
+            }
+            let icon = super::exposed_inventory_item::item_icon(s, &item)?;
+            let Some(tex) = icon.tex else {
+                return Ok(0);
+            };
+            let rect = [v[0], v[1], v[3], v[4]];
+            let rgba = |c: [f32; 3]| [c[0].into(), c[1].into(), c[2].into(), v[2]];
+            let white = icon.color_mask.is_some();
+            let col = rgba(if white { [1.0; 3] } else { icon.color });
+            match &icon.fluid_mask {
+                Some((mask, ratio, fluid)) => {
+                    draw_texture_icon(s, &u, &tex, rect, col)?;
+                    draw_texture_icon_mask(s, &u, mask, f64::from(*ratio), rect, rgba(*fluid))?;
+                }
+                None => draw_texture_scaled_aspect(s, &u, Some(tex), rect, col)?,
+            }
+            if let Some(mask) = &icon.color_mask {
+                draw_texture_icon_mask(s, &u, mask, 1.0, rect, rgba(icon.color))?;
+            }
             Ok(0)
         },
         // DrawTexture(Texture, double x, y, alpha): the drawing of DrawTextureCol in white. The overload with four
@@ -1398,22 +1425,8 @@ fn ported_element_method(name: &str) -> Option<Imp> {
             let v: Vec<f64> = (3..9)
                 .map(|i| double_arg(cf, i))
                 .collect::<Result<_, _>>()?;
-            let u = me(cf)?;
-            let e = ui_element(&u).ok_or_else(npe)?;
-            let (ax, ay) = (ue::get_absolute_x(e), ue::get_absolute_y(e));
-            let (xs, ys) = {
-                let m = e.0.borrow();
-                (m.x_scroll, m.y_scroll)
-            };
-            with_text_manager(s, |tm, sr| {
-                tm.draw_string_right(
-                    sr,
-                    font,
-                    (v[0] + ax + xs, v[1] + ay + ys),
-                    text.as_deref(),
-                    [v[2], v[3], v[4], v[5]],
-                )
-            })?;
+            let rgba = [v[2], v[3], v[4], v[5]];
+            draw_text_right(s, &me(cf)?, font, text.as_deref(), (v[0], v[1]), rgba)?;
             Ok(0)
         },
         // UIElement.isMouseOver / isPointOver(screenX, screenY)
@@ -1732,6 +1745,138 @@ fn draw_sub_texture_rgba(
     Ok(())
 }
 
+/// Texture.getWidth, getHeight, getWidthOrig and getHeightOrig
+pub(super) fn texture_sizes(
+    s: &JavaStatics,
+    t: &crate::zombie::core::textures::texture::TextureRef,
+) -> Result<[i32; 4], Fail> {
+    let client = s.state.client.borrow().clone().ok_or_else(npe)?;
+    let mut textures = client.textures.borrow_mut();
+    let root = textures.root().to_path_buf();
+    let mut tb = t.borrow_mut();
+    let sizes = &mut textures.png_size;
+    Ok([
+        tb.get_width(&root, sizes),
+        tb.get_height(&root, sizes),
+        tb.get_width_orig(&root, sizes),
+        tb.get_height_orig(&root, sizes),
+    ])
+}
+
+/// Where DrawTextureIcon and DrawTextureIconMask put a texture in the box: fitted by its original size, moved by its
+/// offset, each a whole number of pixels (x, y with the element's position, width, height).
+fn icon_box(
+    s: &JavaStatics,
+    u: &Rc<dyn Userdata>,
+    t: &crate::zombie::core::textures::texture::TextureRef,
+    [x, y, width, height]: [f64; 4],
+) -> Result<[f64; 4], Fail> {
+    let e = ui_element(u).ok_or_else(npe)?;
+    let dx = x + ue::get_absolute_x(e);
+    let dy = y + ue::get_absolute_y(e);
+    let [w, h, wo, ho] = texture_sizes(s, t)?;
+    if !(w > 0 && h > 0 && width > 0.0 && height > 0.0) {
+        return Ok([dx, dy, width, height]);
+    }
+    let ratio = (width / f64::from(wo)).min(height / f64::from(ho));
+    let whole = |v: f64| f64::from((v * ratio) as i32);
+    let tb = t.borrow();
+    Ok([
+        dx + whole(f64::from(tb.offset_x)),
+        dy + whole(f64::from(tb.offset_y)),
+        whole(f64::from(w)),
+        whole(f64::from(h)),
+    ])
+}
+
+/// zombie.ui.UIElement.DrawTextureIcon (the caller asked isVisible)
+fn draw_texture_icon(
+    s: &Rc<JavaStatics>,
+    u: &Rc<dyn Userdata>,
+    t: &crate::zombie::core::textures::texture::TextureRef,
+    rect: [f64; 4],
+    [r, g, b, a]: [f64; 4],
+) -> Result<(), Fail> {
+    let [dx, dy, width, height] = icon_box(s, u, t, rect)?;
+    let (xs, ys) = {
+        let m = ui_element(u).ok_or_else(npe)?.0.borrow();
+        (m.x_scroll, m.y_scroll)
+    };
+    s.state.sprite_renderer.borrow_mut().renderi(
+        Some(t),
+        (dx + xs) as i32,
+        (dy + ys) as i32,
+        width as i32,
+        height as i32,
+        r as f32,
+        g as f32,
+        b as f32,
+        a as f32,
+    );
+    Ok(())
+}
+
+/// zombie.ui.UIElement.DrawTextureIconMask (the caller asked isVisible): the lower `y_ratio` of the texture (0.15 at
+/// least), as high as that part of the box (`height = h`, which Vineflower leaves out)
+fn draw_texture_icon_mask(
+    s: &Rc<JavaStatics>,
+    u: &Rc<dyn Userdata>,
+    t: &crate::zombie::core::textures::texture::TextureRef,
+    y_ratio: f64,
+    rect: [f64; 4],
+    [r, g, b, a]: [f64; 4],
+) -> Result<(), Fail> {
+    use crate::zombie::core::math::pz_math::{clamp, max};
+    let [mut dx, mut dy, width, height] = icon_box(s, u, t, rect)?;
+    let [tw, th, ..] = texture_sizes(s, t)?;
+    let y_ratio = f64::from(max(0.15f32, y_ratio as f32));
+    let shown = f64::from((height * y_ratio) as i32);
+    dy += height - shown;
+    let h = f64::from((f64::from(th) * y_ratio) as i32);
+    let sub_y = f64::from(th) - h;
+    {
+        let m = ui_element(u).ok_or_else(npe)?.0.borrow();
+        dx += m.x_scroll;
+        dy += m.y_scroll;
+    }
+    let (dx, dy) = (f64::from(dx as i32), f64::from(dy as i32));
+    if dy + shown < 0.0 || dy > 4096.0 {
+        return Ok(());
+    }
+    let (tw, th) = (tw as f32, th as f32);
+    let fsub_x = clamp(0.0f32, 0.0, tw);
+    let fsub_y = clamp(sub_y as f32, 0.0, th);
+    let fsub_w = clamp((f64::from(fsub_x) + f64::from(tw)) as f32, 0.0, tw) - fsub_x;
+    let fsub_h = clamp((f64::from(fsub_y) + h) as f32, 0.0, th) - fsub_y;
+    let (x_start, x_end, y_start, y_end) = {
+        let tb = t.borrow();
+        (tb.x_start, tb.x_end, tb.y_start, tb.y_end)
+    };
+    let (u_span, v_span) = (x_end - x_start, y_end - y_start);
+    let u0 = x_start + fsub_x / tw * u_span;
+    let u1 = x_start + (fsub_x + fsub_w) / tw * u_span;
+    let v0 = y_start + fsub_y / th * v_span;
+    let v1 = y_start + (fsub_y + fsub_h) / th * v_span;
+    s.state
+        .sprite_renderer
+        .borrow_mut()
+        .populating
+        .get_active_state()
+        .render_uv(
+            Some(t),
+            dx as f32,
+            dy as f32,
+            width as f32,
+            shown as f32,
+            r as f32,
+            g as f32,
+            b as f32,
+            a as f32,
+            [u0, v0, u1, v0, u1, v1, u0, v1],
+        );
+    Ok(())
+}
+
 /// zombie.ui.UIElement.DrawTextureScaledAspect: a visible element with a texture fits it in the box keeping the
 /// aspect (the ratio against getWidthOrig/getHeightOrig, the size from getWidth/getHeight, centred), then queues
 /// `renderi` at the absolute position plus the scroll (ints), without DrawTextureScaledCol's on-screen test.
@@ -1836,7 +1981,7 @@ pub(super) fn draw_texture_col(
 
 /// zombie.ui.UIElement.DrawText(UIFont, String, double x, y, r, g, b, alpha): a non-null text whose top is on the
 /// screen (with 100 to spare) goes to TextManager.DrawString at the absolute position plus the scroll.
-fn draw_text(
+pub(super) fn draw_text(
     s: &Rc<JavaStatics>,
     u: &Rc<dyn Userdata>,
     font: Option<crate::zombie::ui::ui_font::UIFont>,
@@ -1860,6 +2005,26 @@ fn draw_text(
         })?;
     }
     Ok(())
+}
+
+/// zombie.ui.UIElement.DrawTextRight(UIFont, String, double x, y, r, g, b, alpha)
+pub(super) fn draw_text_right(
+    s: &Rc<JavaStatics>,
+    u: &Rc<dyn Userdata>,
+    font: Option<crate::zombie::ui::ui_font::UIFont>,
+    text: Option<&[u16]>,
+    (x, y): (f64, f64),
+    rgba: [f64; 4],
+) -> Result<(), Fail> {
+    let e = ui_element(u).ok_or_else(npe)?;
+    let (ax, ay) = (ue::get_absolute_x(e), ue::get_absolute_y(e));
+    let (xs, ys) = {
+        let m = e.0.borrow();
+        (m.x_scroll, m.y_scroll)
+    };
+    with_text_manager(s, |tm, sr| {
+        tm.draw_string_right(sr, font, (x + ax + xs, y + ay + ys), text, rgba)
+    })
 }
 
 /// zombie.ui.UIElement.render: an enabled, visible element that its parent does not clip runs its table's
@@ -2419,7 +2584,7 @@ pub fn ui_manager_render(
 }
 
 /// Runs `f` with TextManager.instance (the startup's, which the Lua state's TextManager object holds).
-fn with_tm<T>(
+pub(super) fn with_tm<T>(
     s: &Rc<JavaStatics>,
     f: impl FnOnce(&crate::zombie::ui::text_manager::TextManager) -> T,
 ) -> Result<T, Fail> {

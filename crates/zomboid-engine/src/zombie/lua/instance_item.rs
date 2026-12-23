@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use super::exposed_boot::MenuClothingItemObject;
 use super::exposed_boot::{load_clothing_assets, pick_menu_item_visual, survivor_factory};
+use super::exposed_inventory_item::moveable_texture;
 use super::exposed_inventory_item::{question_texture, try_get_texture};
 use super::exposed_methods::{hash, npe, ret, ret_bool, ret_int, string_arg, this, want_args};
 use super::exposed_sprites::with_sprites;
@@ -38,6 +39,12 @@ pub struct InstancedItemObject {
     texture: RefCell<Option<TextureRef>>,
     /// `table`: null until getModData
     mod_data: RefCell<Option<TableRef>>,
+}
+
+impl InstancedItemObject {
+    pub(super) fn texture(&self) -> Option<TextureRef> {
+        self.texture.borrow().clone()
+    }
 }
 
 impl Userdata for InstancedItemObject {
@@ -235,9 +242,8 @@ pub(super) fn instance_item(
             if m.flatpack {
                 texture = shared_texture(s, "Item_Flatpack")?.or(question);
             } else if plain {
-                return Err(not_ported(
-                    "Moveable.ReadFromWorldSprite: the sprite's icon",
-                ));
+                let sprite = world_sprite.unwrap_or_default();
+                texture = moveable_texture(s, script, sprite)?.or(texture);
             }
         }
         let weight = moveable.map_or(1.0, |m| m.weight);

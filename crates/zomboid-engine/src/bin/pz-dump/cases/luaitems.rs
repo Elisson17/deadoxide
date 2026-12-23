@@ -1,14 +1,21 @@
 //! pz-dump luaitems: the Lua script LuaItemsProbe.java ran on a loaded player's items, run here in a client session that
 //! continued the save the probe wrote. luasprites (LuaSpritesProbe.java) and forageinit
-//! (ForageInitProbe.java, on freshly seeded generators) run their scripts the same way.
+//! (ForageInitProbe.java, on freshly seeded generators) and itemtooltip (ItemTooltipProbe.java) run their scripts the same way.
 
 use std::path::Path;
+use std::rc::Rc;
 use zomboid_engine::org::uncommons::maths::random::cellular_automaton_rng::CellularAutomatonRng;
 use zomboid_engine::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
-use zomboid_engine::se::krka::kahlua::vm::object::Object;
+use zomboid_engine::se::krka::kahlua::vm::coroutine::FrameRef;
+use zomboid_engine::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
+use zomboid_engine::se::krka::kahlua::vm::object::{
+    classes, JavaClass, JavaFunction, Object, Throwable,
+};
 use zomboid_engine::zombie::core::random::rand_abstract::RandAbstract;
 use zomboid_engine::zombie::game_window::{RAND_LUA_SEED, RAND_STANDARD_SEED};
 use zomboid_engine::zombie::lua::client_boot::MenuSession;
+use zomboid_engine::zombie::lua::exposed_player::IsoPlayerObject;
+use zomboid_engine::zombie::lua::exposer::JavaStatics;
 
 /// `emit` keeps its lines in a table: the script is the same text on both sides.
 const EMIT: &str = "luaitemsOut = {} function emit(s) table.insert(luaitemsOut, s) end";
@@ -28,7 +35,68 @@ fn copy_missing(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-fn luaitems(case: &str, root: &Path, scratch: &str, save: &Path, script: &Path) -> Result<String, String> {
+/// itemtooltip's `drawn(full)`, `ready()` and `train(player)` (ItemTooltipProbe.java's).
+struct Global(&'static str, Rc<JavaStatics>);
+
+impl JavaFunction for Global {
+    fn call(&self, _: &mut KahluaThread, frame: &FrameRef, _: i32) -> Result<i32, Throwable> {
+        if self.0 == "ready" {
+            if let Some(c) = self.1.state.client.borrow().as_ref() {
+                c.textures.borrow_mut().finish_loading();
+            }
+            return Ok(0);
+        }
+        if self.0 == "train" {
+            let Object::Userdata(u) = frame.get(0) else {
+                return Err(Throwable::runtime("no player"));
+            };
+            let p = u.as_any().downcast_ref::<IsoPlayerObject>();
+            let mut p = p
+                .ok_or_else(|| Throwable::runtime("no player"))?
+                .player
+                .borrow_mut();
+            let client = self.1.state.client.borrow().clone();
+            let shared = client.as_ref().and_then(|c| c.shared.get());
+            for perk in shared.iter().flat_map(|s| &s.perks.perk_list) {
+                // PerkFactory.PerkList is the perks AddPerk made
+                let list = &mut p.character.xp.perk_list;
+                list.retain(|(id, _)| id != perk.id);
+                list.push((perk.id.to_string(), 7));
+            }
+            p.character.known_recipes.push("Nutritionist".into());
+            return Ok(0);
+        }
+        let mut sb = String::new();
+        let mut sr = self.1.state.sprite_renderer.borrow_mut();
+        let count = sr.populating.main.num_sprites;
+        crate::common::menudraw_dump(&mut sb, "main", &sr.populating.main, false);
+        sr.populating.main.num_sprites = 0;
+        // the probe writes every path with '/' too
+        let sb = sb.replace('\\', "/");
+        frame.push(match frame.get(0) {
+            Object::Boolean(true) => Object::str(&sb),
+            _ => Object::str(&format!(
+                "{count} {}",
+                zomboid_engine::java::string_hash_code(&sb)
+            )),
+        })?;
+        Ok(1)
+    }
+    fn java_to_string(&self) -> String {
+        self.0.into()
+    }
+    fn class(&self) -> &'static JavaClass {
+        &classes::OBJECT
+    }
+}
+
+fn luaitems(
+    case: &str,
+    root: &Path,
+    scratch: &str,
+    save: &Path,
+    script: &Path,
+) -> Result<String, String> {
     let io = |e: std::io::Error| e.to_string();
     let cache = Path::new(scratch);
     copy_missing(save, &cache.join("Saves/Sandbox/saved-player")).map_err(io)?;
@@ -48,7 +116,10 @@ fn luaitems(case: &str, root: &Path, scratch: &str, save: &Path, script: &Path) 
         return Err("the save did not load".into());
     }
     if s.world_load.player0.is_none() {
-        return Err(format!("the player did not load: {:?}", s.world_load.logged));
+        return Err(format!(
+            "the player did not load: {:?}",
+            s.world_load.logged
+        ));
     }
     s.run_lua(EMIT)?;
     if case == "forageinit" {
@@ -57,6 +128,19 @@ fn luaitems(case: &str, root: &Path, scratch: &str, save: &Path, script: &Path) 
         let rand = |seed| RandAbstract::new(CellularAutomatonRng::new(seed));
         *client.rand_standard.borrow_mut() = rand(RAND_STANDARD_SEED);
         *client.rand_lua.borrow_mut() = rand(RAND_LUA_SEED);
+    }
+    if case == "itemtooltip" {
+        s.lm.statics
+            .state
+            .sprite_renderer
+            .borrow_mut()
+            .populating
+            .main
+            .num_sprites = 0;
+        for name in ["drawn", "ready", "train"] {
+            let f = Object::Function(Rc::new(Global(name, s.lm.statics.clone())));
+            KahluaTableImpl::rawset(&s.lm.env, Object::str(name), f);
+        }
     }
     let result = s.run_lua(&script);
     let table = KahluaTableImpl::rawget(&s.lm.env, &Object::str("luaitemsOut"));
@@ -81,7 +165,7 @@ pub fn route(a: &[String]) -> Option<Result<String, String>> {
         [_, case, root, scratch, save, script]
             if matches!(
                 case.as_str(),
-                "luaitems" | "luasprites" | "luadoors" | "luabody" | "forageinit"
+                "luaitems" | "luasprites" | "luadoors" | "luabody" | "forageinit" | "itemtooltip"
             ) =>
         {
             Some(luaitems(

@@ -3649,7 +3649,6 @@ The runs click by themselves as soon as the screen allows it.
 - The first movement clips are imported on another thread. The session UI's texture is shared with the world, not read back.
 - Checks: animclips, animscene, bonepose, maskedpose, adjustedpose, humanpose, animsets, gameloading, ingame, luaboot identical;
   the 370 clips imported ahead equal those imported on request; `--shot` full and lit room byte-identical; walking times unchanged.
-- Open: the inventory preload of a new game still fails on `UIElement.DrawItemIcon` (not ported), as before.
 - UNKNOWN: slower machines, where the 1.8 s blocks grow; the original's own times.
 
 ### Leaving to the menu (2026-12-21, Windows, branch feat/memory)
@@ -3882,7 +3881,25 @@ The Info, Skills, Health, Protection and Temperature tabs run the game's own Lua
 - `isRecipeActuallyKnown(String)`, `InventoryItem.getDisplayName` and `setName`: without them an unidentified berry or
   mushroom in the inventory stopped `OnCreatePlayer`, and the inventory and character windows never appeared.
   NOT PORTED: `isRecipeActuallyKnown(CraftRecipe)`, `isRecipeKnown`.
-- NOT PORTED: `ObjectTooltip` and `InventoryItem.DoTooltip` in the session (the item tooltip of the inventory).
+
+## The tooltip and the icon of an item (2026-12-22)
+
+`ObjectTooltip` with its layout, `InventoryItem.DoTooltip` and its overrides (`object_tooltip.rs`, `item_tooltip.rs`), and
+`UIElement.DrawItemIcon` with the colour and fluid masks.
+
+- Measured: `sh tools/oracle.sh itemtooltip`, 22350 lines identical to the original: one item of every script type but 20 (animals,
+  corpses and what `AddItem` refuses) and a list of changed ones (worn, broken, cooked, wet, bloody, mixed fluids, weapon parts, media,
+  maps...), saved and loaded again. Compared: the size measured and drawn and every queued quad (as a count and a hash; whole for
+  three items), in the small font for all and in the medium and large ones for the changed items, with and without a character, with
+  the save's skills and with every skill at 7, and two icon sizes. English texts, normal sandbox of one save.
+- Kept from the original: `PZMath.ceil` of a whole number gives the next one; a moveable whose tile is not `IsMoveAble` weighs 1.0
+  whatever its script says (an anvil too); after a load a moveable without a `CustomItem` takes its tile's name and type.
+- CORRECTED: an item's name now says blunt, dull, dirty or bloody from the loaded look, and a mix of fluids is named as in
+  `FluidContainer.getUiName`; the weight counts weapon parts and a meal's extra ingredients; a fluid's saved colour was read 128 off.
+- Vineflower leaves out `height = h` in `UIElement.DrawTextureIconMask`: the bytecode draws the mask's lower part that high.
+- NOT PORTED: the favourite recipe row (`isFavouriteRecipeInput`), `Food.setTainted` (the flag is not saved, so a loaded item is never tainted), the poison skull of the inventory list on bleach and tainted water (`getFluidContainer`), a fertilized egg's row, spent rounds, an attached
+  part's own battery (shown as new), a towel dried by hand, the fluid container of an item lying on the ground, the too-dark-to-read
+  row, and what a tooltip writes to an item's `modData`. A flatpack's colour is the saved one (the original draws a new one at each load).
 
 ## Loading steps a new game printed as "not ported" (2026-12-22)
 
