@@ -31,7 +31,7 @@ const average = (ids) => ids.reduce((sum, id) => sum + scores.get(id), 0) / (4 *
 const dated = "2026-11-25";
 const currentSource = "c9dfcb08b15acce39cbc3bbef27a525f47791945";
 const historic = previous.numbers;
-const source = "docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0; domain 50 and the ui area reviewed 2026-12-07 at 0f71235; domains 15, 18, 19 and 50 reviewed 2026-12-13 at e73db2b; domains 10, 16, 19, 32 and 50 reviewed 2026-12-20 at d892b3f; domain 16 reviewed 2026-12-22 at 0309ba8)";
+const source = "docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0; domain 50 and the ui area reviewed 2026-12-07 at 0f71235; domains 15, 18, 19 and 50 reviewed 2026-12-13 at e73db2b; domains 10, 16, 19, 32 and 50 reviewed 2026-12-20 at d892b3f; domain 16 reviewed 2026-12-22 at 0309ba8; domains 18 and 25 reviewed 2026-12-23 at 8cb031e + 9e41eb2)";
 const historical = `Reference measurement from ${dated}; not rechecked in this audit`;
 const assertMeasured = (key) => {
   if (!Number.isFinite(historic[key])) throw new Error(`missing historic ${key}`);
@@ -55,6 +55,9 @@ const ui = JSON.parse(read("docs/ui_measure.json"));
 const uiLines = (items) => items.reduce((s, f) => s + f.codeLines, 0);
 const uiProven = ui.items.filter((f) => f.proven);
 const uiScore = uiLines(uiProven) / uiLines(ui.items);
+// The audio area, by the same rule: docs/audio_measure.json, written by `AREA=audio sh tools/measure_ui.sh`.
+const audio = JSON.parse(read("docs/audio_measure.json"));
+const audioProven = audio.items.filter((f) => f.proven);
 // `zomboid-lua .. run` and the comparison of tests/lua_require_parity.sh, on Windows with game 42.23.
 const lua = { date: "2026-12-22", ok: 1396, all: 1398, warnings: 22, goldenWarnings: 22 };
 // The score: docs/lua_api_measure.json, written by `node tools/measure_lua_api.mjs` (Java functions media/lua calls).
@@ -68,7 +71,7 @@ const areas = [
       `Tile names of the ${tn.map} lot headers: ${tn.foundByGame}/${tn.distinct} are sprites the original game can place (IsoSpriteManager.namedMap); the other ${tn.missingInGame} are missing in the original too ("Missing tile definition"); the port's answer is ${tn.portIdenticalToGame ? "identical" : "NOT identical"} for all ${tn.distinct}`,
       `Checks per family: ${formats.families.map((f) => `${f.id} ${f.checks.map((c) => c.check).join("+")}`).join("; ")}`] },
   { id: "lua", name: "The game's Lua scripts run", weight: 20, score: luaScore, measured: true,
-    how: `Measured ${lua.date} by \`node tools/measure_lua_api.mjs\`: of the ${luaApi.called} Java functions the game's own Lua files call (by name), the share the port has written for every class that has a function of that name. Until 2026-12-22 the score was 20% times the share of files that execute, an author weighting. Written does not mean proven: a function may still refuse some arguments, and not every one has an oracle.`,
+    how: `Measured 2026-12-23 by \`node tools/measure_lua_api.mjs\`: of the ${luaApi.called} Java functions the game's own Lua files call (by name), the share the port has written for every class that has a function of that name. Until 2026-12-22 the score was 20% times the share of files that execute, an author weighting. Written does not mean proven: a function may still refuse some arguments, and not every one has an oracle.`,
     facts: [`Java functions called by media/lua: ${luaApi.called}; written for every class: ${luaApi.all}; for some class: ${luaApi.some} (${luaApi.callSitesSome} of the ${luaApi.callSites} call sites)`,
       `Measured ${lua.date} on windows with game 42.23 (zomboid-lua built 2026-12-15): Lua files ${lua.ok}/${lua.all} executed without error under partial bindings`,
       `Warning kinds identical to the real client log on the same run: ${lua.warnings}/${lua.goldenWarnings}`,
@@ -79,8 +82,8 @@ const areas = [
       "Wall cutaways and the native lighting (visibility, per-square colour with sky, lamps and room lights, seen memory) match the original byte for byte in the cutaway, cutawaymask, lightingvis, lightingcolor and lightingmemory oracles; the client draws them per vertex with the VisibilityPolygon2 view-cone shadow",
       `${historical}: legacy frame differences ${historic.frameDiff1} and ${historic.frameDiff2} /255; not rerun on the current renderer`,
       "Character model lights (modellights oracle) and roofs seen from the street are drawn; doors, windows and furniture in front of the player are translucent (no fade, no oracle of the picture); trees in front of the player, the edge of the darkness and the shadow under the character still differ from the original", "Vehicle lights, generators, fire, temporary lights, water, hair/beard, all clothing states and exact screen parity remain incomplete"] },
-  { id: "sim", name: "Gameplay and zombies", weight: 25, score: 0.28,
-    how: "Author estimate across gameplay scope (raised 2026-12-20 for the loot of the map's containers in new worlds), informed by the updated 50-domain audit and integrated combat tests; not the percent of Java method names cited. Game-wide mechanics including vehicles, crafting and population still weigh heavily.",
+  { id: "sim", name: "Gameplay and zombies", weight: 25, score: 0.29,
+    how: "Author estimate across gameplay scope (raised 2026-12-20 for the loot of the map's containers in new worlds and 2026-12-23 for the treatment of wounds), informed by the updated 50-domain audit and integrated combat tests; not the percent of Java method names cited. Game-wide mechanics including vehicles, crafting and population still weigh heavily.",
     facts: ["Resident IsoZombie with animation/root motion, tracking, bounded hearing/attacks, hits/death and original outfit selection", "Player controls, inventory, needs, door/window/metal interactions, melee, stomp and six stock detachable-magazine firearms have native bounded live traces",
       "The Java original accepted 22 v249 firearm/magazine frames; this does not prove the full combat RNG or save lifecycle",
       "The containers of a new world are filled as the original does (chunkcontainers, chunkloot and worlditem oracles), without fluid items, radios and freezers", "Missing original zombie population, vehicles, animal AI, crafting, farming, broad health systems, world ballistics, multiplayer and much more"] },
@@ -95,9 +98,12 @@ const areas = [
     facts: [`Items proven: ${uiProven.length}/${ui.items.length}; original code covered: ${uiLines(uiProven)}/${uiLines(ui.items)} lines`,
       `Proven: ${uiProven.map((f) => f.name).join("; ")}`,
       `Not proven (no oracle yet, or a failing case): ${ui.items.filter((f) => !f.proven).map((f) => f.name).join("; ")}`] },
-  { id: "audio", name: "Audio", weight: 5, score: 0.12,
-    how: "Author estimate (raised 2026-12-13): the client loads the game's own FMOD 2.03.09 and plays the main menu music and the player's footsteps with the floor material parameter (footstep oracle), recorded through FMOD's WAV writer. Everything else audible is missing.",
-    facts: ["Original sound data parsing, player footstep/world noise and bounded zombie hearing integration", "Menu music and footsteps play through FMOD (WAV recordings); a user run did not hear the music (under investigation)", "Zombie, ambient, weapon and UI sounds, general spatial emitters and the full mixer are not integrated"] },
+  { id: "audio", name: "Audio", weight: 5, score: uiLines(audioProven) / uiLines(audio.items), measured: true,
+    how: `Measured ${audio.date} on ${audio.platform} at ${audio.commit} by \`${audio.command}\` (until 2026-12-23: an author estimate of 12%): the original's own sound classes are a fixed list of ${audio.items.length} items, each with the oracle cases that prove it (the original Java vs the port, byte for byte, FMOD itself replaced by a recorder) and the lines of its decompiled Java. The score is the share of those lines in the items whose every case passed on that run; an item written without a case counts as not done. It does not say how the game sounds: nobody compared the two by ear, and the calls that start a sound inside other classes (eating, equipping, generators...) are not in the list.`,
+    facts: [`Items proven: ${audioProven.length}/${audio.items.length}; original code covered: ${uiLines(audioProven)}/${uiLines(audio.items)} lines`,
+      `Proven: ${audioProven.map((f) => f.name).join("; ")}`,
+      `Written, not proven by an oracle (${uiLines(audio.items.filter((f) => f.written && !f.proven))} lines): ${audio.items.filter((f) => f.written && !f.proven).map((f) => f.name).join("; ")}`,
+      `Not written (${uiLines(audio.items.filter((f) => !f.written))} lines): ${audio.items.filter((f) => !f.written).map((f) => f.name).join("; ")}`] },
   { id: "net", name: "Multiplayer and networking", weight: 5, score: 0,
     how: "No integrated, equivalent multiplayer client/server session; isolated network data does not count as gameplay.",
     facts: ["Network data and code fragments exist, but no native multiplayer runtime has been validated"] },
@@ -127,7 +133,7 @@ const engine = {
   oracleCases, source: "docs/CLASS_LEDGER.md (historical citation ledger, not method parity)",
 };
 const out = {
-  generated: "2026-12-22",
+  generated: "2026-12-23",
   game: `Project Zomboid ${reference.game_version_reported_in_ui.split(" ")[0]} (Steam build ${reference.steam_buildid})`,
   overall,
   note: "Area values and weighted total are subjective author estimates, not measured full-game parity. Source tests and legacy measurement dates are documented independently.",

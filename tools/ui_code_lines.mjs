@@ -1,7 +1,7 @@
 // node tools/ui_code_lines.mjs <source>...: the number of lines of the original code a tools/measure_ui.sh item stands
 // for. A source is L:<path under the game's media/lua> or J:<path under ./decompiled>, a file or a folder (its .lua or
 // .java files, recursively), or J:<file>.java#<method>[#<method>...]: only those methods of the class (every overload,
-// from the declaration line to its closing brace). A source or method that does not exist is an error: the item list
+// from the declaration line to its closing brace), or J:<file>.java!<method>[!<method>...]: the file without them. A source or method that does not exist is an error: the item list
 // must name real code.
 import fs from "node:fs";
 import path from "node:path";
@@ -36,11 +36,14 @@ function methodLines(file, name) {
 
 let total = 0;
 for (const s of process.argv.slice(2)) {
-  const m = /^([LJ]):([^#]+)((?:#\w+)*)$/.exec(s);
+  const m = /^([LJ]):([^#!]+)((?:#\w+)*|(?:!\w+)*)$/.exec(s);
   if (!m) throw new Error(`bad source ${s}`);
   const p = path.join(roots[m[1]], m[2]);
   if (!fs.existsSync(p)) throw new Error(`missing source ${s} (${p})`);
-  if (m[3]) {
+  if (m[3].startsWith("!")) {
+    total += count(p);
+    for (const name of m[3].slice(1).split("!")) total -= methodLines(p, name);
+  } else if (m[3]) {
     for (const name of m[3].slice(1).split("#")) total += methodLines(p, name);
   } else {
     for (const f of walk(p)) total += count(f);

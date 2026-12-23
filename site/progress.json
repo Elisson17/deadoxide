@@ -1,29 +1,30 @@
 {
-  "generated": "2026-12-22",
+  "generated": "2026-12-23",
   "game": "Project Zomboid 42.23.0 (Steam build 27379912)",
-  "overall": 42,
+  "overall": 44.4,
   "note": "Area values and weighted total are subjective author estimates, not measured full-game parity. Source tests and legacy measurement dates are documented independently.",
   "methodology": {
     "authorEstimate": true,
-    "auditSource": "docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0; domain 50 and the ui area reviewed 2026-12-07 at 0f71235; domains 15, 18, 19 and 50 reviewed 2026-12-13 at e73db2b; domains 10, 16, 19, 32 and 50 reviewed 2026-12-20 at d892b3f; domain 16 reviewed 2026-12-22 at 0309ba8)",
+    "auditSource": "docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0; domain 50 and the ui area reviewed 2026-12-07 at 0f71235; domains 15, 18, 19 and 50 reviewed 2026-12-13 at e73db2b; domains 10, 16, 19, 32 and 50 reviewed 2026-12-20 at d892b3f; domain 16 reviewed 2026-12-22 at 0309ba8; domains 18 and 25 reviewed 2026-12-23 at 8cb031e + 9e41eb2)",
     "auditedCommit": "c9dfcb08b15acce39cbc3bbef27a525f47791945",
     "auditDomains": 50,
-    "auditedPoints": 68,
+    "auditedPoints": 69.5,
     "possiblePoints": 200,
-    "auditPercent": 34,
+    "auditPercent": 34.75,
     "historicalMeasurementsDate": "2026-11-25",
     "weightsPreservedFromPreviousPanel": true
   },
   "engine": {
-    "classesTouched": 2715,
+    "classesTouched": 2718,
     "classes": 3322,
-    "methodsCited": 5121,
+    "methodsCited": 5271,
     "methods": 44634,
-    "methodPercent": 11.47,
+    "methodPercent": 11.81,
     "oracleCases": [
       "actioncontext.linux",
       "actioncontext.windows",
       "adjustedpose.windows",
+      "ambience.windows",
       "animalzones.windows",
       "animatedtexture.windows",
       "animclips.linux",
@@ -42,6 +43,7 @@
       "cellload-edge.windows",
       "cellload.windows",
       "characterinput.windows",
+      "chatinit.windows",
       "choosegameinfo.linux",
       "choosegameinfo.windows",
       "chunkcontainers.windows",
@@ -87,6 +89,7 @@
       "forageinit.windows",
       "gameloading.linux",
       "gameloading.windows",
+      "gamesave.windows",
       "gamestates.linux",
       "gamestates.windows",
       "gametime.windows",
@@ -117,6 +120,7 @@
       "lightingcolor.windows",
       "lightingmemory.windows",
       "lightingvis.windows",
+      "loaddefs.windows",
       "loadingqueue.linux",
       "loadingqueue.windows",
       "loadingsteps.windows",
@@ -168,6 +172,7 @@
       "menuscreens.windows",
       "metagrid.linux",
       "metagrid.windows",
+      "metasounds.windows",
       "moddata.windows",
       "modellights.windows",
       "mods.linux",
@@ -215,6 +220,7 @@
       "playerwindowinjury.windows",
       "playerwindowlock.windows",
       "radio.windows",
+      "radioinit.windows",
       "randomizedworld.windows",
       "recipes.linux",
       "recipes.windows",
@@ -228,6 +234,7 @@
       "searchmode.linux",
       "searchmode.windows",
       "skinning.windows",
+      "soundemitter.windows",
       "sounds.linux",
       "sounds.windows",
       "specialcollide.linux",
@@ -273,6 +280,9 @@
       "worldinit.windows",
       "worlditem.windows",
       "worldmapview.windows",
+      "worldshaders.windows",
+      "worldstart.windows",
+      "worldsystems.windows",
       "xmodels.linux",
       "xmodels.windows",
       "xmodelscene.linux",
@@ -310,7 +320,7 @@
       "weight": 15,
       "score": 1,
       "measured": true,
-      "how": "Measured 2026-12-22 on windows at 6c5d140 by `sh tools/measure_formats.sh` (results differ by platform: the native libraries and path separators are the OS's): the share of the 16 format families whose every check passed (oracle cases comparing the original Java with the port byte for byte, or real-file tests). The checks cover the installed game's files; mods' own files, and code paths those files never exercise, are not measured.",
+      "how": "Measured 2026-12-23 on windows at 519a43ff by `sh tools/measure_formats.sh` (results differ by platform: the native libraries and path separators are the OS's): the share of the 16 format families whose every check passed (oracle cases comparing the original Java with the port byte for byte, or real-file tests). The checks cover the installed game's files; mods' own files, and code paths those files never exercise, are not measured.",
       "facts": [
         "Format families read and proven: 16/16",
         "Lot headers (Muldraugh, KY): 31749506/31749506 bytes read by the port's LotHeader reader, 4065/4065 files to the last byte",
@@ -323,16 +333,16 @@
       "id": "lua",
       "name": "The game's Lua scripts run",
       "weight": 20,
-      "score": 0.22736072273607227,
+      "score": 0.24306302430630244,
       "measured": true,
-      "how": "Measured 2026-12-22 by `node tools/measure_lua_api.mjs`: of the 4649 Java functions the game's own Lua files call (by name), the share the port has written for every class that has a function of that name. Until 2026-12-22 the score was 20% times the share of files that execute, an author weighting. Written does not mean proven: a function may still refuse some arguments, and not every one has an oracle.",
+      "how": "Measured 2026-12-23 by `node tools/measure_lua_api.mjs`: of the 4649 Java functions the game's own Lua files call (by name), the share the port has written for every class that has a function of that name. Until 2026-12-22 the score was 20% times the share of files that execute, an author weighting. Written does not mean proven: a function may still refuse some arguments, and not every one has an oracle.",
       "facts": [
-        "Java functions called by media/lua: 4649; written for every class: 1057; for some class: 1591 (42822 of the 56259 call sites)",
+        "Java functions called by media/lua: 4649; written for every class: 1130; for some class: 1690 (43134 of the 56259 call sites)",
         "Measured 2026-12-22 on windows with game 42.23 (zomboid-lua built 2026-12-15): Lua files 1396/1398 executed without error under partial bindings",
         "Warning kinds identical to the real client log on the same run: 22/22",
         "Original inventory Lua menus and selected timed interactions now run in a constrained live client, but full events, Java APIs, other UI, crafting and mod callbacks are missing"
       ],
-      "percent": 22.7
+      "percent": 24.3
     },
     {
       "id": "render",
@@ -341,7 +351,7 @@
       "score": 0.58,
       "how": "Author estimate updated for the original FBO/depth GPU pipeline, animated Human, resident zombie meshes and authentic clothing assets; raised 2026-12-13 for the wall cutaways and the Lighting64.dll visibility, colour, room lights and seen memory drawn by the client, and 2026-12-20 for the character model lights and the roofs seen from outside, and 2026-12-22 for the translucent doors, windows and furniture in front of the player. Old frame comparisons are historical and NOT the formula for this score.",
       "facts": [
-        "Basis: docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0; domain 50 and the ui area reviewed 2026-12-07 at 0f71235; domains 15, 18, 19 and 50 reviewed 2026-12-13 at e73db2b; domains 10, 16, 19, 32 and 50 reviewed 2026-12-20 at d892b3f; domain 16 reviewed 2026-12-22 at 0309ba8); author estimate",
+        "Basis: docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0; domain 50 and the ui area reviewed 2026-12-07 at 0f71235; domains 15, 18, 19 and 50 reviewed 2026-12-13 at e73db2b; domains 10, 16, 19, 32 and 50 reviewed 2026-12-20 at d892b3f; domain 16 reviewed 2026-12-22 at 0309ba8; domains 18 and 25 reviewed 2026-12-23 at 8cb031e + 9e41eb2); author estimate",
         "Live source-asset sprite, animated character and depth/FBO chunk renderer; real eight-outfit zombie GPU fixture (PLAYER_ROADMAP.md)",
         "Wall cutaways and the native lighting (visibility, per-square colour with sky, lamps and room lights, seen memory) match the original byte for byte in the cutaway, cutawaymask, lightingvis, lightingcolor and lightingmemory oracles; the client draws them per vertex with the VisibilityPolygon2 view-cone shadow",
         "Reference measurement from 2026-11-25; not rechecked in this audit: legacy frame differences 15.16 and 26.09 /255; not rerun on the current renderer",
@@ -355,10 +365,10 @@
       "id": "sim",
       "name": "Gameplay and zombies",
       "weight": 25,
-      "score": 0.28,
-      "how": "Author estimate across gameplay scope (raised 2026-12-20 for the loot of the map's containers in new worlds), informed by the updated 50-domain audit and integrated combat tests; not the percent of Java method names cited. Game-wide mechanics including vehicles, crafting and population still weigh heavily.",
+      "score": 0.29,
+      "how": "Author estimate across gameplay scope (raised 2026-12-20 for the loot of the map's containers in new worlds and 2026-12-23 for the treatment of wounds), informed by the updated 50-domain audit and integrated combat tests; not the percent of Java method names cited. Game-wide mechanics including vehicles, crafting and population still weigh heavily.",
       "facts": [
-        "Basis: docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0; domain 50 and the ui area reviewed 2026-12-07 at 0f71235; domains 15, 18, 19 and 50 reviewed 2026-12-13 at e73db2b; domains 10, 16, 19, 32 and 50 reviewed 2026-12-20 at d892b3f; domain 16 reviewed 2026-12-22 at 0309ba8); author estimate",
+        "Basis: docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0; domain 50 and the ui area reviewed 2026-12-07 at 0f71235; domains 15, 18, 19 and 50 reviewed 2026-12-13 at e73db2b; domains 10, 16, 19, 32 and 50 reviewed 2026-12-20 at d892b3f; domain 16 reviewed 2026-12-22 at 0309ba8; domains 18 and 25 reviewed 2026-12-23 at 8cb031e + 9e41eb2); author estimate",
         "Resident IsoZombie with animation/root motion, tracking, bounded hearing/attacks, hits/death and original outfit selection",
         "Player controls, inventory, needs, door/window/metal interactions, melee, stomp and six stock detachable-magazine firearms have native bounded live traces",
         "The Java original accepted 22 v249 firearm/magazine frames; this does not prove the full combat RNG or save lifecycle",
@@ -366,7 +376,7 @@
         "Missing original zombie population, vehicles, animal AI, crafting, farming, broad health systems, world ballistics, multiplayer and much more"
       ],
       "measured": false,
-      "percent": 28
+      "percent": 29
     },
     {
       "id": "saves",
@@ -375,7 +385,7 @@
       "score": 0.42,
       "how": "Author estimate (raised 2026-12-20 for new games written by the client and continued games that save the player) updated for native v249 transactional world/player writes and independent Java fixture acceptance for admitted classes. Unsupported/opaque records are preserved, not fully interpreted.",
       "facts": [
-        "Basis: docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0; domain 50 and the ui area reviewed 2026-12-07 at 0f71235; domains 15, 18, 19 and 50 reviewed 2026-12-13 at e73db2b; domains 10, 16, 19, 32 and 50 reviewed 2026-12-20 at d892b3f; domain 16 reviewed 2026-12-22 at 0309ba8); author estimate",
+        "Basis: docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0; domain 50 and the ui area reviewed 2026-12-07 at 0f71235; domains 15, 18, 19 and 50 reviewed 2026-12-13 at e73db2b; domains 10, 16, 19, 32 and 50 reviewed 2026-12-20 at d892b3f; domain 16 reviewed 2026-12-22 at 0309ba8; domains 18 and 25 reviewed 2026-12-23 at 8cb031e + 9e41eb2); author estimate",
         "Selected native world chunks, doors, barricades, keys, bags, eyewear and player equipment persist transactionally with restart/Java acceptance checks",
         "Six weapon and five magazine families have v249 original-Java frame roundtrip fixtures",
         "New-game save writers ported piecewise and compared byte for byte (newgamesave: map_ver, WorldDictionary, players.db row, ObjectIDManager, map_meta, map_t, the player blob components and clothing); the client writes them, and the new game can be continued",
@@ -391,7 +401,7 @@
       "weight": 5,
       "score": 0.22907661774280852,
       "measured": true,
-      "how": "Measured 2026-12-22 on windows at 6c5d140 by `sh tools/measure_ui.sh`: the original game's interface is a fixed list of 32 items (its screens, panels, settings files and the UI plumbing under them), each with the oracle cases that prove it (the original Java vs the port, byte for byte) and the original code it stands for (Lua files and decompiled Java classes or methods). The score is the share of that code's lines in the items whose every oracle case passed on that run; an item without an oracle case counts as not done. A proven item is identical in the scenarios its cases run, not in every branch of its code.",
+      "how": "Measured 2026-12-23 on windows at 519a43ff by `sh tools/measure_ui.sh`: the original game's interface is a fixed list of 32 items (its screens, panels, settings files and the UI plumbing under them), each with the oracle cases that prove it (the original Java vs the port, byte for byte) and the original code it stands for (Lua files and decompiled Java classes or methods). The score is the share of that code's lines in the items whose every oracle case passed on that run; an item without an oracle case counts as not done. A proven item is identical in the scenarios its cases run, not in every branch of its code.",
       "facts": [
         "Items proven: 18/32; original code covered: 29202/127477 lines",
         "Proven: logo screens (TISLogoState); game state machine and terms of service; main menu state: startup, update, render; main menu screen: the Lua UI built, drawn and clicked; main menu background video (Bink); save info read by Continue and the load screen (getSaveInfo, checkSavePlayerExists); Continue to the loading screen; in-game state control flow; settings file options.ini (Core.loadOptions, saveOptions, ConfigFile and the option classes); options screen; key bindings (keys.ini, rebinding); mod and map info (ChooseGameInfo) and mod loading; credits screen; fonts and text drawing; translations; XUI scripts (skins, styles, layouts) and UI texture packs; load game screen (the Lua list and its buttons); mods screen (ModSelector, mod info, nag panel)",
@@ -403,16 +413,16 @@
       "id": "audio",
       "name": "Audio",
       "weight": 5,
-      "score": 0.12,
-      "how": "Author estimate (raised 2026-12-13): the client loads the game's own FMOD 2.03.09 and plays the main menu music and the player's footsteps with the floor material parameter (footstep oracle), recorded through FMOD's WAV writer. Everything else audible is missing.",
+      "score": 0.4799374674309536,
+      "measured": true,
+      "how": "Measured 2026-12-23 on windows at 519a43ff by `AREA=audio sh tools/measure_ui.sh` (until 2026-12-23: an author estimate of 12%): the original's own sound classes are a fixed list of 19 items, each with the oracle cases that prove it (the original Java vs the port, byte for byte, FMOD itself replaced by a recorder) and the lines of its decompiled Java. The score is the share of those lines in the items whose every case passed on that run; an item written without a case counts as not done. It does not say how the game sounds: nobody compared the two by ear, and the calls that start a sound inside other classes (eating, equipping, generators...) are not in the list.",
       "facts": [
-        "Basis: docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0; domain 50 and the ui area reviewed 2026-12-07 at 0f71235; domains 15, 18, 19 and 50 reviewed 2026-12-13 at e73db2b; domains 10, 16, 19, 32 and 50 reviewed 2026-12-20 at d892b3f; domain 16 reviewed 2026-12-22 at 0309ba8); author estimate",
-        "Original sound data parsing, player footstep/world noise and bounded zombie hearing integration",
-        "Menu music and footsteps play through FMOD (WAV recordings); a user run did not hear the music (under investigation)",
-        "Zombie, ambient, weapon and UI sounds, general spatial emitters and the full mixer are not integrated"
+        "Items proven: 7/19; original code covered: 7368/15352 lines",
+        "Proven: sound scripts and the GameSounds registry; sound banks and events (FMOD); sound manager, emitters and music; music intensity and threat; the walls, room, zone and water around the listener; distant sounds: gunfire, house alarms, power cut; footstep material",
+        "Written, not proven by an oracle (4030 lines): the sound of walls, trees, appliances and doors around; weather, clock and music parameters; player sound parameters; firearm loops and firearm parameters; zombie voices, steps and thumps",
+        "Not written (3954 lines): vehicles: engine, horn, siren, alarm, impacts; items: cooking, alarm clocks; corpse flies; helicopter; animals and fish; craft benches, fire, radio and television sound; methods of the classes above no Rust comment cites (mostly debug and old music calls)"
       ],
-      "measured": false,
-      "percent": 12
+      "percent": 48
     },
     {
       "id": "net",
@@ -421,7 +431,7 @@
       "score": 0,
       "how": "No integrated, equivalent multiplayer client/server session; isolated network data does not count as gameplay.",
       "facts": [
-        "Basis: docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0; domain 50 and the ui area reviewed 2026-12-07 at 0f71235; domains 15, 18, 19 and 50 reviewed 2026-12-13 at e73db2b; domains 10, 16, 19, 32 and 50 reviewed 2026-12-20 at d892b3f; domain 16 reviewed 2026-12-22 at 0309ba8); author estimate",
+        "Basis: docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0; domain 50 and the ui area reviewed 2026-12-07 at 0f71235; domains 15, 18, 19 and 50 reviewed 2026-12-13 at e73db2b; domains 10, 16, 19, 32 and 50 reviewed 2026-12-20 at d892b3f; domain 16 reviewed 2026-12-22 at 0309ba8; domains 18 and 25 reviewed 2026-12-23 at 8cb031e + 9e41eb2); author estimate",
         "Network data and code fragments exist, but no native multiplayer runtime has been validated"
       ],
       "measured": false,
@@ -449,8 +459,8 @@
     "currentSelectedClientTestsPassed": 51,
     "currentTestEvidence": "Latest recorded run at c9dfcb0: selected ordinary engine/client suites (245 + 51) and opt-in original-asset/native/Java fixtures; not re-run during this audit",
     "formatsMeasured": {
-      "date": "2026-12-22",
-      "commit": "6c5d140",
+      "date": "2026-12-23",
+      "commit": "519a43ff",
       "familiesRead": 16,
       "families": 16,
       "lotheaderBytesRead": 31749506,

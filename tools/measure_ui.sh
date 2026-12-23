@@ -13,12 +13,15 @@
 # code is covered.
 #   sh tools/measure_ui.sh                 every item
 #   ITEMS="9 12" sh tools/measure_ui.sh    only those items (the others keep their previous result)
+#   AREA=audio sh tools/measure_ui.sh      the "Audio" area by the same rule, into docs/audio_measure.json. There "~"
+#                                          marks an item the port has written but no oracle case proves: not counted.
 cd "$(dirname "$0")/.." || exit 2
 export PATH="$HOME/.cargo/bin:$PATH"
 mkdir -p target/oracle
-LOG=target/oracle/measure_ui.log
+AREA=${AREA:-ui}
+LOG=target/oracle/measure_$AREA.log
 : >"$LOG"
-OUT=docs/ui_measure.json
+OUT=docs/${AREA}_measure.json
 
 # id|name|checks (oracle case names)|original code (L: media/lua path, J: decompiled path)
 ITEM_LIST='1|logo screens (TISLogoState)|tislogo|J:zombie/gameStates/TISLogoState.java
@@ -54,10 +57,30 @@ ITEM_LIST='1|logo screens (TISLogoState)|tislogo|J:zombie/gameStates/TISLogoStat
 31|mods screen (ModSelector, mod info, nag panel)|menuscreens|L:client/OptionScreens/ModSelector L:client/OptionScreens/ModMoreInfo.lua L:client/OptionScreens/ISModsNagPanel.lua
 32|XUI skin and builder on the Lua side|-|L:client/ISUI/ISXuiSkin.lua L:client/ISUI/ISXuiBuilder.lua L:client/ISUI/ISXuiTableLayout.lua'
 
+[ "$AREA" = audio ] && ITEM_LIST='1|sound scripts and the GameSounds registry|sounds|J:zombie/GameSounds.java!saveINI!loadNonBankSounds!OnReloadSound J:zombie/audio/GameSound.java J:zombie/audio/GameSoundClip.java J:zombie/scripting/objects/GameSoundScript.java
+2|sound banks and events (FMOD)|fmodbanks fmodstrings fmodevents fmodsamples soundemitter|J:fmod/fmod/FMODManager.java!updateReverbPreset!initVCA!loadBank!playTest!loadTest J:fmod/fmod/FMODSoundBank.java
+3|sound manager, emitters and music|soundemitter|J:zombie/SoundManager.java!dumpEventInstancesToTextFile!gatherInGameEventInstances!debugScriptSounds!setMusicWakeState!isPlayingImpactSound!PlaySoundWav!debugScriptSound!timelineMarker!playDamageSound!playDestructionSound!recordImpactSound!BlendVolume!PlayAsMusic J:zombie/BaseSoundManager.java J:fmod/fmod/FMODSoundEmitter.java!updatePositionOnly!playAmbientSound!playAmbientLoopedImpl!tickWhileStopped!countToStart!countInstances!playSoundLooped!updateEvent!releaseEventSound!releaseFileSound!sendStopSound J:fmod/fmod/FMODAudio.java J:fmod/fmod/SoundListener.java J:zombie/characters/CharacterSoundEmitter.java!getFootstepToPlay!unregister J:zombie/audio/BaseSoundEmitter.java J:zombie/audio/SoundInstanceLimiter.java J:zombie/audio/FMODParameter.java J:zombie/audio/FMODGlobalParameter.java J:zombie/audio/FMODLocalParameter.java J:zombie/audio/FMODParameterList.java J:zombie/audio/FMODParameterUtils.java
+4|music intensity and threat|ambience|J:zombie/audio/MusicIntensityConfig.java!checkHealthPanel_SeeBite J:zombie/audio/MusicIntensityEvent.java J:zombie/audio/MusicIntensityEvents.java J:zombie/audio/MusicThreatConfig.java J:zombie/audio/MusicThreatStatus.java J:zombie/audio/MusicThreatStatuses.java
+5|the walls, room, zone and water around the listener|ambience|J:zombie/audio/FMODAmbientWallLevelData.java!shouldAddNorth!shouldAddWest!isDoorBlocked!checkDirty!onReleased J:zombie/audio/parameters/ParameterInside.java J:zombie/audio/parameters/ParameterClosestExteriorWallDistance.java J:zombie/audio/parameters/ParameterClosestWallDistance.java J:zombie/audio/parameters/ParameterRoomSize.java J:zombie/audio/parameters/ParameterRoomType.java J:zombie/audio/parameters/ParameterRoomTypeEx.java J:zombie/audio/parameters/ParameterZone.java J:zombie/audio/parameters/ParameterZoneWaterSide.java
+6|distant sounds: gunfire, house alarms, power cut|metasounds|J:zombie/AmbientStreamManager.java!updateWorldAmbiance!addBlend!handleThunderEvent!checkHaveElectricity!addAmbientEmitter!addDaytimeAmbientEmitter!getListenerPos!timelineMarker!repeatWorldSounds J:zombie/iso/Alarm.java!checkMusicIntensityEvent J:zombie/GameTime.java#doMetaEvents
+7|footstep material|footstep|J:zombie/audio/parameters/ParameterFootstepMaterial.java J:zombie/audio/parameters/ParameterFootstepMaterial2.java
+8|the sound of walls, trees, appliances and doors around|~|J:zombie/audio/FMODAmbientWalls.java J:zombie/audio/ObjectAmbientEmitters.java J:zombie/audio/TreeSoundManager.java
+9|weather, clock and music parameters|~|J:zombie/audio/parameters/ParameterFogIntensity.java J:zombie/audio/parameters/ParameterRainIntensity.java J:zombie/audio/parameters/ParameterSnowIntensity.java J:zombie/audio/parameters/ParameterStorm.java J:zombie/audio/parameters/ParameterTemperature.java J:zombie/audio/parameters/ParameterTimeOfDay.java J:zombie/audio/parameters/ParameterWeatherEvent.java J:zombie/audio/parameters/ParameterWindIntensity.java J:zombie/audio/parameters/ParameterSeason.java J:zombie/audio/parameters/ParameterPowerSupply.java J:zombie/audio/parameters/ParameterWaterSupply.java J:zombie/audio/parameters/ParameterCameraZoom.java J:zombie/audio/parameters/ParameterCurrentZone.java J:zombie/audio/parameters/ParameterElevation.java J:zombie/audio/parameters/ParameterStreamerMode.java J:zombie/audio/parameters/ParameterMusicActionStyle.java J:zombie/audio/parameters/ParameterMusicIntensity.java J:zombie/audio/parameters/ParameterMusicLibrary.java J:zombie/audio/parameters/ParameterMusicState.java J:zombie/audio/parameters/ParameterMusicThreat.java J:zombie/audio/parameters/ParameterMusicToggleMute.java J:zombie/audio/parameters/ParameterMusicWakeState.java J:zombie/audio/parameters/ParameterMusicZombiesTargeting.java J:zombie/audio/parameters/ParameterMusicZombiesVisible.java
+10|player sound parameters|~|J:fmod/fmod/FMODFootstep.java J:zombie/audio/parameters/ParameterActionProgressPercent.java J:zombie/audio/parameters/ParameterCharacterElevation.java J:zombie/audio/parameters/ParameterCharacterInside.java J:zombie/audio/parameters/ParameterCharacterMovementSpeed.java J:zombie/audio/parameters/ParameterCharacterMoving.java J:zombie/audio/parameters/ParameterCharacterOnFire.java J:zombie/audio/parameters/ParameterCharacterVoicePitch.java J:zombie/audio/parameters/ParameterCharacterVoiceType.java J:zombie/audio/parameters/ParameterDeaf.java J:zombie/audio/parameters/ParameterDragMaterial.java J:zombie/audio/parameters/ParameterEquippedBaggageContainer.java J:zombie/audio/parameters/ParameterExercising.java J:zombie/audio/parameters/ParameterFenceTypeHigh.java J:zombie/audio/parameters/ParameterFenceTypeLow.java J:zombie/audio/parameters/ParameterHardOfHearing.java J:zombie/audio/parameters/ParameterIsStashTile.java J:zombie/audio/parameters/ParameterLocalPlayer.java J:zombie/audio/parameters/ParameterMeleeHitSurface.java J:zombie/audio/parameters/ParameterMoodlePanic.java J:zombie/audio/parameters/ParameterMoodles.java J:zombie/audio/parameters/ParameterOcclusion.java J:zombie/audio/parameters/ParameterOverlapFoliageType.java J:zombie/audio/parameters/ParameterPlayerHealth.java J:zombie/audio/parameters/ParameterShoeType.java J:zombie/audio/parameters/ParameterSinkType.java J:zombie/audio/parameters/ParameterTripObstacleType.java
+11|firearm loops and firearm parameters|~|J:zombie/audio/LoopedRangedWeaponSounds.java J:zombie/audio/parameters/ParameterBulletHitSurface.java J:zombie/audio/parameters/ParameterFirearmDistance.java J:zombie/audio/parameters/ParameterFirearmInside.java J:zombie/audio/parameters/ParameterFirearmRoomSize.java
+12|zombie voices, steps and thumps|~|J:zombie/characters/BaseZombieSoundManager.java J:zombie/characters/ZombieFootstepManager.java J:zombie/characters/ZombieThumpManager.java J:zombie/characters/ZombieVocalsManager.java J:zombie/audio/parameters/ParameterPlayerDistance.java J:zombie/audio/parameters/ParameterZombieState.java
+13|vehicles: engine, horn, siren, alarm, impacts|-|J:zombie/vehicleSound J:zombie/vehicles/VehicleHitCharacterSounds.java J:zombie/vehicles/VehicleRunOverBodySounds.java J:zombie/audio/parameters/ParameterVehicleBrake.java J:zombie/audio/parameters/ParameterVehicleEngineCondition.java J:zombie/audio/parameters/ParameterVehicleGear.java J:zombie/audio/parameters/ParameterVehicleHitLocation.java J:zombie/audio/parameters/ParameterVehicleLoad.java J:zombie/audio/parameters/ParameterVehicleRPM.java J:zombie/audio/parameters/ParameterVehicleRoadMaterial.java J:zombie/audio/parameters/ParameterVehicleSkid.java J:zombie/audio/parameters/ParameterVehicleSpeed.java J:zombie/audio/parameters/ParameterVehicleSteer.java J:zombie/audio/parameters/ParameterVehicleTireMissing.java
+14|items: cooking, alarm clocks|-|J:zombie/inventory/ItemSoundManager.java
+15|corpse flies|-|J:zombie/FliesSound.java
+16|helicopter|-|J:zombie/iso/Helicopter.java
+17|animals and fish|-|J:zombie/characters/BaseAnimalSoundManager.java J:zombie/characters/AnimalFootstepManager.java J:zombie/characters/AnimalVocalsManager.java J:zombie/characters/animals/AnimalSoundState.java J:zombie/iso/FishSplashSoundManager.java
+18|craft benches, fire, radio and television sound|-|J:zombie/entity/components/sounds J:zombie/audio/parameters/ParameterBroadcastGenre.java J:zombie/audio/parameters/ParameterBroadcastVoiceType.java J:zombie/audio/parameters/ParameterDeviceVolume.java J:zombie/audio/parameters/ParameterFireSize.java
+19|methods of the classes above no Rust comment cites (mostly debug and old music calls)|-|J:zombie/SoundManager.java#dumpEventInstancesToTextFile#gatherInGameEventInstances#debugScriptSounds#setMusicWakeState#isPlayingImpactSound#PlaySoundWav#debugScriptSound#timelineMarker#playDamageSound#playDestructionSound#recordImpactSound#BlendVolume#PlayAsMusic J:fmod/fmod/FMODSoundEmitter.java#updatePositionOnly#playAmbientSound#playAmbientLoopedImpl#tickWhileStopped#countToStart#countInstances#playSoundLooped#updateEvent#releaseEventSound#releaseFileSound#sendStopSound J:fmod/fmod/FMODManager.java#updateReverbPreset#initVCA#loadBank#playTest#loadTest J:zombie/characters/CharacterSoundEmitter.java#getFootstepToPlay#unregister J:zombie/AmbientStreamManager.java#updateWorldAmbiance#addBlend#handleThunderEvent#checkHaveElectricity#addAmbientEmitter#addDaytimeAmbientEmitter#getListenerPos#timelineMarker#repeatWorldSounds J:zombie/iso/Alarm.java#checkMusicIntensityEvent J:zombie/audio/MusicIntensityConfig.java#checkHealthPanel_SeeBite J:zombie/audio/FMODAmbientWallLevelData.java#shouldAddNorth#shouldAddWest#isDoorBlocked#checkDirty#onReleased J:zombie/GameSounds.java#saveINI#loadNonBankSounds#OnReloadSound'
+
 want=" ${ITEMS:-$(echo "$ITEM_LIST" | cut -d'|' -f1 | tr '\n' ' ')} "
 cargo build -q --release -p zomboid-engine || exit 1
 
-RAN=target/oracle/measure_ui.ran
+RAN=target/oracle/measure_$AREA.ran
 : >"$RAN"
 result() { # result <case>: OK or FAIL (each case runs once per measurement; called in a subshell, so cached in $RAN)
   c=$1
@@ -80,7 +103,7 @@ echo "$ITEM_LIST" | {
       [ -n "$old" ] && { item_json="$item_json${item_json:+,}$old"; continue; }
     fi
     ok=true; detail=""
-    if [ "$checks" = "-" ]; then ok=false; else
+    if [ "$checks" = "-" ] || [ "$checks" = "~" ]; then ok=false; else
       for c in $checks; do
         r=$(result "$c")
         echo "item $id $c: $r"
@@ -89,14 +112,14 @@ echo "$ITEM_LIST" | {
       done
     fi
     codej=$(echo "$code" | sed 's/ /","/g')
-    item_json="$item_json${item_json:+,}{\"id\":$id,\"name\":\"$name\",\"proven\":$ok,\"codeLines\":$lines,\"code\":[\"$codej\"],\"checks\":[$detail],\"date\":\"$(date -u +%Y-%m-%d)\"}"
+    item_json="$item_json${item_json:+,}{\"id\":$id,\"name\":\"$name\",\"proven\":$ok,\"written\":$([ "$checks" = "-" ] && echo false || echo true),\"codeLines\":$lines,\"code\":[\"$codej\"],\"checks\":[$detail],\"date\":\"$(date -u +%Y-%m-%d)\"}"
   done
   cat >"$OUT" <<EOF
 {
   "date": "$(date -u +%Y-%m-%d)",
   "platform": "$(case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) echo windows;; *) echo linux;; esac)",
   "commit": "$(git rev-parse --short HEAD)",
-  "command": "sh tools/measure_ui.sh",
+  "command": "$([ "$AREA" = ui ] || echo "AREA=$AREA ")sh tools/measure_ui.sh",
   "items": [$item_json]
 }
 EOF

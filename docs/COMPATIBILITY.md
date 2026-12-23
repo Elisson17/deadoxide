@@ -4206,3 +4206,13 @@ A Lua session without audio attached is the original's `-nosound` client (the du
 - UNKNOWN: any comparison by ear or by recording with the original; the orientation the native shim gives an event. No oracle covers
   the zombies' sounds, the player's cues, the ambient objects' emitters or the weather and clock parameters. Memory with FMOD loaded: 551 MB
   peak in the headless menu (one run); the world was not measured.
+
+## The three branches together, and the progress measured again (2026-12-23)
+
+- `519a43ff` joins the treatment menu, the loading items and the audio. Measured on that code: the cases of the three branches, the zombies',
+  the chunks', the climate's, the saves' and the client Lua's, every ui and audio item and 15 of the 16 format families, all identical;
+  the engine, scene and client tests pass; `tests/lua_require_parity.sh` identical (22 kinds); Lua files executed 1396 of 1398, as before.
+- The audio area is measured now (`AREA=audio sh tools/measure_ui.sh`, `docs/audio_measure.json`): 7368 of 15352 lines of the original's sound
+  classes, 48.0%. Methods no Rust comment cites are taken out of the proven classes. It does not say how the game sounds.
+- Not checked: the family of 3D models (last run 2026-12-22, its importers have not changed since), the client window, the sound by ear,
+  the browser build, Linux.
