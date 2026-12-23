@@ -359,7 +359,12 @@ public class ChunkSaveProbe {
         }
         humanVisual(sb, (HumanVisual) g(d, "baseVisual"));
         if (d.getContainer() != null) container(sb, d.getContainer());
-        // what IsoDeadBody.save writes for the corpse just loaded, in a single-player game (the harness is a server)
+        sb.append("DW");
+        d.getWornItems().forEach(w -> sb.append('\t').append(w.getLocation()).append('=').append(w.getItem().getID()));
+        sb.append('\n');
+        // what IsoDeadBody.save writes for the corpse just loaded, in a single-player game (the harness is a server).
+        // Without its items: loading them gives each a `customName` in its modData and a new wetness time.
+        d.container = null;
         ByteBuffer bb = ByteBuffer.allocate(1 << 20);
         boolean server = zombie.network.GameServer.server;
         zombie.network.GameServer.server = false;

@@ -826,7 +826,7 @@ impl LocalPlayer {
         if !desc.xp_boosts.is_empty()
             || !self.xp.perk_list.is_empty()
             || !self.xp.xp_map.is_empty()
-            || !desc.profession.is_empty()
+            || !["", super::survivor_desc::UNEMPLOYED].contains(&desc.profession.as_str())
         {
             return Err(
                 "neutral perk initialization requires an uninitialized neutral character".into(),

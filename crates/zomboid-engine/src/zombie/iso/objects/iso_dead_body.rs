@@ -144,7 +144,9 @@ impl IsoDeadBody {
         world_version: i32,
         items: &dyn ItemFactory,
     ) -> Result<Self, String> {
-        let moving = IsoMovingObject::load(b, world_version)?;
+        let mut moving = IsoMovingObject::load(b, world_version)?;
+        // the saved offsets are read and dropped: the object keeps `IsoObject.offsetX/offsetY`
+        (moving.offset_x, moving.offset_y) = (64.0, 192.0);
         let female = b.get()? != 0;
         let was_zombie = b.get()? != 0;
         if b.get()? != 0 {

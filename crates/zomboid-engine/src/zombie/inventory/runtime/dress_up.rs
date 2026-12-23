@@ -73,8 +73,15 @@ impl World<'_> {
                         script_complex(script, "bodylocation").ok_or("missing body location")?;
                     ResourceLocation::of(crate::java::trim(raw))?
                 }
-                // `setItem(item.canBeEquipped(), item)`
-                _ => match script_complex(self.scripts.item(item.script), "canbeequipped") {
+                // AlarmClockClothing is a Clothing; else `setItem(item.canBeEquipped(), item)`
+                _ => match script_complex(
+                    self.scripts.item(item.script),
+                    if matches!(&item.kind, Kind::AlarmClockClothing(..)) {
+                        "bodylocation"
+                    } else {
+                        "canbeequipped"
+                    },
+                ) {
                     Some(raw) => ResourceLocation::of(crate::java::trim(raw))?,
                     None => {
                         return Err(format!(

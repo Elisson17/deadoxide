@@ -37,6 +37,9 @@ pub struct SurvivorDesc {
     pub human_visual: LiveHumanVisual,
 }
 
+/// `CharacterProfession.UNEMPLOYED`, the profession of a new `SurvivorDesc`.
+pub const UNEMPLOYED: &str = "base:unemployed";
+
 impl SurvivorDesc {
     /// zombie.characters.SurvivorDesc.save(ByteBuffer): identity, profession, extras, perk boosts
     /// and voice in save order. Multiple XP boosts retain the loaded vector order; Java uses HashMap.
@@ -78,6 +81,7 @@ impl SurvivorDesc {
             surname: "None".to_string(),
             torso: "Base_Torso".to_string(),
             female: true,
+            profession: UNEMPLOYED.to_string(),
             voice_prefix: "VoiceFemale".to_string(),
             survivor_type: SurvivorType::Neutral,
             bravery: 1.0,

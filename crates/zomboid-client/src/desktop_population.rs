@@ -709,7 +709,7 @@ mod tests {
         p.start_population(&mut scene, &mut zombies, Some(&clock), None, false)?;
         let mut states: HashMap<String, usize> = HashMap::new();
         let (mut worst, mut died, mut most) = (Duration::ZERO, 0, 0);
-        let mut fallen = 0;
+        let (mut fallen, mut dressing) = (0, Duration::ZERO);
         let begun = Instant::now();
         for tick in 0..ticks as usize {
             clock.advance(false);
@@ -767,7 +767,9 @@ mod tests {
             worst = worst.max(started.elapsed());
             for corpse in p.take_corpses() {
                 fallen += 1;
+                let started = Instant::now();
                 scene.add_corpse_unrebuilt(&corpse)?;
+                dressing = dressing.max(started.elapsed());
             }
             if let Some(batch) = p.take_zombie_thump_batch() {
                 scene.apply_zombie_thump_batch(&batch)?;
@@ -792,8 +794,9 @@ mod tests {
         let corpses = lying(&scene);
         let dressed: usize = corpses.iter().map(|b| b.item_visuals().len()).sum();
         println!(
-            "corpses: {fallen} fell, {} lie in the loaded chunks with {dressed} pieces of clothing",
-            corpses.len()
+            "corpses: {fallen} fell, {} lie in the loaded chunks with {dressed} pieces of clothing; the slowest took {:.1} ms",
+            corpses.len(),
+            dressing.as_secs_f32() * 1000.0,
         );
         if let Some(save) = &save {
             scene.save_changed_chunks(true).map_err(|e| e.to_string())?;
@@ -803,6 +806,9 @@ mod tests {
                 let save =
                     |b: &zomboid_engine::zombie::iso::objects::iso_dead_body::IsoDeadBody| {
                         let mut w = zomboid_engine::java_nio::ByteBufferWriter::new();
+                        // a load drops the saved offsets
+                        let mut b = b.clone();
+                        (b.moving.offset_x, b.moving.offset_y) = (0.0, 0.0);
                         b.save(&mut w).map(|()| w.bytes().to_vec())
                     };
                 let mut all: Vec<_> = bodies.iter().map(save).collect::<Result<_, _>>()?;

@@ -926,7 +926,9 @@ impl IsoZombie {
                     // `usePhysicsHitReaction` option, no ragdoll controller (`getRagdollController()` null, 0 active
                     // simulations of 20), worn clothing allows it, `canCurrentStateRagdoll()` = `hasCurrentState()`
                     // (IStateFlagsSource.canRagdoll is true; only ClimbOverFenceState/ClimbThroughWindowState differ)
-                    "canragdoll" => b(self.can_current_state_ragdoll()),
+                    // In the played game the ragdolls (Bullet) are NOT PORTED: every fall is the animated one, as in
+                    // the original with the option `usePhysicsHitReaction` off
+                    "canragdoll" => b(!self.path.live_enabled && self.can_current_state_ragdoll()),
                     // `canRagdoll() && vehicleCollision`: no vehicle ever hits the zombie here
                     "useragdollvehiclecollision" => b(false),
                     // no ragdoll controller: not upright, not on the back

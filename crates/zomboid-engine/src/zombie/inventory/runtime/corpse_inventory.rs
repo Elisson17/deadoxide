@@ -6,7 +6,9 @@
 //! The original makes these items with the game's `Rand`; here they have a `World` of their own, whose seed is one draw.
 use super::world::{Scripts, World};
 use crate::java_nio::{ByteBuffer, ByteBufferWriter};
-use crate::zombie::core::skinnedmodel::population::zombie_outfits::OutfitGarment;
+use crate::zombie::core::skinnedmodel::population::{
+    clothing_decals::ClothingDecals, zombie_outfits::OutfitGarment,
+};
 use crate::zombie::inventory::inventory_item::ItemFactory;
 use crate::zombie::inventory::item_container::ItemContainer;
 use crate::zombie::iso::chunk_save::WORLD_VERSION;
@@ -20,6 +22,7 @@ pub fn dress_corpse(
     garments: &[OutfitGarment],
     scripts: &mut Scripts<'_>,
     factory: &dyn ItemFactory,
+    decals: Option<ClothingDecals>,
     seed: i64,
 ) -> Result<Vec<String>, String> {
     // `Item.getClothingItemAsset()` of the garments alone: the zombie's outfit has them loaded
@@ -29,6 +32,7 @@ pub fn dress_corpse(
             scripts.clothing[i] = Some(g.asset.clone());
         }
     }
+    scripts.decals = decals;
     let scripts = &*scripts;
     // the sandbox and the multiplier are read by weights only, which no container of a corpse asks for here
     let mut w = World::new(scripts, SandboxOptions::new(), 1.0, seed);

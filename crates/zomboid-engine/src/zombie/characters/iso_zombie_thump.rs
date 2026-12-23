@@ -1497,10 +1497,11 @@ impl IsoZombie {
                     self.climb_through_window(rd, target)?;
                     return Ok(());
                 }
-                ObjectKind::IsoDoor(d) if d.open || thumped_state(rd, target)?.destroyed => {
-                    if self.lunge_through_door(rd, target, d.north) {
-                        return Ok(());
-                    }
+                ObjectKind::IsoDoor(d)
+                    if (d.open || thumped_state(rd, target)?.destroyed)
+                        && self.lunge_through_door(rd, target, d.north) =>
+                {
+                    return Ok(());
                 }
                 _ => {}
             }

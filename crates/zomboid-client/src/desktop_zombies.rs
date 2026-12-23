@@ -607,6 +607,7 @@ impl ZombieRenderers {
     /// thereafter submit at most one completed outfit per redraw. A damage
     /// update retains its last complete visual until the new one is ready.
     /// The descriptor generation prevents showing a recycled slot's outfit.
+    #[allow(clippy::too_many_arguments)]
     pub fn prepare(
         &mut self,
         device: &wgpu::Device,
@@ -764,6 +765,7 @@ impl ZombieRenderers {
     }
 
     /// zombie.core.skinnedmodel.DeadBodyAtlas: a corpse lies in the first frame of its `onground` animation.
+    #[allow(clippy::too_many_arguments)]
     pub fn draw_corpse(
         &mut self,
         device: &wgpu::Device,

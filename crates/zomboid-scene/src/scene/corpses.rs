@@ -1,6 +1,8 @@
 //! Corpses on the map (`IsoGridSquare.staticMovingObjects`): those a chunk's save holds, and those zombies leave.
 use super::{InventoryItemFactory, Scene};
-use zomboid_engine::zombie::core::skinnedmodel::population::zombie_outfits::OutfitGarment;
+use zomboid_engine::zombie::core::skinnedmodel::population::{
+    clothing_decals::ClothingDecals, zombie_outfits::OutfitGarment,
+};
 use zomboid_engine::zombie::inventory::runtime::{corpse_inventory::dress_corpse, Scripts};
 use zomboid_engine::zombie::iso::objects::iso_dead_body::IsoDeadBody;
 
@@ -22,7 +24,8 @@ impl Scene {
         let key = (x.div_euclid(8), y.div_euclid(8));
         let st = self.state.as_mut().ok_or("no scene for the corpse")?;
         let mut body = drop.body.clone();
-        if let Some(sv) = st.stream.as_ref().and_then(|s| s.save.as_ref()) {
+        let stream = st.stream.as_ref();
+        if let Some((stream, sv)) = stream.and_then(|s| Some((s, s.save.as_ref()?))) {
             let factory = InventoryItemFactory::new(
                 &sv.dictionary,
                 &sv.scripts,
@@ -30,7 +33,19 @@ impl Scene {
                 &sv.recorded_media_lua,
             );
             let mut scripts = Scripts::from_dictionary(&sv.scripts, &sv.dictionary);
-            for e in dress_corpse(&mut body, &drop.garments, &mut scripts, &factory, drop.seed)? {
+            // `ClothingDecals.instance`, read once
+            static DECALS: std::sync::OnceLock<Option<ClothingDecals>> = std::sync::OnceLock::new();
+            let decals = DECALS
+                .get_or_init(|| ClothingDecals::init(&stream.root))
+                .clone();
+            for e in dress_corpse(
+                &mut body,
+                &drop.garments,
+                &mut scripts,
+                &factory,
+                decals,
+                drop.seed,
+            )? {
                 log::warn!("a corpse without {e}");
             }
         }

@@ -27,10 +27,12 @@ impl Corpse {
     }
 }
 
+/// The revision a chunk was read at, and what lies there.
+type ChunkCorpses = (u64, Vec<Rc<Corpse>>);
+
 #[derive(Default)]
 pub struct Corpses {
-    /// By chunk: the revision it was read at, and what lies there.
-    chunks: HashMap<(i32, i32), (u64, Vec<Rc<Corpse>>)>,
+    chunks: HashMap<(i32, i32), ChunkCorpses>,
     flying: Vec<Rc<Corpse>>,
     made: usize,
 }
