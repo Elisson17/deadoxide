@@ -4047,10 +4047,9 @@ The Info, Skills, Health, Protection and Temperature tabs run the game's own Lua
   leaves both stash lists empty, where the original keeps those before it.
 - NOT PORTED: applying the buildings of `player_buildings.bin`; `TemplateText.CreateBlanc`, `CreateCopy`, `RandNext` and building with a Java
   replace provider; `StashSystem.checkStashItem`, `doStashItem`, `prepareBuildingStash`, `doBuildingStash`, `visitedBuilding`;
-  `Stash.applyAnnotations`; `ZombiesZoneDefinition`'s picking and dressing; saving the mod data, statistics and trackers back to their files.
+  `Stash.applyAnnotations`; `ZombiesZoneDefinition`'s picking and dressing.
 - The 500 outfit seeds are now drawn from the game's `Rand` while loading, as in the original: later draws of a session differ from before.
-- Not in the client yet: `zomboid-client` never writes `map_worldgen.bin` (`GameWindow.save` does), so Continue and the renderer use the default
-  seed instead of the chosen one; the comment in `zomboid-scene` about the menu's load not placing basements is out of date.
+- `map_worldgen.bin` is written by the session's `GameWindow.save` since 2026-12-23, so the chosen seed is in the save; the comment in `zomboid-scene` about the menu's load not placing basements is out of date.
 - Checks: newworldstate, newgamerules, forageinit, mapzones, luaitems, luasprites, luadoors, luabody, luaclient, newgamesave,
   playerstart, basements, mapmeta, metagrid, moddata, outfits, savemeta, worldinit, loadingsteps, gameloading, gamestates, ingame,
   storyselect, luaboot, luagame, msstartup, menuscreens, mapzone, animalzones and chunkload identical. Engine tests pass but the
@@ -4095,7 +4094,7 @@ The Info, Skills, Health, Protection and Temperature tabs run the game's own Lua
   the light's threads, `MapCollisionData.start`, `WorldMarkers.init`, `VehicleManager`, `PopulateCellWithSurvivors`.
 - NOT PORTED: `WorldConverter.convertchunks` (saves below version 14); zombies of `reanimated.bin`; `PlayerSpawns.update`; the regions built from
   the isoregion flags; fishing splashes and the Lua side of `FishSchoolManager`; `OnIsoObjectChangedItself`, `OnModDataChangeItself` and
-  `chunkLoaded` of the global systems; saving `gos_*.bin`, `fishingData.bin` and the time's mod data (`GameWindow.save`), so what the crops'
+  `chunkLoaded` of the global systems; saving the time's mod data (`GameWindow.save`), so what the crops'
   Lua changes in a session is lost when it ends.
 
 ## The radio and the recorded media of a loading world (2026-12-23)
@@ -4106,6 +4105,32 @@ The Info, Skills, Health, Protection and Temperature tabs run the game's own Lua
   `recorded_media.bin`, the lines of `RADIO_SAVE.txt`, `getRandomFromCategory`, and the Lua API of channels, broadcasts and lines.
 - `RecordedMedia.getMediaDataFromIndex` always fails from Lua in the original ("expected argument of type short, got Double"); so does the port.
 - Items a chunk load creates now draw for the radio presets (`DeviceData.generatePresets`) with the session's channels.
-- The load writes no file: `recorded_media.bin` stays in `RadioState::media_file` for the host that saves.
+- The load writes no file: `recorded_media.bin` stays in `RadioState::media_file` until the session's `GameWindow.save`.
 - NOT PORTED: devices (`WaveSignalDevice`, `DeviceData`), `RadioScript` and `RadioData` as Lua objects, `GetChannelList` as a Lua map, the per-frame
   `ZomboidRadio.update`. NOT WIRED: `instanceItem` still draws as with no channel registered (`instance_item.rs`).
+
+## The chat, the animal definitions, the save and the world's shaders of a loading game (2026-12-23)
+
+- `sh tools/oracle.sh chatinit`, 70 lines identical: the icons the chat allows (`ChatUtility.InitAllowedChatIcons`) and `ChatManager.init` in
+  single player. NOT PORTED: the chat's logger file, sending and showing messages, the server, faction, safehouse and whisper chats, the icons
+  after `Core.ResetLua`.
+- `sh tools/oracle.sh loaddefs`, 11808 lines identical: `AnimalDefinitions.getAnimalDefs` with the breeds, stages and genomes of the game's Lua,
+  `VirtualZombieManager.init` (its one reusable zombie), `GameEntityManager.Init`/`Save` over hand-made `entity_data.bin` files, and the trigger
+  file of `AnimationPlayerRecorder`. NOT PORTED: the animals' models, `getAnimalDefs` and the stages as Lua objects, taking and returning reusable
+  zombies, the ticks and the component state of the entity systems.
+- `sh tools/oracle.sh gamesave`, 2992 lines identical on one save, written back as loaded and again after changes: `map_zone.bin`,
+  `map_worldgen.bin`, `iTrack.bin` (Trove's order), `ItemTracker.log`, `metadata.bin`, `statistics.bin`, `reanimated.bin` without zombies,
+  `global_mod_data.bin`, `map_symbols.bin`. `GameWindow.save` of the session also writes, from writers measured by other cases (`worldsystems`,
+  `radioinit`, `loaddefs`) or by unit tests: `gos_*.bin`, `RADIO_SAVE.txt`, `recorded_media.bin`, `fishingData.bin`, `entity_data.bin`;
+  and `map.bin` (three constants of the cell, no oracle).
+- `map_zone.bin` is written only for a save without one. The world scene and the client keep `map_meta.bin`, `map_t.bin`, `map_sand.bin`,
+  `map_ver.bin`, the chunks and `players.db`. A zone made in a session gets a random id when it is saved, as `UUID.randomUUID` gives.
+- `map_visited.bin` is written only once a session has made `WorldMapVisited`, which nothing does yet.
+- NOT PORTED in the save: the thumbnail, `map_animals.bin` and `metagrid/`, zombies in `reanimated.bin` (a file that has some is left alone),
+  virtual vehicles, the statistics' setters (`computeIfAbsent` orders the map differently), and the native `AnimalPopulationManager` and `MapCollisionData`.
+- `sh tools/oracle.sh worldshaders`, 4995 lines identical: the GLSL text of every unit, the uniforms looked up and the texture units set, for
+  `SceneShaderStore.initShaders`, the default, water, puddles and sky shaders at every quality. The original ran against a `GL20` that only writes
+  down what it is given (tests/original_probe/glsource). NOT PORTED: compiling them (the client draws with its own WGSL, and has no shader for the
+  water, the puddles or the sky), the uniforms' values of each frame, the rewriting for a driver without OpenGL 3.3.
+- Still reported by a loading game because they are native: `MapCollisionData.init`, `ZombiePopulationManager.init`,
+  `AnimalPopulationManager.init`, `WorldSimulation.create`, `Bullet.startLoadingPhysicsMeshes`.

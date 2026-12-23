@@ -6,6 +6,9 @@ use super::exposed_global_objects;
 use super::world_init_host::Session;
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
 use crate::se::krka::kahlua::vm::object::{Object, TableRef};
+use crate::zombie::characters::iso_zombie::{Lore, ZombieWorld};
+use crate::zombie::core::skinnedmodel::animation::debug::animation_player_recorder::AnimationPlayerRecorder;
+use crate::zombie::entity::game_entity_manager::GameEntityManager;
 use crate::zombie::game_states::game_loading_state::GameLoadingHost;
 use crate::zombie::global_objects::global_object_lookup::MetaGridBounds;
 use crate::zombie::iso::areas::isoregion::iso_region_worker::IsoRegionWorker;
@@ -29,6 +32,9 @@ pub struct WorldSystems {
     pub world_map_symbols: WorldMapSymbols,
     /// ZombiePopulationManager.playerSpawns
     pub player_spawns: Vec<PlayerSpawn>,
+    /// GameEntityManager's static state
+    pub entities: GameEntityManager,
+    pub animation_recorder: AnimationPlayerRecorder,
     /// GameLoadingState.worldVersionError
     pub world_version_error: bool,
 }
@@ -109,6 +115,11 @@ impl Session<'_> {
                     .ok_or_else(|| label.to_string());
                 version.and_then(|v| self.radio_init(v))
             }
+            "entity.GameEntityManager.Init" => self.game_entity_manager_init(label),
+            "core.skinnedmodel.animation.debug.AnimationPlayerRecorder.initMessaging" => {
+                self.animation_recorder_init()
+            }
+            "VirtualZombieManager.init" => self.virtual_zombies_init(),
             "ReanimatedPlayers.loadReanimatedPlayers" => {
                 self.load_reanimated_players();
                 Ok(())
@@ -145,6 +156,74 @@ impl Session<'_> {
             }
             _ => return None,
         })
+    }
+
+    /// zombie.entity.GameEntityManager.Init(worldVersion)
+    fn game_entity_manager_init(&mut self, label: &str) -> Result<(), String> {
+        let version = label
+            .split_once('(')
+            .and_then(|(_, v)| v.trim_end_matches(')').parse().ok())
+            .ok_or("GameEntityManager.Init without a version")?;
+        let data = self.read_save_file("entity_data.bin");
+        let r = (self.load.systems.entities).init(data.as_deref(), version);
+        self.load.logged.extend(r.err());
+        Ok(())
+    }
+
+    /// AnimationPlayerRecorder.initMessaging, with ZomboidFileSystem.getMessagingDir's folder made.
+    fn animation_recorder_init(&mut self) -> Result<(), String> {
+        let dir = PathBuf::from(GameLoadingHost::cache_dir(self.s)).join("messaging");
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        self.load.systems.animation_recorder.init_messaging(&dir);
+        Ok(())
+    }
+
+    /// zombie.VirtualZombieManager.init, its random draws taken from the session's Rand and OutfitRNG.
+    fn virtual_zombies_init(&mut self) -> Result<(), String> {
+        let (lore, zombies, day_night_cycle) = {
+            let o = self.sandbox()?;
+            let o = o.0.borrow();
+            let int = |n: &str| o.get_int(n).ok_or(format!("no sandbox option {n}"));
+            (
+                Lore::from_sandbox(&o)?,
+                int("Zombies")?,
+                int("DayNightCycle")?,
+            )
+        };
+        // IsoWorld.getZombiesDisabled
+        if zombies == 6 {
+            return Ok(());
+        }
+        let time = self.s.game_time();
+        let statics = self.s.lm.statics.clone();
+        let (dawn, dusk) = super::exposed_game_time::with_climate(&statics, |c| {
+            let season = c.get_season();
+            (season.get_dawn(), season.get_dusk())
+        })
+        .map_err(|_| "no ClimateManager")?;
+        let inactive =
+            time.is_zombie_inactivity_phase(lore.active_only, day_night_cycle, dawn, dusk);
+        let client = self.client()?;
+        let state = &statics.state;
+        let mut rand = client.rand_standard.borrow_mut();
+        let mut outfit_rng = state.outfit_rng.borrow_mut();
+        let mut world = ZombieWorld {
+            rand: rand.clone(),
+            outfit_rng: outfit_rng.clone(),
+            lore,
+            survivors: super::exposed_boot::survivor_factory(&statics),
+            survivor_id_count: state.survivor_desc_id_count.get(),
+            multiplier: 1.0,
+            raining: false,
+            anim_assets: None,
+            sp: None,
+            player_combat: None,
+        };
+        let made = (state.virtual_zombies.borrow_mut()).init(&mut world, inactive);
+        *rand = world.rand;
+        *outfit_rng = world.outfit_rng;
+        state.survivor_desc_id_count.set(world.survivor_id_count);
+        made
     }
 
     /// IsoMetaGrid.getMinX, getMinY, getWidth, getHeight

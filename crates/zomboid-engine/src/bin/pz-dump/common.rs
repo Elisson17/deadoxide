@@ -4822,12 +4822,97 @@ pub fn zombie_sandbox(
     Ok(sandbox)
 }
 
+/// ZombieProbe.dump: a zombie as its constructor left it.
+pub fn zombie_dump(
+    sb: &mut String,
+    z: &zomboid_engine::zombie::characters::iso_zombie::IsoZombie,
+) -> Result<(), String> {
+    use zomboid_engine::java::float_to_string as fl;
+    let b = |v: bool| u8::from(v);
+    let d = z
+        .character
+        .descriptor
+        .as_ref()
+        .ok_or("a zombie has no descriptor")?;
+    let _ = writeln!(
+        sb,
+        " desc id+{} forename={} surname={} female={} torso={} voice={} type={}",
+        d.id,
+        d.forename,
+        d.surname,
+        b(d.female),
+        d.torso,
+        d.voice_prefix,
+        d.survivor_type.name()
+    );
+    let _ = writeln!(
+        sb,
+        " stats bravery={} aggressiveness={} compassion={} loner={} temper={} friendliness={} favourindoors={} loyalty={}",
+        fl(d.bravery),
+        fl(d.aggressiveness),
+        fl(d.compassion),
+        fl(d.loner),
+        fl(d.temper),
+        fl(d.friendliness),
+        fl(d.favourindoors),
+        fl(d.loyalty)
+    );
+    let c = &z.character;
+    let _ = writeln!(
+        sb,
+        " body health={} weight={} width={} patience={} dir={} fwd={},{}",
+        fl(c.health),
+        fl(c.moving.weight),
+        fl(c.moving.width),
+        c.patience,
+        c.forward_iso_direction().name(),
+        fl(c.forward_direction.x),
+        fl(c.forward_direction.y)
+    );
+    let _ = writeln!(
+        sb,
+        " look palette={} sprite={} tint={},{},{} zombieId={} hurt={}",
+        z.palette,
+        z.sprite_name,
+        fl(z.tint[0]),
+        fl(z.tint[1]),
+        fl(z.tint[2]),
+        z.zombie_id,
+        z.hurt_sound
+    );
+    let _ = writeln!(
+        sb,
+        " stats2 speedType={} strength={} cognition={} memory={} sight={} hearing={} walkType={} walkVariant={} speedMod={} lunger={} running={} crawling={} inactive={} canCrawlUnder={} turnDelta={}",
+        z.speed_type,
+        z.strength,
+        z.cognition,
+        z.memory,
+        z.sight,
+        z.hearing,
+        z.walk_type.as_deref().unwrap_or("null"),
+        z.walk_variant,
+        fl(z.speed_mod),
+        b(z.lunger),
+        b(z.running),
+        b(z.crawling),
+        b(z.inactive),
+        b(z.can_crawl_under_vehicle),
+        fl(c.turn_delta_normal)
+    );
+    let _ = write!(sb, " blood");
+    for v in &c.human_visual.blood {
+        let _ = write!(sb, " {}", *v as u8);
+    }
+    sb.push('\n');
+    Ok(())
+}
+
 /// ZombieProbe's output for the port: `zombie.characters.IsoZombie` constructed over the same fixed lore options, global
 /// `Rand` (java.util.Random(seed), draw counter at 0) and OutfitRNG seed. The name lists come from running the effect
 /// of `MainCreationMethods.lua` (a stand-in for the `OnGameBoot` Lua, see `SurvivorFactory::from_main_creation_methods`)
 /// with the game's own translations. Scenario "seed:count:ticks[:Key=value,...]" as in ZombieProbe.java.
 pub fn zombie(root: &Path, scenarios: &[String]) -> Result<String, String> {
-    use zomboid_engine::java::{float_to_string as fl, Random};
+    use zomboid_engine::java::Random;
     use zomboid_engine::zombie::characters::iso_zombie::{IsoZombie, Lore, ZombieWorld};
     use zomboid_engine::zombie::core::skinnedmodel::population::outfit_rng::OutfitRng;
 
@@ -4912,90 +4997,15 @@ pub fn zombie(root: &Path, scenarios: &[String]) -> Result<String, String> {
             },
             sp: None,
         };
-        let b = |v: bool| u8::from(v);
         for i in 0..count {
             let mut z = IsoZombie::new(&mut world)?;
-            let d = z
-                .character
-                .descriptor
-                .as_ref()
-                .ok_or("a zombie has no descriptor")?;
             let _ = writeln!(
                 sb,
                 "ZOMBIE {i} draws={} outfitSeed={}",
                 world.rand.id(),
                 world.outfit_rng.get_seed()
             );
-            let _ = writeln!(
-                sb,
-                " desc id+{} forename={} surname={} female={} torso={} voice={} type={}",
-                d.id,
-                d.forename,
-                d.surname,
-                b(d.female),
-                d.torso,
-                d.voice_prefix,
-                d.survivor_type.name()
-            );
-            let _ = writeln!(
-                sb,
-                " stats bravery={} aggressiveness={} compassion={} loner={} temper={} friendliness={} favourindoors={} loyalty={}",
-                fl(d.bravery),
-                fl(d.aggressiveness),
-                fl(d.compassion),
-                fl(d.loner),
-                fl(d.temper),
-                fl(d.friendliness),
-                fl(d.favourindoors),
-                fl(d.loyalty)
-            );
-            let c = &z.character;
-            let _ = writeln!(
-                sb,
-                " body health={} weight={} width={} patience={} dir={} fwd={},{}",
-                fl(c.health),
-                fl(c.moving.weight),
-                fl(c.moving.width),
-                c.patience,
-                c.forward_iso_direction().name(),
-                fl(c.forward_direction.x),
-                fl(c.forward_direction.y)
-            );
-            let _ = writeln!(
-                sb,
-                " look palette={} sprite={} tint={},{},{} zombieId={} hurt={}",
-                z.palette,
-                z.sprite_name,
-                fl(z.tint[0]),
-                fl(z.tint[1]),
-                fl(z.tint[2]),
-                z.zombie_id,
-                z.hurt_sound
-            );
-            let _ = writeln!(
-                sb,
-                " stats2 speedType={} strength={} cognition={} memory={} sight={} hearing={} walkType={} walkVariant={} speedMod={} lunger={} running={} crawling={} inactive={} canCrawlUnder={} turnDelta={}",
-                z.speed_type,
-                z.strength,
-                z.cognition,
-                z.memory,
-                z.sight,
-                z.hearing,
-                z.walk_type.as_deref().unwrap_or("null"),
-                z.walk_variant,
-                fl(z.speed_mod),
-                b(z.lunger),
-                b(z.running),
-                b(z.crawling),
-                b(z.inactive),
-                b(z.can_crawl_under_vehicle),
-                fl(c.turn_delta_normal)
-            );
-            let _ = write!(sb, " blood");
-            for v in &c.human_visual.blood {
-                let _ = write!(sb, " {}", *v as u8);
-            }
-            sb.push('\n');
+            zombie_dump(&mut sb, &z)?;
             if ticks > 0 {
                 let chunks = zombie_chunks(root)?;
                 let grid = ZombieGrid::new(&chunks);

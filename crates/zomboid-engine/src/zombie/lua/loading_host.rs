@@ -12,6 +12,7 @@ use std::rc::Rc;
 use super::client_boot::MenuSession;
 use super::exposer::JavaStatics;
 use crate::zombie::core::frame_buffers::FrameBuffers;
+use crate::zombie::core::scene_shader_store::{ShaderClass, WorldShader, SCENE_SHADERS};
 use crate::zombie::core::sprite_renderer::SpriteRenderer;
 use crate::zombie::core::textures::texture::TextureRef;
 use crate::zombie::game_states::game_loading_state::{GameLoadingHost, GameLoadingState};
@@ -51,6 +52,8 @@ pub struct Loading {
     pub frame_buffers: FrameBuffers,
     /// SkyBox.getInstance()'s instance
     pub sky_box: Option<SkyBox>,
+    /// SceneShaderStore's shaders and those of the water, the puddles and the sky
+    pub world_shaders: Vec<WorldShader>,
     /// LosUtil.sizeX, sizeY, sizeZ
     pub los_util: LosUtil,
     /// WorldDictionary.isNewGame (None: never set, the initialiser's true)
@@ -132,6 +135,27 @@ impl MenuSession {
         if self.loading.not_ported.insert(member.to_string()) {
             eprintln!("not ported: {member}");
         }
+    }
+
+    /// A shader of the world, made once: its sources and texture units. A shader that fails is logged and not kept, as
+    /// SceneShaderStore.initShaders leaves null.
+    fn world_shader(&mut self, class: ShaderClass, name: &str) {
+        let made = |s: &WorldShader| s.class == class && s.program.name == name;
+        if self.loading.world_shaders.iter().any(made) {
+            return;
+        }
+        let Some(client) = self.lm.statics.state.client.borrow().clone() else {
+            return;
+        };
+        let files = |file: &str| {
+            let path = client.fs.get_string(file).unwrap_or(file);
+            crate::vfs::read(std::path::Path::new(path)).map_err(|e| e.to_string())
+        };
+        match WorldShader::new(class, name, &files, "\n") {
+            Ok(shader) => self.loading.world_shaders.push(shader),
+            Err(e) => eprintln!("{e}"),
+        }
+        self.not_ported("core.opengl.ShaderProgram.compile (the driver's glCompileShader: the client has its own WGSL)");
     }
 
     /// Thread.sleep(millis) on the session: System.currentTimeMillis() moves on by `millis`, and stays ahead of the
@@ -337,10 +361,12 @@ impl GameLoadingHost for MenuSession {
         );
         println!("{line}");
     }
-    /// zombie.core.Core.initShaders: SceneShaderStore.initShaders (its seven GL programs: NOT PORTED, the client has
-    /// its own WGSL), then IsoPuddles.getInstance and IsoWater.getInstance.
+    /// zombie.core.Core.initShaders: SceneShaderStore.initShaders, then IsoPuddles.getInstance and
+    /// IsoWater.getInstance.
     fn init_shaders(&mut self) {
-        self.not_ported("core.SceneShaderStore.initShaders (GL programs)");
+        for (class, name) in SCENE_SHADERS {
+            self.world_shader(class, name);
+        }
         self.iso_puddles_instance();
         self.iso_water_instance();
     }
@@ -492,7 +518,7 @@ impl GameLoadingHost for MenuSession {
                 .get("perfSkyboxNew")
                 .int_value();
             let sky_box = SkyBox::new(&mut |name| shared_texture(s, name), perf);
-            self.not_ported(&format!("iso.sprite.SkyBoxShader({})", sky_box.effect));
+            self.world_shader(ShaderClass::SkyBox, sky_box.effect);
             self.loading.sky_box = Some(sky_box);
         }
     }
@@ -500,14 +526,14 @@ impl GameLoadingHost for MenuSession {
     fn iso_puddles_instance(&mut self) {
         let effect = iso_puddles(&self.lm.statics).effect;
         if let Some(effect) = effect {
-            self.not_ported(&format!("iso.PuddlesShader({effect})"));
+            self.world_shader(ShaderClass::Puddles, effect);
         }
     }
     /// zombie.iso.IsoWater.getInstance (`iso_water`)
     fn iso_water_instance(&mut self) {
         let effect = iso_water(&self.lm.statics).effect;
         if let Some(effect) = effect {
-            self.not_ported(&format!("iso.WaterShader({effect})"));
+            self.world_shader(ShaderClass::Water, effect);
         }
     }
     /// IsoChunkMap.CalcChunkWidth on the session's screen size. The World.ChunkMap.* sizes are debug-only options,
@@ -953,13 +979,21 @@ impl GameLoadingHost for MenuSession {
         253
     }
     fn save_game(&mut self) -> Result<(), String> {
-        self.stub("GameWindow.save")
+        self.game_window_save()
     }
     fn init_allowed_chat_icons(&mut self) -> Result<(), String> {
-        self.stub("chat.ChatUtility.InitAllowedChatIcons")
+        let state = &self.lm.statics.state;
+        if let Some(c) = state.client.borrow().as_ref() {
+            let icons = c.textures.borrow().collect_all_icons();
+            state.chat_icons.borrow_mut().init_allowed_chat_icons(icons);
+        }
+        Ok(())
     }
     fn chat_manager_init(&mut self) -> Result<(), String> {
-        self.stub("chat.ChatManager.init")
+        // IsoPlayer.username's first value: IngameState.enter names the player after this
+        let mut chat = self.lm.statics.state.chat_manager.borrow_mut();
+        chat.init_single_player("Bob");
+        Ok(())
     }
     fn start_loading_physics_meshes(&mut self) -> Result<(), String> {
         self.stub("core.physics.Bullet.startLoadingPhysicsMeshes")

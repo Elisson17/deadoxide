@@ -207,7 +207,7 @@ fn saved_value(o: &Object) -> Option<LuaValue> {
 }
 
 /// What KahluaTableImpl.save writes of `t`, only its entries under `keys` when given.
-fn saved_table(t: &TableRef, keys: Option<&HashSet<String>>) -> KahluaTable {
+pub(super) fn saved_table(t: &TableRef, keys: Option<&HashSet<String>>) -> KahluaTable {
     let mut entries = Vec::new();
     for (k, v) in KahluaTableImpl::iterate_snapshot(t) {
         if keys.is_some_and(|keys| !has_key(keys, &k)) {

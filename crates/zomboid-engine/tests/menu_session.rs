@@ -1194,6 +1194,16 @@ fn new_game_enters_rosewood_with_the_customized_character() {
         "globalObjects.",
         "iso.FishSchoolManager.",
         "radio.ZomboidRadio.Init",
+        "chat.",
+        "GameWindow.save",
+        "core.SceneShaderStore.initShaders",
+        "iso.PuddlesShader",
+        "iso.WaterShader",
+        "iso.sprite.SkyBoxShader",
+        "characters.animals.AnimalDefinitions.getAnimalDefs",
+        "VirtualZombieManager.init",
+        "entity.GameEntityManager.Init",
+        "core.skinnedmodel.animation.debug.AnimationPlayerRecorder",
         "iso.SpawnPoints.",
         "iso.areas.isoregion.IsoRegions.init",
         "iso.areas.SafeHouse.init",
@@ -1229,6 +1239,25 @@ fn new_game_enters_rosewood_with_the_customized_character() {
     for name in ["map_basements.bin", "z_outfits.bin"] {
         let size = std::fs::metadata(save.join(name)).map_or(0, |m| m.len());
         assert!(size > 1000, "{name}: {size} bytes");
+    }
+    // GameWindow.save of the new world
+    for name in [
+        "map_zone.bin",
+        "map_worldgen.bin",
+        "iTrack.bin",
+        "metadata.bin",
+        "statistics.bin",
+        "reanimated.bin",
+        "global_mod_data.bin",
+        "map_symbols.bin",
+        "map.bin",
+        "recorded_media.bin",
+        "radio/data/RADIO_SAVE.txt",
+        "fishingData.bin",
+        "entity_data.bin",
+        "gos_farming.bin",
+    ] {
+        assert!(save.join(name).is_file(), "{name}");
     }
     assert!(!session.world_load.basement_placements.is_empty());
     session

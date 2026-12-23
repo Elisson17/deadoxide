@@ -2106,6 +2106,10 @@ impl WorldInitHost for Session<'_> {
                 self.add_missing_tile_sprite();
                 return Ok(true);
             }
+            "characters.animals.AnimalDefinitions.getAnimalDefs" => {
+                super::exposed_animals::ensure_loaded(&self.s.lm.statics)?;
+                return Ok(true);
+            }
             "iso.IsoGridSquare.getRoom" => return Ok(self.spawn_room().is_some()),
             // nothing in the original adds to IsoRoom.tileList: always null, before any draw
             "iso.areas.IsoRoom.getFreeTile" => return Ok(false),

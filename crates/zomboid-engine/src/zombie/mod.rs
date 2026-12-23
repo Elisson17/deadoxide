@@ -44,6 +44,7 @@ pub mod tile_depth;
 pub mod ui;
 pub mod util;
 pub mod vehicles;
+pub mod virtual_zombie_manager;
 pub mod vispoly;
 pub mod world;
 pub mod world_map;

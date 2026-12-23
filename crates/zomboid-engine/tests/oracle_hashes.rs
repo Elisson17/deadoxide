@@ -1890,3 +1890,8 @@ fn player_camera_matches_original() {
 fn character_input_matches_original() {
     check("characterinput", &[]);
 }
+
+#[test]
+fn worldshaders_matches_original() {
+    check("worldshaders", &["-"]);
+}

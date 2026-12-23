@@ -42,9 +42,23 @@ fn fast_ceil(v: f32) -> i32 {
     }
 }
 
-/// gnu.trove.impl.HashFunctions.hash(long)
-fn hash(v: i64) -> i32 {
-    (v ^ ((v as u64) >> 32) as i64) as i32
+/// A key and the hash the Trove map of its type gives it.
+pub trait TroveKey: Clone + Default + PartialEq {
+    fn hash(&self) -> i32;
+}
+
+impl TroveKey for i64 {
+    /// gnu.trove.impl.HashFunctions.hash(long)
+    fn hash(&self) -> i32 {
+        (self ^ ((*self as u64) >> 32) as i64) as i32
+    }
+}
+
+impl TroveKey for String {
+    /// gnu.trove.impl.hash.TObjectHash.hash: String.hashCode
+    fn hash(&self) -> i32 {
+        crate::java::string_hash_code(self)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -54,11 +68,15 @@ enum State {
     Removed,
 }
 
-/// gnu.trove.map.hash.TLongObjectHashMap, also TLongIntHashMap (the same key set and order), with the default
-/// capacity and load factor.
+/// gnu.trove.map.hash.TLongObjectHashMap, also TLongIntHashMap (the same key set and order).
+pub type TLongHashMap<V> = TroveHashMap<i64, V>;
+/// gnu.trove.map.hash.TObjectIntHashMap<String>; its TObjectHash probes as TLongHash does.
+pub type TStringIntHashMap = TroveHashMap<String, i32>;
+
+/// A Trove hash map with the default capacity and load factor.
 #[derive(Clone, Debug)]
-pub struct TLongHashMap<V> {
-    set: Vec<i64>,
+pub struct TroveHashMap<K, V> {
+    set: Vec<K>,
     states: Vec<State>,
     values: Vec<Option<V>>,
     size: i32,
@@ -68,12 +86,12 @@ pub struct TLongHashMap<V> {
 
 const LOAD_FACTOR: f32 = 0.5;
 
-impl<V> Default for TLongHashMap<V> {
+impl<K: TroveKey, V> Default for TroveHashMap<K, V> {
     /// THash(10, 0.5F).setUp
     fn default() -> Self {
         let initial = fast_ceil(10.0 / LOAD_FACTOR);
         let capacity = next_prime(initial);
-        let mut m = TLongHashMap {
+        let mut m = TroveHashMap {
             set: Vec::new(),
             states: Vec::new(),
             values: Vec::new(),
@@ -87,9 +105,9 @@ impl<V> Default for TLongHashMap<V> {
     }
 }
 
-impl<V> TLongHashMap<V> {
+impl<K: TroveKey, V> TroveHashMap<K, V> {
     fn allocate(&mut self, capacity: i32) {
-        self.set = vec![0; capacity as usize];
+        self.set = vec![K::default(); capacity as usize];
         self.states = vec![State::Free; capacity as usize];
         self.values = (0..capacity).map(|_| None).collect();
     }
@@ -117,19 +135,19 @@ impl<V> TLongHashMap<V> {
     pub fn clear(&mut self) {
         self.size = 0;
         self.free = self.capacity();
-        self.set.fill(0);
+        self.set.fill(K::default());
         self.states.fill(State::Free);
         self.values.iter_mut().for_each(|v| *v = None);
     }
 
     /// TLongHash.index / indexRehashed
-    fn index(&self, key: i64) -> Option<usize> {
+    fn index(&self, key: &K) -> Option<usize> {
         let length = self.capacity();
-        let hash = hash(key) & i32::MAX;
+        let hash = key.hash() & i32::MAX;
         let mut index = hash % length;
         match self.states[index as usize] {
             State::Free => return None,
-            State::Full if self.set[index as usize] == key => return Some(index as usize),
+            State::Full if self.set[index as usize] == *key => return Some(index as usize),
             _ => {}
         }
         let probe = 1 + hash % (length - 2);
@@ -142,7 +160,7 @@ impl<V> TLongHashMap<V> {
             let i = index as usize;
             match self.states[i] {
                 State::Free => return None,
-                State::Full if self.set[i] == key => return Some(i),
+                State::Full if self.set[i] == *key => return Some(i),
                 _ => {}
             }
             if index == start {
@@ -151,19 +169,19 @@ impl<V> TLongHashMap<V> {
         }
     }
 
-    pub fn contains_key(&self, key: i64) -> bool {
-        self.index(key).is_some()
+    pub fn contains_key(&self, key: K) -> bool {
+        self.index(&key).is_some()
     }
 
-    pub fn get(&self, key: i64) -> Option<&V> {
-        self.index(key).and_then(|i| self.values[i].as_ref())
+    pub fn get(&self, key: K) -> Option<&V> {
+        self.index(&key).and_then(|i| self.values[i].as_ref())
     }
 
     /// TLongHash.insertKey / insertKeyRehash: the key's slot, whether it is new and whether it took a free slot (the
     /// original throws on a full set, which postInsertHook never leaves).
-    fn insert_key(&mut self, key: i64) -> (usize, bool, bool) {
+    fn insert_key(&mut self, key: K) -> (usize, bool, bool) {
         let length = self.capacity();
-        let hash = hash(key) & i32::MAX;
+        let hash = key.hash() & i32::MAX;
         let mut index = hash % length;
         let mut state = self.states[index as usize];
         if state == State::Free {
@@ -203,13 +221,13 @@ impl<V> TLongHashMap<V> {
         (at, true, false)
     }
 
-    fn insert_key_at(&mut self, index: usize, key: i64) {
+    fn insert_key_at(&mut self, index: usize, key: K) {
         self.set[index] = key;
         self.states[index] = State::Full;
     }
 
     /// TLongObjectHashMap.put and THash.postInsertHook
-    pub fn put(&mut self, key: i64, value: V) {
+    pub fn put(&mut self, key: K, value: V) {
         let (index, new, used_free) = self.insert_key(key);
         self.values[index] = Some(value);
         if !new {
@@ -238,27 +256,27 @@ impl<V> TLongHashMap<V> {
         self.allocate(capacity);
         for i in (0..set.len()).rev() {
             if states[i] == State::Full {
-                let (index, _, _) = self.insert_key(set[i]);
+                let (index, _, _) = self.insert_key(set[i].clone());
                 self.values[index] = values[i].take();
             }
         }
     }
 
     /// The entries in the order forEachEntry and the iterators give them: from the last slot to the first.
-    pub fn iter(&self) -> impl Iterator<Item = (i64, &V)> + '_ {
+    pub fn iter(&self) -> impl Iterator<Item = (K, &V)> + '_ {
         let slots = self.set.iter().zip(&self.values).rev();
-        slots.filter_map(|(k, v)| v.as_ref().map(|v| (*k, v)))
+        slots.filter_map(|(k, v)| v.as_ref().map(|v| (k.clone(), v)))
     }
 
     /// The entries `keep` refuses go, through the iterator's remove(), which never compacts the table.
-    pub fn retain(&mut self, mut keep: impl FnMut(i64, &V) -> bool) {
+    pub fn retain(&mut self, mut keep: impl FnMut(K, &V) -> bool) {
         for i in (0..self.set.len()).rev() {
             if self.values[i]
                 .as_ref()
-                .is_some_and(|v| !keep(self.set[i], v))
+                .is_some_and(|v| !keep(self.set[i].clone(), v))
             {
                 self.values[i] = None;
-                self.set[i] = 0;
+                self.set[i] = K::default();
                 self.states[i] = State::Removed;
                 self.size -= 1;
             }

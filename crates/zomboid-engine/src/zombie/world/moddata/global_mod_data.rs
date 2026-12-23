@@ -1,7 +1,7 @@
 //! zombie.world.moddata.GlobalModData: the world's Lua tables that the game's and mods' Lua keep by tag
 //! (`ModData.getOrCreate`), saved in `global_mod_data.bin`.
 use crate::java::hash_map_order_from;
-use crate::java_nio::{read_string, ByteBuffer};
+use crate::java_nio::{read_string, write_string, ByteBuffer, ByteBufferWriter};
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTable;
 use crate::se::krka::kahlua::vm::object::TableRef;
 
@@ -71,6 +71,26 @@ impl<T> GlobalModData<T> {
             .into_iter()
             .map(|i| keys[i].to_string())
             .collect()
+    }
+}
+
+impl<T> GlobalModData<T> {
+    /// zombie.world.moddata.GlobalModData.save: the bytes of `global_mod_data.bin`; `saved` gives a table's saved form.
+    pub fn save(&self, saved: impl Fn(&T) -> KahluaTable) -> Vec<u8> {
+        let mut w = ByteBufferWriter::new();
+        w.put_int(253);
+        w.put_int(self.mod_data.len() as i32);
+        for tag in self.collect_table_names() {
+            let Some(table) = self.get(&tag) else {
+                continue;
+            };
+            let mut block = ByteBufferWriter::new();
+            write_string(&mut block, Some(&tag));
+            saved(table).save(&mut block);
+            w.put_int(block.bytes().len() as i32);
+            w.put_bytes(block.bytes());
+        }
+        w.bytes().to_vec()
     }
 }
 

@@ -62,7 +62,7 @@ use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 328] = [
+pub static JAVA_CLASSES: [JavaClass; 329] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -393,10 +393,11 @@ pub static JAVA_CLASSES: [JavaClass; 328] = [
     JavaClass { name: "zombie.radio.scripting.DynamicRadioChannel", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.radio.scripting.RadioBroadCast", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.radio.scripting.RadioLine", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.characters.animals.datas.AnimalBreed", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 293] = [
+pub static CLASSES: [Exposed; 294] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -2447,6 +2448,13 @@ pub static CLASSES: [Exposed; 293] = [
         has_metatable: true,
         statics: &[("class", S::Class), ("new", S::Method(2))],
         methods: &[("getText", 1), ("getB", 1), ("setText", 1), ("getG", 1), ("setAirTime", 1), ("getAirTime", 1), ("getR", 1), ("getEffectsString", 1), ("isCustomAirTime", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 328,
+        global: Some("AnimalBreed"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("getName", 1), ("getFeatherItem", 1), ("loadForcedGenes", 1), ("isSoundUndefined", 1), ("getWoolType", 1), ("getSound", 1), ("loadSounds", 1), ("isSoundDefined", 1), ("getMilkType", 1), ("getRottenTexture", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
     },
 ];
 

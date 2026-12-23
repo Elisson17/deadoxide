@@ -169,6 +169,28 @@ impl IngameHost for MenuSession {
                 super::exposed_radio::reset(&self.lm.statics);
                 return Ok(());
             }
+            "VirtualZombieManager.Reset" | "new VirtualZombieManager" => {
+                let state = &self.lm.statics.state;
+                state.virtual_zombies.borrow_mut().reset();
+                return Ok(());
+            }
+            "GameWindow.save" => return self.game_window_save(),
+            "entity.GameEntityManager.Reset" => {
+                self.world_load.systems.entities.reset();
+                return Ok(());
+            }
+            // the only watched file whose reader is ported
+            "DebugFileWatcher.update" => {
+                let recorder = &mut self.world_load.systems.animation_recorder;
+                if let Err(e) = recorder.update(std::time::Instant::now()) {
+                    println!("{e}");
+                }
+                return Ok(());
+            }
+            "characters.animals.AnimalDefinitions.Reset" => {
+                super::exposed_animals::reset(&self.lm.statics);
+                return Ok(());
+            }
             "globalObjects.CGlobalObjects.Reset" => {
                 super::exposed_global_objects::reset(&self.lm.statics);
                 return Ok(());

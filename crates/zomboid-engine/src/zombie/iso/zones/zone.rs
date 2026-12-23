@@ -2,7 +2,7 @@
 //! zone stories). A zone is a rectangle, a point, a polygon or a polyline with a width; the meta grid registers it in
 //! every 8x8 meta chunk it intersects.
 use super::zone_geometry_type::ZoneGeometryType;
-use crate::java_nio::ByteBuffer;
+use crate::java_nio::{ByteBuffer, ByteBufferWriter};
 use crate::zombie::core::math::pz_math;
 use crate::zombie::iso::vector2::Vector2;
 use crate::zombie::pathfind::liang_barsky;
@@ -212,6 +212,40 @@ impl Zone {
         self.have_construction = b.get()? != 0;
         self.last_action_timestamp = b.get_int()?;
         Ok(())
+    }
+
+    /// zombie.iso.zones.Zone.save(ByteBuffer, Map): `index` gives a string's place in the file's table.
+    pub fn save(&self, w: &mut ByteBufferWriter, index: &dyn Fn(&Option<String>) -> i16) {
+        w.put_short(index(&self.name));
+        w.put_short(index(&self.type_));
+        self.save_data(w);
+        w.put_short(index(&self.original_name));
+        // GameWindow.WriteUUID
+        let (most, least) = self.id.unwrap_or_default();
+        w.put_long(most);
+        w.put_long(least);
+    }
+
+    /// zombie.iso.zones.Zone.saveData
+    fn save_data(&self, w: &mut ByteBufferWriter) {
+        w.put_int(self.x);
+        w.put_int(self.y);
+        w.put(self.z as i8);
+        w.put_int(self.w);
+        w.put_int(self.h);
+        w.put(self.geometry_type as i8);
+        if !self.is_rectangle() {
+            if self.is_polyline() {
+                w.put(self.polyline_width as i8);
+            }
+            w.put_short(self.points.len() as i16);
+            for &p in &self.points {
+                w.put_int(p);
+            }
+        }
+        w.put_int(self.hour_last_seen);
+        w.put(i8::from(self.have_construction));
+        w.put_int(self.last_action_timestamp);
     }
 
     /// zombie.iso.zones.Zone.isPreferredZoneForSquare
