@@ -3632,6 +3632,17 @@ pub mod save_dump {
 }
 
 pub fn chunksave(root: &Path, save: &Path) -> Result<String, String> {
+    saved_chunks(root, save, false)
+}
+
+/// `IsoObject.save` of new mannequins and a jukebox, then of every mannequin of a save (MannequinProbe.java).
+pub fn saved_mannequins(root: &Path, save: &Path) -> Result<String, String> {
+    saved_chunks(root, save, true)
+}
+
+fn saved_chunks(root: &Path, save: &Path, mannequins: bool) -> Result<String, String> {
+    use zomboid_engine::zombie::iso::chunk_save_writer::native_object_record;
+    use zomboid_engine::zombie::iso::iso_object::{IsoObject, ObjectKind};
     use zomboid_engine::zombie::basements::Basements;
     use zomboid_engine::zombie::inventory::inventory_item_factory::InventoryItemFactory;
     use zomboid_engine::zombie::iso::chunk_save::SaveLoadContext;
@@ -3703,6 +3714,21 @@ pub fn chunksave(root: &Path, save: &Path) -> Result<String, String> {
     }
     let mut rand = RandAbstract::new(java::Random::new(0));
     let mut sb = String::new();
+    let hex = |b: &[u8]| b.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    if mannequins {
+        let news = (65..=70).chain(73..=78);
+        let names = news.map(|n| format!("location_shop_mall_01_{n}"));
+        for name in names.chain(["recreational_01_0".to_string()]) {
+            let kind = if name.starts_with("rec") {
+                ObjectKind::IsoJukebox
+            } else {
+                ObjectKind::IsoMannequin
+            };
+            let obj = IsoObject::new(kind, Some(sm.get_sprite(&name)));
+            let bytes = native_object_record(&obj, &sm, Some(&dictionary))?;
+            let _ = writeln!(sb, "new\t{name}\t{}", hex(&bytes));
+        }
+    }
     for ((wx, wy), path) in files {
         let data = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let has_lot_header = g.get_header(wx * 8 / 256, wy * 8 / 256).is_some();
@@ -3716,11 +3742,39 @@ pub fn chunksave(root: &Path, save: &Path) -> Result<String, String> {
             has_lot_header,
         };
         match IsoChunk::load_from_disk_or_buffer(&data, wx, wy, &mut ctx) {
+            Ok(ch) if mannequins => {
+                for z in ch.get_min_level()..=ch.get_max_level() {
+                    for i in 0..64 {
+                        let Some(sq) = ch.get_grid_square(i % 8, i / 8, z) else {
+                            continue;
+                        };
+                        for (n, o) in sq.objects.iter().enumerate() {
+                            if matches!(o.kind, ObjectKind::IsoMannequin) {
+                                let bytes =
+                                    native_object_record(o, ctx.sprites, Some(&dictionary))?;
+                                let own = o.save.as_ref().and_then(|s| s.containers.first());
+                                let own = own.map(|c| hex(&c.raw)).unwrap_or_default();
+                                let _ = writeln!(
+                                    sb,
+                                    "{},{},{}\t{n}\t{}",
+                                    sq.x,
+                                    sq.y,
+                                    sq.z,
+                                    hex(&bytes).replacen(&own, "C", 1)
+                                );
+                            }
+                        }
+                    }
+                }
+            }
             Ok(ch) => save_dump::chunk(&mut sb, ctx.sprites, &dictionary, &ch),
             Err(e) => {
                 let _ = writeln!(sb, "K\t{wx}\t{wy}\tFAIL\t{e}");
             }
         }
+    }
+    if mannequins {
+        return Ok(sb);
     }
     // zombie.vehicles.VehiclesDB2: every chunk that holds vehicles, its rows as SQLStore.loadChunk reads them.
     use zomboid_engine::zombie::vehicles::vehicles_db2::SqlStore;

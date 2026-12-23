@@ -4241,3 +4241,20 @@ A Lua session without audio attached is the original's `-nosound` client (the du
   classes, 48.0%. Methods no Rust comment cites are taken out of the proven classes. It does not say how the game sounds.
 - Not checked: the family of 3D models (last run 2026-12-22, its importers have not changed since), the client window, the sound by ear,
   the browser build, Linux.
+
+## Mannequins and jukeboxes in a new world's chunks (2026-12-23)
+
+A new game whose start area had a mannequin closed the client: `write_object` had no writer for `IsoMannequin` ("cannot persist
+unsupported object IsoMannequin") and a chunk that cannot be saved stops the world. `IsoMannequin.save` (class id 24) and
+`IsoJukebox` (7, no fields of its own; its load was missing too) are ported, and the match over the object kinds has no default arm any
+more, so a new kind without its class id does not compile.
+
+- Measured: `sh tools/oracle.sh mannequin`, the bytes of `IsoObject.save` for the 12 mannequin sprites and a jukebox, new, and for the 3
+  dressed mannequins of the isolated profile's save, loaded and saved again by the original and by the port, but for their container's
+  bytes: the original writes that 42.21 save's items again in the present format, the port keeps the bytes it read. From the mannequin's
+  own part to the end the port's bytes are the ones in the game's file (532, 714 and 556 bytes, checked once by hand).
+- The case found `HumanVisual.save` leaving out the skin colour when it is the default white; the original always writes it.
+- NOT PORTED: `IsoMannequin.addToWorld` → `initOutfit` (script, pose, clothes from the sprite, the zone or a random outfit) and drawing
+  the dressed body. The port writes a new mannequin as the original does before `addToWorld` (`init` false), so its container stays empty here.
+- A silent client on Windows can be the system's volume mixer: Windows remembers "muted" per program and output, whatever the game's own
+  options say (`--sound-wav` proves that the port's mix is not silent).

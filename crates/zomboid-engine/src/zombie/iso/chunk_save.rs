@@ -205,6 +205,24 @@ pub struct MannequinSave {
     pub worn_items: Vec<(String, i16)>,
 }
 
+impl Default for MannequinSave {
+    /// A mannequin made from the map, before `addToWorld`. NOT PORTED: `initOutfit` (script, pose, clothes); a file
+    /// written in this state has `init` false, so the original dresses the mannequin when it loads the chunk.
+    fn default() -> Self {
+        MannequinSave {
+            dir: IsoDirections::N.ordinal() as i32,
+            init: false,
+            female: false,
+            zombie: false,
+            skeleton: false,
+            mannequin_script_name: String::new(),
+            pose: String::new(),
+            human_visual: HumanVisual::default(),
+            worn_items: Vec::new(),
+        }
+    }
+}
+
 /// zombie.iso.objects.IsoWorldInventoryObject, the saved fields.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorldInventorySave {
@@ -475,6 +493,7 @@ impl IsoObject {
         let class_id = b.get()?;
         Ok(Some(match class_id {
             6 => ObjectKind::IsoWorldInventoryObject,
+            7 => ObjectKind::IsoJukebox,
             8 => ObjectKind::IsoCurtain(IsoCurtain::default()),
             9 => ObjectKind::IsoRadio,
             10 => ObjectKind::IsoTelevision,
@@ -1047,11 +1066,12 @@ impl IsoObject {
             ObjectKind::IsoMannequin => {
                 ClassSave::Mannequin(Box::new(load_mannequin(b, world_version, ctx, s)?))
             }
-            ObjectKind::IsoJukebox => return Err("loading saved jukeboxes is not ported".into()),
             ObjectKind::IsoBarricade(_) => {
                 return Err("loading saved barricades is not ported".into())
             }
+            // IsoJukebox has no load of its own
             ObjectKind::IsoObject
+            | ObjectKind::IsoJukebox
             | ObjectKind::IsoBrokenGlass
             | ObjectKind::IsoWorldInventoryObject => ClassSave::None,
         };

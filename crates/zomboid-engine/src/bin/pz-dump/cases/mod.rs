@@ -79,6 +79,7 @@ cases! {
     luaload,
     luasupers,
     luavm,
+    mannequin,
     mapmeta,
     mapver,
     mapzone,

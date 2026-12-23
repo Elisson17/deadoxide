@@ -576,6 +576,16 @@ fn chunk_save_matches_original() {
     check("chunksave", &[&save]);
 }
 
+/// IsoMannequin.save, new and dressed, and a jukebox (tools/oracle.d/2220-mannequin.sh).
+#[test]
+fn mannequin_save_matches_original() {
+    let Some(save) = profile_save() else {
+        eprintln!("SKIPPED mannequin: the isolated profile's save is not present");
+        return;
+    };
+    check("mannequin", &[&save]);
+}
+
 /// zombie.iso.CellLoader.LoadCellBinaryChunk(IsoSpriteManager, int, int), the World Streamer's job order and
 /// IsoWorld.init's setChunkDirect pass, at the save's player and at the map's corner (tools/oracle.sh cellload).
 #[test]

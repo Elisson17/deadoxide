@@ -37,9 +37,17 @@ fn replace_container(
     if square_identity(sq, sprites) != edit.source.square_identity {
         return Err("export container square identity changed".into());
     }
-    let old = sq
-        .objects
-        .get_mut(key.object_ordinal)
+    let object = sq.objects.get_mut(key.object_ordinal);
+    if object.as_ref().is_some_and(|o| {
+        matches!(
+            o.kind,
+            zomboid_engine::zombie::iso::iso_object::ObjectKind::IsoMannequin
+        )
+    }) {
+        // its worn items are saved as indices into the container's items
+        return Err("a mannequin's container cannot be replaced yet".into());
+    }
+    let old = object
         .and_then(|o| o.save.as_mut())
         .and_then(|o| o.containers.get_mut(key.container_ordinal))
         .ok_or("export container absent")?;
