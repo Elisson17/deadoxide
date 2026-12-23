@@ -572,6 +572,8 @@ struct PendingPlayer {
     food_demo: bool,
     diagnostic_zombies: bool,
     no_zombies: bool,
+    /// a `--save` run (diagnostics), which leaves the save alone
+    no_save: bool,
     /// read ahead on another thread, else by the first stage
     files: Option<desktop_player::PlayerFiles>,
     /// made by the first stage
@@ -712,6 +714,7 @@ impl App {
             food_demo,
             diagnostic_zombies,
             no_zombies,
+            no_save,
             player,
             ..
         } = &mut pending;
@@ -738,12 +741,17 @@ impl App {
             .map_err(anyhow::Error::msg)?;
         if diagnostic_zombies {
             println!("zombies: {} native actors from SYNTHETIC diagnostic positions; not the original PZ distribution",world.zombies.iter().filter(|z|z.native_owned).count());
-        } else if !no_zombies && save_dir.is_none() {
-            player
-                .start_population(scene, &mut world.zombies, world.clock.as_ref())
-                .map_err(anyhow::Error::msg)?;
         } else if !no_zombies {
-            eprintln!("zombies: native population save loading is not integrated; no fresh population was substituted for the saved world.");
+            // without its library the world is played without zombies, and its saved ones stay as they are
+            if let Err(e) = player.start_population(
+                scene,
+                &mut world.zombies,
+                world.clock.as_ref(),
+                save_dir.as_deref(),
+                *no_save,
+            ) {
+                log::error!("zombies: the population did not start: {e}");
+            }
         }
 
         start_phase("combat init + live zombies + population");
@@ -3852,6 +3860,9 @@ impl ApplicationHandler for App {
                     return;
                 }
                 self.persist_continued_game();
+                if let Some(Err(e)) = self.real_player.as_mut().map(DesktopPlayer::save_population) {
+                    log::error!("the zombies were not saved: {e}");
+                }
                 // Core.quit: the menu's flow takes the window back instead of leaving the loop
                 if !TO_MENU.take() {
                     el.exit();
@@ -4683,9 +4694,7 @@ impl ApplicationHandler for App {
                                 &mut self.world.zombies,
                                 self.world.clock.as_ref(),
                             ) {
-                                log::error!("native zombie population failed: {e}");
-                                el.exit();
-                                return;
+                                log::error!("native zombie population failed, no more zombies come: {e}");
                             }
                             profile.population += frame_profile::ms(population_start);
                             let (ipc, requests) = player.take_population_ipc_timing();
@@ -9010,6 +9019,7 @@ fn run_main_with_character(
         food_demo,
         diagnostic_zombies,
         no_zombies,
+        no_save: sink.is_none() && !persist_worldgen,
         files: None,
         player: None,
     });
