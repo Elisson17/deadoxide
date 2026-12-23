@@ -46,6 +46,27 @@ pub(super) fn worn_at(
 /// zombie.characters.IsoGameCharacter.setWornItem(ItemBodyLocation, InventoryItem, boolean). An item the character
 /// takes off and has no room for falls on the floor: NOT PORTED, it stays in the inventory. The wetness, the model and
 /// the ragdoll flag it refreshes are the world scene's. An item outside the character's own inventory is refused.
+/// IsoGameCharacter.getWornItem of a body location of the game
+pub(super) fn worn_on(
+    p: &Rc<IsoPlayerObject>,
+    location: &str,
+) -> Result<Option<Rc<dyn Userdata>>, Fail> {
+    let location = ResourceLocation::of(location).map_err(|e| not_ported(&e))?;
+    worn_at(p, Some(&location))
+}
+
+/// Clothing.Unwear and setClothingItem_Back(null) of a worn item: its location is emptied
+pub(super) fn remove_worn(
+    s: &Rc<JavaStatics>,
+    p: &Rc<IsoPlayerObject>,
+    item: &Rc<dyn Userdata>,
+) -> Result<(), Fail> {
+    match location_of(p, item)? {
+        Some(location) => set_worn(s, p, Some(location), None),
+        None => Ok(()),
+    }
+}
+
 fn set_worn(
     s: &Rc<JavaStatics>,
     p: &Rc<IsoPlayerObject>,
@@ -166,9 +187,7 @@ fn location_of(
 type WornObject = (ResourceLocation, Rc<dyn Userdata>);
 
 /// The character's WornItems: (location, item).
-pub(super) fn worn_values(
-    p: &Rc<IsoPlayerObject>,
-) -> Result<Vec<WornObject>, Fail> {
+pub(super) fn worn_values(p: &Rc<IsoPlayerObject>) -> Result<Vec<WornObject>, Fail> {
     let worn = p.player.borrow().worn_items.clone();
     let mut out = Vec::new();
     for (location, i) in worn {

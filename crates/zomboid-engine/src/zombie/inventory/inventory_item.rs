@@ -323,9 +323,6 @@ impl InventoryItem {
 
     /// `InventoryItem.save` itself, without what the subclasses append.
     fn save_base(&self, output: &mut ByteBufferWriter, id_value: i32) -> Result<(), String> {
-        if self.texture.is_some() {
-            return Err(not_ported("InventoryItem.save texture"));
-        }
         output.put_short(self.registry_id);
         output.put(-1);
         output.put_int(id_value);
@@ -460,6 +457,11 @@ impl InventoryItem {
                 output.put_short(*id);
                 output.put_bytes(bytes);
             }
+        }
+        // only a texture that is not the script's icon is kept here
+        if let Some(texture) = &self.texture {
+            bits.add_flags(268435456);
+            write_string(output, Some(texture));
         }
         if self.model_index > -1 {
             bits.add_flags(536870912);

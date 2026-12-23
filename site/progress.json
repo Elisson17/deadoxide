@@ -1,25 +1,25 @@
 {
   "generated": "2026-12-23",
   "game": "Project Zomboid 42.23.0 (Steam build 27379912)",
-  "overall": 44.4,
+  "overall": 45.4,
   "note": "Area values and weighted total are subjective author estimates, not measured full-game parity. Source tests and legacy measurement dates are documented independently.",
   "methodology": {
     "authorEstimate": true,
     "auditSource": "docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0; domain 50 and the ui area reviewed 2026-12-07 at 0f71235; domains 15, 18, 19 and 50 reviewed 2026-12-13 at e73db2b; domains 10, 16, 19, 32 and 50 reviewed 2026-12-20 at d892b3f; domain 16 reviewed 2026-12-22 at 0309ba8; domains 18 and 25 reviewed 2026-12-23 at 8cb031e + 9e41eb2)",
     "auditedCommit": "c9dfcb08b15acce39cbc3bbef27a525f47791945",
     "auditDomains": 50,
-    "auditedPoints": 69.5,
+    "auditedPoints": 71,
     "possiblePoints": 200,
-    "auditPercent": 34.75,
+    "auditPercent": 35.5,
     "historicalMeasurementsDate": "2026-11-25",
     "weightsPreservedFromPreviousPanel": true
   },
   "engine": {
-    "classesTouched": 2718,
+    "classesTouched": 2720,
     "classes": 3322,
-    "methodsCited": 5271,
+    "methodsCited": 5287,
     "methods": 44634,
-    "methodPercent": 11.81,
+    "methodPercent": 11.85,
     "oracleCases": [
       "actioncontext.linux",
       "actioncontext.windows",
@@ -141,6 +141,7 @@
       "luaclient.windows",
       "luacompile.linux",
       "luacompile.windows",
+      "luacraft.windows",
       "luadoors.windows",
       "luagame.linux",
       "luagame.windows",
@@ -333,16 +334,16 @@
       "id": "lua",
       "name": "The game's Lua scripts run",
       "weight": 20,
-      "score": 0.24306302430630244,
+      "score": 0.2680146268014627,
       "measured": true,
       "how": "Measured 2026-12-23 by `node tools/measure_lua_api.mjs`: of the 4649 Java functions the game's own Lua files call (by name), the share the port has written for every class that has a function of that name. Until 2026-12-22 the score was 20% times the share of files that execute, an author weighting. Written does not mean proven: a function may still refuse some arguments, and not every one has an oracle.",
       "facts": [
-        "Java functions called by media/lua: 4649; written for every class: 1130; for some class: 1690 (43134 of the 56259 call sites)",
+        "Java functions called by media/lua: 4649; written for every class: 1246; for some class: 1900 (44214 of the 56259 call sites)",
         "Measured 2026-12-22 on windows with game 42.23 (zomboid-lua built 2026-12-15): Lua files 1396/1398 executed without error under partial bindings",
         "Warning kinds identical to the real client log on the same run: 22/22",
-        "Original inventory Lua menus and selected timed interactions now run in a constrained live client, but full events, Java APIs, other UI, crafting and mod callbacks are missing"
+        "Original inventory Lua menus and selected timed interactions now run in a constrained live client, but full events, Java APIs, other UI and mod callbacks are missing"
       ],
-      "percent": 24.3
+      "percent": 26.8
     },
     {
       "id": "render",
@@ -365,18 +366,19 @@
       "id": "sim",
       "name": "Gameplay and zombies",
       "weight": 25,
-      "score": 0.29,
-      "how": "Author estimate across gameplay scope (raised 2026-12-20 for the loot of the map's containers in new worlds and 2026-12-23 for the treatment of wounds), informed by the updated 50-domain audit and integrated combat tests; not the percent of Java method names cited. Game-wide mechanics including vehicles, crafting and population still weigh heavily.",
+      "score": 0.3,
+      "how": "Author estimate across gameplay scope (raised 2026-12-20 for the loot of the map's containers in new worlds and 2026-12-23 for the treatment of wounds and crafting by hand), informed by the updated 50-domain audit and integrated combat tests; not the percent of Java method names cited. Game-wide mechanics including vehicles, building and population still weigh heavily.",
       "facts": [
         "Basis: docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0; domain 50 and the ui area reviewed 2026-12-07 at 0f71235; domains 15, 18, 19 and 50 reviewed 2026-12-13 at e73db2b; domains 10, 16, 19, 32 and 50 reviewed 2026-12-20 at d892b3f; domain 16 reviewed 2026-12-22 at 0309ba8; domains 18 and 25 reviewed 2026-12-23 at 8cb031e + 9e41eb2); author estimate",
         "Resident IsoZombie with animation/root motion, tracking, bounded hearing/attacks, hits/death and original outfit selection",
         "Player controls, inventory, needs, door/window/metal interactions, melee, stomp and six stock detachable-magazine firearms have native bounded live traces",
         "The Java original accepted 22 v249 firearm/magazine frames; this does not prove the full combat RNG or save lifecycle",
         "The containers of a new world are filled as the original does (chunkcontainers, chunkloot and worlditem oracles), without fluid items, radios and freezers",
-        "Missing original zombie population, vehicles, animal AI, crafting, farming, broad health systems, world ballistics, multiplayer and much more"
+        "Crafting by hand in the game's own window (luacraft oracle); workbenches and building are missing",
+        "Missing original zombie population, vehicles, animal AI, farming, broad health systems, world ballistics, multiplayer and much more"
       ],
       "measured": false,
-      "percent": 29
+      "percent": 30
     },
     {
       "id": "saves",
@@ -399,15 +401,15 @@
       "id": "ui",
       "name": "Menus, interface, settings",
       "weight": 5,
-      "score": 0.22907661774280852,
+      "score": 0.28654580826345144,
       "measured": true,
-      "how": "Measured 2026-12-23 on windows at 519a43ff by `sh tools/measure_ui.sh`: the original game's interface is a fixed list of 32 items (its screens, panels, settings files and the UI plumbing under them), each with the oracle cases that prove it (the original Java vs the port, byte for byte) and the original code it stands for (Lua files and decompiled Java classes or methods). The score is the share of that code's lines in the items whose every oracle case passed on that run; an item without an oracle case counts as not done. A proven item is identical in the scenarios its cases run, not in every branch of its code.",
+      "how": "Measured 2026-12-23 on windows at e512c8b7 by `sh tools/measure_ui.sh`: the original game's interface is a fixed list of 33 items (its screens, panels, settings files and the UI plumbing under them), each with the oracle cases that prove it (the original Java vs the port, byte for byte) and the original code it stands for (Lua files and decompiled Java classes or methods). The score is the share of that code's lines in the items whose every oracle case passed on that run; an item without an oracle case counts as not done. A proven item is identical in the scenarios its cases run, not in every branch of its code.",
       "facts": [
-        "Items proven: 18/32; original code covered: 29202/127477 lines",
-        "Proven: logo screens (TISLogoState); game state machine and terms of service; main menu state: startup, update, render; main menu screen: the Lua UI built, drawn and clicked; main menu background video (Bink); save info read by Continue and the load screen (getSaveInfo, checkSavePlayerExists); Continue to the loading screen; in-game state control flow; settings file options.ini (Core.loadOptions, saveOptions, ConfigFile and the option classes); options screen; key bindings (keys.ini, rebinding); mod and map info (ChooseGameInfo) and mod loading; credits screen; fonts and text drawing; translations; XUI scripts (skins, styles, layouts) and UI texture packs; load game screen (the Lua list and its buttons); mods screen (ModSelector, mod info, nag panel)",
-        "Not proven (no oracle yet, or a failing case): new game: mode, world, map, sandbox options, spawn; character creation; multiplayer screens (server list, connect, coop); in-game HUD (moodles, clock, equipped items, speed controls, action progress); inventory and loot windows; context menus (world, inventory, moveables); health panel; character info, skills and protection panels; crafting and building windows; world map and mini map; tooltips; in-game menus: pause, death screen, sleep, dialogs; radial menus and gamepad UI; XUI skin and builder on the Lua side"
+        "Items proven: 19/33; original code covered: 36528/127477 lines",
+        "Proven: logo screens (TISLogoState); game state machine and terms of service; main menu state: startup, update, render; main menu screen: the Lua UI built, drawn and clicked; main menu background video (Bink); save info read by Continue and the load screen (getSaveInfo, checkSavePlayerExists); Continue to the loading screen; in-game state control flow; settings file options.ini (Core.loadOptions, saveOptions, ConfigFile and the option classes); options screen; key bindings (keys.ini, rebinding); mod and map info (ChooseGameInfo) and mod loading; credits screen; fonts and text drawing; translations; XUI scripts (skins, styles, layouts) and UI texture packs; load game screen (the Lua list and its buttons); mods screen (ModSelector, mod info, nag panel); crafting window: recipes, their inputs and outputs, crafting by hand",
+        "Not proven (no oracle yet, or a failing case): new game: mode, world, map, sandbox options, spawn; character creation; multiplayer screens (server list, connect, coop); in-game HUD (moodles, clock, equipped items, speed controls, action progress); inventory and loot windows; context menus (world, inventory, moveables); health panel; character info, skills and protection panels; building and workbench windows, the older crafting window; world map and mini map; tooltips; in-game menus: pause, death screen, sleep, dialogs; radial menus and gamepad UI; XUI skin and builder on the Lua side"
       ],
-      "percent": 22.9
+      "percent": 28.7
     },
     {
       "id": "audio",

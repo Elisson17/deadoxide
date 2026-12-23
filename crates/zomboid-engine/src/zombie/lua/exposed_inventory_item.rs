@@ -122,6 +122,8 @@ pub struct LoadedItemObject {
     pub listed: RefCell<Option<Weak<super::exposed_item_container::ContainerObject>>>,
     /// `worldItem`: the map object it is the floor item of
     pub world_item: RefCell<Option<Weak<super::exposed_player::MapObjectObject>>>,
+    /// The same object once its square has let go of it: the item holds it until setWorldItem
+    pub removed_world_item: RefCell<Option<Rc<super::exposed_player::MapObjectObject>>>,
     /// `container` was set to null while the item stayed in the container's list (ItemContainer.Remove(String))
     pub no_container: std::cell::Cell<bool>,
     /// `jobType` and `jobDelta`: what a timed action shows on the item (not saved)
@@ -142,6 +144,7 @@ impl LoadedItemObject {
             fluid: RefCell::new(None),
             listed: RefCell::new(None),
             world_item: RefCell::new(None),
+            removed_world_item: RefCell::new(None),
             no_container: std::cell::Cell::new(false),
             job_type: RefCell::new(None),
             job_delta: std::cell::Cell::new(0.0),
@@ -531,10 +534,12 @@ fn texture(
             return Ok(try_get_texture(s, &format!("Item_{icon}"))?.or_else(question));
         }
     }
-    if matches!(
-        item.item_type,
-        ItemType::Clothing | ItemType::AlarmClockClothing
-    ) {
+    if item.texture.is_none()
+        && matches!(
+            item.item_type,
+            ItemType::Clothing | ItemType::AlarmClockClothing
+        )
+    {
         // Clothing(module, name, type, "Item_" + icon.replace(".png", "") + col, ...): InventoryItem(String tex)
         let icon = script_complex(script, "icon")
             .unwrap_or("None")
@@ -563,6 +568,11 @@ fn texture(
                 return Ok(Some(t));
             }
         }
+    }
+    // the one setTexture gave it, which a save keeps
+    if let Some(name) = &item.texture {
+        let mut textures = client.textures.borrow_mut();
+        return Ok(textures.get_shared_texture(&client.fs, Some(name)));
     }
     // Item.normalTexture without an icon texture: the first of IconsForTexture
     if let (None, Some(first)) = (icon, icons.first()) {
@@ -798,7 +808,7 @@ fn icon_mask(s: &Rc<JavaStatics>, cf: &FrameRef, param: &str) -> super::exposer:
 }
 
 /// `name`: the saved one, else `originalName` (the script's translated display name).
-fn display_name(item: &InventoryItem, script: &Item) -> String {
+pub(super) fn display_name(item: &InventoryItem, script: &Item) -> String {
     match &item.name {
         Some(n) => n.clone(),
         None => match script.get("displayName") {
@@ -889,6 +899,15 @@ fn prefixed(
     }
     t.get_text(key, &[FormatArg::Str(prefix), FormatArg::Str(name)])
         .map_err(|e| not_ported(&e))
+}
+
+/// `((InventoryContainer)item).getItemContainer()`; None for another item
+pub(super) fn bag_container_of(u: &Rc<dyn Userdata>) -> Result<Option<Rc<dyn Userdata>>, Fail> {
+    if !super::item_place::read_item(u, |i| Ok(matches!(i.kind, ItemKind::Container(_))))? {
+        return Ok(None);
+    }
+    let o = u.as_any().downcast_ref::<LoadedItemObject>();
+    Ok(Some(o.ok_or_else(npe)?.bag_container(u)))
 }
 
 /// InventoryItem.getName(null) and the overrides of Clothing, Food and Moveable.
@@ -1390,7 +1409,8 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         .or_else(|| super::item_state::method(class, name))
         .or_else(|| super::item_tooltip::method(name))
         .or_else(|| super::transfer::item_method(name))
-        .or_else(|| super::floor_items::item_method(name));
+        .or_else(|| super::floor_items::item_method(name))
+        .or_else(|| super::crafting::item_method(name));
     if new.is_some() {
         return new;
     }

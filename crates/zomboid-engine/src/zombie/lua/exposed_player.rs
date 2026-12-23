@@ -148,7 +148,7 @@ pub struct MapObjectObject {
     /// `container`, then `secondaryContainers`, as Lua values (made by the first getContainerByIndex)
     containers: RefCell<Option<Vec<Rc<super::exposed_item_container::MapContainerObject>>>>,
     /// IsoWorldInventoryObject.item as a Lua value (made by the first getItem)
-    floor_item: RefCell<Option<Rc<dyn Userdata>>>,
+    pub(super) floor_item: RefCell<Option<Rc<dyn Userdata>>>,
     /// IsoObject.table as Lua has it (made by the first getModData)
     mod_data: RefCell<Option<crate::se::krka::kahlua::vm::object::TableRef>>,
     me: Weak<MapObjectObject>,
@@ -531,6 +531,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         .or_else(|| super::timed_action::player_method(name))
         .or_else(|| super::transfer::player_method(name))
         .or_else(|| super::floor_items::player_method(name))
+        .or_else(|| super::crafting::player_method(name))
     {
         return Some(f);
     }
@@ -660,13 +661,12 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             })
         },
         // IsoGameCharacter.isRecipeActuallyKnown(String): isRecipeKnown(name, true). ScriptManager.getRecipe finds
-        // nothing: the game has no `recipe` script. NOT PORTED: (CraftRecipe)
-        "isRecipeActuallyKnown" => |_, _, cf, n| {
+        // nothing: the game has no `recipe` script
+        "isRecipeActuallyKnown" => |s, _, cf, n| {
             want_args(n, true, 1)?;
             if let Object::Userdata(_) = cf.get(1) {
-                return Err(super::item_place::not_ported(
-                    "IsoGameCharacter.isRecipeActuallyKnown of a CraftRecipe",
-                ));
+                let p = super::timed_action::character_arg(cf, 0)?;
+                return ret_bool(cf, super::crafting::knows_recipe(s, &p, cf, true)?);
             }
             let name = super::exposed_methods::string_arg(cf, 1)?;
             player!(cf, p, {
@@ -698,6 +698,26 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             })
         },
         // IsoGameCharacter.isAsleep: `asleep`
+        // IsoGameCharacter.sitOnGround: sitting is NOT PORTED, so the character stands
+        "isSitOnGround" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            ret_bool(cf, false)
+        },
+        "setSitOnGround" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            if super::exposed_methods::bool_arg(cf, 1)? {
+                return Err(super::item_place::not_ported(
+                    "IsoGameCharacter.setSitOnGround",
+                ));
+            }
+            Ok(0)
+        },
+        // IsoObject.transmitModData: only a client and a server send it (NOT PORTED: flagForHotSave)
+        "transmitModData" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let _ = cf;
+            Ok(0)
+        },
         "isAsleep" => |_, _, cf, n| {
             want_args(n, true, 0)?;
             player!(cf, p, {
@@ -1929,28 +1949,109 @@ fn map_object_method(name: &str) -> Option<Imp> {
         "getItem" => |s, _, cf, n| {
             want_args(n, true, 0)?;
             map_object!(cf, o);
-            if o.floor_item.borrow().is_none() {
-                let item = o.with(s, |obj, _| {
-                    Ok(match obj.save.as_ref().map(|v| &v.class) {
-                        Some(ClassSave::WorldInventory(w)) => w.item.clone(),
-                        _ => None,
-                    })
-                })?;
-                let Some(item) = item else {
-                    return ret(cf, Object::Nil);
-                };
-                let item = super::item_place::loose_item(item)?;
-                *super::item_place::item_of(&item)?.world_item.borrow_mut() = Some(o.me.clone());
-                *o.floor_item.borrow_mut() = Some(item);
-            }
-            let item = o.floor_item.borrow().clone().ok_or_else(npe)?;
-            ret(cf, Object::Userdata(item))
+            ret(cf, floor_item(s, o)?.map_or(Object::Nil, Object::Userdata))
         },
         _ => return None,
     })
 }
 
 /// The Lua object of the square at (x, y, z): the same one each time.
+/// IsoWorldInventoryObject.getItem
+pub(super) fn floor_item(
+    s: &Rc<JavaStatics>,
+    o: &MapObjectObject,
+) -> Result<Option<Rc<dyn Userdata>>, Fail> {
+    if o.floor_item.borrow().is_none() {
+        let item = o.with(s, |obj, _| {
+            Ok(match obj.save.as_ref().map(|v| &v.class) {
+                Some(ClassSave::WorldInventory(w)) => w.item.clone(),
+                _ => None,
+            })
+        })?;
+        let Some(item) = item else {
+            return Ok(None);
+        };
+        let item = super::item_place::loose_item(item)?;
+        *super::item_place::item_of(&item)?.world_item.borrow_mut() = Some(o.me.clone());
+        *o.floor_item.borrow_mut() = Some(item);
+    }
+    Ok(o.floor_item.borrow().clone())
+}
+
+/// IsoObject.isGenericCraftingSurface
+fn is_generic_crafting_surface(o: &IsoObject, t: &ChunkTables) -> bool {
+    let Some(sprite) = o.sprite else {
+        return false;
+    };
+    let props = &t.sprites.sprite(sprite).properties;
+    match props.get(&t.alias, "GenericCraftingSurface") {
+        Some("true") => true,
+        Some("false") => false,
+        _ => {
+            let surface = props.get_surface(&t.alias);
+            (24..=47).contains(&surface) && !props.is_surface_offset(&t.alias)
+        }
+    }
+}
+
+/// The square of the character, in the loaded world
+fn square_of(p: &IsoPlayerObject) -> (i32, i32, i32) {
+    let player = p.player.borrow();
+    let m = &player.character.moving;
+    (m.x.floor() as i32, m.y.floor() as i32, m.z.floor() as i32)
+}
+
+/// IsoGameCharacter.canUseAsGenericCraftingSurface
+pub(super) fn can_use_as_generic_crafting_surface(
+    s: &JavaStatics,
+    p: &IsoPlayerObject,
+    o: &MapObjectObject,
+) -> Result<bool, Fail> {
+    if !o.with(s, |obj, t| Ok(is_generic_crafting_surface(obj, t)))? {
+        return Ok(false);
+    }
+    let (a, b) = (square_of(p), o.at);
+    with_world(s, |g, sm| {
+        let a = g.get_grid_square(a.0, a.1, a.2).ok_or_else(npe)?;
+        let b = g.get_grid_square(b.0, b.1, b.2).ok_or_else(npe)?;
+        Ok(a.can_reach_to(b, sm, g))
+    })
+}
+
+/// HandcraftLogic.findCraftSurface: the first surface in reach, by column
+pub(super) fn craft_surface_near(
+    s: &Rc<JavaStatics>,
+    p: &IsoPlayerObject,
+    radius: i32,
+) -> Result<Object, Fail> {
+    let (cx, cy, cz) = square_of(p);
+    let found = with_tables(s, |g, t| {
+        let Some(from) = g.get_grid_square(cx, cy, cz) else {
+            return Ok(None);
+        };
+        for x in cx - radius..cx + radius {
+            for y in cy - radius..cy + radius {
+                let Some(sq) = g.get_grid_square(x, y, cz) else {
+                    continue;
+                };
+                if from.can_reach_to(sq, &t.sprites, g) {
+                    let is = |o: &IsoObject| is_generic_crafting_surface(o, t);
+                    if let Some(i) = sq.objects.iter().position(is) {
+                        return Ok(Some((x, y, i)));
+                    }
+                }
+            }
+        }
+        Ok(None)
+    })?;
+    let Some((x, y, i)) = found else {
+        return Ok(Object::Nil);
+    };
+    let list = square_object(&s.state, x, y, cz).objects(s)?;
+    let o = list.0.borrow().get(i).cloned();
+    Ok(o.unwrap_or(Object::Nil))
+}
+
 pub fn square_object(
     state: &super::exposed_methods::State,
     x: i32,

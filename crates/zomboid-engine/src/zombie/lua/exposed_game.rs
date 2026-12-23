@@ -6,18 +6,21 @@ use std::path::Path;
 use std::rc::Rc;
 
 use super::exposed_client::TextManagerObject;
+use super::exposed_inventory_item::try_get_texture;
 use super::exposed_methods::SandboxOptionsObject;
 use super::exposed_methods::{
-    float_arg, hash, int_arg, npe, registry_id, ret, ret_bool, ret_int, ret_str, string_arg, ud,
-    want_args, with_this, ArrayListObject,
+    float_arg, hash, int_arg, npe, registry_id, ret, ret_bool, ret_float, ret_int, ret_str,
+    string_arg, ud, want_args, with_this, ArrayListObject,
 };
 use super::exposed_world::enum_arg;
 use super::exposer::{class_named, Fail, Imp, JavaEnum, JavaStatics, Ret};
-use super::instance_item::{icons_for_texture, HashSetObject};
+use super::instance_item::{icons_for_texture, shared_texture, texture_value, HashSetObject};
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, Throwable, Userdata};
 use crate::zombie::core::textures::texture::{PngSize, Texture, TextureRef};
-use crate::zombie::inventory::item_picker_roll::{script_actual_weight, script_complex};
+use crate::zombie::inventory::item_picker_roll::{
+    script_actual_weight, script_complex, script_int,
+};
 use crate::zombie::network::server_options::{
     Kind as ServerKind, ServerOption, ServerOptions, Value as ServerValue,
 };
@@ -152,11 +155,82 @@ pub(super) fn item_object(s: &Rc<JavaStatics>, i: usize) -> Object {
 }
 
 /// Runs `f` on an Item receiver's script.
-fn with_item(
+/// A colour of the script item, over 255
+fn script_color(s: &Rc<JavaStatics>, cf: &FrameRef, n: i32, field: &str) -> Ret {
+    want_args(n, true, 0)?;
+    let v = with_item(s, cf, |i| Ok(script_int(i, field)))?;
+    ret_float(cf, v as f32 / 255.0)
+}
+
+/// zombie.ui.TextManager.WrapText
+fn wrap_text(
+    text: &str,
+    max_width: i32,
+    max_lines: i32,
+    suffix: &str,
+    measure: impl Fn(&str) -> Result<i32, Fail>,
+) -> Result<String, Fail> {
+    // String.split: no trailing empty strings, but the whole of a text without the separator
+    let split = |t: &str, by: char| {
+        let mut parts: Vec<String> = t.split(by).map(str::to_string).collect();
+        while parts.len() > 1 && parts.last().is_some_and(String::is_empty) {
+            parts.pop();
+        }
+        parts
+    };
+    let mut out: Vec<String> = Vec::new();
+    let space = measure(" ")?;
+    for line in split(&text.replace("\r\n", "\n"), '\n') {
+        if measure(&line)? <= max_width {
+            out.push(line);
+            continue;
+        }
+        let words = split(&line, ' ');
+        let mut new_line: Vec<String> = Vec::new();
+        let mut length = 0;
+        for (i, word) in words.iter().enumerate() {
+            let new_length = length + measure(word)?;
+            if new_length <= max_width {
+                new_line.push(word.clone());
+                length += measure(word)? + space;
+            } else if !new_line.is_empty() {
+                out.push(new_line.join(" "));
+                new_line = vec![word.clone()];
+                length = measure(word)? + space;
+            } else {
+                let chars: Vec<char> = word.chars().collect();
+                let fit = f64::from(max_width) / f64::from(new_length) * chars.len() as f64;
+                let per_line = (fit.floor() as i32 - 1).max(5) as usize;
+                let mut parts = chars.chunks(per_line).map(String::from_iter);
+                let last = parts.next_back().unwrap_or_default();
+                out.extend(parts.map(|p| p + "-"));
+                length = measure(&last)? + space;
+                new_line.push(last);
+            }
+            if i == words.len() - 1 {
+                out.push(new_line.join(" "));
+                length = 0;
+                new_line.clear();
+            }
+        }
+    }
+    if max_lines > 0 && out.len() > max_lines as usize {
+        out.truncate(max_lines as usize);
+        let last = &mut out[max_lines as usize - 1];
+        if max_width - measure(last)? < measure(suffix)? {
+            let keep = (last.chars().count()).saturating_sub(suffix.chars().count());
+            *last = last.chars().take(keep).collect();
+        }
+        last.push_str(suffix);
+    }
+    Ok(out.join("\n"))
+}
+
+fn with_item<R>(
     s: &Rc<JavaStatics>,
     cf: &FrameRef,
-    f: impl FnOnce(&crate::zombie::scripting::item::Item) -> Ret,
-) -> Ret {
+    f: impl FnOnce(&crate::zombie::scripting::item::Item) -> Result<R, Fail>,
+) -> Result<R, Fail> {
     let client = s.state.client.borrow().clone().ok_or_else(npe)?;
     let shared = client.shared.get().ok_or_else(npe)?;
     with_this!(cf, ItemObject, o, f(&shared.scripts.items[o.0]))
@@ -888,6 +962,30 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 ret_int(cf, w)
             })
         },
+        ("zombie.ui.TextManager", "WrapText") => |_, _, cf, n| {
+            let text = |i| {
+                let units = text_arg(cf, i)?.ok_or_else(npe)?;
+                Ok::<_, Fail>(String::from_utf16_lossy(&units))
+            };
+            let (max_lines, suffix) = if n == 4 {
+                (-1, String::new())
+            } else {
+                want_args(n, true, 5)?;
+                (int_arg(cf, 4)?, text(5)?)
+            };
+            let font = font_arg(cf, 1)?;
+            let text = text(2)?;
+            let width = int_arg(cf, 3)?;
+            with_this!(cf, TextManagerObject, t, {
+                let t = t.0.borrow();
+                let measure = |x: &str| {
+                    let units: Vec<u16> = x.encode_utf16().collect();
+                    t.measure_string_x(font, Some(&units)).map_err(java_fail)
+                };
+                let out = wrap_text(&text, width, max_lines, &suffix, measure)?;
+                ret_str(cf, Some(&out))
+            })
+        },
         ("zombie.ui.TextManager", "MeasureStringY") => |_, _, cf, n| {
             want_args(n, true, 2)?;
             let font = font_arg(cf, 1)?;
@@ -990,6 +1088,34 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             with_item(s, cf, |i| {
                 ret_str(cf, Some(script_complex(i, "icon").unwrap_or("None")))
             })
+        },
+        // Item.getR, getG, getB: colorRed, colorGreen, colorBlue / 255.0F
+        ("zombie.scripting.objects.Item", "getR") => {
+            |s, _, cf, n| script_color(s, cf, n, "colorRed")
+        }
+        ("zombie.scripting.objects.Item", "getG") => {
+            |s, _, cf, n| script_color(s, cf, n, "colorGreen")
+        }
+        ("zombie.scripting.objects.Item", "getB") => {
+            |s, _, cf, n| script_color(s, cf, n, "colorBlue")
+        }
+        ("zombie.scripting.objects.Item", "getNormalTexture") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let (icon, first) = with_item(s, cf, |i| {
+                let icon = script_complex(i, "icon").map(str::to_string);
+                let first = icons_for_texture(i).and_then(|l| l.first().map(|n| n.to_string()));
+                Ok((icon, first))
+            })?;
+            // Item.DoParam of `Icon`; a script without one takes the first of IconsForTexture (Item.Load)
+            let texture = match (icon, first) {
+                (Some(icon), _) => match try_get_texture(s, &format!("Item_{icon}"))? {
+                    Some(t) => Some(t),
+                    None => shared_texture(s, "media/inventory/Question_On.png")?,
+                },
+                (None, Some(first)) => try_get_texture(s, &format!("Item_{first}"))?,
+                (None, None) => None,
+            };
+            ret(cf, texture_value(s, texture.as_ref()))
         },
         ("zombie.scripting.objects.Item", "getIconsForTexture") => |s, _, cf, n| {
             want_args(n, true, 0)?;

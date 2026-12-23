@@ -149,9 +149,11 @@ pub struct Scripts<'a> {
     /// `Item.getClothingItemAsset()` of every item script (by index), as `OutfitManager.loadAllClothingItems` sets it:
     /// the clothing item the script's `ClothingItem` names, `None` where it names none or the file guid table has no
     /// such file. An asset whose file did not parse is there too, not ready (`ClothingItem::failed`).
-    clothing: Vec<Option<ClothingItem>>,
+    pub clothing: Vec<Option<ClothingItem>>,
     /// `ClothingDecals.instance` (`None`: the original's null)
     pub decals: Option<ClothingDecals>,
+    /// `ZomboidRadio.GetChannelList` (None: no radio can be made)
+    pub radio_channels: Option<&'a crate::zombie::radio::zomboid_radio::ChannelNames>,
     /// `IsoSpriteManager.instance` + `TilePropertyAliasMap` (loaded in `new_with_clothing` for `Moveable.ReadFromWorldSprite`).
     pub sprites: Option<(
         crate::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager,
@@ -192,6 +194,7 @@ impl<'a> Scripts<'a> {
             dictionary: Some(dictionary),
             clothing: Vec::new(),
             decals: None,
+            radio_channels: None,
             sprites: None,
         }
     }
@@ -258,6 +261,7 @@ impl<'a> Scripts<'a> {
             dictionary: None,
             clothing: Vec::new(),
             decals: None,
+            radio_channels: None,
             sprites: None,
         }
     }
@@ -333,6 +337,9 @@ pub struct World<'a> {
     pub scripts: &'a Scripts<'a>,
     /// `Rand` (`RandStandard.INSTANCE`): a seeded `java.util.Random` here.
     pub rand: RandAbstract<Random>,
+    /// The items are for the Lua session: every component is made and kept as saved bytes, and InventoryItem's
+    /// `initialiseItem` and the id are the caller's to do.
+    pub session: bool,
     pub game_time: GameTime,
     pub sandbox: SandboxOptions,
     /// `OutfitRNG` of the thread the items are made on
@@ -362,6 +369,7 @@ impl<'a> World<'a> {
         World {
             scripts,
             rand: RandAbstract::new(Random::new(seed)),
+            session: false,
             game_time: GameTime::default(),
             sandbox,
             // InventoryProbe.reset: the OutfitRNG of the thread starts from the seed 0 (a game's depends on what
@@ -425,7 +433,14 @@ impl<'a> World<'a> {
             if let Some(stripped) = item_type.strip_suffix("Empty") {
                 if let Some(s2) = self.scripts.find_item(stripped) {
                     let script = self.scripts.item(s2);
-                    if script.has_components() {
+                    if self.session && script.contains_component("Durability") {
+                        s2
+                    } else if self.session && script.contains_component("FluidContainer") {
+                        empty_fluid = true;
+                        s2
+                    } else if self.session {
+                        return Ok(None);
+                    } else if script.has_components() {
                         FluidContainer::validate_script(script)?;
                         empty_fluid = true;
                         s2
@@ -441,8 +456,11 @@ impl<'a> World<'a> {
         };
         let script = self.scripts.item(si);
         let class = self.script_class(si)?;
-        let fresh_blade = class == ItemType::Weapon && fresh_cutting_attributes(script)?;
-        let tool_head = if class == ItemType::Weapon
+        let session = self.session && class != ItemType::Key;
+        let fresh_blade =
+            !session && class == ItemType::Weapon && fresh_cutting_attributes(script)?;
+        let tool_head = if !session
+            && class == ItemType::Weapon
             && !fresh_blade
             && super::item::is_window_tool(&script.full_name())
         {
@@ -455,7 +473,8 @@ impl<'a> World<'a> {
         } else {
             None
         };
-        let fluid = if script.has_components()
+        let fluid = if !session
+            && script.has_components()
             && !fresh_blade
             && tool_head.is_none()
             && key_origin.is_none()
@@ -470,7 +489,11 @@ impl<'a> World<'a> {
         } else {
             None
         };
-        if !allow_on_create && on_create.is_none() && script_str(script, "luaCreate").is_some() {
+        if !self.session
+            && !allow_on_create
+            && on_create.is_none()
+            && script_str(script, "luaCreate").is_some()
+        {
             return Err(unported(format!("OnCreate ({})", script.full_name())));
         }
         if let Some(accept) = script_str(script, "acceptItemFunction")
@@ -480,7 +503,11 @@ impl<'a> World<'a> {
             // The installed KeyRing scripts use the original Lua callback;
             // `ItemContainer.is_item_allowed` ports its exact Key/FitsKeyRing predicate.
             // Unrelated Lua acceptance callbacks remain unsupported, not silently ignored.
-            if !super::item::is_key_ring_script(script) || accept != "AcceptItemFunction.KeyRing" {
+            if self.session {
+                // asked when an item goes in (`ItemContainer.isItemAllowed`)
+            } else if !super::item::is_key_ring_script(script)
+                || accept != "AcceptItemFunction.KeyRing"
+            {
                 return Err(unported(format!(
                     "AcceptItemFunction ({})",
                     script.full_name()
@@ -567,6 +594,9 @@ impl<'a> World<'a> {
         if let Some(fluid) = fluid {
             item.fluid = Some(FluidContainer::from_script(fluid, &mut self.rand));
         }
+        if session && script.has_components() {
+            item.components = super::components::create(script, empty_fluid, &mut self.rand)?;
+        }
         // InstanceItem: `OutfitRNG.setSeed(Rand.Next(Integer.MAX_VALUE))`, then `item.synchWithVisual()`
         let saved_seed = self.outfit_rng.get_seed();
         let outfit_seed = self.rand.next(i32::MAX);
@@ -613,7 +643,9 @@ impl<'a> World<'a> {
             }
         }
         // the factory: `item.id = Rand.Next(2146250223) + 1233423`
-        item.id = self.rand.next(2_146_250_223).wrapping_add(1_233_423);
+        if !self.session {
+            item.id = self.rand.next(2_146_250_223).wrapping_add(1_233_423);
+        }
         // createItemInternal: `if (itemType.equals(Core.getInstance().getPoisonousBerry()))` the (Food) item gets detection
         // level 1 and power 5, the poisonous mushroom 2 and 10 (a ClassCastException when it is not a Food)
         for (named, level, power) in [

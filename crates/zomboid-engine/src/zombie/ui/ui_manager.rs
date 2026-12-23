@@ -25,6 +25,9 @@ pub struct UIManager {
     /// `uiRenderTimeMS`, `uiRenderIntervalMS` (set by render from System.currentTimeMillis)
     pub ui_render_time_ms: i64,
     pub ui_render_interval_ms: i64,
+    /// `uiUpdateTimeMS`, `uiUpdateIntervalMS` (set by the update that ticks)
+    pub ui_update_time_ms: i64,
+    pub ui_update_interval_ms: i64,
     /// UITransition's clock statics (UpdateAll runs inside render)
     pub transition_clock: super::ui_transition::TransitionClock,
     /// `toTop`, as the desktop Lua UI runtime (`lua::ui_runtime`, from upstream) keeps it. The menu path
@@ -116,6 +119,8 @@ impl Default for UIManager {
             last_mouse_x: 0,
             last_mouse_y: 0,
             ui_render_time_ms: 0,
+            ui_update_time_ms: 0,
+            ui_update_interval_ms: 0,
             ui_render_interval_ms: 0,
             transition_clock: Default::default(),
             to_top: Vec::new(),

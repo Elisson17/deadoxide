@@ -114,6 +114,47 @@ pub struct FluidFilter {
 }
 
 impl FluidFilter {
+    /// InputScript's `fluidFilter`: a whitelist of these fluids and categories, each once
+    pub(super) fn whitelist(fluids: &[String], categories: &[String]) -> FluidFilter {
+        let mut f = FluidFilter {
+            is_whitelist: true,
+            enums: Vec::new(),
+            strings: Vec::new(),
+            categories: Vec::new(),
+        };
+        for name in fluids {
+            let list = match type_id(name) {
+                Some(_) => &mut f.enums,
+                None => &mut f.strings,
+            };
+            if !list.contains(name) {
+                list.push(name.clone());
+            }
+        }
+        for c in categories {
+            if !f.categories.contains(c) {
+                f.categories.push(c.clone());
+            }
+        }
+        // EnumSets
+        let fluid = |n: &String| FLUID_TYPES.iter().position(|(_, t)| t == n);
+        f.enums.sort_by_key(fluid);
+        let category = |c: &String| FLUID_CATEGORIES.iter().position(|x| x == c);
+        f.categories.sort_by_key(category);
+        f
+    }
+
+    /// The fluids of the filter (the types, then the others) and its categories
+    pub(super) fn names(&self) -> (Vec<String>, Vec<String>) {
+        let fluids = self.enums.iter().chain(&self.strings).cloned();
+        (fluids.collect(), self.categories.clone())
+    }
+
+    /// FluidFilter.allows of a fluid by its name; false for one no script defines
+    pub(super) fn allows_named(&self, s: &Rc<JavaStatics>, name: &str) -> Result<bool, Fail> {
+        Ok(fluid_def(s, name)?.is_some_and(|def| self.allows(name, &def)))
+    }
+
     /// zombie.scripting.objects.FluidFilterScript.readBlock and createFilter
     pub(super) fn of_block(block: &Block, whitelist: bool) -> FluidFilter {
         let mut f = FluidFilter {
@@ -393,7 +434,7 @@ impl LoadedFluid {
     }
 
     /// FluidContainer.save
-    fn save(&self) -> Result<Vec<u8>, String> {
+    pub fn save(&self) -> Result<Vec<u8>, String> {
         let mut w = ByteBufferWriter::new();
         let mut header = BitHeaderWrite::alloc_write(HeaderSize::Short, &mut w);
         if self.capacity != 1.0 {
@@ -473,7 +514,7 @@ fn type_id(name: &str) -> Option<i8> {
 }
 
 /// A FluidContainer with its fluids' definitions and what recalculateCaches keeps.
-struct Live {
+pub(super) struct Live {
     c: LoadedFluid,
     defs: Vec<FluidDef>,
     /// `amountCache`
@@ -483,6 +524,19 @@ struct Live {
 }
 
 impl Live {
+    pub(super) fn amount(&self) -> f32 {
+        self.amount
+    }
+
+    /// getPrimaryFluid's name
+    pub(super) fn primary_name(&self) -> Option<&str> {
+        self.primary().map(|(name, _)| name.as_str())
+    }
+
+    pub(super) fn fluid_names(&self) -> Vec<String> {
+        self.c.fluids.iter().map(|(name, _)| name.clone()).collect()
+    }
+
     /// FluidContainer.load's end: a fluid the game does not know is dropped; recalculateCaches(true)
     fn new(s: &Rc<JavaStatics>, mut c: LoadedFluid) -> Result<Live, Fail> {
         let mut defs = Vec::new();
@@ -549,11 +603,11 @@ impl Live {
         color
     }
 
-    fn is_empty(&self) -> bool {
+    pub(super) fn is_empty(&self) -> bool {
         self.amount == 0.0
     }
 
-    fn is_full(&self) -> bool {
+    pub(super) fn is_full(&self) -> bool {
         equal(self.amount, self.c.capacity)
     }
 
@@ -767,7 +821,7 @@ userdata!(PropertiesObject, PROPERTIES, |o| identity(PROPERTIES, o));
 #[derive(Default)]
 pub struct Fluids(RefCell<HashMap<String, Object>>);
 
-fn fluid_object(s: &JavaStatics, name: &str) -> Object {
+pub(super) fn fluid_object(s: &JavaStatics, name: &str) -> Object {
     let mut all = s.state.fluids.0.borrow_mut();
     all.entry(name.to_string())
         .or_insert_with(|| {
@@ -789,7 +843,7 @@ pub(super) fn static_field(s: &JavaStatics, field: &str) -> Object {
 }
 
 /// Fluid.Get(String | FluidType): null for one no script defines
-fn get_fluid(s: &Rc<JavaStatics>, name: &str) -> Result<Object, Fail> {
+pub(super) fn get_fluid(s: &Rc<JavaStatics>, name: &str) -> Result<Object, Fail> {
     Ok(match fluid_def(s, name)? {
         Some(_) => fluid_object(s, name),
         None => Object::Nil,
@@ -871,17 +925,242 @@ fn read<R>(
 fn write(s: &Rc<JavaStatics>, cf: &FrameRef, f: impl FnOnce(&mut Live) -> Result<(), Fail>) -> Ret {
     read(s, cf, 0, |live, item| {
         f(live)?;
-        let bytes = live.c.save().map_err(|e| not_ported(&e))?;
-        write_item(&item_of(item)?.place(), |i| {
-            let components = i.components.iter_mut().flatten();
-            for (id, old) in components {
-                if *id == COMPONENT_ID {
-                    old.clone_from(&bytes);
-                }
-            }
-        })
+        store(live, item)
     })?;
     Ok(0)
+}
+
+fn store(live: &Live, item: &Rc<dyn Userdata>) -> Result<(), Fail> {
+    let bytes = live.c.save().map_err(|e| not_ported(&e))?;
+    write_item(&item_of(item)?.place(), |i| {
+        let components = i.components.iter_mut().flatten();
+        for (id, old) in components {
+            if *id == COMPONENT_ID {
+                old.clone_from(&bytes);
+            }
+        }
+    })
+}
+
+/// The FluidContainer of an item; None without one
+fn live_of(s: &Rc<JavaStatics>, item: &Rc<dyn Userdata>) -> Result<Option<Live>, Fail> {
+    let c = read_item(item, |i| Ok(fluid_of(i)))?;
+    c.map(|c| Live::new(s, c)).transpose()
+}
+
+/// `getFluidContainer().getAmount()` of a saved item: recalculateCaches' sum; None without a container
+pub(super) fn container_amount(item: &InventoryItem) -> Option<f32> {
+    let c = fluid_of(item)?;
+    let sum = c.fluids.iter().rev().fold(0.0f32, |sum, f| sum + f.1);
+    Some(if c.capacity - sum < 0.001 {
+        c.capacity
+    } else {
+        sum
+    })
+}
+
+/// FluidContainer.isEmpty and isFull; None without a container
+pub(super) fn is_empty_or_full(
+    s: &Rc<JavaStatics>,
+    item: &Rc<dyn Userdata>,
+) -> Result<Option<(bool, bool)>, Fail> {
+    Ok(live_of(s, item)?.map(|c| (c.is_empty(), c.is_full())))
+}
+
+/// Runs `f` on an item's container and keeps what it changed.
+fn change(
+    s: &Rc<JavaStatics>,
+    item: &Rc<dyn Userdata>,
+    f: impl FnOnce(&mut Live) -> Result<(), Fail>,
+) -> Result<(), Fail> {
+    let mut c = live_of(s, item)?.ok_or_else(npe)?;
+    f(&mut c)?;
+    store(&c, item)
+}
+
+/// FluidContainer.getAmount
+pub(super) fn amount(s: &Rc<JavaStatics>, item: &Rc<dyn Userdata>) -> Result<f32, Fail> {
+    Ok(live_of(s, item)?.ok_or_else(npe)?.amount)
+}
+
+/// FluidContainer.contains and getSpecificFluidAmount: None without a container, Some(None) without the fluid
+pub(super) fn amount_of(
+    s: &Rc<JavaStatics>,
+    item: &Rc<dyn Userdata>,
+    fluid: &str,
+) -> Result<Option<Option<f32>>, Fail> {
+    let c = live_of(s, item)?;
+    Ok(c.map(|c| c.index(fluid).map(|i| c.c.fluids[i].1)))
+}
+
+/// FluidContainer.adjustSpecificFluidAmount
+pub(super) fn adjust_specific(
+    s: &Rc<JavaStatics>,
+    item: &Rc<dyn Userdata>,
+    fluid: &str,
+    v: f32,
+) -> Result<(), Fail> {
+    change(s, item, |c| {
+        c.adjust_specific(fluid, v);
+        Ok(())
+    })
+}
+
+/// FluidContainer.adjustAmount
+pub(super) fn adjust_amount(
+    s: &Rc<JavaStatics>,
+    item: &Rc<dyn Userdata>,
+    v: f32,
+) -> Result<(), Fail> {
+    change(s, item, |c| {
+        c.adjust_amount(v);
+        Ok(())
+    })
+}
+
+/// FluidContainer.addFluid; None: the whole capacity
+pub(super) fn add_fluid(
+    s: &Rc<JavaStatics>,
+    item: &Rc<dyn Userdata>,
+    fluid: &str,
+    v: Option<f32>,
+) -> Result<(), Fail> {
+    let def = fluid_def(s, fluid)?.ok_or_else(npe)?;
+    change(s, item, |c| {
+        let v = v.unwrap_or(c.c.capacity);
+        c.add(fluid, &def, None, v)
+    })
+}
+
+/// FluidContainer.getFreeCapacity
+pub(super) fn free_capacity(s: &Rc<JavaStatics>, item: &Rc<dyn Userdata>) -> Result<f32, Fail> {
+    let c = live_of(s, item)?.ok_or_else(npe)?;
+    Ok(c.c.capacity - c.amount)
+}
+
+/// FluidContainer.getPrimaryFluid; None without a container or in an empty one
+pub(super) fn primary_fluid(
+    s: &Rc<JavaStatics>,
+    item: &Rc<dyn Userdata>,
+) -> Result<Option<Object>, Fail> {
+    let c = live_of(s, item)?;
+    let name = c.as_ref().and_then(Live::primary_name);
+    Ok(name.map(|name| fluid_object(s, name)))
+}
+
+/// FluidContainer.getPrimaryFluid's type and getColor
+pub(super) fn fluid_and_color(
+    s: &Rc<JavaStatics>,
+    item: &Rc<dyn Userdata>,
+) -> Result<(Option<String>, [f32; 3]), Fail> {
+    let c = live_of(s, item)?.ok_or_else(npe)?;
+    Ok((c.primary_name().map(str::to_string), c.color()))
+}
+
+/// `getPrimaryFluid().getColor()`: the colour of the fluid itself
+pub(super) fn primary_fluid_color(
+    s: &Rc<JavaStatics>,
+    item: &Rc<dyn Userdata>,
+) -> Result<[f32; 3], Fail> {
+    let c = live_of(s, item)?.ok_or_else(npe)?;
+    let name = c.primary_name().ok_or_else(npe)?;
+    let i = c.c.fluids.iter().position(|(n, _)| n == name);
+    Ok(c.defs[i.ok_or_else(npe)?].color)
+}
+
+/// FluidContainer.unseal: the player can empty it (copyFluidsFrom its own copy changes nothing)
+pub(super) fn unseal(s: &Rc<JavaStatics>, item: &Rc<dyn Userdata>) -> Result<(), Fail> {
+    if let Some(mut c) = live_of(s, item)? {
+        c.c.can_player_empty = true;
+        store(&c, item)?;
+    }
+    Ok(())
+}
+
+/// Takes what `f` says of an item's container: the amount, and whether it really goes (removeFluid).
+pub(super) fn take_from(
+    s: &Rc<JavaStatics>,
+    item: &Rc<dyn Userdata>,
+    f: impl FnOnce(&Live) -> Result<Option<(f32, bool)>, Fail>,
+) -> Result<Option<f32>, Fail> {
+    let Some(mut c) = live_of(s, item)? else {
+        return Ok(None);
+    };
+    let Some((take, remove)) = f(&c)? else {
+        return Ok(None);
+    };
+    if remove {
+        c.remove(take);
+        store(&c, item)?;
+    }
+    Ok(Some(take))
+}
+
+/// The OutputFlags CraftRecipeManager.createOutputFluidInternal reads
+pub(super) struct CreateFlags {
+    pub force_empty: bool,
+    pub is_empty: bool,
+    pub always_fill: bool,
+    pub respect_capacity: bool,
+}
+
+/// CraftRecipeManager.createOutputFluidInternal; the amount created is None when the chance failed.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn create_into(
+    s: &Rc<JavaStatics>,
+    item: &Rc<dyn Userdata>,
+    fluid: &str,
+    amount: f32,
+    flags: &CreateFlags,
+    queued: f32,
+    test_only: bool,
+    chance: impl FnOnce() -> Result<bool, Fail>,
+) -> Result<bool, Fail> {
+    let Some(mut c) = live_of(s, item)?.filter(|c| !c.is_full()) else {
+        return Ok(false);
+    };
+    let def = fluid_def(s, fluid)?.ok_or_else(npe)?;
+    let mut stored = java::math_max_f32(c.amount - queued, 0.0);
+    let mut emptied = false;
+    if stored > 0.0 && flags.force_empty {
+        stored = 0.0;
+        if !test_only {
+            c.empty();
+            emptied = true;
+        }
+    }
+    let free = c.c.capacity - stored;
+    let add = if flags.always_fill || free < amount {
+        free
+    } else {
+        amount
+    };
+    let refused = stored > 0.0 && flags.is_empty
+        || add <= 0.0
+        || add < amount && flags.respect_capacity
+        || !c.can_add(fluid, &def);
+    if !refused && !test_only && chance()? {
+        c.add(fluid, &def, None, add)?;
+        emptied = true;
+    }
+    if emptied {
+        store(&c, item)?;
+    }
+    Ok(!refused)
+}
+
+/// Fluid.getAllFluids: the scripts' order
+pub(super) fn all_fluids(s: &Rc<JavaStatics>) -> Result<Vec<String>, Fail> {
+    let client = s.state.client.borrow().clone().ok_or_else(npe)?;
+    let shared = client.shared.get().ok_or_else(npe)?;
+    let of = shared.scripts.bucket_scripts("fluid");
+    Ok(of.into_iter().map(|(name, _)| name.to_string()).collect())
+}
+
+/// FluidType.containsNameLowercase
+pub(super) fn is_fluid_type_lower(name: &str) -> bool {
+    let name = name.to_lowercase();
+    name == "none" || name == "modded" || FLUID_TYPES.iter().any(|(_, t)| t.to_lowercase() == name)
 }
 
 /// What the container reads of its item's script.

@@ -425,3 +425,15 @@ impl Userdata for MainScreenStateObject {
         self
     }
 }
+
+/// GameTime.getInstance().getMonth()
+pub(super) fn month(s: &std::rc::Rc<super::exposer::JavaStatics>) -> i32 {
+    let g = super::exposed_methods::singleton(s, super::exposer::class_named(GAME_TIME));
+    match &g {
+        Object::Userdata(u) => u
+            .as_any()
+            .downcast_ref::<GameTimeObject>()
+            .map_or(0, |g| g.0.borrow().month),
+        _ => 0,
+    }
+}

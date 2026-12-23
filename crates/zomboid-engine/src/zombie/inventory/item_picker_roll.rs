@@ -22,7 +22,7 @@ use crate::zombie::scripting::item::{parse_float, Item, Value};
 use crate::zombie::scripting::objects::resource_location::ResourceLocation;
 
 mod classes;
-mod clothing;
+pub(crate) mod clothing;
 pub(crate) mod firearm;
 mod food;
 pub mod native;
@@ -669,8 +669,10 @@ impl<'a, R: JavaRandom> LootRoller<'a, R> {
                     .or_insert(0)
             });
             let rooms_number = room.map(|r| self.buildings[r.building].rooms.len());
-            let names = |sprites: &[String], want: &[String]| sprites.iter().any(|s| want.contains(s));
-            if let (Some(want), true) = (&pi.force_for_items, rooms_number.is_some_and(|n| n <= 500))
+            let names =
+                |sprites: &[String], want: &[String]| sprites.iter().any(|s| want.contains(s));
+            if let (Some(want), true) =
+                (&pi.force_for_items, rooms_number.is_some_and(|n| n <= 500))
             {
                 // every square of x..x2, y..y2 of the room's RoomDef on the container's level
                 if names(&self.around.room_sprites, want) {
@@ -1702,8 +1704,14 @@ impl<'a, R: JavaRandom> LootRoller<'a, R> {
                     // empty: the original goes on with the item, so it leaves the container after its remaining steps
                     let mut remove_bag = false;
                     if class == ItemType::Key {
-                        remove_bag =
-                            self.spawned_key_removed(script, &full_type, corpse, container, &[], idx)?;
+                        remove_bag = self.spawned_key_removed(
+                            script,
+                            &full_type,
+                            corpse,
+                            container,
+                            &[],
+                            idx,
+                        )?;
                     }
                     if let Some(cat) = script_str(script, "recordedMediaCat") {
                         if !self.set_recorded_media(container, &[], idx, cat)? {

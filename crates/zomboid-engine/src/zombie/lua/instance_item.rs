@@ -12,6 +12,7 @@ use super::exposed_inventory_item::{question_texture, try_get_texture};
 use super::exposed_methods::{hash, npe, ret, ret_bool, ret_int, string_arg, this, want_args};
 use super::exposed_sprites::with_sprites;
 use super::exposer::{class_named, Fail, Imp, JavaStatics};
+use super::item_on_create::own_texture;
 use super::item_place::{loose_item, not_ported};
 use super::new_game_player::create_item_seeded;
 use crate::java;
@@ -38,6 +39,8 @@ pub struct InstancedItemObject {
     /// `item.id`, drawn after OnCreate
     pub id: Cell<i32>,
     texture: RefCell<Option<TextureRef>>,
+    /// The texture OnCreate drew, when it is not the script's icon
+    drawn_texture: Option<String>,
     /// `modelIndex`, and the look its texture was picked from
     model_index: i32,
     visual: Option<ItemVisual>,
@@ -85,6 +88,7 @@ pub(super) fn instance_session_item(
     };
     real.id = id;
     real.model_index = item.model_index;
+    real.texture.clone_from(&item.drawn_texture);
     if item.visual.is_some() {
         real.visual.clone_from(&item.visual);
     }
@@ -135,7 +139,7 @@ pub(super) fn texture_value(s: &Rc<JavaStatics>, t: Option<&TextureRef>) -> Obje
 }
 
 /// zombie.core.textures.Texture.getSharedTexture(name)
-fn shared_texture(s: &Rc<JavaStatics>, name: &str) -> Result<Option<TextureRef>, Fail> {
+pub(super) fn shared_texture(s: &Rc<JavaStatics>, name: &str) -> Result<Option<TextureRef>, Fail> {
     let client = s.state.client.borrow().clone();
     let client = client.ok_or_else(|| not_ported("Texture before the startup"))?;
     let t = client
@@ -185,12 +189,20 @@ fn constructor_texture(
             }
             icon_texture(s, &name)
         }
-        _ => match (icon, icons_for_texture(script).as_deref()) {
-            (Some(icon), _) => icon_texture(s, icon),
-            // Item.OnScriptsLoaded: normalTexture from the first icon, null when there is none
-            (None, Some([first, ..])) => try_get_texture(s, &format!("Item_{first}")),
-            _ => Ok(None),
-        },
+        _ => normal_texture(s, script),
+    }
+}
+
+/// Item.normalTexture: `Icon`'s, else (OnScriptsLoaded) the first icon's, null when there is none
+pub(super) fn normal_texture(
+    s: &Rc<JavaStatics>,
+    script: &Item,
+) -> Result<Option<TextureRef>, Fail> {
+    let icon = script_complex(script, "icon");
+    match (icon, icons_for_texture(script).as_deref()) {
+        (Some(icon), _) => icon_texture(s, icon),
+        (None, Some([first, ..])) => try_get_texture(s, &format!("Item_{first}")),
+        _ => Ok(None),
     }
 }
 
@@ -324,6 +336,7 @@ pub(super) fn instance_item(
 
     // InventoryItem.initialiseItem: the script's OnCreate
     let lua_create = script_str(script, "luaCreate").map(java::trim);
+    let mut drawn_texture = None;
     if let Some(name) = lua_create.filter(|n| n.starts_with("ItemCodeOnCreate.")) {
         let options = super::exposed_methods::sandbox_options_instance(s, t)?;
         let start_year = options.0.borrow().get_int("StartYear").unwrap_or(1);
@@ -344,6 +357,7 @@ pub(super) fn instance_item(
         let set = on_create(name, &item, &mut client.rand_standard.borrow_mut());
         if let Some(name) = set.map_err(|e| not_ported(&e))? {
             texture = shared_texture(s, &name)?;
+            drawn_texture = own_texture(script, name);
         }
     }
     let (item, id): (Rc<dyn Userdata>, _) = if garment {
@@ -368,6 +382,7 @@ pub(super) fn instance_item(
             class: class_named(&format!("zombie.inventory.types.{class_name}")),
             id: Cell::new(0),
             texture: RefCell::new(texture),
+            drawn_texture,
             model_index: d.model_index,
             visual: asset.is_some().then_some(visual),
             mod_data: RefCell::new(None),

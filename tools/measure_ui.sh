@@ -48,14 +48,15 @@ ITEM_LIST='1|logo screens (TISLogoState)|tislogo|J:zombie/gameStates/TISLogoStat
 22|context menus (world, inventory, moveables)|-|L:client/ISUI/ISContextMenu.lua L:client/ISUI/ISWorldObjectContextMenu.lua L:client/ISUI/ISInventoryPaneContextMenu.lua L:client/ISUI/ISMoveableContextMenu.lua L:client/Context
 23|health panel|-|L:client/XpSystem/ISUI/ISHealthPanel.lua L:client/ISUI/BodyParts J:zombie/ui/NewHealthPanel.java J:zombie/ui/UI_BodyPart.java
 24|character info, skills and protection panels|-|L:client/XpSystem/ISUI/ISCharacterInfo.lua L:client/XpSystem/ISUI/ISCharacterInfoWindow.lua L:client/XpSystem/ISUI/ISCharacterScreen.lua L:client/XpSystem/ISUI/ISCharacterProtection.lua L:client/XpSystem/ISUI/ISClothingInsPanel.lua L:client/XpSystem/ISUI/ISSkillProgressBar.lua
-25|crafting and building windows|-|L:client/ISUI/Crafting L:client/ISUI/ISCraftingUI.lua L:client/ISUI/Building L:client/Entity
+25|building and workbench windows, the older crafting window|-|L:client/ISUI/Crafting L:client/ISUI/ISCraftingUI.lua L:client/ISUI/Building L:client/Entity/ISEntityUI.lua L:client/Entity/ISEntityUtilUI.lua L:client/Entity/ISUI/BuildRecipe L:client/Entity/ISUI/Components L:client/Entity/ISUI/Controls L:client/Entity/ISUI/Windows L:client/Entity/ISUI/ISBaseEntityWindow.lua L:client/Entity/ISUI/ISEntityBuildMenu.lua
 26|world map and mini map|-|L:client/ISUI/Maps J:zombie/worldMap
 27|tooltips|-|L:client/ISUI/ISToolTip.lua L:client/ISUI/ISToolTipInv.lua J:zombie/ui/ObjectTooltip.java
 28|in-game menus: pause, death screen, sleep, dialogs|-|L:client/ISUI/ISPostDeathUI.lua L:client/ISUI/ISSleepDialog.lua L:client/ISUI/ISModalDialog.lua L:client/ISUI/ISModalRichText.lua J:zombie/ui/ModalDialog.java
 29|radial menus and gamepad UI|-|L:client/ISUI/ISRadialMenu.lua L:client/ISUI/ISFirearmRadialMenu.lua L:client/ISUI/ISEmoteRadialMenu.lua L:client/ISUI/Gamepad L:client/JoyPad J:zombie/ui/RadialMenu.java
 30|load game screen (the Lua list and its buttons)|menuload|L:client/OptionScreens/LoadGameScreen.lua
 31|mods screen (ModSelector, mod info, nag panel)|menuscreens|L:client/OptionScreens/ModSelector L:client/OptionScreens/ModMoreInfo.lua L:client/OptionScreens/ISModsNagPanel.lua
-32|XUI skin and builder on the Lua side|-|L:client/ISUI/ISXuiSkin.lua L:client/ISUI/ISXuiBuilder.lua L:client/ISUI/ISXuiTableLayout.lua'
+32|XUI skin and builder on the Lua side|-|L:client/ISUI/ISXuiSkin.lua L:client/ISUI/ISXuiBuilder.lua L:client/ISUI/ISXuiTableLayout.lua
+33|crafting window: recipes, their inputs and outputs, crafting by hand|luacraft|L:client/Entity/ISUI/CraftRecipe'
 
 [ "$AREA" = audio ] && ITEM_LIST='1|sound scripts and the GameSounds registry|sounds|J:zombie/GameSounds.java!saveINI!loadNonBankSounds!OnReloadSound J:zombie/audio/GameSound.java J:zombie/audio/GameSoundClip.java J:zombie/scripting/objects/GameSoundScript.java
 2|sound banks and events (FMOD)|fmodbanks fmodstrings fmodevents fmodsamples soundemitter|J:fmod/fmod/FMODManager.java!updateReverbPreset!initVCA!loadBank!playTest!loadTest J:fmod/fmod/FMODSoundBank.java

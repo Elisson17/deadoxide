@@ -14,6 +14,13 @@ use crate::se::krka::kahlua::vm::object::{Object, Throwable};
 use crate::zombie::core::core_options::{Arg, Opt, SaveContext};
 use crate::zombie::core::textures::color_info::ColorInfo;
 
+/// `Core.getInstance().<field>.getValue()` of a boolean option
+pub(super) fn bool_option(s: &Rc<JavaStatics>, field: &'static str) -> bool {
+    let core = super::exposed_methods::core(s);
+    let options = core.options.borrow();
+    matches!(options.get(field), Opt::Bool(x) if x.value)
+}
+
 /// The generated getter of option field `field` (Java return type `ty`).
 pub(super) fn get(
     _s: &Rc<JavaStatics>,

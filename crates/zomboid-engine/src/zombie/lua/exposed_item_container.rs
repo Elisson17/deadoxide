@@ -36,6 +36,12 @@ impl ContainerObject {
             me: me.clone(),
         })
     }
+    /// `new ItemContainer("floor", null, null)`
+    pub(super) fn floor() -> Rc<ContainerObject> {
+        let mut c = fresh(-1);
+        c.r#type = "floor".to_string();
+        ContainerObject::new(c)
+    }
     /// The container of a Lua value that is one.
     pub fn weak(u: &Rc<dyn Userdata>) -> Result<Weak<ContainerObject>, Fail> {
         let o = u.as_any().downcast_ref::<ContainerObject>();

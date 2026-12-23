@@ -42,7 +42,7 @@ fn reseed(client: &ClientStartup) {
     *client.rand_lua.borrow_mut() = rand(RAND_LUA_SEED);
 }
 
-/// itemtooltip's `drawn(full)`, `ready()` and `train(player)` (ItemTooltipProbe.java's), luatreatment's `reseed()`.
+/// itemtooltip's `drawn(full)`, `ready()` and `train(player)` (ItemTooltipProbe.java's), luatreatment's and luacraft's `reseed()`.
 struct Global(&'static str, Rc<JavaStatics>);
 
 impl JavaFunction for Global {
@@ -145,7 +145,7 @@ fn luaitems(
         let client = client.ok_or("no client startup")?;
         reseed(&client);
     }
-    if case == "luatreatment" {
+    if matches!(case, "luatreatment" | "luacraft") {
         let f = Object::Function(Rc::new(Global("reseed", s.lm.statics.clone())));
         KahluaTableImpl::rawset(&s.lm.env, Object::str("reseed"), f);
     }
@@ -196,6 +196,7 @@ pub fn route(a: &[String]) -> Option<Result<String, String>> {
                     | "luadoors"
                     | "luabody"
                     | "luatreatment"
+                    | "luacraft"
                     | "forageinit"
                     | "itemtooltip"
             ) =>

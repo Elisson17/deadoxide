@@ -124,6 +124,8 @@ pub struct State {
     pub erosion: RefCell<Option<crate::zombie::erosion::erosion_main::ErosionMain>>,
     /// SearchMode.instance (made by getInstance, null again after reset)
     pub search_mode: RefCell<Option<Rc<super::exposed_search_mode::SearchModeObject>>>,
+    /// The crafting recipes as Lua sees them, with what their lines take
+    pub crafting: super::crafting::CraftingState,
     /// SandboxOptions.instance, made when the exposer reads the field.
     pub sandbox_options: RefCell<Option<Rc<SandboxOptionsObject>>>,
     /// Core.getInstance()
@@ -435,6 +437,9 @@ impl Userdata for ArrayListObject {
     }
     fn as_any(&self) -> &dyn std::any::Any {
         self
+    }
+    fn as_any_rc(self: Rc<Self>) -> Option<Rc<dyn std::any::Any>> {
+        Some(self)
     }
 }
 
@@ -896,6 +901,20 @@ pub fn global(name: &str) -> Option<Imp> {
             };
             ret(cf, Object::Table(t))
         },
+        // to the chat of a multiplayer client only
+        "showDebugInfoInChat" => |_, _, cf, _| {
+            string_arg(cf, 0)?;
+            Ok(0)
+        },
+        // a PZNetKahluaTableImpl, whose own load and save of the network are not needed here
+        "convertToPZNetTable" => |_, _, cf, _| {
+            let of = table_arg(cf, 0)?.ok_or_else(npe)?;
+            let t = KahluaTableImpl::new_ref();
+            for (k, v) in KahluaTableImpl::iterate_snapshot(&of) {
+                KahluaTableImpl::rawset(&t, k, v);
+            }
+            ret(cf, Object::Table(t))
+        },
         // DebugType.debugln: the game's debug log, kept with the loader's log here.
         "log" => |s, _, cf, n| {
             want_args(n, false, 2)?;
@@ -1195,6 +1214,9 @@ pub(super) fn registry_id(cf: &FrameRef) -> Result<&'static str, Fail> {
 }
 
 fn static_method(class: &str, name: &str) -> Option<Imp> {
+    if let Some(f) = super::crafting::static_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_global_objects::static_method(class, name) {
         return Some(f);
     }
@@ -1384,6 +1406,9 @@ fn location_arg(cf: &FrameRef, i: i32) -> Object {
 }
 
 fn instance_method(class: &str, name: &str) -> Option<Imp> {
+    if let Some(f) = super::crafting::instance_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::sound_host::instance_method(class, name) {
         return Some(f);
     }
@@ -2104,6 +2129,26 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
             with_this!(cf, ArrayListObject, l, {
                 let l = l.0.borrow();
                 ret_bool(cf, of.iter().all(|x| l.iter().any(|y| java_equals(y, x))))
+            })
+        },
+        // ArrayList.addAll(Collection): whether anything was added; the argument may be the list itself
+        ("java.util.ArrayList", "addAll") => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let of = match cf.get(1) {
+                Object::Userdata(u) => match u.as_any().downcast_ref::<ArrayListObject>() {
+                    Some(l) => l.0.borrow().clone(),
+                    None => {
+                        return Err(Fail::Lua(Throwable::runtime(
+                            "not ported: java.util.ArrayList.addAll of another collection",
+                        )))
+                    }
+                },
+                _ => return Err(npe()),
+            };
+            with_this!(cf, ArrayListObject, l, {
+                let added = !of.is_empty();
+                l.0.borrow_mut().extend(of);
+                ret_bool(cf, added)
             })
         },
         // ArrayList.remove(Object): the first element `equals` to it removed, true; false when none. A number

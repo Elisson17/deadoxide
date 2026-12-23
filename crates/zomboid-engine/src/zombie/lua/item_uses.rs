@@ -144,7 +144,7 @@ pub(super) fn method(name: &str) -> Option<Imp> {
     })
 }
 
-fn current_uses_float(s: &Rc<JavaStatics>, u: &Rc<dyn Userdata>) -> Result<f32, Fail> {
+pub(super) fn current_uses_float(s: &Rc<JavaStatics>, u: &Rc<dyn Userdata>) -> Result<f32, Fail> {
     with_script_and_all(s, u, |i, script, _| match (&i.kind, i.item_type) {
         (ItemKind::Food(f), _) if f.base_hunger != 0.0 => f.hung_change.abs(),
         (_, ItemType::Drainable | ItemType::WeaponPart) => {
@@ -164,7 +164,7 @@ pub(super) fn set_used_delta(
     set_uses_field(s, u, crate::java::math_round_f32(v.clamp(0.0, 1.0) / delta))
 }
 
-fn max_uses(s: &Rc<JavaStatics>, u: &Rc<dyn Userdata>) -> Result<i32, Fail> {
+pub(super) fn max_uses(s: &Rc<JavaStatics>, u: &Rc<dyn Userdata>) -> Result<i32, Fail> {
     with_script_and_all(s, u, |i, script, _| match (&i.kind, i.item_type) {
         (ItemKind::Food(f), _) if f.base_hunger != 0.0 => (f.base_hunger * 100.0f32).abs() as i32,
         (_, ItemType::Drainable | ItemType::WeaponPart) => {

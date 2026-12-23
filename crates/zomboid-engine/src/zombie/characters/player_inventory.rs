@@ -266,6 +266,7 @@ impl PlayerInventory {
             scripts,
             rand: std::mem::replace(&mut self.rand, RandAbstract::new(Random::new(0))),
             outfit_rng: std::mem::take(&mut self.outfit_rng),
+            session: false,
             game_time: game_time.clone(),
             sandbox: sandbox.clone(),
             poisonous_berry: None,

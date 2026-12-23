@@ -95,8 +95,8 @@ impl Colors {
 pub(super) struct Attributes {
     pub sharpness: Option<f32>,
     pub head_condition: Option<i32>,
-    head_condition_max: Option<i32>,
-    times_head_repaired: Option<i32>,
+    pub head_condition_max: Option<i32>,
+    pub times_head_repaired: Option<i32>,
 }
 
 fn component(item: &InventoryItem, id: i16) -> Option<ByteBuffer<'_>> {
@@ -162,7 +162,7 @@ impl Attributes {
     }
 
     /// InventoryItem.getHeadConditionMax
-    fn head_condition_max(&self, item: &InventoryItem) -> i32 {
+    pub fn head_condition_max(&self, item: &InventoryItem) -> i32 {
         match self.head_condition {
             None => 0,
             Some(_) => self.head_condition_max.unwrap_or(item.condition_max),
@@ -489,7 +489,7 @@ impl Tip<'_> {
     /// zombie.inventory.InventoryItem.DoTooltipEmbedded between the item's own rows: up to `this.DoTooltip(layout)`.
     fn first_rows(&self) -> Result<(), Fail> {
         if let Some(p) = &self.player {
-            let research = researchable(self.s, self.shared, self.script, p);
+            let research = researchable(self.s, self.shared, self.script, p).len();
             if research > 0 {
                 self.note(
                     if research == 1 {
@@ -1633,7 +1633,7 @@ fn mod_data_of<'i>(item: &'i InventoryItem, key: &str) -> Option<&'i LuaValue> {
     entries.iter().find(of).map(|(_, v)| v)
 }
 
-fn mod_text_of<'i>(item: &'i InventoryItem, key: &str) -> Option<&'i str> {
+pub(super) fn mod_text_of<'i>(item: &'i InventoryItem, key: &str) -> Option<&'i str> {
     match mod_data_of(item, key)? {
         LuaValue::String(v) => Some(v),
         _ => None,
@@ -1805,7 +1805,7 @@ fn researchable(
     shared: &Shared,
     script: &ScriptItem,
     p: &IsoPlayerObject,
-) -> usize {
+) -> Vec<usize> {
     let index = s.state.tooltip.borrow().research.clone();
     let index = index.unwrap_or_else(|| {
         let made = Rc::new(research_index(shared));
@@ -1815,7 +1815,51 @@ fn researchable(
     let recipes = &shared.scripts.craft_recipes;
     (index.get(&script.full_name()).into_iter().flatten())
         .filter(|i| can_research(&recipes[**i], p))
-        .count()
+        .copied()
+        .collect()
+}
+
+/// Item.getResearchableRecipes(character, true)
+pub(super) fn researchable_recipes(
+    s: &Rc<JavaStatics>,
+    item: &Rc<dyn Userdata>,
+    p: &IsoPlayerObject,
+) -> Result<Vec<usize>, Fail> {
+    super::container_items::with_script_and_all(s, item, |_, script, _| {
+        let client = s.state.client.borrow().clone();
+        let shared = client.as_ref().and_then(|c| c.shared.get());
+        shared.map_or_else(Vec::new, |shared| researchable(s, shared, script, p))
+    })
+}
+
+/// Sets attribute `id` of an item's AttributeContainer (component 1): the value's bytes where they are saved.
+pub(super) fn set_attribute(item: &mut InventoryItem, id: i16, value: [u8; 4]) {
+    let components = item.components.iter_mut().flatten();
+    for (_, bytes) in components.filter(|(i, _)| *i == 1) {
+        let mode = bytes.first().copied().unwrap_or(0);
+        // every value of the ids 0 to 7 takes 4 bytes
+        let at = match mode {
+            1 => {
+                let header = bytes.get(2..10).and_then(|h| h.try_into().ok());
+                let header = header.map_or(0, i64::from_be_bytes);
+                (header >> id & 1 == 1)
+                    .then(|| 10 + 4 * (header & ((1 << id) - 1)).count_ones() as usize)
+            }
+            8 | 16 => {
+                let id_size = usize::from(mode / 8);
+                let of = |at: &usize| {
+                    let id_bytes = bytes.get(*at..at + id_size).unwrap_or_default();
+                    id_bytes.iter().fold(0, |v, b| v << 8 | i16::from(*b)) == id
+                };
+                let found = (3..bytes.len()).step_by(id_size + 4).find(of);
+                found.map(|at| at + id_size)
+            }
+            _ => None,
+        };
+        if let Some(to) = at.and_then(|at| bytes.get_mut(at..at + 4)) {
+            to.copy_from_slice(&value);
+        }
+    }
 }
 
 /// zombie.scripting.objects.Item.getResearchableRecipes for every item: the script's list, the recipes that make the

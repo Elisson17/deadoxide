@@ -31,24 +31,24 @@ fn covered_part_count(name: &str) -> Option<usize> {
     })
 }
 
-impl<R: JavaRandom> LootRoller<'_, R> {
-    /// `Clothing.getNbrOfCoveredParts` = `BloodClothingType.getCoveredPartCount(scriptItem.getBloodClothingType())`:
-    /// the sum over the `BloodLocation` entries (none without the parameter).
-    fn nbr_of_covered_parts(script: &Item) -> Result<i32, String> {
-        let Some(v) = script_complex(script, "bloodlocation") else {
-            return Ok(0);
+/// `Clothing.getNbrOfCoveredParts` = `BloodClothingType.getCoveredPartCount(scriptItem.getBloodClothingType())`:
+/// the sum over the `BloodLocation` entries (none without the parameter).
+pub(crate) fn nbr_of_covered_parts(script: &Item) -> Result<i32, String> {
+    let Some(v) = script_complex(script, "bloodlocation") else {
+        return Ok(0);
+    };
+    let mut count = 0usize;
+    for name in java::split_char(v, ';') {
+        // a name `BloodClothingType.fromString` does not know is a null entry: getCoveredPartCount throws
+        let Some(n) = covered_part_count(java::trim(name)) else {
+            return Err(NPE.to_string());
         };
-        let mut count = 0usize;
-        for name in java::split_char(v, ';') {
-            // a name `BloodClothingType.fromString` does not know is a null entry: getCoveredPartCount throws
-            let Some(n) = covered_part_count(java::trim(name)) else {
-                return Err(NPE.to_string());
-            };
-            count += n;
-        }
-        Ok(count as i32)
+        count += n;
     }
+    Ok(count as i32)
+}
 
+impl<R: JavaRandom> LootRoller<'_, R> {
     /// Clothing.randomizeCondition(wetChance, dirtChance, bloodChance, holeChance)
     pub(super) fn clothing_randomize_condition(
         &mut self,
@@ -67,7 +67,7 @@ impl<R: JavaRandom> LootRoller<'_, R> {
             // setWetness(Rand.Next(0, 100)): the wetness is not compared
             self.rand.next_range(0, 100);
         }
-        let parts = Self::nbr_of_covered_parts(script)?;
+        let parts = nbr_of_covered_parts(script)?;
         if parts >= 1 {
             // addRandomDirt / addRandomBlood: `parts.get(Rand.Next(parts.size()))`, `Rand.Next(100) + 1`, then
             // `getVisual().setDirt(...)` with no visual

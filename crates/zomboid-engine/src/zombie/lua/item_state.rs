@@ -3,6 +3,7 @@
 use std::rc::Rc;
 
 use super::container_items::with_script_and_all;
+use super::crafting::item_ops::set_mod_data;
 use super::exposed_inventory_item::{item_arg, write_item};
 use super::exposed_methods::{
     bool_arg, float_arg, int_arg, npe, ret, ret_bool, ret_float, ret_int, ret_str, string_arg,
@@ -11,6 +12,7 @@ use super::exposed_methods::{
 use super::exposed_player::{equipped_ids, IsoPlayerObject};
 use super::exposer::{Fail, Imp, JavaStatics};
 use super::item_place::{character_of, container_of, item_of, not_ported, read_item};
+use crate::se::krka::kahlua::j2se::kahlua_table_impl::LuaValue;
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::object::{Object, Userdata};
 use crate::zombie::inventory::inventory_item::{InventoryItem, ItemKind, ItemType};
@@ -179,7 +181,7 @@ fn activation_sound(s: &Rc<JavaStatics>, cf: &FrameRef, n: i32, id: &str) -> sup
 fn stale(f: &FoodSave) -> bool {
     f.age >= f.off_age as f32 && f.age < f.off_age_max as f32
 }
-fn rotten(f: &FoodSave) -> bool {
+pub(super) fn rotten(f: &FoodSave) -> bool {
     f.age >= f.off_age_max as f32
 }
 
@@ -625,6 +627,53 @@ pub(super) fn method(class: &str, name: &str) -> Option<Imp> {
         "setHungChange" => set_food!(float_arg, hung_change),
         "getBaseHunger" => food!(ret_float, |f: &FoodSave| f.base_hunger),
         "setBaseHunger" => set_food!(float_arg, base_hunger),
+        "setWorldScale" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = float_arg(cf, 1)?;
+            set(cf, |i| {
+                i.world_scale = v;
+                Ok(())
+            })
+        },
+        // The port keeps no weight apart from a custom one: NOT PORTED is a weight set without setCustomWeight(true)
+        "setActualWeight" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = float_arg(cf, 1)?;
+            set(cf, |i| {
+                i.custom_weight = Some(if v < 0.0 { 0.0 } else { v });
+                Ok(())
+            })
+        },
+        "setCustomWeight" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let custom = super::exposed_methods::bool_arg(cf, 1)?;
+            let u = item_arg(cf, 0)?;
+            let client = super::new_game_player::client(s)?;
+            let shared = client.shared.get().ok_or_else(npe)?;
+            let weight = read_item(&u, |i| {
+                super::exposed_player::actual_weight(&shared.scripts, i).map_err(|e| not_ported(&e))
+            })?;
+            set(cf, |i| {
+                i.custom_weight = custom.then_some(weight);
+                Ok(())
+            })
+        },
+        // InventoryItem.setTooltip: the mod data, which getTooltip reads first
+        "setTooltip" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = super::exposed_methods::string_arg(cf, 1)?;
+            set(cf, |i| {
+                let key = LuaValue::String("Tooltip".to_string());
+                match v {
+                    Some(v) => set_mod_data(i, key, LuaValue::String(v)),
+                    None => i
+                        .table
+                        .iter_mut()
+                        .for_each(|t| t.entries.retain(|e| e.0 != key)),
+                }
+                Ok(())
+            })
+        },
         "getHungerChange" => food!(ret_float, hunger_change),
         "getThirstChange" => food!(ret_float, thirst_change),
         "getThirstChangeUnmodified" => food!(ret_float, |f: &FoodSave| f.thirst_change),

@@ -238,6 +238,9 @@ fn remove_floor_object(
     }
     if let Some(m) = obj.as_any().downcast_ref::<MapObjectObject>() {
         m.index.set(usize::MAX);
+        if let Some(item) = m.floor_item.borrow().as_ref() {
+            *item_of(item)?.removed_world_item.borrow_mut() = m.weak().upgrade();
+        }
     }
     if let Some(id) = id {
         s.state
@@ -246,6 +249,53 @@ fn remove_floor_object(
             .push(WorldRequest::RemoveFloorItem { at, id });
     }
     Ok(index as i32)
+}
+
+/// IsoGridSquare.transmitRemoveItemFromSquare
+fn transmit_remove_from(
+    s: &Rc<JavaStatics>,
+    t: &mut KahluaThread,
+    q: &GridSquareObject,
+    obj: &Rc<dyn Userdata>,
+) -> Result<i32, Fail> {
+    let list = q.objects(s)?;
+    let is = |o: &Object| matches!(o, Object::Userdata(u) if Rc::ptr_eq(u, obj));
+    if !list.0.borrow().iter().any(is) {
+        return Ok(-1);
+    }
+    let env = s.env()?;
+    let args = [Object::Userdata(obj.clone())];
+    s.events
+        .trigger_event("OnObjectAboutToBeRemoved", &env, t, &args)?;
+    remove_floor_object(s, q, obj)
+}
+
+/// `worldObj.getSquare().transmitRemoveItemFromSquare(worldObj)`
+pub(super) fn transmit_remove(
+    s: &Rc<JavaStatics>,
+    t: &mut KahluaThread,
+    w: &Rc<MapObjectObject>,
+) -> Result<(), Fail> {
+    let (x, y, z) = w.at;
+    let q = super::exposed_player::square_object(&s.state, x, y, z);
+    let obj: Rc<dyn Userdata> = w.clone();
+    transmit_remove_from(s, t, &q, &obj).map(drop)
+}
+
+/// `worldObj.getSquare().AddWorldInventoryItem(newItem, 0, 0, 0, true)`
+pub(super) fn add_beside(
+    s: &Rc<JavaStatics>,
+    t: &mut KahluaThread,
+    w: &MapObjectObject,
+    item: &Rc<dyn Userdata>,
+) -> Result<(), Fail> {
+    let (x, y, z) = w.at;
+    let q = super::exposed_player::square_object(&s.state, x, y, z);
+    if let Err(e) = add_world_inventory_item(s, &q, item, (0.0, 0.0, 0.0)) {
+        give_back(s, t, item)?;
+        return Err(e);
+    }
+    Ok(())
 }
 
 fn square(cf: &FrameRef) -> Result<Rc<dyn Userdata>, Fail> {
@@ -285,23 +335,7 @@ pub(super) fn square_method(name: &str) -> Option<Imp> {
             };
             let u = square(cf)?;
             let q = grid_square(&u)?;
-            let here = q
-                .objects(s)?
-                .0
-                .borrow()
-                .iter()
-                .any(|o| matches!(o, Object::Userdata(u) if Rc::ptr_eq(u, &obj)));
-            if !here {
-                return ret_int(cf, -1);
-            }
-            let env = s.env()?;
-            s.events.trigger_event(
-                "OnObjectAboutToBeRemoved",
-                &env,
-                t,
-                &[Object::Userdata(obj.clone())],
-            )?;
-            let index = remove_floor_object(s, q, &obj)?;
+            let index = transmit_remove_from(s, t, q, &obj)?;
             ret_int(cf, index)
         },
         // IsoGridSquare.removeWorldObject: removeFromWorld, removeFromSquare
@@ -355,6 +389,7 @@ pub(super) fn item_method(name: &str) -> Option<Imp> {
                 _ => None,
             };
             *item_of(&u)?.world_item.borrow_mut() = w;
+            *item_of(&u)?.removed_world_item.borrow_mut() = None;
             Ok(0)
         },
         _ => return None,

@@ -327,6 +327,8 @@ live_or_ported!(
     [
         "getMillisSinceLastRender",
         "getSecondsSinceLastRender",
+        "getMillisSinceLastUpdate",
+        "getSecondsSinceLastUpdate",
         "getUI",
         "isModalVisible",
         "isShowPausedMessage",
@@ -504,6 +506,17 @@ fn ported_static_method(class: &str, name: &str) -> Option<Imp> {
         ("zombie.ui.UIManager", "getSecondsSinceLastRender") => |s, _, cf, n| {
             static_args(n, 0)?;
             let ms = ui_manager(s).borrow().ui_render_interval_ms;
+            ret(cf, Object::Number(ms as f64 / 1000.0))
+        },
+        // zombie.ui.UIManager.getMillisSinceLastUpdate, getSecondsSinceLastUpdate: `uiUpdateIntervalMS`
+        ("zombie.ui.UIManager", "getMillisSinceLastUpdate") => |s, _, cf, n| {
+            static_args(n, 0)?;
+            let ms = ui_manager(s).borrow().ui_update_interval_ms;
+            ret(cf, Object::Number(ms as f64))
+        },
+        ("zombie.ui.UIManager", "getSecondsSinceLastUpdate") => |s, _, cf, n| {
+            static_args(n, 0)?;
+            let ms = ui_manager(s).borrow().ui_update_interval_ms;
             ret(cf, Object::Number(ms as f64 / 1000.0))
         },
         // zombie.ui.UIManager.getUI: the `UI` list. A copy (an ArrayList of the same elements): the Lua that reads it
@@ -2521,8 +2534,8 @@ fn text_box2_render(
 
 /// zombie.ui.UIManager.render, the frame of a main-menu state: `useUiFbo` is false (so `glBlendFunc`), the wall
 /// clock is not read (`uiRenderIntervalMS`, UITransition.UpdateAll: their transitions keep elapsed 0, see
-/// zombie::ui::ui_transition), `stencilLevel` and the `black.png` lookup are not ported (no draw reads them here),
-/// OnPreUIDraw, the elements of `UI` (TutorialManager.stealControl is false), OnPostUIDraw. Not reached here and not
+/// zombie::ui::ui_transition), `stencilLevel` starts at 0 again (a window whose Lua `close` calls its own `prerender`
+/// leaves a level behind), OnPreUIDraw, the elements of `UI` (TutorialManager.stealControl is false), OnPostUIDraw. Not reached here and not
 /// ported: the fade overlays (no camera character, no player), the tooltip (null) and the paused message (no
 /// SpeedControls).
 pub fn ui_manager_render(
@@ -2539,6 +2552,7 @@ pub fn ui_manager_render(
         let mut m = ui_manager(s).borrow_mut();
         m.ui_render_interval_ms = (now - m.ui_render_time_ms).min(1000);
         m.ui_render_time_ms = now;
+        m.stencil_level = 0;
     }
     {
         let mut sr = s.state.sprite_renderer.borrow_mut();

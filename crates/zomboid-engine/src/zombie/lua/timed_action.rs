@@ -414,6 +414,12 @@ fn first(p: &IsoPlayerObject) -> Option<Rc<dyn Userdata>> {
     }
 }
 
+/// The Lua table of `characterActions.getFirst()`
+pub(super) fn current_table(p: &IsoPlayerObject) -> Result<Option<TableRef>, Fail> {
+    let first = first(p);
+    first.map(|u| Ok(action(&u)?.table.clone())).transpose()
+}
+
 fn action(u: &Rc<dyn Userdata>) -> Result<&TimedActionObject, Fail> {
     u.as_any()
         .downcast_ref::<TimedActionObject>()

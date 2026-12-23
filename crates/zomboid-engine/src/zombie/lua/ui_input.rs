@@ -809,6 +809,12 @@ pub fn ui_manager_update(
         let to_add = std::mem::take(&mut m.to_add);
         m.ui.extend(to_add);
     }
+    if do_tick {
+        let now = s.platform.current_time_millis.get();
+        let mut m = ui_manager(s).borrow_mut();
+        m.ui_update_interval_ms = (now - m.ui_update_time_ms).min(1000);
+        m.ui_update_time_ms = now;
+    }
     let mouse = s.state.mouse.borrow().clone();
     let (mx, my) = (mouse.x, mouse.y);
     // UIManager.toTop: the public static ArrayList bringToTop fills

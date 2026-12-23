@@ -9,6 +9,7 @@ use zomboid_engine::zombie::iso::iso_meta_grid::IsoMetaGrid;
 use zomboid_engine::zombie::iso::iso_world::IsoWorld;
 use zomboid_engine::zombie::lua::client_boot::{MenuSession, MenuState};
 use zomboid_engine::zombie::lua::exposed_doors::WorldRequest;
+use zomboid_engine::zombie::lua::exposed_ui::ui_manager;
 use zomboid_engine::zombie::radio::media::recorded_media::RecordedMedia;
 use zomboid_engine::zombie::scripting::script_manager::ScriptManager;
 use zomboid_engine::zombie::world::dictionary_data::DictionaryData;
@@ -1627,6 +1628,19 @@ fn the_character_window_draws_every_tab() {
         }
     }
     assert!(failed.is_empty(), "{failed}");
+    // closing the crafting window calls its own prerender, whose stencil level no render takes back: the next frame
+    // starts again at 0, or every other window stays cut off
+    s.run_lua(
+        "ISEntityUI.OpenHandcraftWindow(getPlayer(), nil)
+         ISEntityUI.GetWindowInstance(0, 'HandcraftWindow'):close()",
+    )
+    .expect("the crafting window");
+    let level = |s: &MenuSession| ui_manager(&s.lm.statics).borrow().stencil_level;
+    assert_eq!(level(&s), 1);
+    t += 33;
+    s.mouse(1, 1, [false; 8], t);
+    s.frame(true).expect("in game");
+    assert_eq!(level(&s), 0);
     // the Info tab's figure has the player's own looks (its saved hair model names the style's mesh)
     s.enable_avatar_previews();
     s.run_lua("Win.panel:activateView(xpSystemText.info)")
@@ -1747,6 +1761,23 @@ fn inventory_windows_draw_and_the_pause_menu_dims_the_world() {
     )
     .expect("the ground");
     let ground = s.take_world_requests();
+    // the icon ItemCodeOnCreate draws for a paper is the item's own, on the ground and back too
+    s.run_lua(
+        "local p = getPlayer() local inv, q = p:getInventory(), p:getCurrentSquare()
+         local floor, seen = ItemContainer.new('floor', nil, nil), {}
+         for _ = 1, 12 do
+           local item = inv:AddItem('Base.Paperwork') local icon = item:getTexture():getName()
+           ISTransferAction:transferItem(p, item, inv, floor, q)
+           assert(item:getWorldItem(), 'not on the ground')
+           ISTransferAction:transferItem(p, item, floor, inv, q)
+           assert(item:getTexture():getName() == icon, icon)
+           if not seen[icon] then seen[icon] = true table.insert(seen, icon) end
+           inv:Remove(item)
+         end
+         assert(#seen > 1)",
+    )
+    .expect("the icon of a paper");
+    s.take_world_requests();
     // the search mode's manager was made for the player, which looks its traits up by name
     s.run_lua(
         "assert(CharacterTrait.get(ResourceLocation.of('base:slowreader')) == CharacterTrait.SLOW_READER)

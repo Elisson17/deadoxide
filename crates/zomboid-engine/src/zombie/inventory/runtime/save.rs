@@ -337,6 +337,14 @@ impl World<'_> {
                 w.put(1); // has originalScript
                 write_string(w, Some(script));
             }
+        } else if !it.components.is_empty() {
+            bits.add_flags(67108864);
+            w.put(it.components.len() as i8);
+            for (id, bytes) in &it.components {
+                w.put_int(bytes.len() as i32 + 2);
+                w.put_short(*id);
+                w.put_bytes(bytes);
+            }
         } else if !it.weapon_attribute_order.is_empty() {
             bits.add_flags(67108864);
             self.save_weapon_attributes(id, w)?;

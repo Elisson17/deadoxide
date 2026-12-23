@@ -1,5 +1,7 @@
 //! JDK behaviours the game's code relies on, reproduced where Rust's std differs.
 
+use crate::org::uncommons::maths::random::cellular_automaton_rng::CellularAutomatonRng;
+
 /// The `line.separator` system property, fixed for the process when it is first read (as the JVM fixes it at start).
 static LINE_SEPARATOR: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
 
@@ -117,6 +119,8 @@ pub fn math_max_f32(a: f32, b: f32) -> f32 {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Random {
     seed: i64,
+    /// A subclass's own `next(int)`: the game's `Rand` (CellularAutomatonRNG extends java.util.Random).
+    source: Option<CellularAutomatonRng>,
 }
 const MULTIPLIER: i64 = 0x5DEECE66D;
 const MASK: i64 = (1 << 48) - 1;
@@ -125,7 +129,19 @@ impl Random {
     pub fn new(seed: i64) -> Self {
         Random {
             seed: (seed ^ MULTIPLIER) & MASK,
+            source: None,
         }
+    }
+    /// The same methods over the generator of the game's `Rand`.
+    pub fn over(source: CellularAutomatonRng) -> Self {
+        Random {
+            seed: 0,
+            source: Some(source),
+        }
+    }
+    /// The generator `over` took, after its draws.
+    pub fn into_source(self) -> Option<CellularAutomatonRng> {
+        self.source
     }
     /// java.util.Random.setSeed(long): the same scrambling as the constructor.
     pub fn set_seed(&mut self, seed: i64) {
@@ -133,6 +149,9 @@ impl Random {
     }
     /// java.util.Random.next(int bits).
     pub fn next(&mut self, bits: u32) -> i32 {
+        if let Some(source) = &mut self.source {
+            return source.next(bits);
+        }
         self.seed = (self.seed.wrapping_mul(MULTIPLIER).wrapping_add(0xB)) & MASK;
         (self.seed >> (48 - bits)) as i32
     }

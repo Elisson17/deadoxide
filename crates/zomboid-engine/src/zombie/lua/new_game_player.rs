@@ -29,7 +29,6 @@ use crate::zombie::core::random::rand_abstract::RandAbstract;
 use crate::zombie::game_window::{ClientStartup, Shared};
 use crate::zombie::inventory::inventory_item::{InventoryItem, ItemKind};
 use crate::zombie::inventory::inventory_item_factory::InventoryItemFactory;
-use crate::zombie::inventory::runtime::spawn_items::SpawnHost;
 use crate::zombie::inventory::runtime::world::{ScriptLookups, Scripts, World};
 use crate::zombie::iso::chunk_save::WORLD_VERSION;
 use crate::zombie::scripting::entity::components::crafting::craft_recipe::{
@@ -260,7 +259,7 @@ fn is_name_actually_known(p: &IsoPlayerObject, name: &str) -> bool {
 }
 
 /// zombie.characters.IsoGameCharacter.isRecipeKnown(CraftRecipe, true)
-fn is_recipe_actually_known(p: &IsoPlayerObject, r: &CraftRecipe) -> bool {
+pub(super) fn is_recipe_actually_known(p: &IsoPlayerObject, r: &CraftRecipe) -> bool {
     let player = p.player.borrow();
     let c = &player.character;
     let known = |name: &Option<String>| {
@@ -272,6 +271,29 @@ fn is_recipe_actually_known(p: &IsoPlayerObject, r: &CraftRecipe) -> bool {
         || known(&r.name)
         || known(&r.meta_recipe)
         || known(&r.translation_name)
+}
+
+/// `SandboxOptions.instance.seeNotLearntRecipe.getValue()`
+pub(super) fn see_not_learnt_recipe(s: &JavaStatics) -> bool {
+    use crate::zombie::sandbox_options::Value as Option_;
+    let options = s.state.sandbox_options.borrow().clone();
+    options.is_none_or(|o| {
+        !matches!(
+            o.0.borrow().get("SeeNotLearntRecipe"),
+            Some(Option_::Boolean(false))
+        )
+    })
+}
+
+/// IsoGameCharacter.learnRecipe(String)
+pub(super) fn learn_recipe_named(
+    s: &Rc<JavaStatics>,
+    p: &IsoPlayerObject,
+    name: &str,
+) -> Result<bool, Fail> {
+    let client = client(s)?;
+    let shared = client.shared.get().ok_or_else(npe)?;
+    Ok(learn_recipe(shared, p, name, true))
 }
 
 /// zombie.characters.IsoGameCharacter.learnRecipe(String, boolean)
@@ -490,24 +512,49 @@ pub fn init_poisonous(rand: &mut dyn FnMut(i32, i32) -> i32, mushroom: bool) -> 
 
 /// zombie.inventory.InventoryItemFactory.CreateItem(String), made by the runtime items (`inventory::runtime`), written
 /// as a save writes it and read back as the session's saved item, so that it is what the save would give.
-/// None: no such script, or an obsolete one. PLACEHOLDER: the item's draws come from a java.util.Random seeded by one
-/// draw of `Rand`, not from `Rand` itself (the runtime items take only that generator).
+/// None: no such script, or an obsolete one. The draws are `Rand`'s.
 pub(super) fn create_item(
     s: &Rc<JavaStatics>,
     thread: &mut KahluaThread,
     item_type: &str,
 ) -> Result<Option<InventoryItem>, Fail> {
-    let seed = client(s)?.rand_standard.borrow_mut().next(i32::MAX);
-    create_item_seeded(s, thread, item_type, seed)
+    let client = client(s)?;
+    let rand = client.rand_standard.borrow().clone();
+    let id = rand.id();
+    let rand = RandAbstract::with_id(Random::over(rand.rand), id);
+    let (item, rand) = make_item(s, thread, item_type, rand)?;
+    let id = rand.id();
+    if let Some(source) = rand.rand.into_source() {
+        *client.rand_standard.borrow_mut() = RandAbstract::with_id(source, id);
+    }
+    let Some(item) = item else {
+        return Ok(None);
+    };
+    let mut item = super::item_on_create::initialise_item(s, thread, item)?;
+    // createItemInternal: the id is drawn after OnCreate
+    let id = client.rand_standard.borrow_mut().next(2_146_250_223);
+    item.id = id.wrapping_add(1_233_423);
+    Ok(Some(item))
 }
 
-/// `create_item` with the seed of the item's own draws.
+/// `create_item` with the seed of the item's own draws, without its OnCreate and its id.
 pub(super) fn create_item_seeded(
     s: &Rc<JavaStatics>,
     thread: &mut KahluaThread,
     item_type: &str,
     seed: i32,
 ) -> Result<Option<InventoryItem>, Fail> {
+    let rand = RandAbstract::new(Random::new(i64::from(seed)));
+    Ok(make_item(s, thread, item_type, rand)?.0)
+}
+
+/// Item.InstanceItem and what createItemInternal sets after it, up to `initialiseItem`; the generator comes back.
+fn make_item(
+    s: &Rc<JavaStatics>,
+    thread: &mut KahluaThread,
+    item_type: &str,
+    rand: RandAbstract<Random>,
+) -> Result<(Option<InventoryItem>, RandAbstract<Random>), Fail> {
     let client = client(s)?;
     let shared = shared(&client)?;
     let unported = |e: String| {
@@ -515,9 +562,10 @@ pub(super) fn create_item_seeded(
             "not ported: ItemContainer.AddItem({item_type}): {e}"
         ))
     };
+    super::exposed_boot::load_clothing_assets(s)?;
     let sandbox = super::exposed_methods::sandbox_options_instance(s, thread)?;
     let sandbox = sandbox.0.borrow().clone();
-    let survivors = super::exposed_boot::survivor_factory(s);
+    let radio = s.state.radio.borrow();
     let loaded = s.state.world_tables.borrow().clone();
     let made = s.state.new_world_tables.borrow().clone();
     let mut loaded = loaded.as_ref().map(|t| t.borrow_mut());
@@ -542,28 +590,33 @@ pub(super) fn create_item_seeded(
     let lookups = item_scripts
         .take()
         .unwrap_or_else(|| ScriptLookups::new(&shared.scripts));
-    let scripts = Scripts::from_lookups(&shared.scripts, lookups, dictionary);
-    let mut world = World::new(&scripts, sandbox, 1.0, i64::from(seed));
-    world.rand = RandAbstract::new(Random::new(i64::from(seed)));
+    let mut scripts = Scripts::from_lookups(&shared.scripts, lookups, dictionary);
+    scripts.radio_channels = Some(&radio.radio.names);
+    // lent to the factory, given back below
+    if let Some((clothing, decals)) = s.state.menu_clothing_assets.take() {
+        scripts.clothing = clothing;
+        scripts.decals = decals;
+    }
+    let mut world = World::new(&scripts, sandbox, 1.0, 0);
+    world.rand = rand;
+    world.session = true;
     super::exposed_game_time::with_game_time(s, |g| world.game_time = g.clone());
     let root = world.new_container("none", 50);
-    let id = {
-        let mut translator = client.translator.borrow_mut();
-        let mut host = SpawnHost {
-            survivors: &survivors,
-            translator: &mut translator,
-        };
-        world.add_item_type_native_on_create(root, item_type, &mut host)
-    };
+    let id = world.add_item_type(root, item_type);
     let mut out = ByteBufferWriter::new();
-    let saved = id.and_then(|id| match id {
+    let saved = id.clone().and_then(|id| match id {
         Some(id) => world.save_item_with_size(id, &mut out).map(|_| true),
         None => Ok(false),
     });
-    drop(world);
+    // the way through the save keeps the script's colour as a custom one, the new item has the colour of its visual
+    let color = id.as_ref().ok().copied().flatten();
+    let color = color.map(|id| (world.items[id].col, world.items[id].custom_color));
+    let rand = world.rand;
+    let clothing = (std::mem::take(&mut scripts.clothing), scripts.decals.take());
+    *s.state.menu_clothing_assets.borrow_mut() = Some(clothing);
     *item_scripts = Some(scripts.into_lookups());
     if !saved.map_err(unported)? {
-        return Ok(None);
+        return Ok((None, rand));
     }
     let factory = match item_factory.take() {
         Some(made) => InventoryItemFactory::from_tables(dictionary, made),
@@ -581,7 +634,12 @@ pub(super) fn create_item_seeded(
     let mut b = ByteBuffer::wrap(out.bytes());
     let item = InventoryItem::load_item(&mut b, WORLD_VERSION, &factory);
     *item_factory = Some(factory.into_tables());
-    item.map_err(unported)
+    let mut item = item.map_err(unported)?;
+    if let (Some(item), Some((col, custom))) = (&mut item, color) {
+        item.col = col;
+        item.custom_color = custom;
+    }
+    Ok((item, rand))
 }
 
 /// zombie.inventory.ItemContainer.AddItem(String): the new item last in the container, or null.
@@ -778,7 +836,7 @@ pub(super) fn add_text(s: &Rc<JavaStatics>, p: &IsoPlayerObject, text: &str, sep
     });
 }
 
-const SEPARATOR: &str = "[col=175,175,175], [/]";
+pub(super) const SEPARATOR: &str = "[col=175,175,175], [/]";
 
 /// HaloTextHelper.addText / addGoodText / addBadText (IsoPlayer, String[, String separator]).
 fn halo_text(

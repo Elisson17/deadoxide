@@ -70,6 +70,8 @@ pub struct Item {
     pub fluid_blocks: usize,
     /// What `FluidContainerScript` keeps of the last `component FluidContainer` block.
     pub fluid: Option<FluidScript>,
+    /// zombie.entity.components.combat.DurabilityScript: `maxHitPoints` and `material` (None: the original's null)
+    pub durability: Option<(f32, Option<String>)>,
 }
 
 /// zombie.scripting.entity.components.fluids.FluidContainerScript: the fields that decide how a fresh item's
@@ -90,6 +92,8 @@ pub struct FluidScript {
     /// Fluid type names in the same order as initial_percentages.
     pub initial_types: Vec<String>,
     pub has_custom_color: bool,
+    /// `FluidScript.customColor` of each initial fluid
+    pub initial_colors: Vec<Option<[f32; 3]>>,
     pub input_locked: bool,
     pub can_empty: bool,
     pub hidden_amount: bool,
@@ -115,6 +119,7 @@ impl FluidScript {
             initial_percentages: Vec::new(),
             initial_types: Vec::new(),
             has_custom_color: false,
+            initial_colors: Vec::new(),
             input_locked: false,
             can_empty: true,
             hidden_amount: false,
@@ -186,6 +191,11 @@ impl FluidScript {
                                 f.initial_types
                                     .push(parts.first().copied().unwrap_or("").to_owned());
                                 f.has_custom_color |= parts.len() == 5;
+                                f.initial_colors.push(if parts.len() == 5 {
+                                    Some([float(parts[2])?, float(parts[3])?, float(parts[4])?])
+                                } else {
+                                    None
+                                });
                                 f.initial_percentages.push(if parts.len() > 1 {
                                     float(parts[1])?
                                 } else {
@@ -203,6 +213,7 @@ impl FluidScript {
                                 // readFluidAsBlock: the last `percentage` value
                                 let mut pct = 1.0f32;
                                 let mut fluid_type = "";
+                                let mut color: Option<[f32; 3]> = None;
                                 for v in &fb.values {
                                     if java::equals_ignore_case(
                                         java::trim(v.get_key()),
@@ -214,14 +225,17 @@ impl FluidScript {
                                         "type",
                                     ) {
                                         fluid_type = java::trim(v.get_value());
-                                    } else if ["r", "g", "b"].iter().any(|k| {
+                                    } else if let Some(k) = ["r", "g", "b"].iter().position(|k| {
                                         java::equals_ignore_case(java::trim(v.get_key()), k)
                                     }) {
                                         f.has_custom_color = true;
+                                        color.get_or_insert([1.0; 3])[k] =
+                                            float(java::trim(v.get_value()))?;
                                     }
                                 }
                                 f.initial_types.push(fluid_type.to_owned());
                                 f.initial_percentages.push(pct);
+                                f.initial_colors.push(color);
                             }
                         }
                     } else if java::equals_ignore_case(&child.r#type, "whitelist")
@@ -343,6 +357,7 @@ impl Item {
             components: Vec::new(),
             fluid_blocks: 0,
             fluid: None,
+            durability: None,
         }
     }
 
@@ -418,6 +433,20 @@ impl Item {
                                 if id == "FluidContainer" {
                                     self.fluid_blocks += 1;
                                     self.fluid = Some(FluidScript::load(child)?);
+                                } else if id == "Durability" {
+                                    // DurabilityScript.load: a `currentHitPoints` is the script's maximum
+                                    let d = self.durability.get_or_insert((0.0, None));
+                                    for v in &child.values {
+                                        let (k, v) =
+                                            (java::trim(v.get_key()), java::trim(v.get_value()));
+                                        if java::equals_ignore_case(k, "MaxHitPoints") {
+                                            d.0 = parse_float(v).ok_or_else(|| {
+                                                format!("java.lang.NumberFormatException: For input string: \"{v}\"")
+                                            })?;
+                                        } else if java::equals_ignore_case(k, "Material") {
+                                            d.1 = Some(v.to_string());
+                                        }
+                                    }
                                 }
                             }
                         }

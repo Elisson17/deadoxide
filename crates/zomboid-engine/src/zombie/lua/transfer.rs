@@ -164,7 +164,7 @@ pub(super) fn square_method(name: &str) -> Option<Imp> {
 
 /// InventoryItem.getBloodLevel: Clothing's and HandWeapon's `bloodLevel`, 0 for the others (NOT PORTED: a bag's, the
 /// sum over the parts it covers)
-fn blood_level(i: &InventoryItem) -> Result<f32, Fail> {
+pub(super) fn blood_level(i: &InventoryItem) -> Result<f32, Fail> {
     Ok(match &i.kind {
         ItemKind::Clothing(c, _) => c.blood_level.unwrap_or(0.0),
         ItemKind::Weapon(w) => w.blood_level,

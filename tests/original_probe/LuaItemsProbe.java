@@ -96,12 +96,56 @@ public final class LuaItemsProbe {
         inv.AddItem("Base.Thread").setCurrentUses(1);
     }
 
+    /** luacraft: tools and materials of the hand recipes, some of them in the bag, in the states a recipe tests. */
+    static void materials(ItemContainer inv, ItemContainer bag) {
+        fill(inv, "Base.Plank", "Base.Plank", "Base.Plank", "Base.Plank", "Base.Log", "Base.Saw", "Base.Scissors", "Base.Sheet",
+            "Base.Sheet", "Base.RippedSheets", "Base.RippedSheets", "Base.RippedSheets", "Base.RippedSheetsDirty", "Base.Rope",
+            "Base.Twine", "Base.TreeBranch2", "Base.TreeBranch2", "Base.LongStick", "Base.SharpedStone", "Base.FlatStone",
+            "Base.StoneAxeHead", "Base.NailsBox", "Base.ScrewsBox", "Base.Bullets9mmBox", "Base.TinOpener", "Base.TinnedBeans",
+            "Base.CannedCorn", "Base.CannedCorn", "Base.WaterBottle", "Base.PopBottle", "Base.Whiskey", "Base.Bandage", "Base.Disinfectant",
+            "Base.Needle", "Base.Thread", "Base.DuctTape", "Base.HuntingKnife", "Base.Bread", "Base.Cheese", "Base.Tomato", "Base.Lettuce",
+            "Base.Bowl", "Base.Notebook", "Base.SheetPaper2", "Base.Torch", "Base.Newspaper", "Base.Pistol", "Base.9mmClip",
+            "Base.Jacket_Leather", "Base.Trousers_Denim", "Base.Shovel", "Base.Woodglue", "Base.Wire", "Base.Pot", "Base.Garbagebag",
+            "Base.Pillow", "Base.Money", "Base.CigarettePack", "Base.Matches", "Base.Flour2", "Base.BaseballBat");
+        fill(bag, "Base.Plank", "Base.RippedSheets", "Base.Nails", "Base.Nails", "Base.Nails", "Base.Nails", "Base.Nails", "Base.Screws",
+            "Base.Thread", "Base.TinnedBeans");
+        inv.AddItem("Base.Thread").setCurrentUses(1);
+        inv.AddItem("Base.CannedCorn").setFavorite(true);
+        inv.AddItem("Base.RippedSheets").setFavorite(true);
+    }
+
     public static void main(String[] args) {
         try {
             run(args);
         } catch (Throwable failure) {
             failure.printStackTrace(System.err);
             System.exit(1);
+        }
+    }
+
+    /**
+     * InputScript.itemTags is a HashSet of ItemTag, which has no hashCode of its own: the original's order changes from
+     * one run to the next, and with it the order of a line's items. Here each set keeps the order of its script line.
+     */
+    private static void orderTags() throws Exception {
+        java.lang.reflect.Field tags = zombie.scripting.entity.components.crafting.InputScript.class.getDeclaredField("itemTags");
+        tags.setAccessible(true);
+        for (var recipe : zombie.scripting.ScriptManager.instance.getAllCraftRecipes()) {
+            for (var input : recipe.getInputs()) {
+                for (var line : new zombie.scripting.entity.components.crafting.InputScript[] { input, input.getConsumeFromItemScript() }) {
+                    if (line == null) continue;
+                    var old = (java.util.Set<zombie.scripting.objects.ItemTag>) tags.get(line);
+                    if (old.size() < 2) continue;
+                    var ordered = new java.util.LinkedHashSet<zombie.scripting.objects.ItemTag>();
+                    String s = line.getOriginalLine();
+                    s = s.substring(s.indexOf("tags[") + 5);
+                    for (String tag : s.substring(0, s.indexOf("]")).split(";")) {
+                        ordered.add(zombie.scripting.objects.ItemTag.get(zombie.scripting.objects.ResourceLocation.of(tag)));
+                    }
+                    if (!ordered.equals(old)) throw new IllegalStateException(line.getOriginalLine());
+                    tags.set(line, ordered);
+                }
+            }
         }
     }
 
@@ -137,6 +181,7 @@ public final class LuaItemsProbe {
 
         if (args[2].contains("luabody")) hurt(player);
         if (args[2].contains("luatreatment")) medicine(inv, school);
+        if (args[2].contains("luacraft")) materials(inv, school);
 
         ByteBuffer bytes = ByteBuffer.allocate(1 << 20);
         player.save(bytes);
@@ -160,10 +205,15 @@ public final class LuaItemsProbe {
         PlayerInitProbe.seed(1L);
         player.load(ByteBuffer.wrap(data), IsoWorld.getWorldVersion());
 
-        if (args[2].contains("luatreatment")) {
+        if (args[2].contains("luatreatment") || args[2].contains("luacraft")) {
             // in the world (isExistInTheWorld), or no treatment gives experience
             player.square = zombie.iso.IsoGridSquare.getNew(IsoCell.getInstance(), null, (int) player.getX(), (int) player.getY(), (int) player.getZ());
             player.square.getMovingObjects().add(player);
+        }
+        // IsoWorld.init: the recipes get their items
+        if (args[2].contains("luacraft")) {
+            orderTags();
+            zombie.scripting.ScriptManager.instance.PostWorldDictionaryInit();
         }
 
         StringBuilder out = new StringBuilder();
@@ -180,6 +230,8 @@ public final class LuaItemsProbe {
             }
             return 0;
         });
+        // Item.InstanceItem runs a script's OnCreate on the game's thread only
+        zombie.GameWindow.gameThread = Thread.currentThread();
         var script = LuaCompiler.loadstring(Files.readString(Path.of(args[2])), "luaitems", LuaManager.env);
         Object[] r = LuaManager.caller.pcall(LuaManager.thread, script);
         if (r[0] != Boolean.TRUE) out.append("ERROR ").append(r[1]).append('\n');

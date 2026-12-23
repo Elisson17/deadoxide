@@ -3882,7 +3882,7 @@ The Info, Skills, Health, Protection and Temperature tabs run the game's own Lua
 - `IsoGridSquare.isFree` counts no moving objects: the session keeps none.
 - `isRecipeActuallyKnown(String)`, `InventoryItem.getDisplayName` and `setName`: without them an unidentified berry or
   mushroom in the inventory stopped `OnCreatePlayer`, and the inventory and character windows never appeared.
-  NOT PORTED: `isRecipeActuallyKnown(CraftRecipe)`, `isRecipeKnown`.
+  Their CraftRecipe forms: see "The crafting window".
 
 ## The tooltip and the icon of an item (2026-12-22)
 
@@ -4086,6 +4086,31 @@ The Info, Skills, Health, Protection and Temperature tabs run the game's own Lua
   chunkload, zombiehit, zombieattack, luaboot, luadoors, luaclient, newgamesave, worldinit, gameloading, ingame, luasupers,
   loadingsteps and msstartup identical; the engine, scene and client tests pass. `menucharacter` still differs in its last two
   frames, as before. Not checked: `tests/lua_require_parity.sh`, the browser build.
+
+## The crafting window (2026-12-23)
+
+The game's own `ISHandcraftWindow` runs over `lua/crafting/`: `CraftRecipe` with its input and output scripts, `CraftRecipeManager`,
+`HandcraftLogic`, `CraftRecipeData`, the recipe list and its nodes, `TimedActionScript`, the skin's elements, the player's recipes
+and `PlayerCraftHistory`, and the recipes' Lua-named Java functions (`recipe_code.rs`, `item_on_create.rs`).
+
+- Measured: `sh tools/oracle.sh luacraft`, 7852 lines identical to the original on one saved player who is given materials: every
+  recipe with its lines and what the player's things satisfy; categories, filters, search and sorting; inputs chosen by hand;
+  recipes crafted (items spent, kept, worn and made, experience, fluids); muscle strain; the history; the numbers the window asks
+  for; 35 new items of the `OnCreate` functions. The random generators start from the same seeds on both sides.
+- Seen in the port's window (1280x720, one save): the window opens, lists, filters and shows the icon grid; sawing a log runs its
+  progress bar, spends 1 log, gives 3 planks and Carpentry experience. The picture was not compared with the original's.
+- `TimedActionScript.applyMuscleStrain` keeps the original's sign: a skill over 2 takes stiffness away.
+- CORRECTED: `UIManager.render` sets `UIElement.stencilLevel` back to 0. It was left out as unread; closing the crafting window calls
+  its own `prerender`, and every other window stayed cut off afterwards. Test: `the_character_window_draws_every_tab`.
+- The icon `ItemCodeOnCreate` draws for a paper, a stock certificate or a nudie magazine is the item's (`forageinit`: the probe now
+  runs `OnCreate` as the game does) and is written with it (`InventoryItem.save`'s texture; tested by a drop and a pick-up).
+- CORRECTED: an item picked up from the ground lost its map object as soon as the square let go of it, and `transferItem` stopped with
+  an error when nothing else held it. The item keeps it until `setWorldItem(nil)`, as in the original.
+- NOT PORTED: workbenches and crafting in entities (`CraftBench`, `CraftLogic`, their windows), building; live animals as items;
+  `setKnowAllRecipes`, `isFavouriteRecipe`, `makeCoffee`, `shotgunSawnoff`, the cut from a can, sitting on the ground; the titles,
+  authors and recipes most `ItemCodeOnCreate` functions write (books, magazines, photos). PLACEHOLDER: it is never too dark to
+  read, and no open fire is near.
+- UNKNOWN: the presets of a new radio (the probe has no radio channels), the icon of a recipe group.
 
 ## The tile definitions and the climate of a loading world (2026-12-23)
 

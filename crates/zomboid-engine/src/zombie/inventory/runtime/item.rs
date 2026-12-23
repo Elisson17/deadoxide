@@ -335,6 +335,8 @@ pub struct FirearmData {
 /// zombie.inventory.InventoryItem (and its subclass fields in `kind`).
 #[derive(Clone, Debug)]
 pub struct LiveItem {
+    /// The components of an item of `World::session`, as GameEntity.saveEntity writes them: (component id, bytes)
+    pub components: Vec<(i16, Vec<u8>)>,
     /// The item script (`scriptItem`): an index into the scripts' items.
     pub script: usize,
     pub item_type: ItemType,
@@ -549,7 +551,9 @@ impl LiveItem {
                 | ItemType::Map
                 | ItemType::KeyRing
                 | ItemType::Moveable
-        ) {
+                | ItemType::Radio
+        ) || (item_type == ItemType::Radio && scripts.is_none_or(|s| s.radio_channels.is_none()))
+        {
             return Err(unported(format!("item class {item_type:?}")));
         }
         let display = match item.get("displayName") {
@@ -558,6 +562,7 @@ impl LiveItem {
         };
         let module = item.module.clone();
         let mut it = LiveItem {
+            components: Vec::new(),
             script,
             item_type,
             kind: match item_type {
@@ -881,6 +886,18 @@ impl LiveItem {
             }
             ItemType::KeyRing => {
                 it.kind = Kind::RuntimeKeyRing;
+            }
+            ItemType::Radio => {
+                let channels = scripts.and_then(|s| s.radio_channels);
+                let channels = channels.ok_or("not ported: a radio without the channel lists")?;
+                let device = super::radio::device_data(item, channels, rand);
+                // Radio.ReadFromWorldSprite: the sprite's CustomItem is not looked up (NOT PORTED; no radio's sprite is
+                // checked for IsMoveAble here)
+                let moveable = MoveableData {
+                    world_sprite: text(item, "worldObjectSprite").unwrap_or_default(),
+                    ..MoveableData::default()
+                };
+                it.kind = Kind::Radio(Box::new(moveable), Box::new(device));
             }
             ItemType::Moveable => {
                 let mut mv = MoveableData::default();

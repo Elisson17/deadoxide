@@ -49,6 +49,10 @@ pub trait Userdata {
     fn class(&self) -> &'static JavaClass;
     fn java_to_string(&self) -> String;
     fn as_any(&self) -> &dyn Any;
+    /// The value as its own Rust type behind an `Rc`, for the classes that hand it out.
+    fn as_any_rc(self: Rc<Self>) -> Option<Rc<dyn Any>> {
+        None
+    }
 }
 
 /// A `java.lang.Class` as far as the VM uses it: its name, superclass and interfaces (the breadth-first search of
