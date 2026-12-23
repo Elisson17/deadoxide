@@ -358,12 +358,8 @@ impl App {
             log::debug!("session frame: input {before:.1?}, saved world {world:.1?}, UI {ui:.1?}");
         }
         self.upload_animated();
-        // SoundManager.Update (once per GameWindow frame): the music with the session's music state
-        let sm = self.session.loading.sound;
-        crate::sound::with(|s| {
-            s.menu_driven = true;
-            s.update_music(&sm);
-        });
+        // SoundManager.Update (once per GameWindow frame)
+        self.session.update_sound();
         for e in self.session.boot_errors.drain(..) {
             eprintln!("ingame (not ported yet): {e}");
         }
@@ -496,12 +492,8 @@ impl App {
         // no world scene yet: a zoom asked for here must not wait for it
         self.session.take_world_requests();
         let mut pixels_changed = self.upload_animated();
-        // SoundManager.Update (once per GameWindow frame): the music with the session's music state
-        let sm = self.session.loading.sound;
-        crate::sound::with(|s| {
-            s.menu_driven = true;
-            s.update_music(&sm);
-        });
+        // SoundManager.Update (once per GameWindow frame)
+        self.session.update_sound();
         // VideoTexture.RenderFrame's glTexImage2D: the menu video's new frame into its TextureID
         if let Some(v) = self.session.video() {
             if v.serial != self.video_serial && !v.rgba.is_empty() {
@@ -1463,6 +1455,7 @@ pub fn run(
             eprintln!("boot (not ported yet): {e}");
         }
         let mut session = session;
+        crate::sound::attach(&mut session);
         session.enable_avatar_previews();
         // Dev flags for a hands-free run of the whole start (`--menu-save <Sandbox save folder name>` goes straight to the
         // loading screen of that save in the cache dir, as Continue does; `--auto-click` clicks "click to start" the

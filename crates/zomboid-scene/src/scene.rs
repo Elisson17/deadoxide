@@ -3711,6 +3711,8 @@ pub struct DoorTarget {
     matching_key: bool,
     next_locked: bool,
     next_locked_by_key: bool,
+    /// the player's key opened the lock ("Unlock" is heard)
+    unlocked_with_key: bool,
     thumpable: bool,
     garage: bool,
     double_door: bool,
@@ -3719,6 +3721,25 @@ pub struct DoorTarget {
 }
 
 impl DoorTarget {
+    /// zombie.iso.objects.IsoDoor.ToggleDoorActual / IsoThumpable.ToggleDoorActual: the suffixes given to
+    /// playDoorSound, in order (a door opened with the key plays "Open" twice, as the original).
+    pub fn sounds(&self) -> Vec<&'static str> {
+        let mut out = Vec::new();
+        if self.unlocked_with_key {
+            out.push("Unlock");
+            if !self.thumpable {
+                out.push("Open");
+            }
+        }
+        match self.outcome {
+            DoorOutcome::Toggle => out.push(if self.open { "Close" } else { "Open" }),
+            DoorOutcome::Locked => out.push("Locked"),
+            DoorOutcome::Barricaded | DoorOutcome::Obstructed => out.push("Blocked"),
+            DoorOutcome::UnknownObstruction | DoorOutcome::IncompleteGroup => {}
+        }
+        out
+    }
+
     pub fn approach(self) -> (i32, i32, i32) {
         self.start
     }
@@ -4092,6 +4113,7 @@ fn checked_door(
     let mut next_locked = d.locked;
     let mut next_locked_by_key = d.locked_by_key;
     let mut matching_key = false;
+    let mut unlocked_with_key = false;
     // The original does not query obstructions until after the lock gates.
     let obstructed = || -> Result<bool, String> {
         if let Some(group) = &group {
@@ -4137,6 +4159,7 @@ fn checked_door(
             DoorOutcome::Locked
         } else {
             if next_locked_by_key && matching_key {
+                unlocked_with_key = true;
                 next_locked = false;
                 next_locked_by_key = false;
             }
@@ -4170,6 +4193,7 @@ fn checked_door(
             DoorOutcome::Locked
         } else {
             if !d.open && (next_locked_by_key || custom_lock) && matching_key {
+                unlocked_with_key = true;
                 next_locked = false;
                 next_locked_by_key = false;
             }
@@ -4223,6 +4247,7 @@ fn checked_door(
         matching_key,
         next_locked,
         next_locked_by_key,
+        unlocked_with_key,
         thumpable,
         garage,
         double_door,
@@ -7740,6 +7765,48 @@ impl Scene {
         o.collided_this_frame = false;
         o.collided_door_north = None;
         Ok(())
+    }
+
+    /// zombie.iso.objects.IsoDoor.getSoundPrefix (IsoThumpable's is the same) and IsoCurtain.getSoundPrefix, of the
+    /// object's closed sprite
+    pub fn sound_prefix(&self, at: (i32, i32, i32), index: usize) -> Option<String> {
+        use zomboid_engine::zombie::core::properties::iso_property_type::{
+            CURTAIN_SOUND, DOOR_SOUND,
+        };
+        let st = self.state.as_ref()?;
+        let of = |sprite: Option<_>, key: &str| {
+            let sprite = st.world.sprites.sprite(sprite?);
+            sprite.properties.get(&st.world.alias, key)
+        };
+        match &st
+            .get_grid_square(at.0, at.1, at.2)?
+            .objects
+            .get(index)?
+            .kind
+        {
+            ObjectKind::IsoCurtain(c) => Some(
+                of(c.closed_sprite, CURTAIN_SOUND)
+                    .map_or("CurtainShort".into(), |s| format!("Curtain{s}")),
+            ),
+            ObjectKind::IsoDoor(d) => {
+                Some(of(d.closed_sprite, DOOR_SOUND).unwrap_or("WoodDoor").into())
+            }
+            ObjectKind::IsoThumpable(t) => Some(
+                of(t.closed_sprite, DOOR_SOUND)
+                    .unwrap_or("WoodDoor")
+                    .into(),
+            ),
+            _ => None,
+        }
+    }
+
+    /// square.getRoom().getRoomDef().getArea() (None without a room)
+    pub fn room_area(&self, at: (i32, i32, i32)) -> Option<f32> {
+        let st = self.state.as_ref()?;
+        let sq = st.get_grid_square(at.0, at.1, at.2)?;
+        let grid = &st.world.meta_grid;
+        let room = grid.iso_rooms.get(sq.room?)?;
+        Some(grid.room(room.def).get_area() as f32)
     }
 
     /// zombie.characters.IsoGameCharacter.calculateBaseSpeed / calculateWalkSpeed: query the
