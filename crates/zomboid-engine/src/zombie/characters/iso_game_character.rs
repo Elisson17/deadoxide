@@ -120,6 +120,30 @@ pub struct Xp {
 }
 
 impl Xp {
+    /// Takes over what changed between `before` and `now`, two moments of another copy: the experience as a difference
+    /// (the character may have gained some since), the levels and the books' multipliers as they are now.
+    pub fn take_changes(&mut self, before: &Xp, now: &Xp) {
+        self.total_xp += now.total_xp - before.total_xp;
+        for (perk, xp) in &now.xp_map {
+            let by = xp - before.xp_map.get(perk).copied().unwrap_or(0.0);
+            if by != 0.0 {
+                *self.xp_map.entry(perk.clone()).or_insert(0.0) += by;
+            }
+        }
+        if now.level != before.level {
+            self.level = now.level;
+        }
+        if now.lastlevel != before.lastlevel {
+            self.lastlevel = now.lastlevel;
+        }
+        if now.perk_list != before.perk_list {
+            self.perk_list.clone_from(&now.perk_list);
+        }
+        if now.xp_map_multiplier != before.xp_map_multiplier {
+            self.xp_map_multiplier.clone_from(&now.xp_map_multiplier);
+        }
+    }
+
     /// zombie.characters.IsoGameCharacter.XP.save(ByteBuffer): traits, total XP, level, perk XP,
     /// perk levels and multiplier entries. BTreeMap key order differs from Java HashMap for multiple keys.
     pub fn save(&self, traits: &CharacterTraits, output: &mut ByteBufferWriter) {

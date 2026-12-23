@@ -243,6 +243,8 @@ pub struct ChunkTables {
     pub lotpack_cache: Option<(std::path::PathBuf, Vec<u8>)>,
     /// The item factory of `replace_chunk`, made by its first chunk
     pub item_factory: Option<crate::zombie::inventory::inventory_item_factory::ItemFactoryTables>,
+    /// The script lookups of the items the Lua makes, made by its first item
+    pub item_scripts: Option<crate::zombie::inventory::runtime::world::ScriptLookups>,
 }
 
 impl Default for WorldLoad {
@@ -1431,6 +1433,7 @@ impl Session<'_> {
             recorded_media_lua,
             lotpack_cache: None,
             item_factory: None,
+            item_scripts: None,
         };
         if new_game {
             *self.load.tables_without_dictionary.borrow_mut() = Some(Box::new(tables));
@@ -1556,6 +1559,7 @@ impl Session<'_> {
                     recorded_media_lua,
                     lotpack_cache,
                     item_factory: _,
+                    item_scripts: _,
                 } = &mut **t;
                 let mut items = InventoryItemFactory::new(
                     dictionary,

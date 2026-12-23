@@ -51,6 +51,7 @@
 //! HAND-SPLICED (2026-12-22): zombie.ui.ObjectTooltip (302), its Layout (303) and LayoutItem (304), from the same
 //! measurement via tools/lua_expose_classes.d/item-tooltip.txt.
 //! HAND-SPLICED (2026-12-22): the classes of tools/lua_expose_classes.d/new-game-rules.txt and new-world-state.txt from the same measurement.
+//! HAND-SPLICED (2026-12-22): the classes of tools/lua_expose_classes.d/treatment.txt (312 to 318) from the same measurement.
 #![allow(clippy::all)]
 //! HAND-SPLICED (2026-12-10): ResourceLocation, ItemVisual and ClothingItem are from the Windows luaexpose
 //! measurement via tools/lua_expose_classes.d/character-customization.txt and the generator scratch output.
@@ -62,7 +63,7 @@ use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 312] = [
+pub static JAVA_CLASSES: [JavaClass; 319] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -377,10 +378,17 @@ pub static JAVA_CLASSES: [JavaClass; 312] = [
     JavaClass { name: "zombie.core.stash.StashSystem", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.core.stash.Stash", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.core.stash.StashBuilding", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.entity.ComponentType", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.entity.components.fluids.Fluid", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.entity.components.fluids.FluidCategory", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.entity.components.fluids.FluidContainer", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.entity.components.fluids.FluidType", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.entity.components.fluids.PoisonEffect", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.entity.components.fluids.SealedFluidProperties", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 277] = [
+pub static CLASSES: [Exposed; 284] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -2319,6 +2327,55 @@ pub static CLASSES: [Exposed; 277] = [
         has_metatable: true,
         statics: &[("class", S::Class), ("new", S::Method(1))],
         methods: &[("getName", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 312,
+        global: Some("ComponentType"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("values", S::Method(1)), ("valueOf", S::Method(2)), ("getBitsFor", S::Method(1)), ("FromClass", S::Method(1)), ("GetList", S::Method(1)), ("FromId", S::Method(1)), ("ReleaseComponent", S::Method(1)), ("Attributes", S::Enum(312, "Attributes", 0)), ("FluidContainer", S::Enum(312, "FluidContainer", 1)), ("SpriteConfig", S::Enum(312, "SpriteConfig", 2)), ("Lua", S::Enum(312, "Lua", 3)), ("Parts", S::Enum(312, "Parts", 4)), ("Signals", S::Enum(312, "Signals", 5)), ("Script", S::Enum(312, "Script", 6)), ("UiConfig", S::Enum(312, "UiConfig", 7)), ("CraftLogic", S::Enum(312, "CraftLogic", 8)), ("FurnaceLogic", S::Enum(312, "FurnaceLogic", 9)), ("TestComponent", S::Enum(312, "TestComponent", 10)), ("MashingLogic", S::Enum(312, "MashingLogic", 11)), ("DryingLogic", S::Enum(312, "DryingLogic", 12)), ("MetaTag", S::Enum(312, "MetaTag", 13)), ("Resources", S::Enum(312, "Resources", 14)), ("CraftBench", S::Enum(312, "CraftBench", 15)), ("CraftRecipe", S::Enum(312, "CraftRecipe", 16)), ("Durability", S::Enum(312, "Durability", 17)), ("DryingCraftLogic", S::Enum(312, "DryingCraftLogic", 18)), ("ContextMenuConfig", S::Enum(312, "ContextMenuConfig", 19)), ("SpriteOverlayConfig", S::Enum(312, "SpriteOverlayConfig", 20)), ("CraftBenchSounds", S::Enum(312, "CraftBenchSounds", 21)), ("WallCoveringConfig", S::Enum(312, "WallCoveringConfig", 22)), ("Undefined", S::Enum(312, "Undefined", 23)), ("MAX_ID_INDEX", S::Object(124, ""))],
+        methods: &[("isAddToEngine", 1), ("isRenderLast", 1), ("CreateComponentFromScript", 1), ("isRunInMeta", 1), ("CreateComponentScript", 1), ("GetComponentClass", 1), ("isValidGameEntityType", 1), ("GetID", 1), ("CreateComponent", 1), ("name", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("compareTo", 2), ("describeConstable", 1), ("getDeclaringClass", 1), ("ordinal", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 313,
+        global: Some("Fluid"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("Init", S::Method(1)), ("saveFluid", S::Method(1)), ("loadFluid", S::Method(1)), ("Reset", S::Method(1)), ("getAllFluidItemsDebug", S::Method(1)), ("PreReloadScripts", S::Method(1)), ("getAllFluids", S::Method(1)), ("FluidsInitialized", S::Method(1)), ("Get", S::Method(2)), ("Water", S::Object(313, "")), ("TaintedWater", S::Object(313, "")), ("Petrol", S::Object(313, "")), ("Alcohol", S::Object(313, "")), ("PoisonPotent", S::Object(313, "")), ("Beer", S::Object(313, "")), ("Whiskey", S::Object(313, "")), ("SodaPop", S::Object(313, "")), ("Coffee", S::Object(313, "")), ("Tea", S::Object(313, "")), ("Wine", S::Object(313, "")), ("Bleach", S::Object(313, "")), ("Blood", S::Object(313, "")), ("Honey", S::Object(313, "")), ("Mead", S::Object(313, "")), ("Acid", S::Object(313, "")), ("SpiffoJuice", S::Object(313, "")), ("SecretFlavoring", S::Object(313, "")), ("CarbonatedWater", S::Object(313, "")), ("CleaningLiquid", S::Object(313, "")), ("CowMilk", S::Object(313, "")), ("SheepMilk", S::Object(313, "")), ("AnimalBlood", S::Object(313, "")), ("AnimalGrease", S::Object(313, "")), ("Dye", S::Object(313, "")), ("HairDye", S::Object(313, "")), ("AnimalMilk", S::Object(313, ""))],
+        methods: &[("toString", 1), ("getInstance", 1), ("getProperties", 1), ("getDisplayName", 1), ("getScript", 1), ("getColor", 1), ("getFluidType", 1), ("getFluidTypeString", 1), ("getCategories", 1), ("getTranslatedNameLower", 1), ("canBlendWith", 1), ("isPoisonous", 1), ("getPoisonInfo", 1), ("isVanilla", 1), ("isCategory", 1), ("getTranslatedName", 1), ("equals", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 314,
+        global: Some("FluidCategory"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("values", S::Method(1)), ("valueOf", S::Method(2)), ("FromId", S::Method(1)), ("getList", S::Method(1)), ("Beverage", S::Enum(314, "Beverage", 0)), ("Alcoholic", S::Enum(314, "Alcoholic", 1)), ("Hazardous", S::Enum(314, "Hazardous", 2)), ("Medical", S::Enum(314, "Medical", 3)), ("Industrial", S::Enum(314, "Industrial", 4)), ("Colors", S::Enum(314, "Colors", 5)), ("Dyes", S::Enum(314, "Dyes", 6)), ("HairDyes", S::Enum(314, "HairDyes", 7)), ("Paint", S::Enum(314, "Paint", 8)), ("Fuel", S::Enum(314, "Fuel", 9)), ("Poisons", S::Enum(314, "Poisons", 10)), ("Water", S::Enum(314, "Water", 11))],
+        methods: &[("getName", 1), ("getId", 1), ("name", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("compareTo", 2), ("describeConstable", 1), ("getDeclaringClass", 1), ("ordinal", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 315,
+        global: Some("FluidContainer"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("GetTransferReason", S::Method(2)), ("Transfer", S::Method(3)), ("DisposeContainer", S::Method(1)), ("CreateContainer", S::Method(1)), ("CanTransfer", S::Method(1)), ("MAX_FLUIDS", S::Object(124, "")), ("DEF_CONTAINER_NAME", S::Str("FluidContainer")), ("DEFAULT_TRANSFER_RATE", S::Object(126, ""))],
+        methods: &[("load", 1), ("copy", 1), ("isEmpty", 1), ("contains", 1), ("getProperties", 1), ("save", 1), ("transferTo", 2), ("transferFrom", 2), ("setCapacity", 1), ("setNonSavedFieldsFromItemScript", 1), ("getColor", 1), ("isTainted", 1), ("getAmount", 1), ("isPureFluid", 1), ("getTransferRate", 1), ("isQualifiesForMetaStorage", 1), ("isMixture", 1), ("unseal", 1), ("getFreeCapacity", 1), ("getPrimaryFluid", 1), ("removeFluid", 5), ("isWaterOnlySource", 1), ("getRatioForFluid", 1), ("adjustSpecificFluidAmount", 1), ("adjustAmount", 1), ("isPoisonous", 1), ("getPoisonEffect", 1), ("canPlayerEmpty", 1), ("isHiddenAmount", 1), ("isFilledWithCleanWater", 1), ("copyFluidsFrom", 1), ("getCustomDrinkSound", 1), ("getContainerName", 1), ("isMultiTileMoveable", 1), ("isPrimaryFluid", 1), ("setCanPlayerEmpty", 1), ("setInputLocked", 1), ("setWhitelist", 1), ("setContainerName", 1), ("setRainCatcher", 1), ("getWhitelist", 1), ("getBlacklist", 1), ("getPoisonRatio", 1), ("isPerceivedFluidToPlayer", 1), ("isTaintedStatusKnown", 1), ("isPrimaryFluidType", 2), ("getFilledRatio", 1), ("getPrimaryFluidAmount", 1), ("getSpecificFluidAmount", 1), ("getTranslatedContainerName", 1), ("isWaterSource", 1), ("DoTooltip", 2), ("isCategory", 1), ("isFull", 1), ("getUiName", 1), ("addFluid", 3), ("Empty", 2), ("getCapacity", 1), ("canAddFluid", 1), ("createFluidSample", 3), ("isAllCategory", 1), ("isInputLocked", 1), ("unsealIfNotFull", 1), ("getRainCatcher", 1), ("toString", 1), ("getComponentType", 1), ("getOwner", 1), ("isValid", 1), ("getComponent", 1), ("isAddedToEngine", 1), ("isRenderLast", 1), ("getRenderLastPriority", 1), ("getGameEntity", 1), ("sendServerPacketTo", 1), ("isRunningInMeta", 1), ("isValidOwnerType", 1), ("dumpContentsInSquare", 1), ("isNoContainerOrEmpty", 1), ("getUsingPlayer", 1), ("isUsingPlayer", 1), ("equals", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 316,
+        global: Some("FluidType"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("values", S::Method(1)), ("valueOf", S::Method(2)), ("FromNameLower", S::Method(1)), ("containsNameLowercase", S::Method(1)), ("getAllFluidName", S::Method(1)), ("FromId", S::Method(1)), ("Water", S::Enum(316, "Water", 0)), ("Petrol", S::Enum(316, "Petrol", 1)), ("RubbingAlcohol", S::Enum(316, "RubbingAlcohol", 2)), ("TaintedWater", S::Enum(316, "TaintedWater", 3)), ("Beer", S::Enum(316, "Beer", 4)), ("Whiskey", S::Enum(316, "Whiskey", 5)), ("SodaPop", S::Enum(316, "SodaPop", 6)), ("Coffee", S::Enum(316, "Coffee", 7)), ("Tea", S::Enum(316, "Tea", 8)), ("Wine", S::Enum(316, "Wine", 9)), ("Bleach", S::Enum(316, "Bleach", 10)), ("Blood", S::Enum(316, "Blood", 11)), ("Honey", S::Enum(316, "Honey", 12)), ("Mead", S::Enum(316, "Mead", 13)), ("Acid", S::Enum(316, "Acid", 14)), ("SpiffoJuice", S::Enum(316, "SpiffoJuice", 15)), ("SecretFlavoring", S::Enum(316, "SecretFlavoring", 16)), ("CarbonatedWater", S::Enum(316, "CarbonatedWater", 17)), ("CowMilk", S::Enum(316, "CowMilk", 18)), ("SheepMilk", S::Enum(316, "SheepMilk", 19)), ("CleaningLiquid", S::Enum(316, "CleaningLiquid", 20)), ("AnimalBlood", S::Enum(316, "AnimalBlood", 21)), ("AnimalGrease", S::Enum(316, "AnimalGrease", 22)), ("Dye", S::Enum(316, "Dye", 23)), ("HairDye", S::Enum(316, "HairDye", 24)), ("Paint", S::Enum(316, "Paint", 25)), ("PoisonWeak", S::Enum(316, "PoisonWeak", 26)), ("PoisonNormal", S::Enum(316, "PoisonNormal", 27)), ("PoisonStrong", S::Enum(316, "PoisonStrong", 28)), ("PoisonPotent", S::Enum(316, "PoisonPotent", 29)), ("AnimalMilk", S::Enum(316, "AnimalMilk", 30)), ("Modded", S::Enum(316, "Modded", 31)), ("None", S::Enum(316, "None", 32))],
+        methods: &[("getId", 1), ("getDisplayName", 1), ("toStringLower", 1), ("name", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("compareTo", 2), ("describeConstable", 1), ("getDeclaringClass", 1), ("ordinal", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 317,
+        global: Some("PoisonEffect"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("values", S::Method(1)), ("valueOf", S::Method(2)), ("FromLevel", S::Method(1)), ("FromNameLower", S::Method(1)), ("containsNameLowercase", S::Method(1)), ("None", S::Enum(317, "None", 0)), ("Mild", S::Enum(317, "Mild", 1)), ("Medium", S::Enum(317, "Medium", 2)), ("Severe", S::Enum(317, "Severe", 3)), ("Extreme", S::Enum(317, "Extreme", 4)), ("Deadly", S::Enum(317, "Deadly", 5))],
+        methods: &[("getLevel", 1), ("getPlayerEffect", 1), ("toStringLower", 1), ("name", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("compareTo", 2), ("describeConstable", 1), ("getDeclaringClass", 1), ("ordinal", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 318,
+        global: Some("SealedFluidProperties"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("Str_Fatigue", S::Str("Fatigue")), ("Str_Hunger", S::Str("Hunger")), ("Str_Stress", S::Str("Stress")), ("Str_Thirst", S::Str("Thirst")), ("Str_Unhappy", S::Str("Unhappy")), ("Str_Calories", S::Str("Calories")), ("Str_Carbohydrates", S::Str("Carbohydrates")), ("Str_Lipids", S::Str("Lipids")), ("Str_Proteins", S::Str("Proteins")), ("Str_Alcohol", S::Str("Alcohol")), ("Str_Flu", S::Str("FluReduction")), ("Str_Pain", S::Str("PainReduction")), ("Str_Endurance", S::Str("EnduranceChange")), ("Str_FoodSickness", S::Str("FoodSicknessChange")), ("new", S::Method(1))],
+        methods: &[("load", 1), ("save", 1), ("getLipids", 1), ("getPoison", 1), ("getAlcohol", 1), ("getStressChange", 1), ("getProteins", 1), ("getFoodSicknessChange", 1), ("getCarbohydrates", 1), ("getFluReduction", 1), ("getEnduranceChange", 1), ("getThirstChange", 1), ("getFatigueChange", 1), ("getHungerChange", 1), ("getPainReduction", 1), ("getCalories", 1), ("getUnhappyChange", 1), ("hasProperties", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
     },
 ];
 

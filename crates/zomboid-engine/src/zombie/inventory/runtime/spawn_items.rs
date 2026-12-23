@@ -128,8 +128,8 @@ fn set_name(w: &mut World, item: ItemId, name: String) {
 }
 
 impl World<'_> {
-    /// `ItemContainer.AddItem(String type)` for a script whose `OnCreate` is one of the `ItemCodeOnCreate` ID card
-    /// functions: `InventoryItemFactory.CreateItem` draws the item, then `initialiseItem` runs the OnCreate (here
+    /// `ItemContainer.AddItem(String type)` for a script whose `OnCreate` is `ItemCodeOnCreate.onCreateRandomColor` or
+    /// one of its ID card functions: `InventoryItemFactory.CreateItem` draws the item, then `initialiseItem` runs the OnCreate (here
     /// natively), then the container takes the item. Any other OnCreate stays unported (`add_item_type`).
     pub fn add_item_type_native_on_create(
         &mut self,
@@ -145,6 +145,23 @@ impl World<'_> {
         let Some(on_create) = on_create else {
             return self.add_item_type(c, type_name);
         };
+        // ItemCodeOnCreate.onCreateRandomColor(item): setCustomColor(item, Colors.GetRandomColor())
+        if on_create == "ItemCodeOnCreate.onCreateRandomColor" && !self.scripts.is_obsolete(si) {
+            let colors = crate::zombie::core::colors::Colors::new();
+            let mut on_create = |item: &mut LiveItem, rand: &mut RandAbstract<Random>| {
+                let pick = rand.next_range(0, colors.get_colors_count() as i32 - 1);
+                let color = colors
+                    .get_color_from_index(pick)
+                    .ok_or("Colors.GetRandomColor out of range")?;
+                let color = colors.color_at(color);
+                item.col = [color.r, color.g, color.b, color.a];
+                (item.color_red, item.color_green, item.color_blue) = (color.r, color.g, color.b);
+                item.custom_color = true;
+                Ok(())
+            };
+            let item = self.create_item_with_on_create(type_name, &mut on_create)?;
+            return Ok(item.map(|item| self.take_created(c, item)));
+        }
         let female = match on_create.as_str() {
             "ItemCodeOnCreate.onCreateIDCard" => None,
             "ItemCodeOnCreate.onCreateIDCardFemale" => Some(true),
@@ -178,10 +195,15 @@ impl World<'_> {
         let Some(item) = self.create_item_with_on_create(type_name, &mut on_create)? else {
             return Ok(None);
         };
+        Ok(Some(self.take_created(c, item)))
+    }
+
+    /// The container's side of `ItemContainer.AddItem` for a new item.
+    fn take_created(&mut self, c: ContainerId, item: ItemId) -> ItemId {
         self.items[item].container = Some(c);
         self.containers[c].items.push(item);
         self.add_to_process_items(item);
-        Ok(Some(item))
+        item
     }
 }
 

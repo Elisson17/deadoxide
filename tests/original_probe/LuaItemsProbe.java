@@ -83,6 +83,19 @@ public final class LuaItemsProbe {
         ((zombie.inventory.types.Clothing) player.getInventory().getFirstType("Gloves_LeatherGloves")).setCondition(0);
     }
 
+    /** luatreatment: what the treatments of the Health tab use, some of it in the bag. */
+    static void medicine(ItemContainer inv, ItemContainer bag) {
+        fill(inv, "Base.Bandage", "Base.Bandage", "Base.AlcoholBandage", "Base.RippedSheetsDirty", "Base.RippedSheets", "Base.RippedSheets",
+            "Base.Bandaid", "Base.Disinfectant", "Base.AlcoholWipes", "Base.Whiskey", "Base.WaterBottle", "Base.Needle", "Base.Thread",
+            "Base.SutureNeedle", "Base.SutureNeedle", "Base.Tweezers", "Base.Splint", "Base.Plank", "Base.TreeBranch2",
+            "Base.PlantainCataplasm", "Base.ComfreyCataplasm", "Base.WildGarlicCataplasm", "Base.AlcoholedCottonBalls",
+            "Base.DenimStrips", "Base.LeatherStrips");
+        fill(bag, "Base.Bandage", "Base.SutureNeedleHolder");
+        inv.AddItem("Base.Bandage").setInfected(true);
+        // one use left: the next one empties it
+        inv.AddItem("Base.Thread").setCurrentUses(1);
+    }
+
     public static void main(String[] args) {
         try {
             run(args);
@@ -123,6 +136,7 @@ public final class LuaItemsProbe {
         ((zombie.inventory.types.Food) inv.AddItem("Base.BerryGeneric1")).setPoisonPower(12);
 
         if (args[2].contains("luabody")) hurt(player);
+        if (args[2].contains("luatreatment")) medicine(inv, school);
 
         ByteBuffer bytes = ByteBuffer.allocate(1 << 20);
         player.save(bytes);
@@ -146,9 +160,24 @@ public final class LuaItemsProbe {
         PlayerInitProbe.seed(1L);
         player.load(ByteBuffer.wrap(data), IsoWorld.getWorldVersion());
 
+        if (args[2].contains("luatreatment")) {
+            // in the world (isExistInTheWorld), or no treatment gives experience
+            player.square = zombie.iso.IsoGridSquare.getNew(IsoCell.getInstance(), null, (int) player.getX(), (int) player.getY(), (int) player.getZ());
+            player.square.getMovingObjects().add(player);
+        }
+
         StringBuilder out = new StringBuilder();
         LuaManager.env.rawset("emit", (se.krka.kahlua.vm.JavaFunction) (frame, n) -> {
             out.append(frame.get(0)).append('\n');
+            return 0;
+        });
+        LuaManager.env.rawset("reseed", (se.krka.kahlua.vm.JavaFunction) (frame, n) -> {
+            try {
+                ForageInitProbe.seed(zombie.core.random.RandStandard.INSTANCE, 1);
+                ForageInitProbe.seed(zombie.core.random.RandLua.INSTANCE, 2);
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
             return 0;
         });
         var script = LuaCompiler.loadstring(Files.readString(Path.of(args[2])), "luaitems", LuaManager.env);

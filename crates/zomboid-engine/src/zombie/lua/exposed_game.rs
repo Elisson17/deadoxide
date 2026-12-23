@@ -1188,6 +1188,26 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             want_args(n, true, 0)?;
             with_sandbox_option(s, cf, |o, i| ret(cf, o.value_as_object(i)))
         },
+        // The same classes' setValue: a number or a boolean; one out of range is logged and not taken
+        (
+            "zombie.SandboxOptions$BooleanSandboxOption"
+            | "zombie.SandboxOptions$DoubleSandboxOption"
+            | "zombie.SandboxOptions$IntegerSandboxOption"
+            | "zombie.SandboxOptions$EnumSandboxOption",
+            "setValue",
+        ) => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let (owner, i) = option_owner(cf)?;
+            let of = owner.as_any().downcast_ref::<SandboxOptionsObject>();
+            let mut options = of.ok_or_else(npe)?.0.borrow_mut();
+            match (options.get_type(i), cf.get(1)) {
+                ("boolean", v @ Object::Boolean(_)) => options.set_value_from_object(i, &v),
+                ("boolean", o) => return Err(super::exposed_methods::type_error("boolean", &o)),
+                (_, v @ Object::Number(_)) => options.set_value_from_object(i, &v),
+                (_, o) => return Err(super::exposed_methods::type_error("double", &o)),
+            }
+            Ok(0)
+        },
         // StringConfigOption.getSplitCSVList: `valueCacheSet`
         ("zombie.SandboxOptions$StringSandboxOption", "getSplitCSVList") => |_, _, cf, n| {
             want_args(n, true, 0)?;

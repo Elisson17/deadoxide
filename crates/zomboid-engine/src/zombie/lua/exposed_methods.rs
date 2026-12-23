@@ -107,6 +107,8 @@ pub struct State {
     pub world_state: RefCell<super::world_state::WorldState>,
     /// zombie.characters.HaloTextHelper's statics
     pub halo_text: RefCell<super::new_game_player::HaloText>,
+    /// zombie.entity.components.fluids.Fluid's objects
+    pub fluids: super::fluid_container::Fluids,
     /// ErosionMain.instance
     pub erosion: RefCell<Option<crate::zombie::erosion::erosion_main::ErosionMain>>,
     /// SearchMode.instance (made by getInstance, null again after reset)
@@ -491,6 +493,9 @@ pub fn static_object(
     class: &'static JavaClass,
     id: &'static str,
 ) -> R<Object> {
+    if owner == class.name && owner == "zombie.entity.components.fluids.Fluid" {
+        return Ok(super::fluid_container::static_field(statics, field));
+    }
     // Colors' Color fields: the colour instances of its tables
     if owner == "zombie.core.Colors" {
         if let Some(o) = super::exposed_colors::static_field(statics, field, id) {
@@ -775,6 +780,9 @@ pub fn global(name: &str) -> Option<Imp> {
         return Some(f);
     }
     if let Some(f) = super::exposed_map_zones::global(name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_xp::global(name) {
         return Some(f);
     }
     if let Some(f) = super::new_game_player::global(name) {
@@ -1176,6 +1184,9 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::world_state::static_method(class, name) {
         return Some(f);
     }
+    if let Some(f) = super::fluid_container::static_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::new_game_player::static_method(class, name) {
         return Some(f);
     }
@@ -1378,6 +1389,9 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         return Some(f);
     }
     if let Some(f) = super::timed_action::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::fluid_container::instance_method(class, name) {
         return Some(f);
     }
     if let Some(f) = super::exposed_body::instance_method(class, name) {

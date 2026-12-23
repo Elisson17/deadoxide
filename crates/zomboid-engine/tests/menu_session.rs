@@ -1838,6 +1838,29 @@ fn inventory_windows_draw_and_the_pause_menu_dims_the_world() {
     s.run_lua("getPlayer():getStats():set(CharacterStat.HUNGER, 0.5)")
         .expect("hunger");
     assert!(s.player_changes(&live).is_some());
+    // so does a treatment: the bandage and the experience on top of what the simulated player gained meanwhile
+    s.sync_player(&live).expect("sync");
+    s.run_lua(
+        "local p = getPlayer() p:getBodyDamage():getBodyPart(BodyPartType.Hand_L):setBandaged(true, 4, false, 'Base.Bandage') \
+         addXpNoMultiplier(p, Perks.Doctor, 5)",
+    )
+    .expect("a treatment");
+    let changes = s.player_changes(&live).expect("the treatment");
+    let (i, before, now) = &changes.parts[0];
+    assert_eq!((changes.parts.len(), *i, now.bandaged), (1, 0, true));
+    let mut part = live.body_damage.body_parts[0].clone();
+    part.health = 90.0;
+    part.take_changes(before, now);
+    assert_eq!((part.bandage_life, part.health), (4.0, 90.0));
+    let (before, now) = changes.xp.as_ref().expect("the experience");
+    let mut xp = live.xp.clone();
+    *xp.xp_map.entry("Doctor".into()).or_insert(0.0) += 2.0;
+    xp.take_changes(before, now);
+    let doctor = |x: &zomboid_engine::zombie::characters::iso_game_character::Xp| {
+        x.xp_map.get("Doctor").copied().unwrap_or(0.0)
+    };
+    assert_eq!(doctor(&xp), doctor(&live.xp) + 7.0);
+    s.sync_player(&live).expect("sync");
     for (x, y, lua) in [
         (
             at[0],

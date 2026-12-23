@@ -5,20 +5,25 @@ use super::exposed_character::{
     body_part_type_arg, owner, owner_index, part_object, BODY_DAMAGE, BODY_PART,
 };
 use super::exposed_methods::{
-    bool_arg, npe, ret, ret_bool, ret_float, ret_int, ret_str, type_error, want_args,
+    bool_arg, float_arg, int_arg, npe, ret, ret_bool, ret_float, ret_int, ret_str, string_arg,
+    type_error, want_args,
 };
-use super::exposed_player::{script_of, IsoPlayerObject};
+use super::exposed_player::{has_trait, script_of, IsoPlayerObject};
 use super::exposer::{Fail, Imp, JavaObject, JavaStatics};
+use crate::org::uncommons::maths::random::cellular_automaton_rng::CellularAutomatonRng;
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
+use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
 use crate::se::krka::kahlua::vm::object::Object;
-use crate::zombie::characters::body_damage::body_part::BodyPart;
+use crate::zombie::characters::body_damage::body_part::{BodyPart, BodySandbox};
 use crate::zombie::characters::body_damage::body_part_type as bpt;
 use crate::zombie::characters::body_damage::metabolics::Metabolics;
 use crate::zombie::characters::body_damage::thermoregulator::{ThermalNode, Thermoregulator, CORE};
 use crate::zombie::core::math::pz_math::{clamp, lerp};
+use crate::zombie::core::random::rand_abstract::RandAbstract;
 use crate::zombie::inventory::inventory_item::ItemKind;
 use crate::zombie::inventory::item_picker_roll::{script_complex, script_float};
+use crate::zombie::sandbox_options::Value;
 use std::rc::Rc;
 
 pub const XP: &str = "zombie.characters.IsoGameCharacter$XP";
@@ -28,9 +33,9 @@ const PERK: &str = "zombie.characters.skills.PerkFactory$Perk";
 
 pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     match class {
-        XP => xp_method(name),
+        XP => xp_method(name).or_else(|| super::exposed_xp::xp_method(name)),
         BODY_DAMAGE => body_damage_method(name),
-        BODY_PART => body_part_method(name),
+        BODY_PART => body_part_method(name).or_else(|| body_part_setter(name)),
         THERMOREGULATOR => thermoregulator_method(name),
         THERMAL_NODE => thermal_node_method(name),
         "zombie.audio.MusicIntensityConfig" => music_method(name),
@@ -131,6 +136,20 @@ fn bandage_needed_damage_level(b: &BodyPart) -> f32 {
     damage * b.damage_scaler
 }
 
+/// A BodyPart getter: `$f` of the receiver's part.
+macro_rules! of_part {
+    ($ret:ident, $f:expr) => {
+        |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let (p, i) = owner_index(cf, BODY_PART)?;
+            let player = p.player.borrow();
+            let parts = &player.character.body_damage.body_parts;
+            let f: fn(&BodyPart) -> _ = $f;
+            $ret(cf, f(parts.get(i).ok_or_else(npe)?))
+        }
+    };
+}
+
 fn body_damage_method(name: &str) -> Option<Imp> {
     Some(match name {
         // BodyDamage.HasInjury: a BodyPart's HasInjury
@@ -164,22 +183,294 @@ fn body_damage_method(name: &str) -> Option<Imp> {
             };
             ret(cf, o)
         },
+        // BodyDamage.SetBandaged: the part's setBandaged
+        "SetBandaged" => |_, _, cf, n| {
+            want_args(n, true, 5)?;
+            let p = owner(cf, BODY_DAMAGE)?;
+            let (i, bandaged) = (int_arg(cf, 1)?, bool_arg(cf, 2)?);
+            let (life, alcoholic) = (float_arg(cf, 3)?, bool_arg(cf, 4)?);
+            let bandage_type = string_arg(cf, 5)?;
+            let mut player = p.player.borrow_mut();
+            let parts = &mut player.character.body_damage.body_parts;
+            let part = usize::try_from(i).ok().and_then(|i| parts.get_mut(i));
+            part.ok_or_else(npe)?
+                .set_bandaged_with(bandaged, life, alcoholic, bandage_type);
+            Ok(0)
+        },
         _ => return None,
     })
 }
 
-/// A BodyPart getter: `$f` of the receiver's part.
-macro_rules! of_part {
-    ($ret:ident, $f:expr) => {
-        |_, _, cf, n| {
-            want_args(n, true, 0)?;
-            let (p, i) = owner_index(cf, BODY_PART)?;
-            let player = p.player.borrow();
-            let parts = &player.character.body_damage.body_parts;
-            let f: fn(&BodyPart) -> _ = $f;
-            $ret(cf, f(parts.get(i).ok_or_else(npe)?))
+/// Changes the receiver BodyPart.
+fn change(cf: &FrameRef, f: impl FnOnce(&mut BodyPart)) -> super::exposer::Ret {
+    let (p, i) = owner_index(cf, BODY_PART)?;
+    let mut player = p.player.borrow_mut();
+    let parts = &mut player.character.body_damage.body_parts;
+    f(parts.get_mut(i).ok_or_else(npe)?);
+    Ok(0)
+}
+
+/// What a wound's draws read: `Rand`, the healer traits (fast, slow) of `parentChar` and the sandbox options.
+struct Wound<'a> {
+    rand: &'a mut RandAbstract<CellularAutomatonRng>,
+    healer: (bool, bool),
+    sandbox: BodySandbox,
+}
+
+fn change_with_rand(
+    s: &Rc<JavaStatics>,
+    t: &mut KahluaThread,
+    cf: &FrameRef,
+    f: impl FnOnce(&mut BodyPart, Wound),
+) -> super::exposer::Ret {
+    let sandbox = {
+        let options = super::exposed_methods::sandbox_options_instance(s, t)?;
+        let options = options.0.borrow();
+        let get = |name: &str| options.get_int(name).ok_or_else(npe);
+        BodySandbox {
+            transmission: get("ZombieLore.Transmission")?,
+            mortality: get("ZombieLore.Mortality")?,
+            injury_severity: get("InjurySeverity")?,
         }
     };
+    let client = s.state.client.borrow().clone().ok_or_else(npe)?;
+    let (p, _) = owner_index(cf, BODY_PART)?;
+    let healer = (
+        has_trait(&p, &["fasthealer"]),
+        has_trait(&p, &["slowhealer"]),
+    );
+    let rand = &mut *client.rand_standard.borrow_mut();
+    change(cf, |b| {
+        f(
+            b,
+            Wound {
+                rand,
+                healer,
+                sandbox,
+            },
+        )
+    })
+}
+
+/// zombie.characters.BodyDamage.BodyPart.generateFracture: nothing with the BoneFracture option off
+fn generate_fracture(
+    s: &Rc<JavaStatics>,
+    t: &mut KahluaThread,
+    cf: &FrameRef,
+    time: f32,
+) -> super::exposer::Ret {
+    let options = super::exposed_methods::sandbox_options_instance(s, t)?;
+    if !matches!(
+        options.0.borrow().get("BoneFracture"),
+        Some(Value::Boolean(true))
+    ) {
+        return Ok(0);
+    }
+    let (p, i) = owner_index(cf, BODY_PART)?;
+    let old = {
+        let player = p.player.borrow();
+        let parts = &player.character.body_damage.body_parts;
+        parts.get(i).ok_or_else(npe)?.fracture_time
+    };
+    if old <= 0.0 && time > 0.0 {
+        super::timed_action::play_sound(s, &p, "FirstAidFracture".into())?;
+    }
+    change(cf, |b| b.fracture_time = time)
+}
+
+/// A BodyPart setter of one argument.
+macro_rules! set_part {
+    ($arg:ident, $f:expr) => {
+        |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = $arg(cf, 1)?;
+            let f: fn(&mut BodyPart, _) = $f;
+            change(cf, |b| f(b, v))
+        }
+    };
+}
+
+/// zombie.characters.BodyDamage.BodyPart's setters, as ISHealthPanel's timed actions and the debug menus call them
+fn body_part_setter(name: &str) -> Option<Imp> {
+    Some(match name {
+        "IsBleedingStemmed" => of_part!(ret_bool, |b| b.is_bleeding_stemmed),
+        "IsCauterized" => of_part!(ret_bool, |b| b.is_cauterized),
+        "manipulatingUsername" => |_, _, cf, n| part_text(cf, n, |b| &b.manipulating_username),
+        "setManipulatingUsername" => set_part!(string_arg, |b, v| b.manipulating_username = v),
+        "setBandageType" => set_part!(string_arg, |b, v| b.bandage_type = v),
+        "setSplintItem" => set_part!(string_arg, |b, v| b.splint_item = v),
+        "setHaveGlass" => set_part!(bool_arg, |b, v| b.have_glass = v),
+        "setInfectedWound" => set_part!(bool_arg, |b, v| b.infected_wound = v),
+        "setBleeding" => set_part!(bool_arg, BodyPart::set_bleeding),
+        "setDeepWounded" => set_part!(bool_arg, BodyPart::set_deep_wounded),
+        "setNeedBurnWash" => set_part!(bool_arg, BodyPart::set_need_burn_wash),
+        "setGetBandageXp" => set_part!(bool_arg, |b, v| b.get_bandage_xp = v),
+        "setGetStitchXp" => set_part!(bool_arg, |b, v| b.get_stitch_xp = v),
+        "setGetSplintXp" => set_part!(bool_arg, |b, v| b.get_splint_xp = v),
+        "SetInfected" => set_part!(bool_arg, |b, v| b.is_infected = v),
+        "SetFakeInfected" => set_part!(bool_arg, |b, v| b.is_fake_infected = v),
+        "SetBleedingStemmed" => set_part!(bool_arg, |b, _| {
+            if b.bleeding {
+                b.bleeding = false;
+                b.is_bleeding_stemmed = true;
+            }
+        }),
+        "SetCauterized" => set_part!(bool_arg, |b, v| {
+            b.is_cauterized = v;
+            if v {
+                b.bleeding = false;
+                b.is_bleeding_stemmed = false;
+                b.deep_wounded = false;
+                b.bandaged = false;
+            }
+        }),
+        "SetHealth" => set_part!(float_arg, |b, v| b.health = v),
+        "AddHealth" => set_part!(float_arg, BodyPart::add_health),
+        // BodyPart.AddDamage: ReduceHealth
+        "ReduceHealth" | "AddDamage" => set_part!(float_arg, BodyPart::reduce_health),
+        "setBiteTime" => set_part!(float_arg, |b, v| b.bite_time = v),
+        "setDeepWoundTime" => set_part!(float_arg, |b, v| b.deep_wound_time = v),
+        "setFractureTime" => set_part!(float_arg, |b, v| b.fracture_time = v),
+        "setBurnTime" => set_part!(float_arg, |b, v| b.burn_time = v),
+        "setStitchTime" => set_part!(float_arg, |b, v| b.stitch_time = v),
+        "setAlcoholLevel" => set_part!(float_arg, |b, v| b.alcohol_level = v),
+        "setAdditionalPain" => set_part!(float_arg, |b, v| b.additional_pain = v),
+        "setSplintFactor" => set_part!(float_arg, |b, v| b.splint_factor = v),
+        "setLastTimeBurnWash" => set_part!(float_arg, |b, v| b.last_time_burn_wash = v),
+        "setBandageLife" => set_part!(float_arg, BodyPart::set_bandage_life),
+        "setBleedingTime" => set_part!(float_arg, BodyPart::set_bleeding_time),
+        "setScratchTime" => set_part!(float_arg, BodyPart::set_scratch_time),
+        "setCutTime" => set_part!(float_arg, BodyPart::set_cut_time),
+        "setWoundInfectionLevel" => set_part!(float_arg, BodyPart::set_wound_infection_level),
+        "setStiffness" => set_part!(float_arg, BodyPart::set_stiffness),
+        "setWetness" => set_part!(float_arg, BodyPart::set_wetness),
+        "setPlantainFactor" => set_part!(float_arg, BodyPart::set_plantain_factor),
+        "setComfreyFactor" => set_part!(float_arg, BodyPart::set_comfrey_factor),
+        "setGarlicFactor" => set_part!(float_arg, BodyPart::set_garlic_factor),
+        "setSplint" => |_, _, cf, n| {
+            want_args(n, true, 2)?;
+            let (splint, factor) = (bool_arg(cf, 1)?, float_arg(cf, 2)?);
+            change(cf, |b| b.set_splint(splint, factor))
+        },
+        "RestoreToFullHealth" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            change(cf, BodyPart::restore_to_full_health)
+        },
+        // BodyPart.setBandaged(boolean, float[, boolean, String])
+        "setBandaged" => |_, _, cf, n| {
+            let (bandaged, life) = (bool_arg(cf, 1)?, float_arg(cf, 2)?);
+            if n == 5 {
+                let (alcoholic, of) = (bool_arg(cf, 3)?, string_arg(cf, 4)?);
+                return change(cf, |b| b.set_bandaged_with(bandaged, life, alcoholic, of));
+            }
+            want_args(n, true, 2)?;
+            change(cf, |b| b.set_bandaged(bandaged, life))
+        },
+        "setStitched" => |s, t, cf, n| {
+            want_args(n, true, 1)?;
+            let v = bool_arg(cf, 1)?;
+            change_with_rand(s, t, cf, |b, w| b.set_stitched_with_rand(v, w.rand))
+        },
+        "setHaveBullet" => |s, t, cf, n| {
+            want_args(n, true, 2)?;
+            let (v, doctor) = (bool_arg(cf, 1)?, int_arg(cf, 2)?);
+            change_with_rand(s, t, cf, |b, w| {
+                b.set_have_bullet(v, doctor, w.rand, w.healer, w.sandbox.injury_severity)
+            })
+        },
+        // BodyPart.damageFromFirearm: `setHaveBullet(true, 0)`
+        "damageFromFirearm" => |s, t, cf, n| {
+            want_args(n, true, 1)?;
+            float_arg(cf, 1)?;
+            change_with_rand(s, t, cf, |b, w| {
+                b.set_have_bullet(true, 0, w.rand, w.healer, w.sandbox.injury_severity)
+            })
+        },
+        "setBurned" => |s, t, cf, n| {
+            want_args(n, true, 0)?;
+            change_with_rand(s, t, cf, |b, w| {
+                b.set_burned(w.rand, w.sandbox.injury_severity)
+            })
+        },
+        // BodyPart.SetBitten(boolean[, boolean])
+        "SetBitten" => |s, t, cf, n| {
+            let bitten = bool_arg(cf, 1)?;
+            if n == 3 {
+                let infected = bool_arg(cf, 2)?;
+                return change_with_rand(s, t, cf, |b, w| {
+                    b.set_bitten_infected(bitten, infected, w.sandbox)
+                });
+            }
+            want_args(n, true, 1)?;
+            change_with_rand(s, t, cf, |b, w| {
+                b.set_bitten(bitten, w.rand, w.healer, w.sandbox)
+            })
+        },
+        // BodyPart.setCut(boolean[, boolean]): without the second, no infection
+        "setCut" => |s, t, cf, n| {
+            let cut = bool_arg(cf, 1)?;
+            let force = if n == 3 {
+                bool_arg(cf, 2)?
+            } else {
+                want_args(n, true, 1)?;
+                true
+            };
+            change_with_rand(s, t, cf, |b, w| {
+                b.set_cut(cut, force, w.rand, w.healer, w.sandbox)
+            })
+        },
+        "setScratched" => |s, t, cf, n| {
+            want_args(n, true, 2)?;
+            let (scratched, force) = (bool_arg(cf, 1)?, bool_arg(cf, 2)?);
+            change_with_rand(s, t, cf, |b, w| {
+                b.set_scratched_with_rand(scratched, force, w.rand, w.healer, w.sandbox)
+            })
+        },
+        "SetScratchedWeapon" => |s, t, cf, n| {
+            want_args(n, true, 1)?;
+            let v = bool_arg(cf, 1)?;
+            change_with_rand(s, t, cf, |b, w| {
+                b.set_scratched_weapon(v, w.rand, w.healer, w.sandbox.injury_severity)
+            })
+        },
+        // BodyPart.SetScratchedWindow: nothing for false
+        "SetScratchedWindow" => |s, t, cf, n| {
+            want_args(n, true, 1)?;
+            if !bool_arg(cf, 1)? {
+                return Ok(0);
+            }
+            change_with_rand(s, t, cf, |b, w| {
+                let (fast, slow) = w.healer;
+                b.set_scratched_window(w.rand, fast, slow, w.sandbox.injury_severity)
+            })
+        },
+        "generateDeepWound" => |s, t, cf, n| {
+            want_args(n, true, 0)?;
+            change_with_rand(s, t, cf, |b, w| {
+                let (fast, slow) = w.healer;
+                b.generate_deep_wound(w.rand, fast, slow, w.sandbox.injury_severity)
+            })
+        },
+        "generateDeepShardWound" => |s, t, cf, n| {
+            want_args(n, true, 0)?;
+            change_with_rand(s, t, cf, |b, w| {
+                let (fast, slow) = w.healer;
+                b.generate_deep_shard_wound(w.rand, fast, slow, w.sandbox.injury_severity)
+            })
+        },
+        "generateBleeding" => |s, t, cf, n| {
+            want_args(n, true, 0)?;
+            change_with_rand(s, t, cf, |b, w| {
+                b.generate_bleeding_with_rand(w.rand, w.sandbox.injury_severity)
+            })
+        },
+        "generateFracture" => |s, t, cf, n| {
+            want_args(n, true, 1)?;
+            let time = float_arg(cf, 1)?;
+            generate_fracture(s, t, cf, time)
+        },
+        _ => return None,
+    })
 }
 
 fn body_part_method(name: &str) -> Option<Imp> {

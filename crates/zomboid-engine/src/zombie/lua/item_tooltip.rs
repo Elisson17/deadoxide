@@ -18,6 +18,7 @@ use super::exposed_player::{
     actual_weight, contents_weight, has_trait, mod_data, unequipped_weight, IsoPlayerObject,
 };
 use super::exposer::{Fail, JavaStatics};
+use super::fluid_container::{poison_level, FluidFilter, FluidProperties};
 use super::instance_item::{instance_item, InstancedItemObject};
 use super::item_place::{character_of, container_of, item_of, not_ported, read_item};
 use super::object_tooltip::{highlights, measure, tooltip, LayoutObject, Rgba, Tooltip};
@@ -191,9 +192,15 @@ impl Attributes {
 pub struct FluidDef {
     pub color: [f32; 3],
     pub(super) display_name: String,
-    /// `poisonInfo != null`, and its `maxEffect` is not None (PoisonInfo.getPoisonEffect returns it)
+    /// `poisonInfo != null`: its `maxEffect` is not None
     pub(super) poisonous: bool,
+    /// The `maxEffect` of `poisonInfo` (PoisonInfo.getPoisonEffect returns it), "None" without one
+    pub(super) poison_effect: String,
     categories: Vec<String>,
+    /// `properties`: None when the script sets none
+    pub(super) properties: Option<FluidProperties>,
+    pub(super) blend_whitelist: Option<FluidFilter>,
+    pub(super) blend_blacklist: Option<FluidFilter>,
 }
 
 impl FluidDef {
@@ -221,7 +228,11 @@ pub(super) fn fluid_def(s: &Rc<JavaStatics>, name: &str) -> Result<Option<FluidD
                 color: [0.0, 0.0, 1.0],
                 display_name: String::new(),
                 poisonous: false,
+                poison_effect: "None".into(),
                 categories: Vec::new(),
+                properties: None,
+                blend_whitelist: None,
+                blend_blacklist: None,
             };
             let number = |v: &str| java::parse_float(v).ok_or_else(npe);
             let mut reference = None;
@@ -249,7 +260,37 @@ pub(super) fn fluid_def(s: &Rc<JavaStatics>, name: &str) -> Result<Option<FluidD
                 .flat_map(|c| &c.values)
                 .map(|v| java::trim(&v.string).to_string());
             d.categories = listed.filter(|c| !c.is_empty()).collect();
-            d.poisonous = (block.children.iter()).any(|c| c.r#type.eq_ignore_ascii_case("poison"));
+            let mut properties = FluidProperties::default();
+            for child in &block.children {
+                let kind = child.r#type.to_lowercase();
+                match kind.as_str() {
+                    "blendwhitelist" => {
+                        d.blend_whitelist = Some(FluidFilter::of_block(child, true));
+                    }
+                    "blendblacklist" => {
+                        d.blend_blacklist = Some(FluidFilter::of_block(child, false));
+                    }
+                    "properties" | "poison" => {
+                        for v in &child.values {
+                            let (k, val) = (java::trim(v.get_key()), java::trim(v.get_value()));
+                            if k.is_empty() || val.is_empty() {
+                                continue;
+                            }
+                            if kind == "properties" {
+                                properties.set(k, number(val)?);
+                            } else if k.eq_ignore_ascii_case("maxEffect") {
+                                d.poison_effect = val.to_string();
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            d.poisonous = d.poison_effect != "None";
+            if properties.has_properties() {
+                properties.poison = poison_level(&d.poison_effect) as f32 * 7.0;
+                d.properties = Some(properties);
+            }
             if let Some(c) =
                 reference.and_then(|r| super::exposed_colors::state(s).colors.get_color_by_name(&r))
             {

@@ -12,7 +12,7 @@ use zomboid_engine::se::krka::kahlua::vm::object::{
     classes, JavaClass, JavaFunction, Object, Throwable,
 };
 use zomboid_engine::zombie::core::random::rand_abstract::RandAbstract;
-use zomboid_engine::zombie::game_window::{RAND_LUA_SEED, RAND_STANDARD_SEED};
+use zomboid_engine::zombie::game_window::{ClientStartup, RAND_LUA_SEED, RAND_STANDARD_SEED};
 use zomboid_engine::zombie::lua::client_boot::MenuSession;
 use zomboid_engine::zombie::lua::exposed_player::IsoPlayerObject;
 use zomboid_engine::zombie::lua::exposer::JavaStatics;
@@ -35,7 +35,14 @@ fn copy_missing(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// itemtooltip's `drawn(full)`, `ready()` and `train(player)` (ItemTooltipProbe.java's).
+/// The two generators as the game starts them.
+fn reseed(client: &ClientStartup) {
+    let rand = |seed| RandAbstract::new(CellularAutomatonRng::new(seed));
+    *client.rand_standard.borrow_mut() = rand(RAND_STANDARD_SEED);
+    *client.rand_lua.borrow_mut() = rand(RAND_LUA_SEED);
+}
+
+/// itemtooltip's `drawn(full)`, `ready()` and `train(player)` (ItemTooltipProbe.java's), luatreatment's `reseed()`.
 struct Global(&'static str, Rc<JavaStatics>);
 
 impl JavaFunction for Global {
@@ -43,6 +50,12 @@ impl JavaFunction for Global {
         if self.0 == "ready" {
             if let Some(c) = self.1.state.client.borrow().as_ref() {
                 c.textures.borrow_mut().finish_loading();
+            }
+            return Ok(0);
+        }
+        if self.0 == "reseed" {
+            if let Some(c) = self.1.state.client.borrow().as_ref() {
+                reseed(c);
             }
             return Ok(0);
         }
@@ -119,14 +132,22 @@ pub fn session(root: &Path, scratch: &str, save: &Path) -> Result<MenuSession, S
     Ok(s)
 }
 
-fn luaitems(case: &str, root: &Path, scratch: &str, save: &Path, script: &Path) -> Result<String, String> {
+fn luaitems(
+    case: &str,
+    root: &Path,
+    scratch: &str,
+    save: &Path,
+    script: &Path,
+) -> Result<String, String> {
     let mut s = session(root, scratch, save)?;
     if case == "forageinit" {
         let client = s.lm.statics.state.client.borrow().clone();
         let client = client.ok_or("no client startup")?;
-        let rand = |seed| RandAbstract::new(CellularAutomatonRng::new(seed));
-        *client.rand_standard.borrow_mut() = rand(RAND_STANDARD_SEED);
-        *client.rand_lua.borrow_mut() = rand(RAND_LUA_SEED);
+        reseed(&client);
+    }
+    if case == "luatreatment" {
+        let f = Object::Function(Rc::new(Global("reseed", s.lm.statics.clone())));
+        KahluaTableImpl::rawset(&s.lm.env, Object::str("reseed"), f);
     }
     if case == "itemtooltip" {
         s.lm.statics
@@ -170,7 +191,13 @@ pub fn route(a: &[String]) -> Option<Result<String, String>> {
         [_, case, root, scratch, save, script]
             if matches!(
                 case.as_str(),
-                "luaitems" | "luasprites" | "luadoors" | "luabody" | "forageinit" | "itemtooltip"
+                "luaitems"
+                    | "luasprites"
+                    | "luadoors"
+                    | "luabody"
+                    | "luatreatment"
+                    | "forageinit"
+                    | "itemtooltip"
             ) =>
         {
             Some(luaitems(

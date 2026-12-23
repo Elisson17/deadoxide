@@ -12,7 +12,8 @@ use super::exposed_inventory_item::{question_texture, try_get_texture};
 use super::exposed_methods::{hash, npe, ret, ret_bool, ret_int, string_arg, this, want_args};
 use super::exposed_sprites::with_sprites;
 use super::exposer::{class_named, Fail, Imp, JavaStatics};
-use super::item_place::not_ported;
+use super::item_place::{loose_item, not_ported};
+use super::new_game_player::create_item_seeded;
 use crate::java;
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
 use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
@@ -37,6 +38,9 @@ pub struct InstancedItemObject {
     /// `item.id`, drawn after OnCreate
     pub id: Cell<i32>,
     texture: RefCell<Option<TextureRef>>,
+    /// `modelIndex`, and the look its texture was picked from
+    model_index: i32,
+    visual: Option<ItemVisual>,
     /// `table`: null until getModData
     mod_data: RefCell<Option<TableRef>>,
 }
@@ -58,6 +62,33 @@ impl Userdata for InstancedItemObject {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+}
+
+/// LuaManager.GlobalObject.instanceItem in a loaded world: the item, one of the session (it can go into a container).
+/// It has the model and the look drawn here. PLACEHOLDER: its other random state (condition, uses, fluids) comes from draws of its own, seeded with its id; an item the
+/// session cannot make, and a garment, stay as `instance_item` gives them.
+pub(super) fn instance_session_item(
+    s: &Rc<JavaStatics>,
+    t: &mut KahluaThread,
+    item_type: &str,
+) -> Result<Object, Fail> {
+    let made = instance_item(s, t, item_type)?;
+    let Object::Userdata(u) = &made else {
+        return Ok(made);
+    };
+    let Some(item) = u.as_any().downcast_ref::<InstancedItemObject>() else {
+        return Ok(made);
+    };
+    let id = item.id.get();
+    let Ok(Some(mut real)) = create_item_seeded(s, t, &item.full_type, id) else {
+        return Ok(made);
+    };
+    real.id = id;
+    real.model_index = item.model_index;
+    if item.visual.is_some() {
+        real.visual.clone_from(&item.visual);
+    }
+    Ok(Object::Userdata(loose_item(real)?))
 }
 
 /// The ported methods of an `InstancedItemObject`.
@@ -337,6 +368,8 @@ pub(super) fn instance_item(
             class: class_named(&format!("zombie.inventory.types.{class_name}")),
             id: Cell::new(0),
             texture: RefCell::new(texture),
+            model_index: d.model_index,
+            visual: asset.is_some().then_some(visual),
             mod_data: RefCell::new(None),
         });
         (item.clone(), Some(item))

@@ -323,10 +323,8 @@ impl InventoryItem {
 
     /// `InventoryItem.save` itself, without what the subclasses append.
     fn save_base(&self, output: &mut ByteBufferWriter, id_value: i32) -> Result<(), String> {
-        if self.components.is_some() || self.texture.is_some() {
-            return Err(not_ported(
-                "InventoryItem.save entity components or texture",
-            ));
+        if self.texture.is_some() {
+            return Err(not_ported("InventoryItem.save texture"));
         }
         output.put_short(self.registry_id);
         output.put(-1);
@@ -452,6 +450,16 @@ impl InventoryItem {
         }
         if self.is_initialised {
             bits.add_flags(33554432);
+        }
+        if let Some(components) = &self.components {
+            bits.add_flags(67108864);
+            // zombie.entity.GameEntity.saveEntity: a count, then one ByteBlock (its length, the id, the bytes) each
+            output.put(components.len() as i8);
+            for (id, bytes) in components {
+                output.put_int(bytes.len() as i32 + 2);
+                output.put_short(*id);
+                output.put_bytes(bytes);
+            }
         }
         if self.model_index > -1 {
             bits.add_flags(536870912);

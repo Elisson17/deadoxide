@@ -486,6 +486,22 @@ fn stack_method(name: &str) -> Option<Imp> {
             };
             ret_bool(cf, v)
         },
+        // Vector.remove(Object)
+        "remove" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let Object::Userdata(x) = cf.get(1) else {
+                return Err(not_ported("java.util.Stack.remove of an index"));
+            };
+            let u = this::<StackObject>(cf)?;
+            let s = u.as_any().downcast_ref::<StackObject>().ok_or_else(npe)?;
+            let mut all = s.0.borrow_mut();
+            let at =
+                (all.iter()).position(|o| matches!(o, Object::Userdata(y) if Rc::ptr_eq(&x, y)));
+            if let Some(at) = at {
+                all.remove(at);
+            }
+            ret_bool(cf, at.is_some())
+        },
         _ => return None,
     })
 }
@@ -824,6 +840,16 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         },
         // IsoGameCharacter.getVehicle: `vehicle`, null after IsoPlayer.load (a saved vehicle seat is restored when
         // the vehicle loads, NOT PORTED)
+        // IsoGameCharacter.isDriving: false out of a vehicle
+        "isDriving" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, {
+                if p.player.borrow().saved_vehicle.is_some() {
+                    return Err(not_ported("IsoGameCharacter.isDriving (a saved seat)"));
+                }
+                ret_bool(cf, false)
+            })
+        },
         "getVehicle" => |_, _, cf, n| {
             want_args(n, true, 0)?;
             player!(cf, p, {

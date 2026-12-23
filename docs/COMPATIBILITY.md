@@ -4056,3 +4056,34 @@ The Info, Skills, Health, Protection and Temperature tabs run the game's own Lua
   storyselect, luaboot, luagame, msstartup, menuscreens, mapzone, animalzones and chunkload identical. Engine tests pass but the
   path-dependent goldens `luagame` and `msstartup` in a worktree. Not checked: the client window, the `zomboid-client` /
   `zomboid-scene` build.
+
+## The treatment menu of the Health tab (2026-12-23)
+
+- Measured: `sh tools/oracle.sh luatreatment`, 3757 lines identical to the original on one saved player with fixed generators:
+  `tests/luatreatment_script.lua` wounds the 17 body parts, opens `ISHealthPanel:doBodyPartContextMenu` on each, runs 33 treatments
+  (bandage, sterilised and dirty bandages, disinfectants, stitches with needle and suture needle, glass, bullet, burn, splints, the three
+  poultices) through their timed actions, and prints the part, the items, the experience and the panic after each one. It also covers
+  every wound setter by `InjurySeverity` and by the healer traits, and `addXp` / `AddXP` by trait, sandbox multiplier and book multiplier.
+- Fluids: the FluidContainer of an item is the bytes of its component 2; every call reads them and a change writes them back
+  (`zombie/lua/fluid_container.rs`). The case compares three filled containers, 35 fluids alone (15 properties, colour, poison, names),
+  which of them blend with which, eleven mixed in one bottle, and `adjustAmount`, `adjustSpecificFluidAmount`, `removeFluid`,
+  `addFluid`, `copyFluidsFrom`, `Empty` and `setInputLocked`.
+- `InventoryItem.save` now writes the components of an item (it refused such an item before).
+- `instanceItem` in a loaded world gives an item of the session. PLACEHOLDER: its random state comes from a generator of its own seeded
+  with its id; a garment is still the menu's.
+- In the window, wounds, experience and traits changed by Lua go back to the simulated player (`PlayerChanges`): a field changed by both
+  in the same frame takes the Lua's value.
+- Checked in the window (one save, 1280x720, muted): a deep wound stitched and bandaged and a cut disinfected through the menu; the panel,
+  the figure, the items used and the Doctor experience follow. It showed what the case had not: `ItemTag.get` was missing (now compared,
+  with the menu without a plain needle), `AddItem` refused `ItemCodeOnCreate.onCreateRandomColor` (thread), and an item made by Lua
+  rebuilt every script lookup, so that the foraging start-up took minutes (`ChunkTables.item_scripts`, `item_factory` are kept now).
+- The timed actions call `rawget("update")` and the like without a test, as `LuaTimedActionNew` does: an action without one logs
+  "tried to call nil", as in the original.
+- NOT PORTED: `FluidInstance.mixColor`, `FluidConsume`, `FluidSample`, transfers between containers, `isMultiTileMoveable` of a Moveable;
+  `copyConditionStatesFrom` of an item with a head condition or a sharpness; using a drainable that lies on the floor;
+  `playerVoiceSound` is silent; the cheat submenu.
+- Checks: luatreatment, itemtooltip, luaitems, luabody, luasprites, saveplayer, forageinit, newgamerules, newworldstate, luagame, items,
+  itemcreate, inventory, invbytes, recipes, worlditem, body, savemeta, newgamedress, playerstart, climate, gametime, vehicles,
+  chunkload, zombiehit, zombieattack, luaboot, luadoors, luaclient, newgamesave, worldinit, gameloading, ingame, luasupers,
+  loadingsteps and msstartup identical; the engine, scene and client tests pass. `menucharacter` still differs in its last two
+  frames, as before. Not checked: `tests/lua_require_parity.sh`, the browser build.

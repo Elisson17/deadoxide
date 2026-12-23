@@ -5,14 +5,15 @@
 //!
 //! Ownership restructured, values kept: the fields are the same types on both sides (Stats, BodyDamage,
 //! CharacterTraits, Xp, Moodles, Nutrition, IsoMovingObject's position and direction). What a frame of the session (a
-//! finished meal, a Lua write) changes in the stats, the nutrition and what a food does to the body goes back as
-//! `PlayerChanges`, differences the simulated player adds before its next update. NOT PORTED: a Lua write to any other of
-//! these fields is replaced by the simulated player's value at the next frame; the inventory stays two models (the session's ItemContainer from the save, the
+//! finished meal, a treatment, a Lua write) changes in the stats, the nutrition, what a food does to the body, the body
+//! parts, the experience and the traits goes back as `PlayerChanges`, which the simulated player takes before its next
+//! update. NOT PORTED: a Lua write to any other of these fields is replaced by the simulated player's value at the next frame; the inventory stays two models (the session's ItemContainer from the save, the
 //! simulated player's PlayerInventory).
 use super::client_boot::MenuSession;
 use super::exposed_doors::{BehaviorResult, WorldRequest};
 use super::exposed_player::IsoPlayerObject;
 use crate::zombie::characters::body_damage::body_damage::BodyDamage;
+use crate::zombie::characters::body_damage::body_part::BodyPart;
 use crate::zombie::characters::body_damage::body_part_type;
 use crate::zombie::characters::body_damage::nutrition::Nutrition;
 use crate::zombie::characters::body_damage::thermoregulator::ClothingLayer;
@@ -102,6 +103,11 @@ pub struct PlayerChanges {
     pub metabolic_target: Option<f32>,
     /// what each thermal node wears, when it is not what the simulated player's nodes have
     pub clothing: Option<WornLayers>,
+    /// the body parts that changed, by index: as they were and as they are
+    pub parts: Vec<(usize, BodyPart, BodyPart)>,
+    /// the experience and the skill levels, as they were and as they are
+    pub xp: Option<(Xp, Xp)>,
+    pub traits: Option<CharacterTraits>,
 }
 
 /// By node (body part index), in the order worn.
@@ -132,7 +138,18 @@ impl PlayerChanges {
         n.set_carbohydrates(n.carbohydrates + carbohydrates);
         n.set_proteins(n.proteins + proteins);
         n.set_lipids(n.lipids + lipids);
+        if let Some((before, now)) = &self.xp {
+            p.xp.take_changes(before, now);
+        }
+        if let Some(traits) = &self.traits {
+            p.traits.clone_from(traits);
+        }
         let b = &mut p.body_damage;
+        for (i, before, now) in &self.parts {
+            if let Some(part) = b.body_parts.get_mut(*i) {
+                part.take_changes(before, now);
+            }
+        }
         b.pain_reduction += self.body[0];
         b.cold_reduction += self.body[1];
         b.health_from_food_timer = (b.health_from_food_timer + self.body[2]).max(0.0);
@@ -261,6 +278,10 @@ impl MenuSession {
         let (b, b0) = (meal_body(&c.body_damage), meal_body(&taken.body_damage));
         let nodes = taken.body_damage.thermoregulator.as_ref();
         let clothing = nodes.map(|t| self.worn_layers(p, t.nodes.len()));
+        let before = &taken.body_damage.body_parts;
+        let parts = (before.iter().zip(&c.body_damage.body_parts).enumerate())
+            .filter(|(_, (before, now))| before != now)
+            .map(|(i, (before, now))| (i, before.clone(), now.clone()));
         let changes = PlayerChanges {
             stats: std::array::from_fn(|i| by(c.stats.values[i], taken.stats.values[i])),
             nutrition: std::array::from_fn(|i| by(n[i], n0[i])),
@@ -269,9 +290,15 @@ impl MenuSession {
             metabolic_target: target(&c.body_damage)
                 .filter(|now| target(&taken.body_damage).is_none_or(|before| *now > before)),
             clothing: clothing.filter(|worn| *worn != layers(&taken.body_damage)),
+            parts: parts.collect(),
+            xp: (c.xp != taken.xp).then(|| (taken.xp.clone(), c.xp.clone())),
+            traits: (c.traits != taken.traits).then(|| c.traits.clone()),
         };
         if changes.metabolic_target.is_some()
             || changes.clothing.is_some()
+            || !changes.parts.is_empty()
+            || changes.xp.is_some()
+            || changes.traits.is_some()
             || changes.action_calories_modifier != taken.action_calories_modifier
         {
             return Some(changes);

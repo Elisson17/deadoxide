@@ -357,6 +357,29 @@ pub(super) fn method(class: &str, name: &str) -> Option<Imp> {
         "getHerbalistType" => text!("herbalistType"),
         "getFoodType" => text!("foodType"),
         "getReplaceOnDeplete" => text!("replaceOnDeplete"),
+        "getReplaceOnUse" => text!("replaceOnUse"),
+        "getBandagePower" => {
+            script!(ret_float, |_: &InventoryItem, i| script_float(
+                i,
+                "bandagePower"
+            ))
+        }
+        "getAlcoholPower" => {
+            script!(ret_float, |_: &InventoryItem, i| script_float(
+                i,
+                "alcoholPower"
+            ))
+        }
+        "isAlcoholic" => script!(ret_bool, |_: &InventoryItem, i| script_bool(i, "alcoholic")),
+        // GameEntity.hasComponent: false for null
+        "hasComponent" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let id = super::fluid_container::component_id(cf, 1)?;
+            let v = read_item(&item_arg(cf, 0)?, |i| {
+                Ok((i.components.iter().flatten()).any(|(c, _)| Some(*c) == id))
+            })?;
+            ret_bool(cf, v)
+        },
         "getReplaceOnDepleteFullType" => |s, _, cf, n| {
             want_args(n, true, 0)?;
             let v = with_script_and_all(s, &item_arg(cf, 0)?, |_, script, _| {
@@ -504,10 +527,7 @@ pub(super) fn method(class: &str, name: &str) -> Option<Imp> {
             if read_item(&u, |i| Ok(matches!(i.kind, ItemKind::Clothing(..))))? {
                 return Err(not_ported("Clothing.setUsedDelta"));
             }
-            let delta =
-                with_script_and_all(s, &u, |_, script, _| script_float(script, "useDelta"))?;
-            let uses = crate::java::math_round_f32(v.clamp(0.0, 1.0) / delta);
-            super::item_uses::set_uses_field(s, &u, uses)?;
+            super::item_uses::set_used_delta(s, &u, v)?;
             Ok(0)
         },
         // InventoryItem.isForceDropHeavyItem

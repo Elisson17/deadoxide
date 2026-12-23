@@ -95,6 +95,9 @@ pub struct FluidScript {
     pub hidden_amount: bool,
     pub container_name: Option<String>,
     pub custom_drink_sound: Option<String>,
+    pub fills_with_clean_water: bool,
+    pub rain_catcher: f32,
+    pub transfer_rate: f32,
     /// A `whitelist` or `blacklist` block is present.
     pub has_filter: bool,
 }
@@ -117,6 +120,9 @@ impl FluidScript {
             hidden_amount: false,
             container_name: None,
             custom_drink_sound: None,
+            fills_with_clean_water: false,
+            rain_catcher: 0.0,
+            transfer_rate: 1.0,
             has_filter: false,
         }
     }
@@ -159,6 +165,12 @@ impl FluidScript {
                                 Some(val.chars().filter(|c| !c.is_whitespace()).collect());
                         } else if java::equals_ignore_case(k, "CustomDrinkSound") {
                             f.custom_drink_sound = Some(val.to_owned());
+                        } else if java::equals_ignore_case(k, "FillsWithCleanWater") {
+                            f.fills_with_clean_water = java::equals_ignore_case(val, "true");
+                        } else if java::equals_ignore_case(k, "RainFactor") {
+                            f.rain_catcher = float(val)?;
+                        } else if java::equals_ignore_case(k, "TransferRate") {
+                            f.transfer_rate = float(val)?;
                         }
                     }
                 }

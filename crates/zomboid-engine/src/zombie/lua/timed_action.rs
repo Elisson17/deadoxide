@@ -42,7 +42,7 @@ pub struct ActionFields {
     /// AttachedItems of the group "Human": location and item, in the group's order. A save keeps only the items' slot:
     /// the hotbar's Lua attaches them again.
     attached: RefCell<Vec<(String, Rc<dyn Userdata>)>>,
-    sounds: RefCell<std::collections::HashMap<i64, String>>,
+    pub(super) sounds: RefCell<std::collections::HashMap<i64, String>>,
     /// IsoGameCharacter.effectiveEdibleBuffTimer and depressDelta
     pub(super) edible_buff_timer: Cell<f32>,
     pub(super) depress_delta: Cell<f32>,
@@ -1090,6 +1090,13 @@ pub(super) fn player_method(name: &str) -> Option<Imp> {
             let (p, id) = (player(cf)?, handle(cf, 1)?);
             p.actions.sounds.borrow_mut().remove(&id);
             Ok(0)
+        },
+        // IsoPlayer.playerVoiceSound: BaseCharacterSoundEmitter.playVocals, silent here (0)
+        "playerVoiceSound" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            player(cf)?;
+            string_arg(cf, 1)?;
+            ret_int(cf, 0)
         },
         // IsoGameCharacter.getClothingItem_Back: getWornItem(ItemBodyLocation.BACK)
         "getClothingItem_Back" => |_, _, cf, n| {

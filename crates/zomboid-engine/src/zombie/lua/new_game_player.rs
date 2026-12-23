@@ -15,6 +15,7 @@ use super::exposed_player::{has_trait, object, player_receiver, IsoPlayerObject}
 use super::exposer::{Fail, Imp, JavaObject, JavaStatics};
 use super::item_place::{item_of, not_ported};
 use super::timed_action::character_arg;
+use super::world_init_host::ChunkTables;
 use crate::java::Random;
 use crate::java_formatter::FormatArg;
 use crate::java_nio::{ByteBuffer, ByteBufferWriter};
@@ -29,7 +30,7 @@ use crate::zombie::game_window::{ClientStartup, Shared};
 use crate::zombie::inventory::inventory_item::{InventoryItem, ItemKind};
 use crate::zombie::inventory::inventory_item_factory::InventoryItemFactory;
 use crate::zombie::inventory::runtime::spawn_items::SpawnHost;
-use crate::zombie::inventory::runtime::world::{Scripts, World};
+use crate::zombie::inventory::runtime::world::{ScriptLookups, Scripts, World};
 use crate::zombie::iso::chunk_save::WORLD_VERSION;
 use crate::zombie::scripting::entity::components::crafting::craft_recipe::{
     CraftRecipe, RequiredSkill,
@@ -40,7 +41,7 @@ use crate::zombie::scripting::objects::resource_location::ResourceLocation;
 const FITNESS: &str = "zombie.characters.BodyDamage.Fitness";
 const HALO: &str = "zombie.characters.HaloTextHelper";
 const PERK: &str = "zombie.characters.skills.PerkFactory$Perk";
-const PERKS: &str = "zombie.characters.skills.PerkFactory$Perks";
+pub(super) const PERKS: &str = "zombie.characters.skills.PerkFactory$Perks";
 const PROFESSION: &str = "zombie.scripting.objects.CharacterProfession";
 
 /// zombie.characters.HaloTextHelper's statics.
@@ -63,14 +64,14 @@ fn lua(e: impl Into<String>) -> Fail {
     Fail::Lua(Throwable::runtime(e.into()))
 }
 
-fn client(s: &Rc<JavaStatics>) -> Result<Rc<ClientStartup>, Fail> {
+pub(super) fn client(s: &Rc<JavaStatics>) -> Result<Rc<ClientStartup>, Fail> {
     let client = s.state.client.borrow().clone();
     client
         .filter(|c| c.shared.get().is_some())
         .ok_or_else(|| not_ported("ScriptManager without a client's startup"))
 }
 
-fn shared(c: &ClientStartup) -> Result<&Shared, Fail> {
+pub(super) fn shared(c: &ClientStartup) -> Result<&Shared, Fail> {
     c.shared.get().ok_or_else(npe)
 }
 
@@ -79,7 +80,7 @@ fn debug_log(line: &str) {
     println!("{line}");
 }
 
-fn perk_level(p: &IsoPlayerObject, perk: &str) -> i32 {
+pub(super) fn perk_level(p: &IsoPlayerObject, perk: &str) -> i32 {
     let player = p.player.borrow();
     let list = &player.character.xp.perk_list;
     list.iter()
@@ -231,7 +232,7 @@ pub fn level_perk(
 }
 
 /// The PerkFactory.Perks constant of a perk id (they have the same names).
-fn perk_field(id: &str) -> &'static str {
+pub(super) fn perk_field(id: &str) -> &'static str {
     crate::zombie::characters::skills::perk_factory::PerkFactory::from_string(id)
 }
 
@@ -491,10 +492,21 @@ pub fn init_poisonous(rand: &mut dyn FnMut(i32, i32) -> i32, mushroom: bool) -> 
 /// as a save writes it and read back as the session's saved item, so that it is what the save would give.
 /// None: no such script, or an obsolete one. PLACEHOLDER: the item's draws come from a java.util.Random seeded by one
 /// draw of `Rand`, not from `Rand` itself (the runtime items take only that generator).
-fn create_item(
+pub(super) fn create_item(
     s: &Rc<JavaStatics>,
     thread: &mut KahluaThread,
     item_type: &str,
+) -> Result<Option<InventoryItem>, Fail> {
+    let seed = client(s)?.rand_standard.borrow_mut().next(i32::MAX);
+    create_item_seeded(s, thread, item_type, seed)
+}
+
+/// `create_item` with the seed of the item's own draws.
+pub(super) fn create_item_seeded(
+    s: &Rc<JavaStatics>,
+    thread: &mut KahluaThread,
+    item_type: &str,
+    seed: i32,
 ) -> Result<Option<InventoryItem>, Fail> {
     let client = client(s)?;
     let shared = shared(&client)?;
@@ -503,26 +515,38 @@ fn create_item(
             "not ported: ItemContainer.AddItem({item_type}): {e}"
         ))
     };
+    let sandbox = super::exposed_methods::sandbox_options_instance(s, thread)?;
+    let sandbox = sandbox.0.borrow().clone();
+    let survivors = super::exposed_boot::survivor_factory(s);
     let loaded = s.state.world_tables.borrow().clone();
     let made = s.state.new_world_tables.borrow().clone();
-    let loaded = loaded.as_ref().map(|t| t.borrow());
-    let made = made.as_ref().map(|t| t.borrow());
+    let mut loaded = loaded.as_ref().map(|t| t.borrow_mut());
+    let mut made = made.as_ref().map(|t| t.borrow_mut());
     let tables = match (
-        loaded.as_ref().and_then(|t| t.as_ref()),
-        made.as_ref().and_then(|t| t.as_ref()),
+        loaded.as_mut().and_then(|t| t.as_mut()),
+        made.as_mut().and_then(|t| t.as_mut()),
     ) {
         (Some(Ok(t)), _) | (_, Some(t)) => t,
         _ => return Err(unported("no world is loaded".into())),
     };
-    let sandbox = super::exposed_methods::sandbox_options_instance(s, thread)?;
-    let sandbox = sandbox.0.borrow().clone();
-    let scripts = Scripts::from_dictionary(&shared.scripts, &tables.dictionary);
-    let seed = client.rand_standard.borrow_mut().next(i32::MAX);
+    let ChunkTables {
+        sprites,
+        alias,
+        dictionary,
+        recorded_media,
+        recorded_media_lua,
+        item_factory,
+        item_scripts,
+        ..
+    } = &mut **tables;
+    let lookups = item_scripts
+        .take()
+        .unwrap_or_else(|| ScriptLookups::new(&shared.scripts));
+    let scripts = Scripts::from_lookups(&shared.scripts, lookups, dictionary);
     let mut world = World::new(&scripts, sandbox, 1.0, i64::from(seed));
     world.rand = RandAbstract::new(Random::new(i64::from(seed)));
     super::exposed_game_time::with_game_time(s, |g| world.game_time = g.clone());
     let root = world.new_container("none", 50);
-    let survivors = super::exposed_boot::survivor_factory(s);
     let id = {
         let mut translator = client.translator.borrow_mut();
         let mut host = SpawnHost {
@@ -531,20 +555,33 @@ fn create_item(
         };
         world.add_item_type_native_on_create(root, item_type, &mut host)
     };
-    let Some(id) = id.map_err(unported)? else {
-        return Ok(None);
-    };
     let mut out = ByteBufferWriter::new();
-    world.save_item_with_size(id, &mut out).map_err(unported)?;
-    let mut factory = InventoryItemFactory::new(
-        &tables.dictionary,
-        &shared.scripts,
-        tables.recorded_media.clone(),
-        &tables.recorded_media_lua,
-    );
-    factory.set_flatpack_sprites(&tables.sprites, &tables.alias);
+    let saved = id.and_then(|id| match id {
+        Some(id) => world.save_item_with_size(id, &mut out).map(|_| true),
+        None => Ok(false),
+    });
+    drop(world);
+    *item_scripts = Some(scripts.into_lookups());
+    if !saved.map_err(unported)? {
+        return Ok(None);
+    }
+    let factory = match item_factory.take() {
+        Some(made) => InventoryItemFactory::from_tables(dictionary, made),
+        None => {
+            let mut f = InventoryItemFactory::new(
+                dictionary,
+                &shared.scripts,
+                recorded_media.clone(),
+                recorded_media_lua,
+            );
+            f.set_flatpack_sprites(sprites, alias);
+            f
+        }
+    };
     let mut b = ByteBuffer::wrap(out.bytes());
-    InventoryItem::load_item(&mut b, WORLD_VERSION, &factory).map_err(unported)
+    let item = InventoryItem::load_item(&mut b, WORLD_VERSION, &factory);
+    *item_factory = Some(factory.into_tables());
+    item.map_err(unported)
 }
 
 /// zombie.inventory.ItemContainer.AddItem(String): the new item last in the container, or null.
@@ -688,10 +725,10 @@ fn name_after(s: &Rc<JavaStatics>, cf: &FrameRef, n: i32, monogram: bool) -> sup
     Ok(0)
 }
 
-type Rgb = [i32; 3];
+pub(super) type Rgb = [i32; 3];
 
 /// HaloTextHelper.getGoodColor / getBadColor: `(int)getR() * 255`, so 0 or 255.
-fn highlight(s: &Rc<JavaStatics>, good: bool) -> Rgb {
+pub(super) fn highlight(s: &Rc<JavaStatics>, good: bool) -> Rgb {
     let core = super::exposed_methods::core(s);
     let c = if good {
         &core.good_highlited_color
@@ -701,7 +738,7 @@ fn highlight(s: &Rc<JavaStatics>, good: bool) -> Rgb {
     [&c.r, &c.g, &c.b].map(|v| (v.get() as i32).wrapping_mul(255))
 }
 
-fn coloured(text: &str, [r, g, b]: Rgb) -> String {
+pub(super) fn coloured(text: &str, [r, g, b]: Rgb) -> String {
     format!("[col={r},{g},{b}]{text}[/]")
 }
 
@@ -726,7 +763,7 @@ fn add_text_with_arrow(
 }
 
 /// zombie.characters.HaloTextHelper.addText(IsoPlayer, String, String): queued unless it is over the head or queued.
-fn add_text(s: &Rc<JavaStatics>, p: &IsoPlayerObject, text: &str, separator: &str) {
+pub(super) fn add_text(s: &Rc<JavaStatics>, p: &IsoPlayerObject, text: &str, separator: &str) {
     let mut h = s.state.halo_text.borrow_mut();
     let num = p.player_index as usize;
     if std::mem::take(&mut h.ignore_overhead_check_once) {
@@ -777,7 +814,7 @@ fn halo_text(
 }
 
 /// A PerkFactory.Perk argument's id.
-fn perk_arg(cf: &FrameRef, i: i32) -> Result<&'static str, Fail> {
+pub(super) fn perk_arg(cf: &FrameRef, i: i32) -> Result<&'static str, Fail> {
     match cf.get(i) {
         Object::Userdata(u) if u.class().name == PERK => {
             let o = u.as_any().downcast_ref::<JavaObject>().ok_or_else(npe)?;

@@ -689,7 +689,7 @@ pub fn global(name: &str) -> Option<Imp> {
         "instanceItem" => |s, t, cf, n| {
             static_args(n, 1)?;
             let item_type = string_arg(cf, 0)?.ok_or_else(npe)?;
-            let item = super::instance_item::instance_item(s, t, &item_type)?;
+            let item = super::instance_item::instance_session_item(s, t, &item_type)?;
             ret(cf, item)
         },
         // LuaManager.GlobalObject.getSpecificPlayer: `IsoPlayer.players[player]` (an index outside the array throws)
@@ -1058,6 +1058,15 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
             ret(
                 cf,
                 registry_object(s, "zombie.scripting.objects.CharacterTrait", &location),
+            )
+        },
+        ("zombie.scripting.objects.ItemTag", "get") => |s, _, cf, n| {
+            want_args(n, false, 1)?;
+            let id = resource_location_id(cf, 0)?;
+            let location = ResourceLocation::of(&id).map_err(Throwable::runtime)?;
+            ret(
+                cf,
+                registry_object(s, "zombie.scripting.objects.ItemTag", &location),
             )
         },
         // Core.getTileScale: the static `tileScale`, which GameWindow.enter sets to `getOptionTexture2x() ? 2 : 1`;

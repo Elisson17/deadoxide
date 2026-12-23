@@ -144,6 +144,8 @@ pub struct Scripts<'a> {
     registry: HashMap<String, i16>,
     /// `WorldDictionary.getItemTypeFromID`
     registry_types: HashMap<i16, String>,
+    /// the loaded world's dictionary, read in place of `registry` and `registry_types` (`from_lookups`)
+    dictionary: Option<&'a crate::zombie::world::dictionary_data::DictionaryData>,
     /// `Item.getClothingItemAsset()` of every item script (by index), as `OutfitManager.loadAllClothingItems` sets it:
     /// the clothing item the script's `ClothingItem` names, `None` where it names none or the file guid table has no
     /// such file. An asset whose file did not parse is there too, not ready (`ClothingItem::failed`).
@@ -157,7 +159,50 @@ pub struct Scripts<'a> {
     )>,
 }
 
+/// The name lookups of a `Scripts`: kept between items (making them reads every item script).
+pub struct ScriptLookups {
+    index: BucketIndex,
+    by_full: HashMap<String, usize>,
+}
+
+impl ScriptLookups {
+    pub fn new(manager: &ScriptManager) -> Self {
+        ScriptLookups {
+            index: manager.item_index(),
+            by_full: (manager.items.iter().enumerate())
+                .map(|(i, item)| (item.full_name(), i))
+                .collect(),
+        }
+    }
+}
+
 impl<'a> Scripts<'a> {
+    /// `from_dictionary` over kept lookups.
+    pub fn from_lookups(
+        manager: &'a ScriptManager,
+        lookups: ScriptLookups,
+        dictionary: &'a crate::zombie::world::dictionary_data::DictionaryData,
+    ) -> Self {
+        Scripts {
+            manager,
+            index: lookups.index,
+            by_full: lookups.by_full,
+            registry: HashMap::new(),
+            registry_types: HashMap::new(),
+            dictionary: Some(dictionary),
+            clothing: Vec::new(),
+            decals: None,
+            sprites: None,
+        }
+    }
+
+    pub fn into_lookups(self) -> ScriptLookups {
+        ScriptLookups {
+            index: self.index,
+            by_full: self.by_full,
+        }
+    }
+
     /// The scripts of `manager` with the lookups of `ScriptManager`, the world dictionary's registry ids and the clothing
     /// assets `OutfitManager.loadAllClothingItems` attaches to them (read from the game folder `root`).
     pub fn new_with_clothing(manager: &'a ScriptManager, root: &Path) -> Result<Self, String> {
@@ -203,14 +248,14 @@ impl<'a> Scripts<'a> {
             registry.insert(keys[i].to_string(), next as i16);
             registry_types.insert(next as i16, keys[i].to_string());
         }
+        let ScriptLookups { index, by_full } = ScriptLookups::new(manager);
         Scripts {
             manager,
-            index: manager.item_index(),
-            by_full: (manager.items.iter().enumerate())
-                .map(|(i, item)| (item.full_name(), i))
-                .collect(),
+            index,
+            by_full,
             registry,
             registry_types,
+            dictionary: None,
             clothing: Vec::new(),
             decals: None,
             sprites: None,
@@ -251,12 +296,16 @@ impl<'a> Scripts<'a> {
 
     /// `WorldDictionary.getItemTypeFromID` (the full type), `None` for the original's null.
     pub fn registry_type(&self, id: i16) -> Option<&str> {
-        self.registry_types.get(&id).map(String::as_str)
+        match self.dictionary {
+            Some(d) => d.items.get(&id).map(|info| info.full_type.as_str()),
+            None => self.registry_types.get(&id).map(String::as_str),
+        }
     }
 
     /// `WorldDictionary.getItemRegistryID(fullType)` for a new world, -1 where the original gives it (not registered).
     pub fn registry_id(&self, full_type: &str) -> i16 {
-        self.registry.get(full_type).copied().unwrap_or(-1)
+        let registry = self.dictionary.map_or(&self.registry, |d| &d.item_types);
+        registry.get(full_type).copied().unwrap_or(-1)
     }
 
     /// ScriptManager.FindItem(name): the index of the item script, `None` for the original's null.

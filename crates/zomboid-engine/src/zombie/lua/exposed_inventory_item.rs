@@ -14,9 +14,6 @@ use super::exposer::JavaStatics;
 use super::exposer::{class_named, Fail, Imp, JavaObject};
 use crate::java;
 use crate::java_formatter::FormatArg;
-use crate::java_nio::{
-    read_string, unpack_byte_to_float_unit, BitHeaderRead, ByteBuffer, HeaderSize,
-};
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, Throwable, Userdata};
 use crate::zombie::core::textures::texture::TextureRef;
@@ -28,6 +25,8 @@ use crate::zombie::inventory::item_picker_roll::{
 };
 use crate::zombie::inventory::types::clothing::ClothingSave;
 use crate::zombie::scripting::item::{Item, Value};
+
+pub use super::fluid_container::{fluid_of, LoadedFluid};
 
 const INVENTORY_ITEM: &str = "zombie.inventory.InventoryItem";
 
@@ -117,6 +116,8 @@ pub struct LoadedItemObject {
     class: &'static JavaClass,
     /// InventoryContainer.container as a Lua value (one object, as the field is one ItemContainer)
     bag: RefCell<Option<Weak<BagContainerObject>>>,
+    /// the FluidContainer component as a Lua value (one object)
+    fluid: RefCell<Option<Weak<super::fluid_container::FluidContainerObject>>>,
     /// `container` when it is one made from Lua (the loot window's floor container), which only lists the item
     pub listed: RefCell<Option<Weak<super::exposed_item_container::ContainerObject>>>,
     /// `worldItem`: the map object it is the floor item of
@@ -138,6 +139,7 @@ impl LoadedItemObject {
             place: RefCell::new(Place { owner, path }),
             class: class_named(class_of(t)?),
             bag: RefCell::new(None),
+            fluid: RefCell::new(None),
             listed: RefCell::new(None),
             world_item: RefCell::new(None),
             no_container: std::cell::Cell::new(false),
@@ -150,6 +152,18 @@ impl LoadedItemObject {
     }
     pub(super) fn set_place(&self, place: Place) {
         *self.place.borrow_mut() = place;
+    }
+    fn fluid_container(
+        &self,
+        me: &Rc<dyn Userdata>,
+    ) -> Rc<super::fluid_container::FluidContainerObject> {
+        let mut fluid = self.fluid.borrow_mut();
+        if let Some(f) = fluid.as_ref().and_then(Weak::upgrade) {
+            return f;
+        }
+        let f = Rc::new(super::fluid_container::FluidContainerObject { item: me.clone() });
+        *fluid = Some(Rc::downgrade(&f));
+        f
     }
     pub(super) fn bag_container(&self, me: &Rc<dyn Userdata>) -> Rc<BagContainerObject> {
         let mut bag = self.bag.borrow_mut();
@@ -772,6 +786,17 @@ pub(super) fn item_icon(s: &Rc<JavaStatics>, u: &Rc<dyn Userdata>) -> Result<Ite
     })?
 }
 
+/// The mask texture the script's `param` names, as a Lua value.
+fn icon_mask(s: &Rc<JavaStatics>, cf: &FrameRef, param: &str) -> super::exposer::Ret {
+    let u = item_arg(cf, 0)?;
+    let mask = super::container_items::with_script_and_all(s, &u, |_, script, _| {
+        let icon =
+            script_str(script, param).or_else(|| script_complex(script, &param.to_lowercase()));
+        super::item_tooltip::mask_texture(s, icon)
+    })??;
+    ret(cf, super::instance_item::texture_value(s, mask.as_ref()))
+}
+
 /// `name`: the saved one, else `originalName` (the script's translated display name).
 fn display_name(item: &InventoryItem, script: &Item) -> String {
     match &item.name {
@@ -984,118 +1009,12 @@ pub(super) fn item_name(s: &Rc<JavaStatics>, item: &InventoryItem) -> Result<Str
     finish_name(&mut t, prefix, name)
 }
 
-/// What the interface reads of zombie.entity.components.fluids.FluidContainer.
-pub struct LoadedFluid {
-    pub container_name: String,
-    pub can_player_empty: bool,
-    /// (`FluidType` name, amount)
-    pub fluids: Vec<(String, f32)>,
-    /// The colour each fluid was saved with (None: the fluid's own)
-    pub colors: Vec<Option<[f32; 3]>>,
-    pub capacity: f32,
-}
-
-/// zombie.entity.components.fluids.FluidContainer.load of the item's saved component (id 2) up to the container's
-/// name; None without one. PLACEHOLDER: None for a container with a white or black list, or unreadable bytes.
-pub fn fluid_of(item: &InventoryItem) -> Option<LoadedFluid> {
-    let (_, bytes) = item.components.as_ref()?.iter().find(|(id, _)| *id == 2)?;
-    load_fluid(&mut ByteBuffer::wrap(bytes)).ok().flatten()
-}
-
-fn load_fluid(b: &mut ByteBuffer) -> Result<Option<LoadedFluid>, String> {
-    let header = BitHeaderRead::alloc_read(HeaderSize::Short, b)?;
-    let capacity = if header.has_flags(1)? {
-        b.get_float()?
-    } else {
-        1.0
-    };
-    let mut fluids = Vec::new();
-    let mut colors = Vec::new();
-    if header.has_flags(2)? {
-        let count = if header.has_flags(4)? { 1 } else { b.get()? };
-        for _ in 0..count {
-            // FluidInstance.load
-            let h = BitHeaderRead::alloc_read(HeaderSize::Byte, b)?;
-            let name = if h.has_flags(1)? {
-                fluid_type_name(b.get()?).map(str::to_string)
-            } else if h.has_flags(2)? {
-                Some(read_string(b)?)
-            } else {
-                None
-            };
-            let mut color = None;
-            if h.has_flags(4)? {
-                // Color.loadCompactNoAlpha
-                let mut c = [0.0f32; 3];
-                for c in &mut c {
-                    *c = unpack_byte_to_float_unit(b.get()?);
-                }
-                color = Some(c);
-            }
-            let amount = b.get_float()?;
-            if let Some(name) = name {
-                fluids.push((name, amount));
-                colors.push(color);
-            }
-        }
-    }
-    if header.has_flags(8)? || header.has_flags(16)? {
-        return Ok(None);
-    }
-    let container_name = if header.has_flags(128)? {
-        read_string(b)?
-    } else {
-        "FluidContainer".to_string()
-    };
-    Ok(Some(LoadedFluid {
-        container_name,
-        can_player_empty: header.has_flags(64)?,
-        fluids,
-        colors,
-        capacity,
-    }))
-}
-
-/// zombie.entity.components.fluids.FluidType.FromId
-fn fluid_type_name(id: i8) -> Option<&'static str> {
-    Some(match id {
-        1 => "Water",
-        2 => "Petrol",
-        3 => "RubbingAlcohol",
-        4 => "TaintedWater",
-        5 => "Beer",
-        6 => "Whiskey",
-        7 => "SodaPop",
-        8 => "Coffee",
-        9 => "Tea",
-        10 => "Wine",
-        11 => "Bleach",
-        12 => "Blood",
-        14 => "Honey",
-        15 => "Mead",
-        16 => "Acid",
-        17 => "SpiffoJuice",
-        18 => "SecretFlavoring",
-        19 => "CarbonatedWater",
-        20 => "CowMilk",
-        21 => "SheepMilk",
-        22 => "CleaningLiquid",
-        23 => "AnimalBlood",
-        24 => "AnimalGrease",
-        64 => "Dye",
-        65 => "HairDye",
-        66 => "Paint",
-        70 => "PoisonWeak",
-        71 => "PoisonNormal",
-        72 => "PoisonStrong",
-        73 => "PoisonPotent",
-        74 => "AnimalMilk",
-        _ => return None,
-    })
-}
-
 /// zombie.entity.components.fluids.FluidContainer.getUiName
-fn fluid_name(s: &Rc<JavaStatics>, f: &LoadedFluid, omit_empty: bool) -> Result<String, Fail> {
+pub(super) fn fluid_name(
+    s: &Rc<JavaStatics>,
+    f: &LoadedFluid,
+    omit_empty: bool,
+) -> Result<String, Fail> {
     use super::item_tooltip::{fluid_def, tainted_water_text, FluidDef};
     let text = |key: &str| script_fluid_text(s, key);
     let container = text(&format!("Fluid_Container_{}", f.container_name))?;
@@ -1490,12 +1409,18 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             })?;
             ret_str(cf, Some(&t))
         },
-        // GameEntity.getFluidContainer: the FluidContainer component. PLACEHOLDER: null for an item that has one too
-        // (component 2 of the save, not loaded), so a bottle shows no fluid.
+        // GameEntity.getFluidContainer: the FluidContainer component (one object), null without one
         "getFluidContainer" => |_, _, cf, n| {
             want_args(n, true, 0)?;
-            with_item(cf, |_, _| Ok(()))?;
-            ret(cf, Object::Nil)
+            let u = item_arg(cf, 0)?;
+            let has = with_item(cf, |i, _| Ok(fluid_of(i).is_some()))?;
+            let item = u.as_any().downcast_ref::<LoadedItemObject>();
+            let v = if has {
+                Object::Userdata(item.ok_or_else(npe)?.fluid_container(&u))
+            } else {
+                Object::Nil
+            };
+            ret(cf, v)
         },
         // InventoryItem.isBroken / isFavorite: `broken`, `favorite`
         "isBroken" => |_, _, cf, n| {
@@ -1672,6 +1597,10 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         // NOT PORTED
         "hasTag" => |s, _, cf, n| {
             want_args(n, true, 1)?;
+            if cf.get(1).is_nil() {
+                // `itemTags.contains(null)`
+                return ret_bool(cf, false);
+            }
             let id = registry_arg(cf, 1, "zombie.scripting.objects.ItemTag")?;
             let client = s.state.client.borrow().clone();
             let shared = client
@@ -1772,6 +1701,15 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 Some(t) => ret(cf, super::exposed_game::texture_object(s, &t)),
                 None => ret(cf, Object::Nil),
             }
+        },
+        // InventoryItem.getTextureColorMask, getTextureFluidMask: what Item.InstanceItem set from the script
+        "getTextureColorMask" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            icon_mask(s, cf, "iconColorMask")
+        },
+        "getTextureFluidMask" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            icon_mask(s, cf, "iconFluidMask")
         },
         // InventoryItem.getName() and getName(IsoPlayer): neither InventoryItem's nor Clothing's body reads the player
         "getName" => |s, _, cf, n| {
