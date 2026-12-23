@@ -894,6 +894,12 @@ struct AnimState {
     previous_state: String,
     indoors: bool,
     footsteps: Vec<PlayerFootstep>,
+    sound_cues: super::player_sound_cues::SoundCues,
+    height_above_floor: f32,
+    /// the variable TripObstacleType is "tree"
+    trip_tree: bool,
+    /// attacks started (`SoundCues::enter`)
+    attack_serial: u32,
     fence: Option<LowFenceClimb>,
     wall_climb: Option<WallClimb>,
     wall_ready_to_run: bool,
@@ -978,6 +984,10 @@ impl Default for AnimState {
             previous_state: String::new(),
             indoors: false,
             footsteps: Vec::new(),
+            sound_cues: Default::default(),
+            height_above_floor: 0.0,
+            trip_tree: false,
+            attack_serial: 0,
             fence: None,
             wall_climb: None,
             wall_ready_to_run: false,
@@ -1049,6 +1059,16 @@ impl AnimState {
     fn change_ai(&mut self, player: &mut LocalPlayer, ai: AiState) {
         if self.ai == ai {
             return;
+        }
+        let music = match ai {
+            AiState::ClimbFence => Some("HopFence"),
+            AiState::ClimbWall => Some("ClimbWall"),
+            AiState::ClimbWindow => Some("ClimbThroughWindow"),
+            _ => None,
+        };
+        if let Some(event) = music {
+            self.sound_cues
+                .push(super::player_sound_cues::SoundCue::Music(event));
         }
         self.snapshot_ai_params(player, self.ai);
         if self.ai.is_rope() {
@@ -1733,6 +1753,60 @@ impl IAnimationVariableSource for Owner<'_> {
 }
 
 impl Owner<'_> {
+    /// The sound part of an animation event: IsoGameCharacter.OnAnimEvent_PlaySound for every state, then the state's
+    /// own handler (`param` as written).
+    fn note_sound(&mut self, name: &str, param: &str, layer: Option<&str>) {
+        use super::player_sound_cues::SoundCue;
+        let ai = self.state.ai;
+        let in_layer = |n: &str| layer.is_some_and(|s| s.eq_ignore_ascii_case(n));
+        // SwipeStatePlayer's events come from the layers of its attacks
+        let swipe = in_layer("melee")
+            || in_layer("stomp")
+            || in_layer("shove")
+            || in_layer("shoveAim")
+            || in_layer("ranged");
+        let state = ai as u32;
+        let key = if swipe {
+            1000 + self.state.attack_serial
+        } else {
+            state
+        };
+        let span = match ai {
+            AiState::ClimbFence => self.state.fence.as_ref().map(|f| (f.start, f.end)),
+            AiState::ClimbWall => self.state.wall_climb.as_ref().map(|f| (f.start, f.end)),
+            _ => None,
+        };
+        let cues = &mut self.state.sound_cues;
+        cues.enter(key);
+        let file = param.to_string();
+        match name {
+            "playsound" if !param.is_empty() => cues.push(SoundCue::Play(file)),
+            "playervoicesound" => cues.voice(param, swipe),
+            "playswingsound" if swipe => cues.swing(param),
+            "playclicksound" | "weaponemptycheck" if swipe => cues.push(SoundCue::Click),
+            "playcollidesound" if ai == AiState::CollideWall => cues.push(SoundCue::Collide(file)),
+            "playwindowsound" if ai == AiState::ClimbWindow => cues.push(SoundCue::Window(file)),
+            "deathsound" if ai == AiState::HitReaction && !self.state.playing_death_sound => cues
+                .push(SoundCue::Voice {
+                    suffix: "DeathEaten".into(),
+                    restart: false,
+                }),
+            "playfencesound" | "playtripsound" => {
+                let Some((start, end)) = span else { return };
+                let high = ai == AiState::ClimbWall;
+                match (name, high) {
+                    ("playfencesound", true) => {
+                        cues.push(SoundCue::FenceHigh { file, start, end });
+                    }
+                    ("playfencesound", false) => cues.push(SoundCue::FenceLow { file, start, end }),
+                    (_, false) => cues.push(SoundCue::Trip { file, start, end }),
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// IsoGameCharacter.DoFootstepSound:5603-5670. No shoes, no ghost,
     /// no FMOD; preserve the world-noise RNG draw and expose the sound to the scene.
     fn footstep(&mut self, kind: &str, rand: &mut RandAbstract<Random>) -> Result<(), String> {
@@ -2026,6 +2100,11 @@ impl AnimatorOwner for Owner<'_> {
                 return Ok(());
             }
         }
+        self.note_sound(
+            &name.to_ascii_lowercase(),
+            event.parameter_value.as_deref().unwrap_or(""),
+            layer_state_name,
+        );
         // IsoGameCharacter.OnAnimEvent: handler, ActionContext.reportEvent, then AI state's event.
         // Idle and PlayerMovementState have no additional gameplay event in this asset subset.
         match name.to_ascii_lowercase().as_str() {
@@ -2083,11 +2162,14 @@ impl AnimatorOwner for Owner<'_> {
             }
             "footstep" => self.footstep(event.parameter_value.as_deref().unwrap_or(""), rand)?,
             "damagewhileintrees" => {
-                super::player_collision::damage_while_in_trees(
+                let scratched = super::player_collision::damage_while_in_trees(
                     self.player,
                     rand,
                     self.injury_severity,
                 )?;
+                if scratched.is_some() {
+                    self.state.sound_cues.voice_always("PainFromScratch");
+                }
             }
             "fallonfront" | "fallonback" if self.state.ai == AiState::KnockedDown => {
                 self.state.fall_on_front = event
@@ -2395,6 +2477,7 @@ impl AnimatorOwner for Owner<'_> {
                         self.injury_severity,
                     )?;
                     // DummyCharacterSoundEmitter.playVocals has no RNG draw.
+                    self.state.sound_cues.voice_always("PainFromGlassCut");
                 }
             }
             "attackcollisioncheck" if _track.is_some_and(|t| t.name == "Bob_WindowSmash") => {
@@ -2457,6 +2540,7 @@ impl AnimatorOwner for Owner<'_> {
                                         w.stop_after = Some("fail");
                                     }
                                     WindowAttempt::BreakLock => {
+                                        self.state.sound_cues.play("BreakLockOnWindow");
                                         // DummyCharacterSoundEmitter.playSound(String, IsoObject).
                                         let _ = rand.next(i32::MAX);
                                         w.permanent = true;
@@ -2473,6 +2557,7 @@ impl AnimatorOwner for Owner<'_> {
                             }
                             "windowstrugglesound" if w.kind == AiState::OpenWindow => {
                                 if w.outcome == Some(WindowAttempt::Struggle) {
+                                    self.state.sound_cues.play("WindowIsLocked");
                                     // IsoGameCharacter.playSound uses the Dummy emitter's int draw.
                                     let _ = rand.next(i32::MAX);
                                 }
@@ -3168,6 +3253,12 @@ impl PlayerController {
                     return Err("invalid ranged animation facts".into());
                 }
                 self.state.firearm_aim_angle = request.vertical_aim_angle;
+                self.state.attack_serial += 1;
+                if !request.empty {
+                    self.state
+                        .sound_cues
+                        .push(super::player_sound_cues::SoundCue::Shoot);
+                }
                 self.state.firearm_attack = Some(FirearmAttack {
                     request,
                     initiate: true,
@@ -3199,6 +3290,7 @@ impl PlayerController {
                 && combat_gait_allowed
                 && !input.crouch_button
             {
+                self.state.attack_serial += 1;
                 self.state.stomp = Some(StompAttack {
                     target,
                     initiate: true,
@@ -3244,6 +3336,7 @@ impl PlayerController {
                 );
                 (rng.next(100) as f32) < chance
             });
+            self.state.attack_serial += 1;
             self.state.shove = Some(ShoveAttack {
                 initiate: true,
                 entered: false,
@@ -3312,6 +3405,7 @@ impl PlayerController {
                 if critical {
                     speed *= 1.1;
                 }
+                self.state.attack_serial += 1;
                 self.state.melee_attack = Some(MeleeAttack {
                     request,
                     initiate: true,
@@ -3336,6 +3430,7 @@ impl PlayerController {
         // IsoGameCharacter.updateInternal: updateFalling occurs after
         // IsoPlayer.updateInternal2, before moodles, health and awake stats.
         if let Some(floor) = rates.fall_floor {
+            self.state.height_above_floor = floor.height_above_floor;
             let should_fall = !matches!(self.state.ai, AiState::ClimbFence | AiState::ClimbWindow)
                 && !self.state.rope.is_some_and(|r| r.climbing);
             let step = update_falling(
@@ -3384,6 +3479,28 @@ impl PlayerController {
                             );
                             Ok(())
                         })?;
+                    // IsoPlayer.handleLandingImpact and playPainVoicesFromFallDamage (whose low voice's name starts
+                    // with a space, so no sound has it), then BodyPart.generateFracture
+                    let cues = &mut self.state.sound_cues;
+                    if fall.is_fall() {
+                        cues.push(super::player_sound_cues::SoundCue::StopVoice(
+                            "DeathFall".into(),
+                        ));
+                    }
+                    if result.pain_voice {
+                        cues.voice_always(if fall.is_more_than_light() {
+                            "PainFromFallHigh"
+                        } else {
+                            " PainFromFallLow"
+                        });
+                    }
+                    if result
+                        .injuries
+                        .iter()
+                        .any(|i| i.kind == super::player_landing::LandingInjuryKind::Fracture)
+                    {
+                        cues.play("FirstAidFracture");
+                    }
                     self.state.death_from_fall |= result.killed_by_fall;
                     self.state.last_landing = Some((fall, result));
                 }
@@ -3845,6 +3962,7 @@ impl PlayerController {
             }
             if self.state.ai == AiState::ClimbWindow && w.span.started && w.scratch_pending {
                 w.scratch_pending = false;
+                self.state.sound_cues.voice_always("PainFromGlassCut");
                 let fast = self.player.has_trait("FastHealer");
                 let slow = self.player.has_trait("SlowHealer");
                 self.player
@@ -3854,6 +3972,37 @@ impl PlayerController {
             if let Some(aux) = w.aux {
                 if w.action_started && !w.aux_sound_started {
                     w.aux_sound_started = true;
+                    // start() of the action's Lua (the hammering comes from the animation events)
+                    let cues = &mut self.state.sound_cues;
+                    match aux {
+                        AdjacentAction::Window(WindowAuxAction::AddSheet) => {
+                            cues.play("CurtainSheetAdd")
+                        }
+                        AdjacentAction::Window(WindowAuxAction::RemoveSheet) => {
+                            cues.play("CurtainSheetRemove")
+                        }
+                        AdjacentAction::Window(WindowAuxAction::Unbarricade {
+                            crowbar, ..
+                        }) => cues.action(Some(if crowbar {
+                            "BeginRemoveBarricadePlankCrowbar"
+                        } else {
+                            "BeginRemoveBarricadePlank"
+                        })),
+                        AdjacentAction::Window(WindowAuxAction::MetalWork { remove, .. }) => cues
+                            .action(Some(if remove {
+                                "BeginRemoveBarricadeMetal"
+                            } else {
+                                "BlowTorch"
+                            })),
+                        AdjacentAction::Window(WindowAuxAction::Barricade { .. }) => {}
+                        AdjacentAction::Window(WindowAuxAction::RemoveGlass)
+                        | AdjacentAction::PickupFloorGlass => {
+                            cues.push(super::player_sound_cues::SoundCue::Square {
+                                file: "RemoveBrokenGlass".into(),
+                                at: w.span.start,
+                            })
+                        }
+                    }
                     if matches!(
                         aux,
                         AdjacentAction::Window(
@@ -3869,6 +4018,21 @@ impl PlayerController {
                 if !w.operating {
                     match aux {
                         AdjacentAction::Window(action) => {
+                            // perform()
+                            self.state.sound_cues.action(None);
+                            match action {
+                                WindowAuxAction::Unbarricade { .. } => {
+                                    self.state.sound_cues.play("RemoveBarricadePlank")
+                                }
+                                WindowAuxAction::MetalWork { remove, .. } => {
+                                    self.state.sound_cues.play(if remove {
+                                        "RemoveBarricadeMetal"
+                                    } else {
+                                        "AddBarricadeMetal"
+                                    })
+                                }
+                                _ => {}
+                            }
                             if matches!(action, WindowAuxAction::Unbarricade { .. }) {
                                 let _ = rand.next(i32::MAX);
                             }
@@ -3882,6 +4046,10 @@ impl PlayerController {
                     self.state.window = None;
                 }
             }
+        }
+        // stop() of a cancelled action
+        if self.state.window.is_none() {
+            self.state.sound_cues.action(None);
         }
         if let Err(error) =
             self.post_update_animation(time.animation_delta, rand, &mut fallen_on_knees)
@@ -4091,6 +4259,8 @@ impl PlayerController {
                     .as_mut()
                     .ok_or("aimed shove child without validated attack")?;
                 if !a.entered {
+                    // SwipeStatePlayer.enter
+                    self.state.sound_cues.play("AttackShove");
                     let _ = rand.next_long(i64::MAX);
                 }
                 a.entered = true;
@@ -4159,6 +4329,11 @@ impl PlayerController {
                             f64::from(radians).sin() as f32,
                         )?;
                         if self.state.bump_fall {
+                            self.state.sound_cues.push(
+                                super::player_sound_cues::SoundCue::BumpFall {
+                                    tree: std::mem::take(&mut self.state.trip_tree),
+                                },
+                            );
                             let _ = rand.next_long(i64::MAX);
                         }
                     }
@@ -4169,9 +4344,22 @@ impl PlayerController {
                     }
                     AiState::Shove => {
                         // SwipeStatePlayer.enter plays AttackShove.
+                        self.state.sound_cues.play("AttackShove");
                         let _ = rand.next_long(i64::MAX);
                     }
+                    AiState::Stomp => self.state.sound_cues.play("AttackStomp"),
+                    // PlayerFallingState.enter
+                    AiState::Falling if self.state.height_above_floor > 1.5 => {
+                        self.state.sound_cues.voice_always("DeathFall");
+                    }
+                    // SmashWindowState.enter
+                    AiState::SmashWindow => self
+                        .state
+                        .sound_cues
+                        .push(super::player_sound_cues::SoundCue::SmashSwing),
+                    // PlayerGetUpState.enter, not from furniture
                     AiState::GetUp => {
+                        self.state.sound_cues.play("SurfaceStandUp");
                         let _ = rand.next_long(i64::MAX);
                     }
                     _ => {}
@@ -4722,6 +4910,7 @@ impl PlayerController {
     /// invokes this only after the real original sprint downgrade predicate.
     /// There is no random chance in this branch.
     pub fn request_tree_trip(&mut self) -> Result<(), String> {
+        self.state.trip_tree = true;
         if self.frame_time.is_none() {
             return Err("tree trip outside movement frame".into());
         }
@@ -5317,6 +5506,10 @@ impl PlayerController {
     }
     pub fn melee_delay(&self) -> f32 {
         self.state.melee_delay
+    }
+    /// The sounds the animation events asked for since the last call, in order.
+    pub fn take_sound_cues(&mut self) -> Vec<super::player_sound_cues::SoundCue> {
+        std::mem::take(&mut self.state.sound_cues.cues)
     }
     pub fn take_footsteps(&mut self) -> Vec<PlayerFootstep> {
         std::mem::take(&mut self.state.footsteps)

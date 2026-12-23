@@ -43,6 +43,7 @@ pub mod player_inventory;
 pub mod player_landing;
 pub mod player_rope;
 pub mod player_runtime;
+pub mod player_sound_cues;
 pub mod player_wall_climb;
 pub mod player_window;
 pub mod professions;

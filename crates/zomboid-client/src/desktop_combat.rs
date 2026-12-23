@@ -1402,6 +1402,7 @@ impl DesktopPlayer {
         if updated.dead {
             p.base.health = 0.0;
         }
+        self.wound_sounds(id, &out, updated.dead);
         if out.drag_down {
             self.controller.request_zombie_drag_down(id, behind)?;
         }
@@ -1539,6 +1540,9 @@ impl DesktopPlayer {
         };
         if hits.is_empty() {
             return Ok(());
+        }
+        for _ in &hits {
+            self.melee_hit_sound(scene, Some(item), floor_bone.is_some());
         }
         self.init_combat_world(scene)?;
         self.sync_combat_world(scene, contact.critical);
@@ -1929,6 +1933,12 @@ impl DesktopPlayer {
         marker.combat_dead = actor.is_dead();
         marker.combat_reacting = true;
         marker.pending_move = Some([0.0, 0.0]);
+        if let Some(sound) =
+            zomboid_engine::zombie::audio::player_sounds::item_sound(script, "zombieHitSound")
+        {
+            // CombatManager.calculateHitLocationData leaves hitHead 0 for a ranged weapon
+            crate::sound::with_zombies(|z, a| z.bullet_hit(a, id, sound, false));
+        }
         if hit {
             Self::award_native_hit_xp(
                 &mut self.controller.player,
@@ -2093,6 +2103,7 @@ impl DesktopPlayer {
         else {
             return Ok(());
         };
+        self.melee_hit_sound(scene, None, true);
         let p = &mut self.controller.player;
         let fitness = [
             1.0, 0.95, 0.92, 0.89, 0.87, 0.85, 0.83, 0.81, 0.79, 0.77, 0.75,
