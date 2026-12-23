@@ -4066,6 +4066,9 @@ A Lua session without audio attached is the original's `-nosound` client (the du
   order, against the port's, over a recording stand-in for the native library (no FMOD runs in it).
 - Measured: `sh tools/oracle.sh ambience`, 3368 lines: the wall, room, zone and water parameters on every square of 8016..8066 x
   11540..11580, floors 0 and 1, with seven registered zones; then the music intensity and threat over random events.
+- Measured: `sh tools/oracle.sh metasounds`, 11138 lines, 8000 random commands with the count of random draws on each line: random dogs,
+  screams, owls and wolves, the day's gunfire, thunder, house alarms, the power cut and the building it sounds from, and the noise each
+  makes for the zombies. The probe takes out the draws loaded objects make when the power comes back.
 - Heard in FMOD's own mix (`--sound-wav`, no window, no speakers): the menu; with musicVolume=0, the ambience of the player trace and the
   blows and zombies of the melee trace. The menu's `Music/Main` holds two parts: with musicVolume=0 its effects still sound, with
   soundVolume=0 its music does, with both at 0 the file is silent.
@@ -4073,18 +4076,22 @@ A Lua session without audio attached is the original's `-nosound` client (the du
   open and close; curtain add and remove, hammering, removing a barricade and broken glass; shove, stomp, swings of machete, knife, cleaver,
   bat and hammer, bare-hand hit, blood, body fall; zombie voices, footsteps, head smash; doors, windows, light bulbs, ventilation
   and a hot-dog machine as ambient objects; `World/Ambiance` and `Music/Main` with their global parameters.
-- Ported, not seen in any run: the sounds of Lua timed actions (eating, drinking, equipping, crafting: the `--food-trace`, `--drink-trace`
-  and `--equipment-trace` runs stop at `IsoPlayer.getRole`, not ported, on main too), doors by the player (`--door-trace` stops at an
+- Started in `--sound-trace` (new, headless; the trace itself sets off alarm, thunder and power cut): `WoodDoor/Open` and `Close`,
+  `HouseAlarm`, `Thunder` (strike and rumble), `ElectricityShutdown`, after which alarm, fridges and light bulbs stop.
+- Ported, not seen in any run: distant gunshots and animals in the client, an alarm set off by really opening a window or walking in,
+  the sounds of Lua timed actions (eating, drinking, equipping, crafting: the `--food-trace`, `--drink-trace`
+  and `--equipment-trace` runs stop at `IsoPlayer.getRole`, not ported, on main too), doors opened with the E key (`--door-trace` stops at an
   "unexpected E target" before the end, on main too), pain, breathing, heavy falls, zombies thumping and eating, trees, taps, fridges.
 - Event sample data is loaded at an event's first use, not all at start as the original does: less memory, and a first sound can come late.
 - `not ported` lines that are gone: `playUISound`, `StopMusic`, `setMusicState`, `fix3DListenerPosition`, `AmbientStreamManager.init`,
   `FMODAmbientWalls.update`, `ObjectAmbientEmitters.update`, `LoopedRangedWeaponSounds.update` (ported, no firearm loop seen in a run).
   Still there: `checkHaveElectricity`, `FliesSound.update`, `CorpseFlies.update`, `ItemSoundManager.update`.
-- PLACEHOLDER: which trees, taps and fridges have a sound is drawn from the ambience's own generator, not the world's; grid power ignores
+- PLACEHOLDER: the distant sounds draw from a generator of their own; the power goes off as the shutdown sound starts, not at its timeline
+  marker; the client's lighting keeps its own power state; alarms are not saved; a zombie's window sets no alarm off; which trees, taps and fridges have a sound is drawn from the ambience's own generator, not the world's; grid power ignores
   generators and derelict places; `SinkType`; a zombie is "seen" on a free line between squares, without view cone or light; snow
   and puddles 0; `DragMaterial` Concrete; the file position and 3D reverb of `file =` sounds.
-- NOT PORTED: vehicles (none in the port), generators, thunder, distant gunshots and alarms (`Ambient`), the power-cut sound, cooking and alarm
-  clocks, corpse flies, light switches and curtains in the client's own context menu, key locks and padlocks there,
+- NOT PORTED: vehicles (none in the port), generators, lightning, the helicopter, cooking and alarm clocks
+  (`ItemSoundManager`), corpse flies (the client has no corpses in the world), light switches and curtains in the client's own context menu, key locks and padlocks there,
   `ZombieRipClothing`, `playDropItemSound`, `playGainExperienceLevelSound`, `playBloodSplatterSound`, `startAttackLoopSound`, the music
   events of unexplored rooms, weapons, vehicles and a zombie entering the player's building.
 - UNKNOWN: any comparison by ear or by recording with the original; the orientation the native shim gives an event. No oracle covers

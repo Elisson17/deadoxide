@@ -114,7 +114,7 @@ pub(super) struct DesktopCombat {
     population: Option<population::DesktopPopulation>,
     pub(super) world: Option<ZombieWorld>,
     pub(super) actors: Vec<Option<IsoZombie>>,
-    live: bool,
+    pub(super) live: bool,
     pub(super) suspended: std::collections::HashSet<usize>,
     hours_survived: f64,
     wound_effects: Option<LiveWoundOutcome>,

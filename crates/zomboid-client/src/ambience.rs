@@ -1,17 +1,30 @@
 //! What the world around the player sounds like: the facts AmbientStreamManager, FMODAmbientWalls, ObjectAmbientEmitters,
 //! TreeSoundManager and the music statuses of IsoPlayer read, taken from the scene, the climate and the simulation.
+use std::cell::RefCell;
+use std::collections::HashSet;
+
 use zomboid_engine::java::Random;
 use zomboid_engine::zombie::audio::ambient_stream_manager::AmbientFacts;
 use zomboid_engine::zombie::audio::ambient_walls::AmbientWorld;
+use zomboid_engine::zombie::audio::audio_system::AudioSystem;
+use zomboid_engine::zombie::audio::meta_sounds::{
+    is_no_power, square_is_rural_extra_fussy, MetaFacts,
+};
 use zomboid_engine::zombie::audio::music_status::ThreatFacts;
 use zomboid_engine::zombie::audio::object_ambient_emitters::Supplies;
 use zomboid_engine::zombie::audio::player_sounds::PlayerSoundState;
 use zomboid_engine::zombie::characters::iso_zombie::ZombieState;
+use zomboid_engine::zombie::core::random::rand_abstract::RandAbstract;
+use zomboid_engine::zombie::iso::iso_grid_square::GetSquare;
+use zomboid_engine::zombie::iso::iso_meta_grid::{BuildingRef, RoomRef};
+use zomboid_engine::zombie::iso::sprite_details::iso_flag_type::IsoFlagType;
 use zomboid_engine::zombie::iso::weather::climate_manager::{
     FLOAT_FOG_INTENSITY, FLOAT_NIGHT_STRENGTH, FLOAT_WIND_INTENSITY,
 };
+use zomboid_engine::zombie::iso::weather::thunder_storm::ThunderEvent;
+use zomboid_engine::zombie::lua::sound_host::Ambience;
 use zomboid_engine::zombie::scripting::objects::moodle_type::MoodleType;
-use zomboid_scene::scene::Scene;
+use zomboid_scene::scene::{Scene, SceneState, WindowTarget};
 
 use super::DesktopPlayer;
 
@@ -23,6 +36,11 @@ pub(crate) struct AmbienceState {
     time_since_last_stab: f32,
     last_visible: i32,
     last_very_close: i32,
+    /// The draws of the distant sounds (`audio::meta_sounds`), and the clock of the last two ticks. PLACEHOLDER: the
+    /// original draws from the one Rand; this generator starts from the clock of the world, so a run repeats.
+    meta: Option<(RefCell<RandAbstract<Random>>, f32, f32)>,
+    /// The buildings whose alarm was used up here
+    disarmed: HashSet<BuildingRef>,
 }
 
 impl Default for AmbienceState {
@@ -32,7 +50,36 @@ impl Default for AmbienceState {
             time_since_last_stab: 0.0,
             last_visible: 0,
             last_very_close: 0,
+            meta: None,
+            disarmed: HashSet::new(),
         }
+    }
+}
+
+/// The room of a square, and its building
+fn room_of(st: &SceneState, at: (i32, i32, i32)) -> Option<(RoomRef, BuildingRef)> {
+    let grid = &st.world.meta_grid;
+    let room = grid
+        .iso_rooms
+        .get(st.get_grid_square(at.0, at.1, at.2)?.room?)?;
+    Some((room.def, grid.iso_buildings.get(room.building)?.def))
+}
+
+/// zombie.iso.objects.IsoWindow.handleAlarm, for a window the player opened or smashed. PLACEHOLDER: a zombie's window
+/// (the sandbox option TriggerHouseAlarm) sets no alarm off.
+pub(crate) fn window_alarm(scene: &Scene, target: WindowTarget) {
+    let (Some(h), Some(st)) = (crate::sound::host(), scene.state.as_ref()) else {
+        return;
+    };
+    // getIndoorSquare
+    let (x, y, z) = target.square;
+    let other = if target.north {
+        (x, y - 1, z)
+    } else {
+        (x - 1, y, z)
+    };
+    if let Some((room, _)) = room_of(st, target.square).or_else(|| room_of(st, other)) {
+        h.ambience.borrow_mut().meta.alarm_rooms.push(room);
     }
 }
 
@@ -156,6 +203,131 @@ impl DesktopPlayer {
         f
     }
 
+    /// GameTime.update's meta events, the thunder of ThunderStorm.update, and in AmbientStreamManager.update the power
+    /// supply, the alarms and the one-shot ambients. PLACEHOLDER: they are not kept in the save, as the original's alarms
+    /// are.
+    fn update_meta_sounds(
+        &mut self,
+        st: &SceneState,
+        s: &PlayerSoundState,
+        scale: f32,
+        am: &mut Ambience,
+        a: &mut AudioSystem,
+    ) {
+        let Some(c) = self.combat.climate.as_mut() else {
+            return;
+        };
+        let gt = &c.game_time;
+        let grid = &st.world.meta_grid;
+        let here = (s.x.floor() as i32, s.y.floor() as i32, s.z.floor() as i32);
+        let square = st.get_grid_square(here.0, here.1, here.2);
+        let room = room_of(st, here);
+        let sandbox = self.assets.inventory_sandbox();
+        let since_apo = sandbox.get_int("TimeSinceApo").unwrap_or(1);
+        let days = gt.get_world_age_hours() / 24.0 + f64::from((since_apo - 1) * 30);
+        // SandboxOptions.doesPowerGridExist(offset)
+        let elec_shut = sandbox.get_int("ElecShutModifier").unwrap_or(14);
+        let power = |offset: i32| days as f32 <= elec_shut.wrapping_add(offset) as f32;
+        let facts = MetaFacts {
+            x: s.x,
+            y: s.y,
+            alive: !s.dead,
+            deaf: s.deaf,
+            in_city: square.is_some() && !square_is_rural_extra_fussy(grid, here.0, here.1, here.2),
+            indoors: square.is_some_and(|q| !q.has(IsoFlagType::exterior)),
+            building: room.map(|r| r.1),
+            days_since_begin: days,
+            meta_event: sandbox.get_int("MetaEvent").unwrap_or(2),
+            // the ticks of the simulation stand for the frames of PerformanceSettings.getLockFPS
+            lock_fps: (30.0 / scale).round() as i32,
+            game_speed: 1,
+        };
+        let now = gt.time_of_day;
+        let (rand, last, last_last) = self.ambience.meta.get_or_insert_with(|| {
+            let seed = gt.get_world_age_hours().to_bits() as i64;
+            (RefCell::new(RandAbstract::new(Random::new(seed))), now, now)
+        });
+        let m = &mut am.meta;
+        m.game_time_update(a, &facts, gt, *last_last, false, rand);
+        if *last <= 7.0 && now > 7.0 {
+            m.do_meta_events(facts.meta_event, rand);
+        }
+        (*last_last, *last) = (*last, now);
+        for e in c.manager.thunder_storm.local_thunder_events.drain(..) {
+            m.enqueue_thunder_event(e, (s.x, s.y));
+        }
+        m.update_thunder(a, gt, facts.game_speed);
+        if square.is_some() {
+            m.update_power_supply(a, grid, power(0), (s.x, s.y));
+            self.combat.power_grid = m.hydro_power_on;
+        }
+        // IsoGameCharacter.update: the player in a room of an alarmed building
+        m.alarm_rooms.extend(room.map(|r| r.0));
+        for room in std::mem::take(&mut m.alarm_rooms) {
+            let def = grid.room(room);
+            let Some(b) = def.building.filter(|b| !self.ambience.disarmed.contains(b)) else {
+                continue;
+            };
+            let corner = (def.x, def.y, 0);
+            let has_power = st.get_grid_square(def.x, def.y, 0).map(|_| {
+                let room = room_of(st, corner).map(|r| r.0);
+                !is_no_power(grid, def.x, def.y, room) && power(grid.building(b).alarm_decay)
+            });
+            if m.do_alarm(grid, room, has_power, gt) {
+                self.ambience.disarmed.insert(b);
+            }
+        }
+        m.update_alarms(a, &facts, gt, &|x, y| {
+            st.get_grid_square(x, y, 0)?;
+            Some(room_of(st, (x, y, 0)).map(|r| r.1))
+        });
+        m.do_one_shot_ambients(a);
+        for id in m.music_events.drain(..) {
+            am.music.trigger(id);
+        }
+        let hearing = self.combat.world.as_ref().map(|w| w.lore.hearing);
+        for w in m.world_sounds.drain(..) {
+            let (true, Some(hearing)) = (self.combat.live, hearing) else {
+                continue;
+            };
+            // the sources of the characters are small numbers
+            let source = (1 << 40) + w.alarm.map_or(0, u64::from);
+            self.combat
+                .sounds
+                .add_sound(source, [w.x, w.y, 0], w.radius, w.volume, hearing, false);
+        }
+    }
+
+    /// `--sound-trace`: what a window of this room does
+    pub(crate) fn set_alarm_off(&self, room: RoomRef) {
+        if let Some(h) = crate::sound::host() {
+            h.ambience.borrow_mut().meta.alarm_rooms.push(room);
+        }
+    }
+
+    /// `--sound-trace`: ThunderStorm.triggerThunderEvent
+    pub(crate) fn thunder(&mut self, event: ThunderEvent) -> Result<(), String> {
+        let c = self.combat.climate.as_mut().ok_or("no climate")?;
+        c.manager.thunder_storm.local_thunder_events.push(event);
+        Ok(())
+    }
+
+    /// AmbientStreamManager.doAlarm's `building.alarmed = false; building.setAllExplored(true)` on the scene, which the
+    /// sounds only read.
+    pub(crate) fn disarm_buildings(&mut self, scene: &mut Scene) {
+        let Some(st) = scene.state.as_mut() else {
+            return;
+        };
+        let grid = &mut st.world.meta_grid;
+        for b in self.ambience.disarmed.drain() {
+            let building = &mut grid.building_defs[b.0 as usize];
+            building.alarmed = false;
+            for r in &building.rooms {
+                grid.room_defs[r.0 as usize].explored = true;
+            }
+        }
+    }
+
     /// IngameState.updateInternal's ambience, before SoundManager.Update
     pub(super) fn update_ambience(&mut self, scene: &Scene, s: &PlayerSoundState, scale: f32) {
         let (Some(h), Some(st)) = (crate::sound::host(), scene.state.as_ref()) else {
@@ -171,6 +343,11 @@ impl DesktopPlayer {
         };
         let mut ambience = h.ambience.borrow_mut();
         let am = &mut *ambience;
+        self.update_meta_sounds(st, s, scale, am, &mut h.system.borrow_mut());
+        let facts = AmbientFacts {
+            hydro_power: self.combat.power_grid,
+            ..facts
+        };
         // IsoPlayer.updateMusicIntensityEvents: `isInARoom`
         let in_room = facts
             .square

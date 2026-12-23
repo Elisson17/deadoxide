@@ -45,6 +45,7 @@ mod gpu_profile;
 mod hud_bridge;
 mod resource_profile;
 mod sound;
+mod sound_trace;
 mod stream_gpu;
 mod texture_upload;
 mod tile_depth;
@@ -4935,6 +4936,7 @@ impl ApplicationHandler for App {
                                     hud.on_melee_swing((pos.x, pos.y, pos.z.floor() as i32));
                                 }
                             }
+                            player.disarm_buildings(&mut self.scene);
                             if !self.player_failed {
                                 if let Some(batch) = player.take_zombie_thump_batch() {
                                     let result = if let Some(worker) = self.async_stream.as_mut() {
@@ -6114,6 +6116,7 @@ fn run_main_with_character(
             s == "--no-async-stream"
                 || s == "--headless-ticks"
                 || s == "--player-trace"
+                || s == "--sound-trace"
                 || s == "--controls-trace"
                 || s == "--collision-trace"
                 || s == "--shove-trace"
@@ -7631,6 +7634,10 @@ fn run_main_with_character(
             world.player.z
         );
         return Ok(());
+    }
+    if a.iter().any(|s| s == "--sound-trace") {
+        return sound_trace::sound_trace(&root, &mut scene, &mut world, save_dir.as_deref())
+            .map_err(anyhow::Error::msg);
     }
     if a.iter().any(|s| s == "--player-trace") {
         let mut p = DesktopPlayer::new_with_character(

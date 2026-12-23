@@ -24,6 +24,7 @@ use crate::se::krka::kahlua::vm::object::{JavaClass, Object, Throwable, Userdata
 use crate::zombie::audio::ambient_stream_manager::{AmbientFacts, AmbientStreamManager};
 use crate::zombie::audio::ambient_walls::FmodAmbientWalls;
 use crate::zombie::audio::audio_system::{AudioSystem, EmitterId};
+use crate::zombie::audio::meta_sounds::MetaSounds;
 use crate::zombie::audio::music_status::MusicStatus;
 use crate::zombie::audio::object_ambient_emitters::{ObjectAmbientEmitters, TreeSoundManager};
 use crate::zombie::audio::player_sounds::PlayerSounds;
@@ -58,6 +59,7 @@ pub struct Ambience {
     pub objects: ObjectAmbientEmitters,
     pub trees: TreeSoundManager,
     pub music: MusicStatus,
+    pub meta: MetaSounds,
     /// What the player hears this frame: the values of the global parameters and the facts they came from
     pub frame: Option<(Vec<(&'static str, f32)>, AmbientFacts)>,
 }

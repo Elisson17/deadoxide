@@ -6,6 +6,7 @@ pub mod audio_system;
 pub mod fmod_parameter;
 pub mod footstep;
 pub mod game_sound;
+pub mod meta_sounds;
 pub mod music_intensity_config;
 pub mod music_status;
 pub mod music_threat_config;

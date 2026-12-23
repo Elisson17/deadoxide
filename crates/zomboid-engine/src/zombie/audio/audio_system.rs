@@ -722,7 +722,7 @@ impl AudioSystem {
     }
 
     /// fmod.fmod.FMODManager.tick: its test sound flies nowhere (`instances` is empty), but its two draws count
-    fn fmod_manager_tick(&mut self) {
+    pub fn fmod_manager_tick(&mut self) {
         (self.core.rand)(100);
         (self.core.rand)(100);
         let n = self.core.players[..self.core.num_players]

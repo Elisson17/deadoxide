@@ -101,6 +101,9 @@ pub struct ThunderStorm {
     pub clouds: [ThunderCloud; 3],
     pub strike_radius: i32,
     pub network_thunder_event: ThunderEvent,
+    /// Single player: what `enqueueThunderEvent` is called with, for the client's sounds (`audio::meta_sounds`). No
+    /// more than the original's 30 events wait here when nobody takes them.
+    pub local_thunder_events: Vec<ThunderEvent>,
     pub dummy_cloud: Option<ThunderCloud>,
 }
 
@@ -117,6 +120,7 @@ impl Default for ThunderStorm {
             clouds: Default::default(),
             strike_radius: 4000,
             network_thunder_event: ThunderEvent::default(),
+            local_thunder_events: Vec::new(),
             dummy_cloud: None,
         }
     }
@@ -304,7 +308,7 @@ impl ThunderStorm {
 
     /// zombie.iso.weather.ThunderStorm.triggerThunderEvent on a server: the event is stored as the network event
     /// (and sent to the clients in a climate packet, not modelled). Neither a client nor a server (single player)
-    /// enqueues it locally, which needs the players: not modelled.
+    /// leaves it in `local_thunder_events`: the sound follows from there, the lightning is not modelled.
     pub fn trigger_thunder_event(
         &mut self,
         x: i32,
@@ -314,14 +318,17 @@ impl ThunderStorm {
         do_rumble: bool,
         env: &ClimateEnv,
     ) {
+        let event = ThunderEvent {
+            event_x: x,
+            event_y: y,
+            do_lightning,
+            do_rumble,
+            do_strike,
+        };
         if env.server {
-            self.network_thunder_event = ThunderEvent {
-                event_x: x,
-                event_y: y,
-                do_lightning,
-                do_rumble,
-                do_strike,
-            };
+            self.network_thunder_event = event;
+        } else if !env.client && self.local_thunder_events.len() < 30 {
+            self.local_thunder_events.push(event);
         }
     }
 

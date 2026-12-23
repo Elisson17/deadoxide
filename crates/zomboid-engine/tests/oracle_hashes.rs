@@ -224,6 +224,27 @@ fn soundemitter_matches_original() {
     check("soundemitter", &["-", "6000"]);
 }
 
+/// The sounds from beyond the player: random ambients, gunfire, thunder, alarms, the power cut.
+#[test]
+fn metasounds_matches_original() {
+    let Some(save) = profile_save() else {
+        eprintln!("SKIPPED metasounds: the isolated profile's save is not present");
+        return;
+    };
+    let mut args = vec![save.as_str()];
+    args.extend("8036 11561 19 0 0 77 62 - 8000 8016 11540 8066 11580".split(' '));
+    args.extend([
+        "TownZone,Town,8034,11554,8,12",
+        "TrailerPark,,8040,11540,10,8",
+    ]);
+    args.extend([
+        "Region,General,8016,11540,12,40",
+        "Region,Muldraugh,8030,11540,30,20",
+    ]);
+    args.push("NoPower,,8050,11560,10,10");
+    check("metasounds", &args);
+}
+
 /// The ambience's parameters around the save's player, and the music's intensity and threat.
 #[test]
 fn ambience_matches_original() {

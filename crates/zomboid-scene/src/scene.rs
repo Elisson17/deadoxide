@@ -4438,13 +4438,6 @@ fn checked_window_geometry(
         }) {
             return Err(reject(&format!("unsafe square flag {flag:?}")));
         }
-        if let Some(room) = sq.room.and_then(|r| st.world.meta_grid.iso_rooms.get(r)) {
-            if let Some(building) = st.world.meta_grid.iso_buildings.get(room.building) {
-                if st.world.meta_grid.building(building.def).alarmed {
-                    return Err(reject("building alarm not ported"));
-                }
-            }
-        }
         let face = if side == 0 { dir } else { dir.rot180() };
         for (oi, o) in sq.objects.iter().enumerate() {
             if std::ptr::eq(o, object) {

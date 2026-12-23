@@ -58,8 +58,12 @@ pub fn window(scene: &Scene, target: WindowTarget, mutation: WindowMutation) {
     match mutation {
         WindowMutation::Smash { .. } => {
             crate::sound::play_square("SmashWindow", target.square);
+            super::ambience::window_alarm(scene, target);
         }
         WindowMutation::Toggle { open } => {
+            if open {
+                super::ambience::window_alarm(scene, target);
+            }
             super::ambience::music_event(if open { "WindowOpen" } else { "WindowClose" });
         }
         WindowMutation::ToggleCurtain => {

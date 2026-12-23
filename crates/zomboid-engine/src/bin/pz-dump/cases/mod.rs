@@ -85,6 +85,7 @@ cases! {
     menuinput,
     menuscreens,
     metagrid,
+    metasounds,
     moddata,
     modellights,
     models,

@@ -39,18 +39,27 @@ fn fmodtable(root: &Path) -> Result<String, String> {
 
 /// What the stand-in native class of the probe keeps
 #[derive(Default)]
-struct Recorder {
+pub(super) struct Recorder {
     log: Vec<String>,
     states: HashMap<i64, i32>,
     positions: HashMap<i64, i64>,
     next: i64,
 }
 
+impl Recorder {
+    pub(super) fn starting_at(next: i64) -> Recorder {
+        Recorder {
+            next,
+            ..Default::default()
+        }
+    }
+}
+
 #[derive(Clone)]
-struct Stub(Rc<RefCell<Recorder>>);
+pub(super) struct Stub(pub(super) Rc<RefCell<Recorder>>);
 
 impl Stub {
-    fn add(&self, s: String) {
+    pub(super) fn add(&self, s: String) {
         self.0.borrow_mut().log.push(s);
     }
     fn next(&self) -> i64 {
@@ -61,7 +70,11 @@ impl Stub {
     fn state(&self, i: i64) -> i32 {
         self.0.borrow().states.get(&i).copied().unwrap_or(2)
     }
-    fn set_state(&self, i: i64, s: i32) {
+    /// The last handle given out
+    pub(super) fn last(&self) -> i64 {
+        self.0.borrow().next
+    }
+    pub(super) fn set_state(&self, i: i64, s: i32) {
         self.0.borrow_mut().states.insert(i, s);
     }
 }
@@ -128,14 +141,7 @@ impl Javafmod for Stub {
     fn studio_set_num_listeners(&mut self, n: i32) {
         self.add(format!("listeners {n}"));
     }
-    fn studio_listener_3d(
-        &mut self,
-        l: i32,
-        p: [f32; 3],
-        v: [f32; 3],
-        fw: [f32; 3],
-        up: [f32; 3],
-    ) {
+    fn studio_listener_3d(&mut self, l: i32, p: [f32; 3], v: [f32; 3], fw: [f32; 3], up: [f32; 3]) {
         self.add(format!(
             "listener {l} {} {} {} {}",
             list(&p),
@@ -207,15 +213,24 @@ impl Javafmod for Stub {
     }
 }
 
-struct Out {
-    sb: String,
+pub(super) struct Out {
+    pub(super) sb: String,
     n: i32,
-    stub: Stub,
+    pub(super) stub: Stub,
     lcg: i64,
 }
 
 impl Out {
-    fn line(&mut self, cmd: &str, result: &str) {
+    pub(super) fn new(stub: Stub) -> Out {
+        Out {
+            sb: String::new(),
+            n: 0,
+            stub,
+            lcg: 42,
+        }
+    }
+
+    pub(super) fn line(&mut self, cmd: &str, result: &str) {
         let _ = writeln!(self.sb, "{} {cmd} = {result}", self.n);
         self.n += 1;
         for l in self.stub.0.borrow_mut().log.drain(..) {
@@ -223,7 +238,7 @@ impl Out {
         }
     }
 
-    fn rnd(&mut self, k: i32) -> i32 {
+    pub(super) fn rnd(&mut self, k: i32) -> i32 {
         self.lcg = self
             .lcg
             .wrapping_mul(6_364_136_223_846_793_005)
@@ -457,9 +472,8 @@ fn random(a: &mut AudioSystem, o: &mut Out, commands: i32) {
 fn manager(a: &mut AudioSystem, o: &mut Out) {
     let mut music = SoundManager::default();
     // the options of a server: Core's defaults
-    let options = SoundOptions::from_core(
-        &zomboid_engine::zombie::core::core_options::CoreOptions::new(),
-    );
+    let options =
+        SoundOptions::from_core(&zomboid_engine::zombie::core::core_options::CoreOptions::new());
     let mut now = 1_000_000;
     let mut update = |a: &mut AudioSystem, music: &SoundManager| {
         now += 40;
@@ -666,17 +680,9 @@ fn character(a: &mut AudioSystem, o: &mut Out) {
 
 fn soundemitter(root: &Path, commands: i32) -> Result<String, String> {
     let sm = ScriptManager::load(root)?;
-    let stub = Stub(Rc::new(RefCell::new(Recorder {
-        next: 100,
-        ..Default::default()
-    })));
+    let stub = Stub(Rc::new(RefCell::new(Recorder::starting_at(100))));
     let tables = FmodTables::new(FmodManager::init(root)?);
-    let mut o = Out {
-        sb: String::new(),
-        n: 0,
-        stub: stub.clone(),
-        lcg: 42,
-    };
+    let mut o = Out::new(stub.clone());
     let mut a = AudioSystem::new(Box::new(stub), tables);
     a.core.load_scripts(&sm.game_sounds, &sm.sound_timelines);
     let fs = ZomboidFileSystem::init(root)?;
