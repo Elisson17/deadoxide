@@ -106,11 +106,17 @@ impl IsoMetaGrid {
         let Some(mut cell) = self.take_cell(cell_x, cell_y) else {
             return;
         };
-        cell.add_zone(r, zone, cell_x * 256, cell_y * 256, |cx, cy| {
-            priority.map_or(-1, |p| {
-                self.get_zombie_intensity_for_chunk(p, cell_x, cell_y, cx, cy)
-            })
-        });
+        std::sync::Arc::make_mut(&mut cell).add_zone(
+            r,
+            zone,
+            cell_x * 256,
+            cell_y * 256,
+            |cx, cy| {
+                priority.map_or(-1, |p| {
+                    self.get_zombie_intensity_for_chunk(p, cell_x, cell_y, cx, cy)
+                })
+            },
+        );
         self.put_cell(cell);
     }
 

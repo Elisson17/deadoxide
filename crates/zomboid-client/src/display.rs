@@ -141,7 +141,9 @@ pub fn window_attributes(
     monitor: Option<&MonitorHandle>,
     desktop: Mode,
 ) -> WindowAttributes {
-    let attrs = WindowAttributes::default();
+    // `--no-focus` (measuring runs): the window opens without taking the keyboard from what the user is doing
+    let attrs =
+        WindowAttributes::default().with_active(!std::env::args().any(|a| a == "--no-focus"));
     if req.fullscreen {
         if let Some((full, size)) = monitor.and_then(|m| exclusive(req, m, desktop)) {
             return attrs.with_inner_size(size).with_fullscreen(Some(full));

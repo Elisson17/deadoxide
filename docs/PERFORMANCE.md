@@ -93,6 +93,87 @@ ignored. Measured (window, `32_45 --no-zombies --start-phases`): `PlayerLocomoti
 first world frame 16.0-17.4 s off vs 15.4-15.8 s warm (2 runs each, noisy). The rest of that phase is the on-demand
 keyframe parse (`with_keyframes`), not cached yet: the next candidate here, measured first.
 
+### The original's loaded circle, and the port beside it (2026-12-23)
+
+*Resposta curta (pt-BR):* o círculo de chunks em volta do jogador **não é só textura nem só zumbi: é o mundo vivo**.
+O jogo carrega do disco todos os quadrados e objetos dessa área, liga colisão, caminhos, luz e física, e atualiza cada
+chunk a cada quadro. As **texturas** de chunk são feitas só para o que está **na tela**. Os **zumbis** só existem de
+verdade dentro da área; fora dela viram registros leves de uma simulação nativa separada.
+
+Read from the decompiled Java of 42.23; nothing in this list was timed in the original.
+
+- **Size**: `IsoChunkMap.CalcChunkWidth` = `(int) (13 * max(w / 1920, h / 1080, at most 1) * 1.5)`, made odd, at most 19:
+  19x19 chunks from 1920x1080 up, 13x13 at 1280x720.
+- **Loading**: the `World Streamer` thread reads the chunk (`WorldStreamer.threadLoop`, `DoChunk`, `IsoChunk.LoadChunk`); the
+  main thread takes `1 + queue * 3 / gridWidth` of them a frame (`IsoChunkMap.updateInternal`) and finishes them
+  (`IsoChunk.doLoadGridsquare`: objects, erosion, the Lua `LoadGridsquare`, collision, population, paths, room lights).
+- **Every frame**: every chunk of the grid is updated; the light covers the whole grid (`LightingThread`, `lightingFps`
+  15, native `LightingJNI`).
+- **Textures**: `FBORenderCell.checkNewlyOnScreenChunks` makes a colour + depth texture per chunk and pair of levels only for
+  chunks on the screen, draws it again when dirty, and `FBORenderLevels.freeFBOsForLevel` lets it go.
+- **Zombies**: real inside the grid; outside, virtual records of `ZombiePopulationManager`, updated on
+  `MapCollisionData.MCDThread` (10 times a second). What the native library computes for them is **UNKNOWN**.
+- **UI**: with `UIManager.useUiFbo` (option `uiRenderOffscreen`, on by default) `Core.StartFrameUI` draws the UI at most
+  `uiRenderFPS` (60) times a second and shows the last picture between.
+
+**The port's area is smaller**: radius 4, 9x9 chunks, at every size (`--stream-radius` changes it; the light and cutaway
+window stays 9x9, `cutaway_view.rs` `WINDOW_RADIUS`). So the port's numbers are not like for like with the original's; the
+rows with the original's area are in the table below.
+
+### CPU, RAM, VRAM and load round (2026-12-23, branch `feat/perf`)
+
+Conditions: Ryzen 7 5700X, RX 9070 XT, 16 GB, Windows 11; `tools/perf_run.py` over a copy of the save
+`Apocalypse/2026-12-23_16-33-06` (indoors, **no zombies**: a continued save has no population yet), 60 fps cap, sound muted,
+the Survival Guide and the character window open as the save starts them; 10 s standing, 30 s walking, 8 s with the inventory.
+"Work" is the CPU time of a frame without the wait for the cap. "Private" counts the video card's memory mapped into the
+process; the RAM really held is the working set (WS).
+
+```sh
+python tools/perf_run.py --exe <zomboid-client.exe> --save <save folder> --name <run> --size 1280x720 --fps 60 [-- client args]
+```
+
+| Run | first world frame | standing: work mean / p95 / p99 / max | walking: work mean / p95 / p99 / max | CPU cores standing / walking | WS standing / walking | VRAM walking | GPU |
+|---|---|---|---|---|---|---|---|
+| 1280x720 before | 24.8 s | 11.84 / 13.1 / 14.5 / 1244 ms | 9.98 / 16.4 / 22.4 / 26.7 ms | 0.81 / 1.10 | 1735 / 1803 MiB | 1614 MiB | 1.7 % |
+| 1280x720 before, nothing beside it | 22.0 s | 7.49 / 10.6 / 12.6 / 13.6 ms | 8.93 / 14.7 / 19.4 / 27.7 ms | 0.78 / 0.99 | 1734 / 1800 MiB | 1592 MiB | 1.8 % |
+| 1280x720 after | 17.4 s | 6.16 / 10.0 / 12.2 / 13.4 ms | 6.92 / 13.5 / 18.3 / 26.7 ms | 0.70 / 0.90 | 1417 / 1465 MiB | 1636 MiB | 1.6 % |
+| 2560x1440 before | 30.9 s | 13.45 / 14.9 / 18.2 / 1138 ms | 10.07 / 15.5 / 19.9 / 28.5 ms | 1.03 / 1.06 | 1776 / 1836 MiB | 2195 MiB | 3.8 % |
+| 2560x1440 before, second run | 23.2 s | 8.36 / 11.3 / 13.5 / 14.9 ms | 10.92 / 18.4 / 23.8 / 44.7 ms | 0.76 / 1.12 | 1771 / 1848 MiB | 2121 MiB | 3.7 % |
+| 2560x1440 after | 18.3 s | 6.55 / 9.8 / 11.9 / 14.6 ms | 8.41 / 15.0 / 21.0 / 29.2 ms | 0.70 / 0.98 | 1457 / 1522 MiB | 2133 MiB | 3.7 % |
+| 2560x1440 after, second run | 19.4 s | 5.82 / 8.5 / 11.0 / 138 ms | 6.70 / 13.2 / 16.9 / 24.6 ms | 0.63 / 0.88 | 1453 / 1532 MiB | 2129 MiB | 3.5 % |
+| 1280x720 after, the original's 13x13 (`--stream-radius 6`) | 18.9 s | 5.85 / 8.5 / 9.8 / 11.9 ms | 8.29 / 15.6 / 21.4 / 31.6 ms | 0.62 / 1.09 | 1470 / 1550 MiB | 1774 MiB | 1.6 % |
+| 2560x1440 after, the original's 19x19 (`--stream-radius 9`) | 20.6 s | 5.98 / 8.6 / 10.7 / 11.2 ms | 8.30 / 16.1 / 22.0 / 61.9 ms | 0.64 / 1.00 | 1601 / 1700 MiB | 2369 MiB | 3.6 % |
+
+- Other sessions' `rustc`/`java` ran beside every run except the marked one, so load times and worst frames are noisy; WS is not. The
+  1.1-1.2 s standing maximum of "before" is the frame after the click; it falls in the phase or just before it.
+- The "second run" pair asked for an uncapped rate and still ran at 60 fps: the uncapped rate is **not measured**.
+- One 2560x1440 "after" run is left out: `draw` went from 1.7 to 8.5 ms within 0.6 s in the middle of the walk and stayed there
+  (GPU 19 %, VRAM +0.5 GB). It did not come back in the three other 2560x1440 "after" runs. Likely the mouse wheel zoomed the window out (it covers the
+  screen); the zoom was not recorded, so the cause is not proven.
+- The original was **not** measured again; its one earlier figure is 5127 MiB WS (2026-12-21), with ZGC and zombies.
+
+What was changed; the loaded area, the simulation rate and what is drawn are the same:
+
+| Cost found by the profiler | Change | Effect |
+|---|---|---|
+| The game's three copies of the map's cells (`IsoMetaGrid`: 4065 cells, a 16 KB chunk table each) | shared, copied only when one is written (`Arc::make_mut`) | WS about -200 MB |
+| A second Lua inventory made for the old `I` window in a menu session, which never shows it | not made there | about 2.1 s of load, with its RAM |
+| The character figure read back from the GPU and sent again each time it moved: the CPU waited for the GPU | the picture stays on the GPU | the wait is gone; figure identical at the same animation time |
+| First frame after the click: the game folder listed again, scripts and animations read again by each user | `init_again`, `AnimationClips::shared_with_keyframes`, one table of model scripts | 1229 -> 135 ms |
+| Source pages decoded on one thread, one page sent per loading-screen frame | four threads; as many as fit in 8 ms while loading (one per frame in the game, as before) | 2.1 -> 1.0 s |
+| Buildings in front of the player searched again every frame | kept per square, as `IsoGridOcclusionData` does | walking and standing work |
+| UI drawn above `uiRenderFPS` | the original's limit ported (`Core.StartFrameUI`) | only above 60 fps |
+| One GPU draw per UI sprite | neighbours with the same state are one draw | UI draw time |
+
+Checks: oracle cases `metagrid mapzone mapzones mapmeta zoneoutlines animalzones cellload worldinit cutaway cutawaymask ingame menudraw luavm
+luastring luacompile luagame msstartup mods animclips humanpose playermove clothingitems gos newgamesave` identical; `--shot` of two places
+(1920x1080 level 2, 1280x720) byte-identical before and after; the tests of the three crates pass, except `luagame` and `msstartup` in
+`oracle_hashes` in a worktree (their output holds the folder's path; the oracle itself is OK there).
+
+Not done, largest first: the source pages in VRAM (130-150 original pages, uncompressed, as the original with its default
+`textureCompression=false`; a compressed mode would change the picture, so opt-in); the menu's own start and `IsoWorld.init`
+(about half of the load); the chunk texture draw when chunks enter the screen (the worst walking frames).
+
 ### Later (parts of the game the port has not ported yet)
 
 When each of these is ported, port it the original way first (oracle), then consider the idea:

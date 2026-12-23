@@ -25,7 +25,8 @@ use zomboid_engine::zombie::lua::client_boot::{
     DisplayModes, DisplayRequest, MenuBoot as MenuBootSteps, MenuSession,
 };
 
-use zomboid_scene::ui_raster::{rasterize_with_overlays, ImageCache};
+use crate::ui_gpu::OverlayPixels;
+use zomboid_scene::ui_raster::{rasterize_with_overlays, ImageCache, UiRasterOverlay};
 
 use crate::menu_avatar::MenuAvatarSystem;
 use crate::session_ui::{SessionUiFrame, SessionUiSlot};
@@ -371,6 +372,9 @@ impl App {
             i.menu_open = !visible_all_ui;
             i.paused = paused;
         });
+        if !self.session.ui_render_this_frame {
+            return Ok(false);
+        }
         self.render_ingame_clock();
         let sprites = self.session.sprites();
         let draws = &sprites.sprite[..sprites.num_sprites];
@@ -567,6 +571,17 @@ impl App {
                     let _ = g.device.poll(wgpu::PollType::wait_indefinitely());
                     std::sync::Arc::from([])
                 } else {
+                    let overlays: Vec<_> = overlays
+                        .iter()
+                        .filter_map(|o| match o.pixels {
+                            OverlayPixels::Rgba(rgba) => Some(UiRasterOverlay {
+                                draw_index: o.draw_index,
+                                rect: o.rect,
+                                rgba,
+                            }),
+                            OverlayPixels::Gpu(_) => None,
+                        })
+                        .collect();
                     rasterize_with_overlays(
                         &sprites,
                         self.size.0 as usize,
@@ -1229,6 +1244,7 @@ impl ApplicationHandler for Flow<'_, '_> {
                     Err(e) => eprintln!("ingame: {e}"),
                 }
                 self.tick_time += t.elapsed();
+                crate::frame_profile::SESSION_MS.set(crate::frame_profile::ms(t));
                 self.ticks += 1;
                 if self.ticks % 300 == 1 {
                     println!(

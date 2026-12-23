@@ -12,7 +12,7 @@ use std::collections::HashMap;
 
 use zomboid_engine::zombie::core::sprite_renderer::GenericSpriteRenderState;
 use zomboid_engine::zombie::core::textures::texture_draw::Type;
-use zomboid_scene::ui_raster::{ImageCache, UiRasterOverlay};
+use zomboid_scene::ui_raster::ImageCache;
 
 const SHADER: &str = r#"
 struct V {
@@ -97,7 +97,7 @@ struct Call {
     reference: u32,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 enum TexRef {
     White,
     Path(String),
@@ -109,6 +109,19 @@ struct GpuTex {
     version: u64,
     size: (usize, usize),
     _tex: wgpu::Texture,
+}
+
+/// A preview image over the sprite stream: `UiRasterOverlay`, or its picture still on this GPU.
+pub struct UiGpuOverlay<'a> {
+    pub draw_index: usize,
+    pub rect: [i32; 4],
+    pub pixels: OverlayPixels<'a>,
+}
+
+#[derive(Clone, Copy)]
+pub enum OverlayPixels<'a> {
+    Rgba(&'a [u8]),
+    Gpu(&'a wgpu::Texture),
 }
 
 /// The renderer's GPU objects: pipelines by state, textures by TextureID path, the stencil buffer.
@@ -302,6 +315,17 @@ impl UiGpu {
             view_formats: &[],
         });
         Self::write(queue, &tex, rgba, w, h);
+        Self::bind_texture(device, bgl, sampler, tex, (w, h), version)
+    }
+
+    fn bind_texture(
+        device: &wgpu::Device,
+        bgl: &wgpu::BindGroupLayout,
+        sampler: &wgpu::Sampler,
+        tex: wgpu::Texture,
+        size: (usize, usize),
+        version: u64,
+    ) -> GpuTex {
         let view = tex.create_view(&Default::default());
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("ui texture"),
@@ -320,7 +344,7 @@ impl UiGpu {
         GpuTex {
             bind,
             version,
-            size: (w, h),
+            size,
             _tex: tex,
         }
     }
@@ -488,7 +512,7 @@ impl UiGpu {
         size: (u32, u32),
         state: &GenericSpriteRenderState,
         cache: &mut ImageCache,
-        overlays: &[UiRasterOverlay<'_>],
+        overlays: &[UiGpuOverlay<'_>],
     ) {
         let (fw, fh) = (size.0.max(1) as f32, size.1.max(1) as f32);
         let ndc = |x: f32, y: f32| [x / fw * 2.0 - 1.0, 1.0 - y / fh * 2.0];
@@ -684,19 +708,21 @@ impl UiGpu {
             .map(|o| {
                 let [_, _, w, h] = o.rect;
                 let (w, h) = (w.max(0) as usize, h.max(0) as usize);
-                (w > 0 && h > 0 && o.rgba.len() == w * h * 4).then(|| {
-                    Self::make_texture(
-                        device,
-                        queue,
-                        &self.bgl,
-                        &self.sampler,
-                        o.rgba,
-                        w,
-                        h,
-                        w,
-                        h,
-                        0,
-                    )
+                let rgba = match o.pixels {
+                    OverlayPixels::Rgba(rgba) => rgba,
+                    OverlayPixels::Gpu(tex) => {
+                        return Some(Self::bind_texture(
+                            device,
+                            &self.bgl,
+                            &self.sampler,
+                            tex.clone(),
+                            (w, h),
+                            0,
+                        ))
+                    }
+                };
+                (w > 0 && h > 0 && rgba.len() == w * h * 4).then(|| {
+                    Self::make_texture(device, queue, &self.bgl, &self.sampler, rgba, w, h, w, h, 0)
                 })
             })
             .collect();
@@ -774,7 +800,19 @@ impl UiGpu {
             });
             if let Some(vbuf) = &vbuf {
                 pass.set_vertex_buffer(0, vbuf.slice(..));
-                for c in &calls {
+                // sprites that share all state follow each other in the buffer: one draw
+                let mut runs = calls.iter().peekable();
+                while let Some(c) = runs.next() {
+                    let mut end = c.first + 6;
+                    while runs.peek().is_some_and(|n| {
+                        n.first == end
+                            && n.key == c.key
+                            && n.reference == c.reference
+                            && n.tex == c.tex
+                    }) {
+                        runs.next();
+                        end += 6;
+                    }
                     let bind = match &c.tex {
                         TexRef::White => &self.white.bind,
                         TexRef::Path(p) => match self.textures.get(p) {
@@ -792,7 +830,7 @@ impl UiGpu {
                     pass.set_pipeline(p);
                     pass.set_bind_group(0, bind, &[]);
                     pass.set_stencil_reference(c.reference);
-                    pass.draw(c.first..c.first + 6, 0..1);
+                    pass.draw(c.first..end, 0..1);
                 }
             }
         }

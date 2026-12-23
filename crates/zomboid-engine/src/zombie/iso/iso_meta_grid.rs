@@ -84,7 +84,9 @@ pub struct IsoMetaGrid {
     pub max_non_procedural_y: i32,
     width: i32,
     height: i32,
-    grid: Vec<Option<Box<IsoMetaCell>>>,
+    /// Shared by the clones of a grid (the menu session's, the World Streamer's, the scene's: ~75 MiB of chunk tables); a
+    /// cell that one of them changes becomes its own (`Arc::make_mut`).
+    grid: Vec<Option<Arc<IsoMetaCell>>>,
     /// zombie.iso.IsoLot.MapFiles, in priority order.
     pub map_files: Vec<MapFiles>,
     /// The tile names read so far by the running load, which its headers share.
@@ -247,15 +249,15 @@ impl IsoMetaGrid {
     }
     /// zombie.iso.IsoMetaGrid.setCell (by grid index).
     pub fn set_cell(&mut self, idx: usize, cell: IsoMetaCell) {
-        self.grid[idx] = Some(Box::new(cell));
+        self.grid[idx] = Some(Arc::new(cell));
     }
     /// Takes the cell at cell coordinates out of the grid, so that it can be changed while the grid is read.
-    pub(crate) fn take_cell(&mut self, x: i32, y: i32) -> Option<Box<IsoMetaCell>> {
+    pub(crate) fn take_cell(&mut self, x: i32, y: i32) -> Option<Arc<IsoMetaCell>> {
         let idx = self.cell_index(x, y)?;
         self.grid[idx].take()
     }
     /// Puts a cell taken with `take_cell` back.
-    pub(crate) fn put_cell(&mut self, cell: Box<IsoMetaCell>) {
+    pub(crate) fn put_cell(&mut self, cell: Arc<IsoMetaCell>) {
         if let Some(idx) = self.cell_index(cell.get_x(), cell.get_y()) {
             self.grid[idx] = Some(cell);
         }
@@ -281,7 +283,7 @@ impl IsoMetaGrid {
 
     pub(crate) fn get_cell_data_mut(&mut self, x: i32, y: i32) -> Option<&mut IsoMetaCell> {
         self.cell_index(x, y)
-            .and_then(|i| self.grid[i].as_deref_mut())
+            .and_then(|i| self.grid[i].as_mut().map(Arc::make_mut))
     }
 
     /// zombie.iso.IsoMetaGrid.getBuildingsIntersecting with IsoMetaCell/IsoMetaChunk.getBuildingsIntersecting:
@@ -449,7 +451,7 @@ impl IsoMetaGrid {
             .cell_index(w_x, w_y)
             .ok_or("java.lang.ArrayIndexOutOfBoundsException: cell outside the grid")?;
         if self.grid[cell_idx].is_none() {
-            self.grid[cell_idx] = Some(Box::new(IsoMetaCell::new(w_x, w_y, Some(priority))));
+            self.grid[cell_idx] = Some(Arc::new(IsoMetaCell::new(w_x, w_y, Some(priority))));
         }
         let r = self.load_cell_inner(
             priority,
@@ -563,7 +565,7 @@ impl IsoMetaGrid {
         let base = self.room_defs.len();
         let file_rooms = room_list.len();
         for mut room_def in room_list {
-            let cell = self.grid[cell_idx].as_mut().ok_or("cell")?;
+            let cell = Arc::make_mut(self.grid[cell_idx].as_mut().ok_or("cell")?);
             let r = RoomRef(self.room_defs.len() as u32);
             room_def.id = room_id::make_id(w_x, w_y, cell.room_list.len() as i32);
             room_def.meta_id = room_def.calculate_meta_id(w_x, w_y);
@@ -598,7 +600,7 @@ impl IsoMetaGrid {
             let listed = !self.higher_priority_300x300_cell_exists(priority, cell300_x, cell300_y);
             if listed {
                 building_def.meta_id = building_def.calculate_meta_id(&self.room_defs, w_x, w_y);
-                let cell = self.grid[cell_idx].as_mut().ok_or("cell")?;
+                let cell = Arc::make_mut(self.grid[cell_idx].as_mut().ok_or("cell")?);
                 cell.buildings.push(b);
                 cell.building_by_meta_id.insert(building_def.meta_id, b);
             }
@@ -631,7 +633,7 @@ impl IsoMetaGrid {
                         (w_y * 256 + cy * 8) / 300,
                     )
                 {
-                    if let Some(c) = self.grid[cell_idx].as_mut() {
+                    if let Some(c) = self.grid[cell_idx].as_mut().map(Arc::make_mut) {
                         c.get_chunk(wy * 32 + wx, || 0)
                             .set_zombie_intensity(intensity as u8);
                     }
@@ -678,7 +680,7 @@ impl IsoMetaGrid {
             return;
         };
         let priority = cell.info_priority;
-        cell.add_room(
+        Arc::make_mut(&mut cell).add_room(
             r,
             &self.room_defs[r.0 as usize],
             cell_x * 256,

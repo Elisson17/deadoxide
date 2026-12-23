@@ -279,7 +279,7 @@ impl DesktopPlayer {
         scene: &mut Scene,
         clock: Option<&GameClock>,
         worker: Option<&mut AsyncWorldStreamer>,
-        ui: &mut crate::lua_inventory::LuaInventory,
+        ui: Option<&mut crate::lua_inventory::LuaInventory>,
         cancel: bool,
     ) -> Result<bool, String> {
         let walk = match self.door_context_job.as_ref().map(|j| j.action) {
@@ -302,7 +302,7 @@ impl DesktopPlayer {
         scene: &mut Scene,
         clock: Option<&GameClock>,
         worker: Option<&mut AsyncWorldStreamer>,
-        ui: &mut crate::lua_inventory::LuaInventory,
+        ui: Option<&mut crate::lua_inventory::LuaInventory>,
         cancel: bool,
     ) -> Result<bool, String> {
         let Some(mut job) = self.door_context_job.take() else {
@@ -444,7 +444,8 @@ impl DesktopPlayer {
             }
             Action::Code(t, h) => {
                 let p = self.position();
-                ui.open_context_code_dialog(t, h, [p.x, p.y, p.z])?;
+                ui.ok_or("no window for the lock's code")?
+                    .open_context_code_dialog(t, h, [p.x, p.y, p.z])?;
                 Ok(false)
             }
         }

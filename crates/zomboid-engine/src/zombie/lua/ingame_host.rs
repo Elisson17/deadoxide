@@ -33,8 +33,6 @@ pub struct IngameFrame {
     pub renders: u64,
 }
 
-/// The core screen size the UI and the fader use (Core.width / height with no options.ini).
-
 /// GameStateMachine's `enter` of the IngameState: `new IngameState()` and `enter`.
 pub(super) fn enter(s: &mut MenuSession) -> Result<(), String> {
     let mut state = IngameState::new(s)?;
@@ -327,9 +325,22 @@ impl IngameHost for MenuSession {
     /// Core.StartFrame: a GL pass; the window host's frame is one pass.
     fn start_frame(&mut self, _n: i32, _clear: bool) {}
 
-    /// Core.StartFrameUI: true, as with `UIManager.useUiFbo` off.
+    /// Core.StartFrameUI with IngameState.enter's `UIManager.useUiFbo = getOptionUIFBO()`: the UI is drawn again
+    /// `uiRenderFPS` times a second at most (`uiRenderThisFrame`), else its last picture stays. EndFrameUI's
+    /// `uiRenderAccumulator %= 30 / uiRenderFPS` runs here, nothing between them reads it.
     fn start_frame_ui(&mut self) -> bool {
-        true
+        self.ui_render_this_frame = true;
+        if self.core_option_bool("optionUiFbo") {
+            super::exposed_game_time::with_game_time(&self.lm.statics, |g| {
+                self.ui_render_accumulator += g.get_thirty_fps_multiplier();
+            });
+            let every = 30.0 / self.core_option_int("optionUiRenderFps") as f32;
+            self.ui_render_this_frame = self.ui_render_accumulator >= every;
+            if self.ui_render_this_frame {
+                self.ui_render_accumulator %= every;
+            }
+        }
+        self.ui_render_this_frame
     }
 
     fn rich_presence(&mut self, _status: &str, _connect: &str) {}

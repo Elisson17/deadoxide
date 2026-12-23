@@ -1573,7 +1573,7 @@ impl WorldDepth {
         }
     }
 
-    /// One poll of `sync`'s wait for `requests` (`scene_page_requests`): true once `sync` will not wait for them. For
+    /// One step of `sync`'s wait for `requests` (`scene_page_requests`): true once `sync` will not wait for them. For
     /// a caller that keeps its window drawing while the pages decode (the menu's loading screen).
     pub fn poll_page_requests(
         &mut self,
@@ -1582,7 +1582,19 @@ impl WorldDepth {
         requests: &[PageRequest],
     ) -> Result<bool, String> {
         match self.gpu_pages.as_mut() {
-            Some(pages) => pages.prepare(device, queue, requests),
+            Some(pages) => {
+                // the pages that are ready, as many as half a loading-screen frame takes
+                let start = std::time::Instant::now();
+                loop {
+                    let before = pages.remaining();
+                    if pages.prepare(device, queue, requests)? {
+                        return Ok(true);
+                    }
+                    if pages.remaining() == before || start.elapsed().as_millis() >= 8 {
+                        return Ok(false);
+                    }
+                }
+            }
             None => Ok(true),
         }
     }

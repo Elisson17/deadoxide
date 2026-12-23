@@ -225,9 +225,12 @@ fn a_window_reached_by_walking_equals_one_made_from_nothing() {
     };
     let mut walked = CutawayView::new();
     let mut control = CutawayView::new();
-    for (i, x) in [8012.52, 8020.52, 8028.52, 8036.52, 8036.52]
-        .into_iter()
-        .enumerate()
+    for (i, x) in [
+        // (the steps inside one chunk keep the window: what it caches per square has to be of the right square)
+        8012.52, 8020.52, 8028.52, 8036.52, 8036.52, 8034.52, 8038.52, 8036.52,
+    ]
+    .into_iter()
+    .enumerate()
     {
         for view in [&mut walked, &mut control] {
             view.set_sky_light(Some(0x80_80_80));
