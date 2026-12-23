@@ -1,6 +1,6 @@
 //! zombie.iso.objects.IsoDeadBody: a corpse lying on a square (`IsoGridSquare.staticMovingObjects`), as a save
 //! stores it. Animal corpses are not ported.
-use crate::java_nio::{read_string, ByteBuffer};
+use crate::java_nio::{read_string, write_string, ByteBuffer, ByteBufferWriter};
 use crate::zombie::characters::survivor_desc::SurvivorDesc;
 use crate::zombie::core::skinnedmodel::visual::human_visual::HumanVisual;
 use crate::zombie::inventory::inventory_item::ItemFactory;
@@ -43,6 +43,100 @@ pub struct IsoDeadBody {
 }
 
 impl IsoDeadBody {
+    /// zombie.iso.objects.IsoDeadBody.save (with zombie.iso.IsoMovingObject.save first: `Serialize()`, the class id 11).
+    /// The container is written as the bytes it holds (`ItemContainer::raw`).
+    pub fn save(&self, w: &mut ByteBufferWriter) -> Result<(), String> {
+        w.put(1);
+        w.put(11);
+        w.put_float(self.moving.offset_x);
+        w.put_float(self.moving.offset_y);
+        w.put_float(self.moving.x);
+        w.put_float(self.moving.y);
+        w.put_float(self.moving.z);
+        w.put_int(self.moving.dir & 7);
+        match self.moving.table.as_ref().filter(|t| !t.entries.is_empty()) {
+            Some(table) => {
+                w.put(1);
+                table.save(w);
+            }
+            None => w.put(0),
+        }
+        w.put(i8::from(self.female));
+        w.put(i8::from(self.was_zombie));
+        // isAnimal()
+        w.put(0);
+        w.put_short(self.object_id.0);
+        w.put(self.object_id.1);
+        w.put(i8::from(self.server));
+        w.put_int(self.persistent_outfit_id);
+        match &self.desc {
+            Some(desc) => {
+                w.put(1);
+                desc.save(w);
+            }
+            None => w.put(0),
+        }
+        // a HumanVisual
+        w.put(0);
+        self.human_visual.save(w)?;
+        match &self.container {
+            Some(c) => {
+                w.put(1);
+                w.put_int(c.id);
+                if c.raw.is_empty() {
+                    c.save_empty(w)?;
+                } else {
+                    w.put_bytes(&c.raw);
+                }
+                for (list, what) in [
+                    (&self.worn_items, "too many worn items"),
+                    (&self.attached_items, "too many attached items"),
+                ] {
+                    w.put(i8::try_from(list.len()).map_err(|_| what)?);
+                    for (location, index) in list {
+                        write_string(w, Some(location));
+                        w.put_short(*index);
+                    }
+                }
+            }
+            None => w.put(0),
+        }
+        w.put_float(self.death_time);
+        w.put_float(self.reanimate_time);
+        w.put(i8::from(self.fall_on_front) | (i8::from(self.killed_by_fall) << 1));
+        w.put(i8::from(self.was_skeleton));
+        w.put_float(self.angle);
+        w.put(self.zombie_rot_stage_at_death as i8);
+        w.put(self.animal_rot_stage_at_death as i8);
+        write_string(w, self.rotten_texture.as_deref());
+        write_string(w, self.skel_inv_icon.as_deref());
+        w.put(i8::from(self.crawling));
+        w.put(i8::from(self.fake_dead));
+        w.put(i8::from(self.ragdoll_fall));
+        if self.ragdoll_fall {
+            w.put_int(self.died_bone_transforms.len() as i32);
+            for (bone, transform) in &self.died_bone_transforms {
+                w.put_int(*bone);
+                for v in transform {
+                    w.put_float(*v);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// zombie.iso.objects.IsoDeadBody.getItemVisuals: the visuals of the worn items, in worn order. (An index counts the
+    /// saved items, `container.items` those that could be made: the same list unless a script is gone.)
+    pub fn item_visuals(
+        &self,
+    ) -> Vec<crate::zombie::core::skinnedmodel::visual::item_visual::ItemVisual> {
+        let items = self.container.as_ref().map_or(&[][..], |c| &c.items);
+        self.worn_items
+            .iter()
+            .filter_map(|(_, i)| items.get(usize::try_from(*i).ok()?)?.visual.clone())
+            .collect()
+    }
+
     /// zombie.iso.objects.IsoDeadBody.load (with zombie.iso.IsoMovingObject.load first). The worn and attached item
     /// lists are kept as saved; the original drops entries whose location its body-location group does not know.
     pub fn load(

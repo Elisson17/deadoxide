@@ -576,6 +576,7 @@ impl DesktopPlayer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zomboid_engine::zombie::characters::iso_zombie_hit::HitWeapon;
     #[test]
     fn loaded_area_edge_matches_original_tiles() {
         let a = Some([10, 20, 3, 5]);
@@ -691,13 +692,16 @@ mod tests {
         let [x, y, ticks] = soak[..] else {
             return Err("PZ_SOAK=x,y,ticks".into());
         };
+        // a save whose world gets the corpses: the zombies are clubbed to death one by one
+        let save = std::env::var_os("PZ_SOAK_SAVE").map(std::path::PathBuf::from);
         let _ = env_logger::builder()
             .is_test(true)
             .filter_level(log::LevelFilter::Warn)
             .try_init();
         let spawn = zomboid_scene::sim::Player { x, y, z: 0 };
-        let mut scene = zomboid_scene::scene::load_streaming(&root, None, x, y, 4, false)
-            .map_err(|e| e.to_string())?;
+        let mut scene =
+            zomboid_scene::scene::load_streaming(&root, save.as_deref(), x, y, 4, save.is_some())
+                .map_err(|e| e.to_string())?;
         let mut p = DesktopPlayer::new(&root, &scene, spawn, None)?;
         let mut clock = p.fresh_world_clock()?;
         let mut zombies = Vec::new();
@@ -705,25 +709,43 @@ mod tests {
         p.start_population(&mut scene, &mut zombies, Some(&clock), None, false)?;
         let mut states: HashMap<String, usize> = HashMap::new();
         let (mut worst, mut died, mut most) = (Duration::ZERO, 0, 0);
+        let mut fallen = 0;
         let begun = Instant::now();
         for tick in 0..ticks as usize {
             clock.advance(false);
+            if save.is_some() && tick % 60 == 30 {
+                let st = scene.state.as_ref().ok_or("no scene")?;
+                let bat = st.world.scripts.item("Base.BaseballBat").ok_or("no bat")?;
+                let bat = HitWeapon::from_item(bat)?;
+                p.sync_combat_world(&scene, false);
+                let combat = &mut p.combat;
+                let world = combat.world.as_mut().ok_or("no combat world")?;
+                let standing = combat.actors.iter_mut().enumerate().find_map(|(id, a)| {
+                    let a = a.as_mut()?;
+                    (!a.is_dead() && !a.sp.died_body).then_some((id, a))
+                });
+                if let Some((id, a)) = standing {
+                    if let Some(sp) = world.sp.as_mut() {
+                        sp.zombie_object_id = (id + 1) as i32;
+                    }
+                    a.character.health = a.character.health.min(0.01);
+                    a.hit_live_sp(world, st, &bat, 1.0, Default::default())?;
+                }
+            }
             p.update_population(&mut scene, &mut zombies, Some(&clock))?;
             let pos = p.position();
             let near = p
                 .live_zombie_actors()
                 .filter(|(_, a)| !a.is_dead())
-                .map(|(_, a)| {
-                    (
-                        a.character.moving.x - pos.x,
-                        a.character.moving.y - pos.y,
-                    )
-                })
+                .map(|(_, a)| (a.character.moving.x - pos.x, a.character.moving.y - pos.y))
                 .min_by(|a, b| a.0.hypot(a.1).total_cmp(&b.0.hypot(b.1)))
                 .filter(|d| d.0.hypot(d.1) < 1.5);
             let aim = near.map(|(dx, dy)| {
                 let l = dx.hypot(dy).max(0.001);
-                zomboid_engine::zombie::iso::vector2::Vector2 { x: dx / l, y: dy / l }
+                zomboid_engine::zombie::iso::vector2::Vector2 {
+                    x: dx / l,
+                    y: dy / l,
+                }
             });
             let mut keys = [false; 4];
             keys[(tick / 90) % 4] = near.is_none() && !p.controller.player.is_dead();
@@ -743,6 +765,10 @@ mod tests {
             )
             .map_err(|e| format!("tick {tick}: the player stopped: {e}"))?;
             worst = worst.max(started.elapsed());
+            for corpse in p.take_corpses() {
+                fallen += 1;
+                scene.add_corpse_unrebuilt(&corpse)?;
+            }
             if let Some(batch) = p.take_zombie_thump_batch() {
                 scene.apply_zombie_thump_batch(&batch)?;
                 p.acknowledge_zombie_thump()?;
@@ -755,6 +781,36 @@ mod tests {
             most = most.max(alive);
             if p.controller.player.is_dead() && died == 0 {
                 died = tick;
+            }
+        }
+        let lying = |scene: &Scene| -> Vec<_> {
+            (scene.state.iter().flat_map(|st| &st.chunks))
+                .flat_map(|c| scene.corpses((c.wx, c.wy)))
+                .cloned()
+                .collect()
+        };
+        let corpses = lying(&scene);
+        let dressed: usize = corpses.iter().map(|b| b.item_visuals().len()).sum();
+        println!(
+            "corpses: {fallen} fell, {} lie in the loaded chunks with {dressed} pieces of clothing",
+            corpses.len()
+        );
+        if let Some(save) = &save {
+            scene.save_changed_chunks(true).map_err(|e| e.to_string())?;
+            let again = zomboid_scene::scene::load_streaming(&root, Some(save), x, y, 4, true)
+                .map_err(|e| e.to_string())?;
+            let bytes = |bodies: &[_]| -> Result<Vec<Vec<u8>>, String> {
+                let save =
+                    |b: &zomboid_engine::zombie::iso::objects::iso_dead_body::IsoDeadBody| {
+                        let mut w = zomboid_engine::java_nio::ByteBufferWriter::new();
+                        b.save(&mut w).map(|()| w.bytes().to_vec())
+                    };
+                let mut all: Vec<_> = bodies.iter().map(save).collect::<Result<_, _>>()?;
+                all.sort();
+                Ok(all)
+            };
+            if bytes(&lying(&again))? != bytes(&corpses)? {
+                return Err("the corpses are not those saved".into());
             }
         }
         let mut states: Vec<_> = states.into_iter().collect();

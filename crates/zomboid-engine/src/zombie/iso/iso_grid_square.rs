@@ -215,6 +215,20 @@ impl IsoGridSquare {
         self.objects.push(obj);
     }
 
+    /// `IsoGridSquare.getStaticMovingObjects().add(corpse)`
+    pub fn add_static_moving_object(&mut self, body: super::objects::iso_dead_body::IsoDeadBody) {
+        let overlay_done = self.overlay_done;
+        self.save
+            .get_or_insert_with(|| {
+                Box::new(crate::zombie::iso::chunk_save::SquareSave {
+                    overlay_done,
+                    ..Default::default()
+                })
+            })
+            .static_moving_objects
+            .push(body);
+    }
+
     /// Insert a non-world-item object while keeping native square membership indexes.
     pub fn insert_object(&mut self, index: usize, object: IsoObject) {
         self.objects.insert(index, object);

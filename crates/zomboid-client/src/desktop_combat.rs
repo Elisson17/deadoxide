@@ -139,6 +139,8 @@ pub(super) struct DesktopCombat {
     thump_batch: Option<LiveThumpBatch>,
     thump_inflight: Option<LiveThumpBatch>,
     thump_waiting: bool,
+    /// Zombies that became corpses this tick, for the scene that owns the chunks
+    pub(super) corpses: Vec<zomboid_scene::scene::corpses::CorpseDrop>,
 }
 
 impl DesktopPlayer {
@@ -1051,6 +1053,44 @@ impl DesktopPlayer {
         marker.combat_reacting = false;
         marker.pending_move = Some([0.0, 0.0]);
         Ok(())
+    }
+
+    /// The corpses `IsoDeadBody(died)` made this tick, with what the engine's actor does not know: the outfit and the time.
+    fn collect_corpses(&mut self, death_time: f32) {
+        let Some(world) = self.combat.world.as_mut() else {
+            return;
+        };
+        let Some(made) = world.sp.as_mut().map(|sp| std::mem::take(&mut sp.corpses)) else {
+            return;
+        };
+        for corpse in made.iter() {
+            let mut body = corpse.body.clone();
+            let id = body.desc.as_ref().map(|d| d.id);
+            let outfit = (self.combat.actors.iter().flatten())
+                .find(|a| a.sp.died_body && a.character.descriptor.as_ref().map(|d| d.id) == id)
+                .and_then(|a| a.sp.live_outfit.as_ref());
+            body.death_time = death_time;
+            // the original gives a corpse without an ID (-1, of the type DeadBody) one when it loads it
+            body.object_id = (-1, 4);
+            body.persistent_outfit_id = outfit.map_or(0, |o| o.persistent_id);
+            let m = &body.moving;
+            let at = corpse.square.unwrap_or((
+                m.x.floor() as i32,
+                m.y.floor() as i32,
+                m.z.floor() as i32,
+            ));
+            let drop = zomboid_scene::scene::corpses::CorpseDrop {
+                at,
+                body,
+                garments: outfit.map_or_else(Vec::new, |o| o.garments.clone()),
+                seed: i64::from(world.rand.next(i32::MAX)),
+            };
+            self.combat.corpses.push(drop);
+        }
+    }
+
+    pub(crate) fn take_corpses(&mut self) -> Vec<zomboid_scene::scene::corpses::CorpseDrop> {
+        std::mem::take(&mut self.combat.corpses)
     }
 
     /// An engine-authoritative thump batch must be applied on the actual
@@ -2879,6 +2919,7 @@ impl DesktopPlayer {
                 self.combat.thump_waiting = true;
                 self.combat.thump_batch = Some(batch);
             }
+            self.collect_corpses(now.get_world_age_hours() as f32);
         }
         self.combat.sim_profile.combat_thump_ms = elapsed(thump_start);
         Ok(())

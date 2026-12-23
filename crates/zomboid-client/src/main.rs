@@ -5,6 +5,7 @@ mod character_renderer;
 mod clock_overlay;
 mod cursor;
 mod desktop_climate;
+mod desktop_corpses;
 mod desktop_inventory;
 mod desktop_player;
 mod desktop_zombie_paths;
@@ -955,14 +956,27 @@ fn zombie_drawn(
     cam: Camera,
     size: (u32, u32),
 ) -> bool {
-    if actor.sp.population_virtualization_pending {
-        return false;
-    }
     let m = &actor.character.moving;
-    if m.z.floor() as i32 > max_z || scene.current_square(m.x, m.y, m.z).is_none() {
+    !actor.sp.population_virtualization_pending
+        && model_in_view([m.x, m.y, m.z], scene, max_z, cam, size)
+}
+
+/// AnimationPlayer.getRenderedAngle of a corpse
+fn corpse_rendered_angle(c: &desktop_corpses::Corpse) -> f32 {
+    c.angle + (std::f64::consts::PI / 2.0) as f32
+}
+
+fn model_in_view(
+    [x, y, z]: [f32; 3],
+    scene: &Scene,
+    max_z: i32,
+    cam: Camera,
+    size: (u32, u32),
+) -> bool {
+    if z.floor() as i32 > max_z || scene.current_square(x, y, z).is_none() {
         return false;
     }
-    let c = iso(m.x, m.y, m.z.floor() as i32);
+    let c = iso(x, y, z.floor() as i32);
     (c[0] - cam.center[0]).abs() * cam.zoom <= size.0 as f32 * 0.5 + 128.0
         && (c[1] - cam.center[1]).abs() * cam.zoom <= size.1 as f32 * 0.5 + 256.0
 }
@@ -1748,10 +1762,7 @@ impl Gfx {
         player: &DesktopPlayer,
         player_pos: [f32; 3],
         player_angle: f32,
-        drawn: &[(
-            usize,
-            &zomboid_engine::zombie::characters::iso_zombie::IsoZombie,
-        )],
+        drawn: &[(usize, ModelLightsInput)],
     ) -> ModelLights {
         use zomboid_engine::zombie::core::skinnedmodel::model::model_instance::PlayerData;
         let mut out = ModelLights::default();
@@ -1784,12 +1795,7 @@ impl Gfx {
         );
         self.zombie_model_lights
             .retain(|id, _| drawn.iter().any(|(d, _)| d == id));
-        for (id, actor) in drawn {
-            let Some(angle) = actor.live_visual_angle() else {
-                continue;
-            };
-            let m = &actor.character.moving;
-            let f = actor.character.forward_direction;
+        for (id, input) in drawn {
             let never_done = !self.zombie_model_lights.contains_key(id);
             let data = self.zombie_model_lights.entry(*id).or_default();
             if let Some(u) = model_light_uniforms(
@@ -1799,12 +1805,8 @@ impl Gfx {
                 data,
                 never_done,
                 ModelLightsInput {
-                    pos: [m.x, m.y, m.z],
-                    angle,
-                    forward: [f.x, f.y],
-                    torch_strength: 0.0,
-                    player_index: None,
                     multiplier,
+                    ..*input
                 },
             ) {
                 out.zombies.insert(*id, u);
@@ -1830,7 +1832,7 @@ impl Gfx {
         player: &DesktopPlayer,
         renderer: &mut CharacterRenderer,
         sample: Option<&visual_interpolation::VisualSample>,
-        zombie_renderers: Option<&mut desktop_zombies::ZombieRenderers>,
+        mut zombie_renderers: Option<&mut desktop_zombies::ZombieRenderers>,
     ) -> Result<(), String> {
         if let Some(e) = &self.depth_error {
             return Err(e.clone());
@@ -1912,8 +1914,38 @@ impl Gfx {
         } else {
             Vec::new()
         };
+        let corpses: Vec<_> = if let Some(renderers) = &mut zombie_renderers {
+            renderers.corpses.refresh(scene);
+            (renderers.corpses.iter())
+                .filter(|c| model_in_view(c.position, scene, max_z, cam, size))
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let input = |pos, angle, forward| ModelLightsInput {
+            pos,
+            angle,
+            forward,
+            torch_strength: 0.0,
+            player_index: None,
+            multiplier: 0.0,
+        };
+        let lit_models: Vec<_> = drawn
+            .iter()
+            .filter_map(|(id, actor)| {
+                let m = &actor.character.moving;
+                let f = actor.character.forward_direction;
+                let angle = actor.live_visual_angle()?;
+                Some((*id, input([m.x, m.y, m.z], angle, [f.x, f.y])))
+            })
+            .chain(corpses.iter().map(|c| {
+                let forward = [c.angle.cos(), c.angle.sin()];
+                (c.id, input(c.position, corpse_rendered_angle(c), forward))
+            }))
+            .collect();
         let mut model_lights =
-            self.update_model_lights(scene, player, [p.x, p.y, p.z], rendered_angle, &drawn);
+            self.update_model_lights(scene, player, [p.x, p.y, p.z], rendered_angle, &lit_models);
         let lights = model_lights.player.take();
         let mut enc = self.device.create_command_encoder(&Default::default());
         if let Some(gpu) = &self.gpu_profiler {
@@ -1986,8 +2018,30 @@ impl Gfx {
                 self.format,
                 player,
                 renderer,
+                &corpses,
                 false,
             )?;
+            for corpse in &corpses {
+                renderers.draw_corpse(
+                    &self.device,
+                    &self.queue,
+                    &mut enc,
+                    target,
+                    depth,
+                    corpse,
+                    CharacterView {
+                        position: corpse.position,
+                        rendered_angle: corpse_rendered_angle(corpse),
+                        camera_center: cam.center,
+                        zoom: cam.zoom,
+                        viewport: size,
+                        ambient: cam.ambient,
+                        lights: model_lights.zombies.remove(&corpse.id),
+                        square_depth: Some(world_depth::square_depth(center, corpse.position)),
+                        ui_camera: None,
+                    },
+                )?;
+            }
             for (id, actor) in drawn {
                 let m = &actor.character.moving;
                 renderers.draw(
@@ -2174,13 +2228,17 @@ fn screenshot(
         let mut renderer = p
             .renderer(&gfx.device, &gfx.queue, format)
             .map_err(anyhow::Error::msg)?;
-        let mut zombie_renderers = if p.live_zombie_actors().next().is_some() {
+        let corpses = (scene.state.iter().flat_map(|st| &st.chunks))
+            .any(|c| scene.corpses((c.wx, c.wy)).next().is_some());
+        let mut zombie_renderers = if corpses || p.live_zombie_actors().next().is_some() {
             Some(p.zombie_renderers(root).map_err(anyhow::Error::msg)?)
         } else {
             None
         };
         if let Some(z) = zombie_renderers.as_mut() {
-            z.prepare(&gfx.device, &gfx.queue, format, p, &renderer, true)
+            z.corpses.refresh(scene);
+            let seen: Vec<_> = z.corpses.iter().cloned().collect();
+            z.prepare(&gfx.device, &gfx.queue, format, p, &renderer, &seen, true)
                 .map_err(anyhow::Error::msg)?;
         }
         gfx.draw_player_sample(
@@ -3426,6 +3484,7 @@ impl App {
                         parts.format,
                         p,
                         renderer,
+                        &[],
                         true,
                     )
                     .map_err(|e| format!("native zombie visual preload: {e}"))?;
@@ -3860,7 +3919,11 @@ impl ApplicationHandler for App {
                     return;
                 }
                 self.persist_continued_game();
-                if let Some(Err(e)) = self.real_player.as_mut().map(DesktopPlayer::save_population) {
+                if let Some(Err(e)) = self
+                    .real_player
+                    .as_mut()
+                    .map(DesktopPlayer::save_population)
+                {
                     log::error!("the zombies were not saved: {e}");
                 }
                 // Core.quit: the menu's flow takes the window back instead of leaving the loop
@@ -4694,7 +4757,9 @@ impl ApplicationHandler for App {
                                 &mut self.world.zombies,
                                 self.world.clock.as_ref(),
                             ) {
-                                log::error!("native zombie population failed, no more zombies come: {e}");
+                                log::error!(
+                                    "native zombie population failed, no more zombies come: {e}"
+                                );
                             }
                             profile.population += frame_profile::ms(population_start);
                             let (ipc, requests) = player.take_population_ipc_timing();
@@ -4946,6 +5011,18 @@ impl ApplicationHandler for App {
                                 }
                             }
                             player.disarm_buildings(&mut self.scene);
+                            for corpse in player.take_corpses() {
+                                if let Some(z) = &mut l.zombie_renderers {
+                                    z.launch_corpse(&corpse);
+                                }
+                                let result = match self.async_stream.as_ref() {
+                                    Some(worker) => worker.add_corpse(corpse),
+                                    None => self.scene.add_corpse_unrebuilt(&corpse),
+                                };
+                                if let Err(e) = result {
+                                    log::error!("a zombie's corpse: {e}");
+                                }
+                            }
                             if !self.player_failed {
                                 if let Some(batch) = player.take_zombie_thump_batch() {
                                     let result = if let Some(worker) = self.async_stream.as_mut() {

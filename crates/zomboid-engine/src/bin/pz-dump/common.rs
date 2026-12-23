@@ -3518,6 +3518,15 @@ pub mod save_dump {
         if let Some(c) = &d.container {
             container(sb, dict, c);
         }
+        // what `IsoDeadBody.save` writes for the corpse just loaded
+        let mut w = zomboid_engine::java_nio::ByteBufferWriter::new();
+        let _ = match d.save(&mut w) {
+            Ok(()) => {
+                let hex: String = w.bytes().iter().map(|v| format!("{v:02x}")).collect();
+                writeln!(sb, "DB\t{hex}")
+            }
+            Err(e) => writeln!(sb, "DB\tFAIL\t{e}"),
+        };
     }
 
     /// The text ChunkSaveProbe.java prints for one loaded chunk.

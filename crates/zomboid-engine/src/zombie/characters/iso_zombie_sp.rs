@@ -1804,12 +1804,58 @@ impl IsoZombie {
         let children = anim.action_context.get_child_state_names();
         anim.animator.set_state_names(&root, &children)?;
         let ai = super::iso_zombie_states::ai_state_for(&root, self.sp.crawler_states)?;
-        if !children.is_empty() {
-            return Err(format!(
-                "IsoZombie.actionStateChanged: sub states {children:?} are not ported"
-            ));
+        let mut subs = Vec::new();
+        for child in &children {
+            let sub = super::iso_zombie_states::ai_state_for(child, self.sp.crawler_states)?;
+            // the only sub state of the zombie action groups; `state_execute` and `anim_event` know no other
+            if sub != ZombieState::CrawlingTurn {
+                return Err(format!(
+                    "IsoZombie.actionStateChanged: sub state '{child}' is not ported"
+                ));
+            }
+            subs.push(sub);
         }
-        self.change_root_state(Some(ai), world, rd)
+        self.change_root_state(Some(ai), world, rd)?;
+        self.change_sub_states(&subs, world, rd)
+    }
+
+    /// zombie.ai.StateMachine.changeState after the root state: `ensureSubstateActive` for each sub state, then
+    /// `removeSubstate` for the slots no longer wanted.
+    fn change_sub_states(
+        &mut self,
+        subs: &[ZombieState],
+        world: &mut ZombieWorld,
+        rd: &SpRead,
+    ) -> Result<(), String> {
+        let mut active = vec![false; self.sp.sub_states.len()];
+        for &sub in subs {
+            if Some(sub) == self.current_state {
+                continue;
+            }
+            if let Some(i) = self.sp.sub_states.iter().position(|s| *s == Some(sub)) {
+                active[i] = true;
+                continue;
+            }
+            match self.sp.sub_states.iter().position(Option::is_none) {
+                Some(i) => {
+                    self.sp.sub_states[i] = Some(sub);
+                    active[i] = true;
+                }
+                None => {
+                    self.sp.sub_states.push(Some(sub));
+                    active.push(true);
+                }
+            }
+            self.state_enter(sub, world, rd)?;
+        }
+        for (i, active) in active.into_iter().enumerate() {
+            if !active {
+                if let Some(gone) = self.sp.sub_states[i].take() {
+                    self.state_exit(gone, world, rd)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// IsoZombie.postupdate -> IsoGameCharacter.postUpdateInternal: on an animation update frame the animation
@@ -2292,6 +2338,16 @@ impl AnimatorOwner for SpOwner<'_, '_> {
                         crate::zombie::audio::zombie_sounds::ZombieState::Pushed;
                 }
             }
+        }
+        // the sub states' animEvent, for an event of a sub layer or of no layer
+        if layer_depth != 0
+            && self
+                .z
+                .sp
+                .sub_states
+                .contains(&Some(ZombieState::CrawlingTurn))
+        {
+            self.z.crawling_turn_anim_event(event)?;
         }
         Ok(())
     }

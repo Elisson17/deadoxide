@@ -11,6 +11,7 @@ pub mod alarm_clock;
 pub mod clothing;
 mod components;
 pub mod container;
+pub mod corpse_inventory;
 pub mod dress_up;
 pub mod fluid;
 pub mod food;

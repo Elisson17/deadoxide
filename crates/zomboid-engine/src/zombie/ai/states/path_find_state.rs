@@ -27,7 +27,7 @@ impl IsoZombie {
         self.path.accept_live_result(result)
     }
 
-    /// PathFindState.execute with resident, ordinary non-crawler paths. The
+    /// PathFindState.execute with resident, ordinary paths. The
     /// path follower uses the same animation deferred movement magnitude as
     /// Java, redirected along the path; no independent locomotion speed.
     pub(crate) fn path_find_execute_live(
@@ -101,9 +101,8 @@ impl IsoZombie {
             PathFindProgress::Failed => return Ok(BehaviorResult::Failed),
             PathFindProgress::Found => {}
         }
-        if self.crawling {
-            return Err("live path-following crawler transitions not ported".into());
-        }
+        // checkCrawlingTransition: a crawler here cannot walk (`isCanWalk`), so it never stands up on its way.
+        // NOT PORTED: a walking zombie that gets down to crawl under a vehicle (`ZombieGetDownState`)
         if self.path.walking_on_the_spot.check(
             x,
             y,
