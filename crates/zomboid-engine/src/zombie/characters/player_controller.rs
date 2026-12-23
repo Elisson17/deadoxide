@@ -125,6 +125,7 @@ impl PlayerLocomotionAssets {
             "hitreaction-crawlerbite",
             "hitreaction-enddeath",
             "falldown",
+            "fitness",
         ] {
             if !action_group.state_lookup.contains_key(name) || !animation_set.contains_state(name)
             {
@@ -277,6 +278,7 @@ enum AiState {
     KnockedDown,
     OnGround,
     HitReaction,
+    Fitness,
 }
 
 impl AiState {
@@ -297,6 +299,7 @@ impl AiState {
                 | Self::KnockedDown
                 | Self::OnGround
                 | Self::HitReaction
+                | Self::Fitness
         )
     }
     fn is_rope(self) -> bool {
@@ -346,6 +349,7 @@ fn ai_state_for(root: &str) -> Result<AiState, String> {
         "falldown" => Ok(AiState::FallDown),
         "knockeddown" => Ok(AiState::KnockedDown),
         "onground" => Ok(AiState::OnGround),
+        "fitness" => Ok(AiState::Fitness),
         "hitreaction"
         | "hitreaction-bite"
         | "hitreaction-bitegeneric"
@@ -875,6 +879,9 @@ struct AnimState {
     ranged_weapon: bool,
     equipment_gloves: WallClimbGloves,
     inventory_action: Option<(&'static str, &'static str)>,
+    /// The variables of FitnessState, and the animation events it had
+    exercise: super::exercise::ExerciseVariables,
+    exercise_events: Vec<(String, String)>,
     ai: AiState,
     state_run: bool,
     state_sprint: bool,
@@ -965,6 +972,8 @@ impl Default for AnimState {
             ranged_weapon: false,
             equipment_gloves: WallClimbGloves::None,
             inventory_action: None,
+            exercise: Default::default(),
+            exercise_events: Vec::new(),
             ai: AiState::Idle,
             state_run: false,
             state_sprint: false,
@@ -1163,6 +1172,20 @@ impl AnimState {
             player.ignore_movement = false;
             self.hit_reaction = None;
         }
+        if self.ai == AiState::Fitness {
+            // FitnessState.exit
+            player.ignore_movement = false;
+            let v = &mut self.exercise;
+            for name in [
+                "FitnessFinished",
+                "ExerciseStarted",
+                "ExerciseHand",
+                "FitnessStruggle",
+            ] {
+                v.set(name, None);
+            }
+            v.set("ExerciseEnded", Some(SlotValue::Bool(true)));
+        }
         self.ai = ai;
         if ai == AiState::Idle {
             player.aiming = false;
@@ -1200,6 +1223,13 @@ impl AnimState {
                 self.shove_candidate = None;
                 self.stomp = None;
                 self.stomp_request = None;
+            }
+            AiState::Fitness => {
+                // FitnessState.enter (ignoreMovement above)
+                let v = &mut self.exercise;
+                v.set("FitnessFinished", Some(SlotValue::Bool(false)));
+                v.set("ExerciseStarted", None);
+                v.set("ExerciseEnded", None);
             }
             AiState::Stomp => {
                 if let Some(a) = self.stomp.as_mut() {
@@ -1279,6 +1309,7 @@ impl AnimState {
             | AiState::FallDown
             | AiState::KnockedDown
             | AiState::OnGround
+            | AiState::Fitness
             | AiState::HitReaction => {}
             AiState::Movement => {
                 self.state_run = player.is_running();
@@ -1717,6 +1748,9 @@ impl AnimState {
                 false,
             ),
             "shotdone" => (SlotValue::Bool(false), false),
+            _ if super::exercise::ExerciseVariables::name(key.trim()).is_some() => {
+                (self.exercise.get(key.trim())?.clone(), false)
+            }
             _ => return player.get_variable(key),
         };
         Some(AnimationVariableSlot {
@@ -1921,6 +1955,13 @@ impl AnimatorOwner for Owner<'_> {
         let Some(name) = event.event_name.as_deref().filter(|n| !n.trim().is_empty()) else {
             return Ok(());
         };
+        if self.state.ai == AiState::Fitness {
+            // IsoGameCharacter.OnAnimEvent also gives every event to the first timed action
+            self.state.exercise_events.push((
+                name.to_string(),
+                event.parameter_value.clone().unwrap_or_default(),
+            ));
+        }
         if matches!(&event.kind, AnimEventKind::FlagWhileAlive { variable_reference, .. } if variable_reference.name.eq_ignore_ascii_case("ShoveAnim"))
             && layer_state_name.is_some_and(|s| s.eq_ignore_ascii_case("shoveAim"))
         {
@@ -1939,6 +1980,13 @@ impl AnimatorOwner for Owner<'_> {
             // BumpStaggered does not itself clear BumpType or movement block;
             // BumpedState.execute reads the updated bool on the next tick.
             let key = variable_reference.name.to_ascii_lowercase();
+            if let Some(n) = super::exercise::ExerciseVariables::name(&key) {
+                // AnimationVariableReference.setVariable: the value as it is written
+                let value = SlotValue::String(Some(set_variable_value.clone()));
+                self.state.exercise.set(n, Some(value));
+                self.ctx.report_event_for_state(layer_state_name, name);
+                return Ok(());
+            }
             if layer_state_name.is_some_and(|s| s.eq_ignore_ascii_case("ranged"))
                 && ((key == "zombiehitreaction" && set_variable_value == "Shot")
                     || key == "shotdone")
@@ -2657,6 +2705,15 @@ impl AnimatorOwner for Owner<'_> {
                     .as_mut()
                     .ok_or("missing active fence params")?
                     .voice_played = true;
+            }
+            "playervoicesound"
+                if self.state.ai == AiState::Fitness
+                    || layer_state_name.is_some_and(|s| s.eq_ignore_ascii_case("fitness")) =>
+            {
+                // FitnessState.animEvent: the voice is a sound cue
+            }
+            "playsound" if event.parameter_value.as_deref() == Some("ExerciseBurpees") => {
+                let _ = rand.next_long(i64::MAX);
             }
             "playsound"
                 if event.parameter_value.as_deref() == Some("LandLight")
@@ -3887,7 +3944,7 @@ impl PlayerController {
             sneaking: p.sneaking,
             current_speed: p.current_speed,
             attacking: attacking.then_some(self.state.equipment_weapon),
-            fitness_exercise: false,
+            fitness_exercise: self.state.ai == AiState::Fitness,
         })?;
         p.body_damage.cold_damage_stage = stage;
         if p.body_damage.update_live_temperature_state() {
@@ -4513,6 +4570,23 @@ impl PlayerController {
     pub fn set_inventory_action(&mut self, action: Option<(&'static str, &'static str)>) {
         if !self.hit_reaction_active() {
             self.state.inventory_action = action;
+        }
+    }
+
+    /// What the session's Lua asked of the fitness state.
+    pub fn request_exercise(&mut self, request: super::exercise::ExerciseRequest) {
+        self.state.exercise.take(request.set);
+        if request.start {
+            self.player.action_context.report_event("EventFitness");
+        }
+    }
+
+    /// What the fitness state and its animation did since the last call.
+    pub fn exercise_news(&mut self) -> super::exercise::ExerciseNews {
+        super::exercise::ExerciseNews {
+            set: self.state.exercise.give(),
+            events: std::mem::take(&mut self.state.exercise_events),
+            state: self.player.action_context.get_current_state_name(),
         }
     }
 
@@ -6053,6 +6127,81 @@ mod tests {
         assert!((spent(&mut c, None) - 1.6).abs() < 1e-3);
         assert!((spent(&mut c, Some(8.0)) - 12.8).abs() < 1e-3);
         assert!((c.player.nutrition.carbohydrates + 0.7).abs() < 1e-3);
+    }
+
+    /// Every exercise of the fitness window: the state is entered by its event, its clip loops and tells so, and the
+    /// character is idle again once the action sets FitnessFinished.
+    #[test]
+    #[ignore = "requires original game assets (PZ_ROOT)"]
+    fn real_player_asset_exercises() {
+        use crate::zombie::characters::exercise::ExerciseRequest;
+        let root = std::env::var_os("PZ_ROOT").expect("PZ_ROOT");
+        let fs = ZomboidFileSystem::init(std::path::Path::new(&root)).unwrap();
+        let assets = PlayerLocomotionAssets::load(&fs).unwrap();
+        let time = PlayerFrameTime {
+            multiplier: 1.6,
+            thirty_fps_multiplier: 1.0,
+            real_seconds: 1.0 / 30.0,
+            animation_delta: 1.0 / 30.0,
+            delta_minutes_per_day: 1.0,
+            world_seconds: 0.0,
+        };
+        let mut rand = RandAbstract::new(Random::new(42));
+        let mut p = test_player(&mut rand);
+        p.set_resolved_position(10.5, 20.5, 0.0, Some((10, 20, 0)));
+        let mut c = PlayerController::new(p, &assets).unwrap();
+        let mut step = |c: &mut PlayerController| {
+            let rates = MovementRateInputs::default();
+            c.begin_tick(LocalPlayerInput::default(), &rates, time)
+                .unwrap();
+            c.finish_tick(time, false, &mut rand).unwrap();
+        };
+        let text = |v: &str| Some(SlotValue::String(Some(v.into())));
+        for exercise in [
+            "squats",
+            "pushups",
+            "situp",
+            "burpees",
+            "barbellcurl",
+            "dumbbellpress",
+            "bicepscurl",
+        ] {
+            step(&mut c);
+            assert_eq!(c.exercise_news().state, "idle");
+            c.request_exercise(ExerciseRequest {
+                set: vec![
+                    ("ExerciseType", text(exercise)),
+                    ("FitnessSpeed", Some(SlotValue::Float(1.0))),
+                ],
+                start: true,
+            });
+            let (mut loops, mut clips) = (0, std::collections::BTreeSet::new());
+            for _ in 0..450 {
+                step(&mut c);
+                clips.extend(c.active_root_animations());
+                let news = c.exercise_news();
+                let looped = news.events.iter().filter(|e| e.0 == "ActiveAnimLooped");
+                loops += looped.count();
+            }
+            println!("{exercise}: {loops} {clips:?}");
+            assert!(
+                loops >= 3 && c.player.ignore_movement,
+                "{exercise}: {loops}"
+            );
+            assert_eq!(c.exercise_news().state, "fitness");
+            c.request_exercise(ExerciseRequest {
+                set: vec![
+                    ("FitnessFinished", text("true")),
+                    ("ExerciseEnded", Some(SlotValue::Bool(true))),
+                ],
+                start: false,
+            });
+            for _ in 0..5 {
+                step(&mut c);
+            }
+            assert_eq!(c.exercise_news().state, "idle", "{exercise}");
+            assert!(!c.player.ignore_movement);
+        }
     }
 
     #[test]

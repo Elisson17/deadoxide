@@ -1,6 +1,6 @@
 //! zombie.inventory.ItemContainer: a container of an object, corpse or bag, as a save stores it.
 use super::compress_identical_items;
-use super::inventory_item::{InventoryItem, ItemFactory};
+use super::inventory_item::{InventoryItem, ItemFactory, ItemKind};
 use crate::java_nio::{read_string, write_string, ByteBuffer, ByteBufferWriter};
 use crate::zombie::iso::chunk_save::WORLD_VERSION;
 
@@ -91,6 +91,78 @@ impl ItemContainer {
         output.put(i8::from(self.has_been_looted));
         output.put_int(self.capacity);
         Ok(())
+    }
+
+    /// zombie.inventory.ItemContainer.save (CompressIdenticalItems.save inside) of any items, each by
+    /// `InventoryItem::save_changed`: also returns `savedItems` as indexes into `items`. An item whose changes have no
+    /// writer yet keeps the bytes it was loaded from; one that has none is left out. Both are named in `not_written`.
+    pub fn save_items(
+        &self,
+        factory: &dyn ItemFactory,
+        not_written: &mut Vec<String>,
+    ) -> Result<(Vec<u8>, Vec<usize>), String> {
+        let mut types: Vec<&str> = Vec::new();
+        let mut by_type: Vec<Vec<(usize, Vec<u8>)>> = Vec::new();
+        for (i, item) in self.items.iter().enumerate() {
+            let bytes = match item.save_changed_into(factory, not_written) {
+                Ok(bytes) => bytes,
+                Err(e) => {
+                    not_written.push(e);
+                    if item.raw.len() < 11 {
+                        continue;
+                    }
+                    let mut raw = item.raw.clone();
+                    raw[7..11].copy_from_slice(&item.id.to_be_bytes());
+                    raw
+                }
+            };
+            match types.iter().position(|t| *t == item.full_type) {
+                Some(k) => by_type[k].push((i, bytes)),
+                None => {
+                    types.push(&item.full_type);
+                    by_type.push(vec![(i, bytes)]);
+                }
+            }
+        }
+        // areItemsIdentical: two empty bags or no bag, the same byteData, the same bytes but for the id
+        let identical = |(a, x): &(usize, Vec<u8>), (b, y): &(usize, Vec<u8>)| {
+            let (a, b) = (&self.items[*a], &self.items[*b]);
+            let holds = |i: &InventoryItem| matches!(&i.kind, ItemKind::Container(c) if !c.container.items.is_empty());
+            !holds(a)
+                && !holds(b)
+                && a.byte_data == b.byte_data
+                && x[..7] == y[..7]
+                && x[11..] == y[11..]
+        };
+        let mut output = ByteBufferWriter::new();
+        let mut saved = Vec::new();
+        let mut groups = ByteBufferWriter::new();
+        let mut count = 0_i16;
+        for same_type in &by_type {
+            let mut m = 0;
+            while m < same_type.len() {
+                let first = &same_type[m];
+                let run = 1 + same_type[m + 1..]
+                    .iter()
+                    .take_while(|next| identical(first, next))
+                    .count();
+                groups.put_int(run as i32);
+                groups.put_bytes(&first.1);
+                for (i, _) in &same_type[m + 1..m + run] {
+                    groups.put_int(self.items[*i].id);
+                }
+                saved.extend(same_type[m..m + run].iter().map(|(i, _)| *i));
+                m += run;
+                count = count.checked_add(1).ok_or("too many item groups")?;
+            }
+        }
+        write_string(&mut output, Some(&self.r#type));
+        output.put(i8::from(self.explored));
+        output.put_short(count);
+        output.put_bytes(groups.bytes());
+        output.put(i8::from(self.has_been_looted));
+        output.put_int(self.capacity);
+        Ok((output.bytes().to_vec(), saved))
     }
 
     /// A container from the bytes `save` wrote, with nothing left over.

@@ -51,13 +51,7 @@ pub struct HaloText {
     ignore_overhead_check_once: bool,
 }
 
-/// zombie.characters.BodyDamage.Fitness.FitnessExercise (`metabolics` NOT PORTED: nothing reads it yet).
-#[derive(Clone, Debug, PartialEq)]
-pub struct FitnessExercise {
-    pub r#type: Option<String>,
-    pub stiffness_inc: Vec<String>,
-    pub xp_modifier: f32,
-}
+pub use crate::zombie::characters::body_damage::fitness::FitnessExercise;
 
 fn lua(e: impl Into<String>) -> Fail {
     Fail::Lua(Throwable::runtime(e.into()))
@@ -439,6 +433,11 @@ pub fn fitness_init(s: &Rc<JavaStatics>, p: &IsoPlayerObject) -> Result<(), Fail
         let stiffness = KahluaTableImpl::rawget_str(&t, "stiffness")?.ok_or_else(npe)?;
         let exercise = FitnessExercise {
             r#type: KahluaTableImpl::rawget_str(&t, "type")?,
+            heavy: matches!(
+                KahluaTableImpl::rawget(&t, &Object::str("metabolics")).map_err(Fail::Lua)?,
+                Object::Userdata(u) if u.as_any().downcast_ref::<super::exposer::JavaEnum>()
+                    .is_some_and(|e| e.name == "FitnessHeavy")
+            ),
             stiffness_inc: crate::java::split_char(&stiffness, ',')
                 .into_iter()
                 .map(str::to_string)
@@ -959,6 +958,9 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             p.player.borrow_mut().character.traits.remove(t);
             Ok(0)
         },
+        (FITNESS, name) if super::exercise::is_method(name) => {
+            return super::exercise::method(name)
+        }
         (FITNESS, "init") => |s, _, cf, n| {
             want_args(n, true, 0)?;
             fitness_init(s, &*owner(cf, FITNESS)?)?;

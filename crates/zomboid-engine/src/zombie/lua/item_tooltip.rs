@@ -1613,7 +1613,7 @@ impl Tip<'_> {
 }
 
 /// `Item.getDisplayName()`
-fn script_display_name(script: &ScriptItem) -> String {
+pub(super) fn script_display_name(script: &ScriptItem) -> String {
     script_str(script, "displayName").map_or_else(|| script.full_name(), str::to_string)
 }
 

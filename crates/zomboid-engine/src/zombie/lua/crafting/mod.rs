@@ -15,6 +15,7 @@ use crate::zombie::lua::exposer::{Fail, Imp, JavaEnum, JavaStatics};
 use crate::zombie::lua::item_place::read_item;
 use crate::zombie::scripting::script_manager::ScriptManager;
 
+mod build;
 mod character;
 mod data;
 pub(super) mod item_ops;
@@ -174,8 +175,11 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         .or_else(|| nodes::method(class, name))
         .or_else(|| data::method(class, name))
         .or_else(|| logic::method(class, name))
+        .or_else(|| build::method(class, name))
         .or_else(|| skin::method(class, name))
 }
+
+pub(super) use logic::call_lua_bool;
 
 pub fn static_method(class: &str, name: &str) -> Option<Imp> {
     match class {
@@ -185,5 +189,6 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
     }
     manager::static_method(class, name)
         .or_else(|| logic::static_method(class, name))
+        .or_else(|| build::static_method(class, name))
         .or_else(|| skin::static_method(class, name))
 }

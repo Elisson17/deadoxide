@@ -79,6 +79,7 @@ impl ItemsRoot {
             }
             ItemsRoot::Map(m) => {
                 let m = m.upgrade().ok_or_else(npe)?;
+                m.changed.set(true);
                 let mut c = m.c.borrow_mut();
                 Ok(f(&mut c))
             }
@@ -1739,10 +1740,11 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             let v = with_item(cf, |i, _| item_name(s, i))?;
             ret_str(cf, Some(&v))
         },
-        "getDisplayName" => |_, _, cf, n| {
+        // InventoryItem.getDisplayName: `name`, which InstanceItem takes from the script
+        "getDisplayName" => |s, _, cf, n| {
             want_args(n, true, 0)?;
-            let v = with_item(cf, |i, _| Ok(i.name.clone()))?;
-            ret_str(cf, v.as_deref())
+            let v = with_script(s, cf, |i, script| Ok(display_name(i, script)))?;
+            ret_str(cf, Some(&v))
         },
         // InventoryItem.setName: at most 256 characters
         "setName" => |_, _, cf, n| {

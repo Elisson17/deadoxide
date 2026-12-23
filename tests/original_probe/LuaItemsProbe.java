@@ -215,6 +215,22 @@ public final class LuaItemsProbe {
             orderTags();
             zombie.scripting.ScriptManager.instance.PostWorldDictionaryInit();
         }
+        // GameWindow.init and IsoWorld.init: the entities get their style's name and icon, and their objects. This probe
+        // loads no tile definitions, so the sprites the scripts name are made here, without properties.
+        if (args[2].contains("luacraft_build")) {
+            zombie.scripting.ScriptManager.instance.LoadedAfterLua();
+            for (var e : zombie.scripting.ScriptManager.instance.getAllGameEntities()) {
+                zombie.scripting.entity.components.spriteconfig.SpriteConfigScript c =
+                    e.getComponentScriptFor(zombie.entity.ComponentType.SpriteConfig);
+                if (c == null) continue;
+                for (String s : c.getAllTileNames()) {
+                    if (zombie.iso.sprite.IsoSpriteManager.instance.getSprite(s) == null) {
+                        zombie.iso.sprite.IsoSpriteManager.instance.AddSprite(s);
+                    }
+                }
+            }
+            zombie.entity.components.spriteconfig.SpriteConfigManager.InitScriptsPostTileDef();
+        }
 
         StringBuilder out = new StringBuilder();
         LuaManager.env.rawset("emit", (se.krka.kahlua.vm.JavaFunction) (frame, n) -> {

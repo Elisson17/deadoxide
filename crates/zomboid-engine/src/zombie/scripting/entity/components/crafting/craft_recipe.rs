@@ -253,7 +253,12 @@ impl CraftRecipe {
     }
 
     /// zombie.scripting.entity.components.crafting.CraftRecipe.Load(String, ScriptParser.Block)
-    fn load_block(&mut self, name: &str, block: &Block, ctx: &LoadContext) -> Result<(), String> {
+    pub fn load_block(
+        &mut self,
+        name: &str,
+        block: &Block,
+        ctx: &LoadContext,
+    ) -> Result<(), String> {
         self.name = Some(name.to_string());
         self.translation_name = Some(ctx.translator.get_recipe_name(name));
         // BaseScriptObject.LoadCommonBlock

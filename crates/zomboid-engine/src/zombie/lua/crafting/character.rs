@@ -79,7 +79,7 @@ pub fn player_method(name: &str) -> Option<Imp> {
     })
 }
 
-/// ScriptManager.getCraftRecipe and getAllCraftRecipes. NOT PORTED: the recipe of an entity's script
+/// ScriptManager.getCraftRecipe (then the recipe of the entity of that name) and getAllCraftRecipes
 pub(super) fn script_manager_method(name: &str) -> Option<Imp> {
     Some(match name {
         "getCraftRecipe" => |s, _, cf, n| {
@@ -91,17 +91,12 @@ pub(super) fn script_manager_method(name: &str) -> Option<Imp> {
                 let mut all = scripts.craft_recipes.iter();
                 all.position(|r| r.get_script_object_full_type() == full)
             });
-            if at.is_none()
-                && scripts
-                    .bucket_scripts("entity")
-                    .iter()
-                    .any(|(n, _)| *n == name)
-            {
-                return Err(crate::zombie::lua::item_place::not_ported(
-                    "ScriptManager.getCraftRecipe of an entity's recipe",
-                ));
-            }
-            ret(cf, recipe_object(s, at))
+            let of_entity = || {
+                let plain = name.split_once('.').map_or(name.as_str(), |p| p.1);
+                let e = scripts.entities.iter().find(|e| e.name == plain)?;
+                e.craft_recipe
+            };
+            ret(cf, recipe_object(s, at.or_else(of_entity)))
         },
         "getAllCraftRecipes" => |s, _, cf, n| {
             want_args(n, true, 0)?;

@@ -12,6 +12,7 @@ use super::exposed_methods::{
     bool_arg, float_arg, npe, ret, ret_bool, ret_float, ret_int, ret_str, string_arg, this,
     type_error, ud, want_args,
 };
+use super::exposed_player::MapObjectObject;
 use super::exposer::class_named;
 use super::exposer::{Fail, Imp, JavaEnum, JavaStatics, Ret};
 use super::item_place::{item_of, not_ported, read_item};
@@ -782,8 +783,9 @@ fn can_blend(name: &str, def: &FluidDef, other: &str, other_def: &FluidDef) -> b
     name == other || (allows(&def.blend_whitelist) && allows(&def.blend_blacklist))
 }
 
-/// The FluidContainer of an item as a Lua value.
+/// The FluidContainer of an item, or of an object of the world, as a Lua value.
 pub struct FluidContainerObject {
+    /// a LoadedItemObject or a MapObjectObject
     pub item: Rc<dyn Userdata>,
 }
 
@@ -917,7 +919,7 @@ fn read<R>(
         Object::Nil => return Err(npe()),
         o => return Err(type_error("FluidContainer", &o)),
     };
-    let c = read_item(&item, |i| fluid_of(i).ok_or_else(npe))?;
+    let c = saved_fluid(s, &item)?.ok_or_else(npe)?;
     f(&mut Live::new(s, c)?, &item)
 }
 
@@ -925,13 +927,26 @@ fn read<R>(
 fn write(s: &Rc<JavaStatics>, cf: &FrameRef, f: impl FnOnce(&mut Live) -> Result<(), Fail>) -> Ret {
     read(s, cf, 0, |live, item| {
         f(live)?;
-        store(live, item)
+        store(s, live, item)
     })?;
     Ok(0)
 }
 
-fn store(live: &Live, item: &Rc<dyn Userdata>) -> Result<(), Fail> {
+/// The FluidContainer component of an item or of an object of the world
+fn saved_fluid(s: &Rc<JavaStatics>, of: &Rc<dyn Userdata>) -> Result<Option<LoadedFluid>, Fail> {
+    let Some(o) = of.as_any().downcast_ref::<MapObjectObject>() else {
+        return read_item(of, |i| Ok(fluid_of(i)));
+    };
+    let bytes = o.fluid_bytes(s)?;
+    let load = |b: Vec<u8>| LoadedFluid::load(&mut ByteBuffer::wrap(&b));
+    bytes.map(load).transpose().map_err(|e| not_ported(&e))
+}
+
+fn store(s: &Rc<JavaStatics>, live: &Live, item: &Rc<dyn Userdata>) -> Result<(), Fail> {
     let bytes = live.c.save().map_err(|e| not_ported(&e))?;
+    if let Some(o) = item.as_any().downcast_ref::<MapObjectObject>() {
+        return o.set_fluid_bytes(s, bytes);
+    }
     write_item(&item_of(item)?.place(), |i| {
         let components = i.components.iter_mut().flatten();
         for (id, old) in components {
@@ -944,7 +959,7 @@ fn store(live: &Live, item: &Rc<dyn Userdata>) -> Result<(), Fail> {
 
 /// The FluidContainer of an item; None without one
 fn live_of(s: &Rc<JavaStatics>, item: &Rc<dyn Userdata>) -> Result<Option<Live>, Fail> {
-    let c = read_item(item, |i| Ok(fluid_of(i)))?;
+    let c = saved_fluid(s, item)?;
     c.map(|c| Live::new(s, c)).transpose()
 }
 
@@ -975,7 +990,7 @@ fn change(
 ) -> Result<(), Fail> {
     let mut c = live_of(s, item)?.ok_or_else(npe)?;
     f(&mut c)?;
-    store(&c, item)
+    store(s, &c, item)
 }
 
 /// FluidContainer.getAmount
@@ -1072,7 +1087,7 @@ pub(super) fn primary_fluid_color(
 pub(super) fn unseal(s: &Rc<JavaStatics>, item: &Rc<dyn Userdata>) -> Result<(), Fail> {
     if let Some(mut c) = live_of(s, item)? {
         c.c.can_player_empty = true;
-        store(&c, item)?;
+        store(s, &c, item)?;
     }
     Ok(())
 }
@@ -1091,7 +1106,7 @@ pub(super) fn take_from(
     };
     if remove {
         c.remove(take);
-        store(&c, item)?;
+        store(s, &c, item)?;
     }
     Ok(Some(take))
 }
@@ -1144,7 +1159,7 @@ pub(super) fn create_into(
         emptied = true;
     }
     if emptied {
-        store(&c, item)?;
+        store(s, &c, item)?;
     }
     Ok(!refused)
 }

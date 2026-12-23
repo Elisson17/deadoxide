@@ -1,9 +1,9 @@
-//! zombie.ui.UIManager.update and the mouse side of zombie.ui.UIElement (left button, movement, update): what a
+//! zombie.ui.UIManager.update and the mouse side of zombie.ui.UIElement (both buttons, movement, update): what a
 //! frame does with the Mouse statics before UIManager.render. The element methods call the element's Lua table as
 //! the original does (protectedCallVoid / protectedCallBoolean).
 //!
-//! Not ported: the right and other buttons on elements (onRightMouseDown/Up, onMouseButtonDown: their presses only
-//! fire the OnKey* events here), the world picking (IsoObjectPicker, no world), Gizmos, the
+//! Not ported: the other buttons on elements (onMouseButtonDown: their presses only fire the OnKey* events here),
+//! IsoObject.onMouseLeftClick / onMouseRightClick of a picked jukebox or character, UIManager.pickedTile, Gizmos, the
 //! tutorial stack, the player fades, the tooltip, the zoom keys, the modal check of isOverElement (UIManager.modal
 //! stays null in the menu).
 use std::rc::Rc;
@@ -454,6 +454,129 @@ pub fn on_mouse_up_outside(
     Ok(())
 }
 
+/// zombie.ui.UIElement.onRightMouseDown and onRightMouseUp (`down` false): the children under the cursor or capturing,
+/// last first until one takes it, the others told it was outside them, then the element's own table.
+fn on_right_mouse(
+    thread: &mut KahluaThread,
+    u: &Rc<dyn Userdata>,
+    x: f64,
+    y: f64,
+    down: bool,
+) -> Result<bool, Fail> {
+    let (own, outside) = if down {
+        ("onRightMouseDown", "onRightMouseDownOutside")
+    } else {
+        ("onRightMouseUp", "onRightMouseUpOutside")
+    };
+    let e = el(u)?;
+    let (parent, mdh, visible, xs, ys, table) = {
+        let m = e.0.borrow();
+        (
+            m.parent(),
+            m.max_draw_height,
+            m.visible,
+            m.x_scroll,
+            m.y_scroll,
+            m.table.clone(),
+        )
+    };
+    if !visible {
+        return Ok(false);
+    }
+    if let Some(pe) = parent.as_ref().and_then(ui_element) {
+        let pm = pe.0.borrow().max_draw_height;
+        if pm != -1 && f64::from(pm) <= y {
+            return Ok(false);
+        }
+    }
+    if mdh != -1 && f64::from(mdh) <= y {
+        return Ok(false);
+    }
+    let mut force_outside = false;
+    let mut i = e.0.borrow().controls.len();
+    while i > 0 {
+        i -= 1;
+        let Some(c) = e.0.borrow().controls.get(i).cloned() else {
+            continue;
+        };
+        let ce = el(&c)?;
+        let (cx, cy) = scrolled(ce, e);
+        let (cw, ch, cap, ctable) = {
+            let m = ce.0.borrow();
+            (
+                f64::from(m.width),
+                f64::from(m.height),
+                m.capture,
+                m.table.clone(),
+            )
+        };
+        let (lx, ly) = (x - f64::from(cx as i32), y - f64::from(cy as i32));
+        if !force_outside && (x >= cx && y >= cy && x < cx + cw && y < cy + ch || cap) {
+            if on_right_mouse(thread, &c, lx, ly, down)? {
+                force_outside = true;
+            }
+        } else if down {
+            // only the child's own handler, at this element's position
+            let f = tableget(&ctable, outside)?;
+            if !f.is_nil() {
+                let at = [Object::Number(x - xs), Object::Number(y - ys)];
+                let [ax, ay] = at;
+                call_void(thread, &f, &[table_obj(&ctable), ax, ay])?;
+            }
+        } else {
+            on_right_mouse_outside(thread, &c, lx, ly, outside)?;
+        }
+    }
+    let f = tableget(&table, if force_outside { outside } else { own })?;
+    if !f.is_nil() {
+        let args = [
+            table_obj(&table),
+            Object::Number(x - xs),
+            Object::Number(y - ys),
+        ];
+        if pcall_boolean(thread, &f, &args)? != Some(false) {
+            return Ok(true);
+        }
+    }
+    Ok(force_outside)
+}
+
+/// zombie.ui.UIElement.onRightMouseDownOutside and onRightMouseUpOutside, by the `handler`'s name: the table's, then
+/// every child (last first) at its scrolled position.
+fn on_right_mouse_outside(
+    thread: &mut KahluaThread,
+    u: &Rc<dyn Userdata>,
+    x: f64,
+    y: f64,
+    handler: &str,
+) -> Result<(), Fail> {
+    let e = el(u)?;
+    let (table, xs, ys) = {
+        let m = e.0.borrow();
+        (m.table.clone(), m.x_scroll, m.y_scroll)
+    };
+    let f = tableget(&table, handler)?;
+    if !f.is_nil() {
+        let args = [
+            table_obj(&table),
+            Object::Number(x - xs),
+            Object::Number(y - ys),
+        ];
+        call_void(thread, &f, &args)?;
+    }
+    let mut i = e.0.borrow().controls.len();
+    while i > 0 {
+        i -= 1;
+        let Some(c) = e.0.borrow().controls.get(i).cloned() else {
+            continue;
+        };
+        let (cx, cy) = scrolled(el(&c)?, e);
+        let (lx, ly) = (x - f64::from(cx as i32), y - f64::from(cy as i32));
+        on_right_mouse_outside(thread, &c, lx, ly, handler)?;
+    }
+    Ok(())
+}
+
 /// zombie.ui.UIElement.onMouseDownOutside: the table's handler, then every child (last first) at its position.
 pub fn on_mouse_down_outside(
     thread: &mut KahluaThread,
@@ -855,7 +978,7 @@ pub fn ui_manager_update(
             .map_err(Fail::Lua)?;
         Ok(())
     };
-    // updateMouseButtons: the left button on the elements (the others are not ported on elements)
+    // updateMouseButtons: the left button on the elements, then the right one (the others are not ported on elements)
     let mut consumed_click = false;
     if mouse.is_button_pressed(0) || mouse.is_button_released(0) {
         let pressed = mouse.is_button_pressed(0);
@@ -880,6 +1003,31 @@ pub fn ui_manager_update(
         }
         consumed_click = consumed;
     }
+    let mut consumed_right = false;
+    if mouse.is_button_pressed(1) || mouse.is_button_released(1) {
+        let down = mouse.is_button_pressed(1);
+        let outside = if down {
+            "onRightMouseDownOutside"
+        } else {
+            "onRightMouseUpOutside"
+        };
+        let ui = ui_manager(s).borrow().ui.clone();
+        for u in ui.iter().rev() {
+            if consumed_right {
+                break;
+            }
+            let (ux, uy) = {
+                let m = el(u)?.0.borrow();
+                (m.x, m.y)
+            };
+            let (lx, ly) = (f64::from(mx) - ux, f64::from(my) - uy);
+            match is_over_element(u, mx, my) {
+                0 => on_right_mouse_outside(thread, u, lx, ly, outside)?,
+                1 => consumed_right = on_right_mouse(thread, u, lx, ly, down)?,
+                _ => {}
+            }
+        }
+    }
     for btn in 2..mouse.get_button_count() {
         let code = Object::Number(f64::from(10000 + btn as i32));
         if mouse.is_button_pressed(btn) {
@@ -903,10 +1051,36 @@ pub fn ui_manager_update(
     } else if mouse.is_button_down(0) && !consumed_click {
         fire(thread, "OnKeyKeepPressed", &[Object::Number(10000.0)])?;
     }
+    // UIManager.checkPicked: the object the last frame's pick left
+    let fire_picked = |thread: &mut KahluaThread, name: &str| -> Result<(), Fail> {
+        match super::object_picker::picked(s)? {
+            Some(tile) => fire(thread, name, &[tile, fx.clone(), fy.clone()]),
+            None => Ok(()),
+        }
+    };
     if mouse.is_button_pressed(1) {
-        fire(thread, "OnRightMouseDown", &[fx.clone(), fy.clone()])?;
+        if !consumed_right {
+            fire(thread, "OnRightMouseDown", &[fx.clone(), fy.clone()])?;
+            fire_picked(thread, "OnObjectRightMouseButtonDown")?;
+        }
     } else if mouse.is_button_released(1) {
-        fire(thread, "OnRightMouseUp", &[fx, fy])?;
+        if !consumed_right {
+            fire(thread, "OnRightMouseUp", &[fx.clone(), fy.clone()])?;
+            fire_picked(thread, "OnObjectRightMouseButtonUp")?;
+        }
+    } else if mouse.is_button_down(1) {
+        let ui = ui_manager(s).borrow().ui.clone();
+        if !ui.iter().any(|u| is_over_element(u, mx, my) == 1) {
+            fire(thread, "OnKeyKeepPressed", &[Object::Number(10001.0)])?;
+        }
+    }
+    // UIManager.update: the "Attack/Click" key. shortcut: the left button, read the binding when it can be another key
+    if !consumed_click {
+        if mouse.is_button_pressed(0) {
+            fire_picked(thread, "OnObjectLeftMouseButtonDown")?;
+        } else if mouse.is_button_released(0) {
+            fire_picked(thread, "OnObjectLeftMouseButtonUp")?;
+        }
     }
     if mouse.wheel_delta != 0 {
         let del = if mouse.wheel_delta < 0 { 1 } else { -1 };
@@ -937,9 +1111,9 @@ pub fn ui_manager_update(
         let m = ui_manager(s).borrow();
         (m.last_mouse_x, m.last_mouse_y)
     };
+    let mut consumed_move = false;
     if lmx != mx || lmy != my {
         let ui = ui_manager(s).borrow().ui.clone();
-        let mut consumed_move = false;
         for u in ui.iter().rev() {
             let e = el(u)?;
             let (visible, ux, uy, cap) = {
@@ -965,6 +1139,16 @@ pub fn ui_manager_update(
                 consumed_move = true;
             }
         }
+    }
+    let playing = s.state.iso_players.borrow()[0].is_some();
+    let camera = s.state.camera.borrow().clone();
+    if playing && !consumed_move && camera.is_some() {
+        let picked = super::object_picker::context_pick(s)?;
+        s.state.pick.borrow_mut().picked = picked;
+        // mxw, myw: Mouse.getX / getY, `(int) (x * getZoom(0))`
+        let zoom = s.state.offscreen_buffer.borrow().zoom();
+        let [wx, wy] = [mx, my].map(|v| Object::Number(f64::from((v as f32 * zoom) as i32)));
+        fire(thread, "OnMouseMove", &[fx.clone(), fy.clone(), wx, wy])?;
     }
     {
         let mut m = ui_manager(s).borrow_mut();

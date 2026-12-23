@@ -25,6 +25,7 @@ pub mod iso_meta_chunk;
 pub mod iso_meta_grid;
 pub mod iso_moving_object;
 pub mod iso_object;
+pub mod iso_object_picker;
 pub mod iso_puddles;
 pub mod iso_water;
 pub mod iso_water_flow;

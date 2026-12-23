@@ -129,6 +129,8 @@ pub struct MapContainerObject {
     pub lists: ItemLists,
     /// `parent`
     pub parent: Weak<MapObjectObject>,
+    /// something may have changed it since the world scene got it last (`container_follow`)
+    pub changed: std::cell::Cell<bool>,
     me: Weak<MapContainerObject>,
 }
 
@@ -138,6 +140,7 @@ impl MapContainerObject {
             c: RefCell::new(c),
             lists: Default::default(),
             parent,
+            changed: Default::default(),
             me: me.clone(),
         })
     }
@@ -239,7 +242,13 @@ fn with_container_of<R>(
             .ok_or_else(npe);
     }
     if let Some(m) = u.as_any().downcast_ref::<MapContainerObject>() {
-        return Ok(f(&mut m.c.borrow_mut(), Owner::None));
+        let mut c = m.c.borrow_mut();
+        let before = (c.explored, c.has_been_looted);
+        let r = f(&mut c, Owner::None);
+        if before != (c.explored, c.has_been_looted) {
+            m.changed.set(true);
+        }
+        return Ok(r);
     }
     let inv = u
         .as_any()

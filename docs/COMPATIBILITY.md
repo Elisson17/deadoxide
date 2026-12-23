@@ -4258,3 +4258,37 @@ more, so a new kind without its class id does not compile.
   the dressed body. The port writes a new mannequin as the original does before `addToWorld` (`init` false), so its container stays empty here.
 - A silent client on Windows can be the system's volume mixer: Windows remembers "muted" per program and output, whatever the game's own
   options say (`--sound-wav` proves that the port's mix is not silent).
+
+## The mouse in the world, dragged items and the exercises (2026-12-23)
+
+The world of a session answers the mouse now, by the original's way in: `IsoObjectPicker` finds what is under the pointer (the sprite's own
+mask, front to back), `UIManager`/`IngameState` give the click to Lua (`OnObjectLeftMouseButtonDown/Up`, `OnMouseDown/Up`) and the object.
+
+- Works: a click opens and closes a door or a window in reach; items dragged between the inventory, containers and the ground, by
+  `ISInventoryTransferAction` as the game's Lua makes them, and kept in the save (a changed container is written into its chunk); a bottle
+  on the ground keeps its fluid; the exercises of the health panel (`ISFitnessAction` → `FitnessState`), with their animations, tiredness,
+  experience, regularity and stiffness.
+- Measured: `sh tools/oracle.sh luaexercise`, one script on the same saved player in the original and in a session: regularity, stiffness by part,
+  experience, endurance, the exercise's speed and the calendar's differences, identical. The test `the_mouse_opens_doors_and_drags_items`
+  does the door, the drags both ways, the bottle and push-ups in a real save, without a window.
+- PLACEHOLDER: the calendar is in UTC, the original's is in the computer's time zone, so a saved exercise timer is off by the zone's hours.
+- NOT PORTED: the menu of a right click in the world (`ISWorldObjectContextMenuLogic`): it does not open; the 0.15 s delay of the right
+  button; a click on a jukebox; `IsoDoor.toggleCurtain`; the animation of a timed action on the character, but for the exercises'.
+  A container whose chunk is read again while several items are being moved can go stale.
+- Seen in the real window (1280x720, zoom 1, a kitchen of an isolated save, 2026-12-23): a click on the door opens it, an item goes from the
+  inventory to the ground, back and to the ground again, the crafting and building windows open.
+- UNKNOWN: which object the original's picker takes where several overlap: compared only by reading, no oracle. By its scores a container
+  beats a door, so a click where a faded door covers a fridge goes to the fridge. A left click on a light switch does nothing, as in
+  `IsoLightSwitch.onMouseLeftClick`.
+
+## The building window (2026-12-23)
+
+`ISBuildWindow` opens: the recipes come from the entities' scripts (`CraftRecipeComponentScript`, named and with the icon of their
+`UiConfig` style), `BuildLogic` says what can be built with what is at hand, and `SpriteConfigManager` describes the object face by face.
+
+- Measured: `sh tools/oracle.sh luabuild`, one script on the same saved player in the original and in a session, 2016 lines identical: the
+  210 objects with every face and tile, the 202 recipes and their inputs, filters, sorting, 12 constructions as `BuildLogic` does them (items used,
+  destroyed, kept), and the window with its panels. The probe loads no tile definitions: it registers the sprites by name.
+- The paint colour of `getWallCoveringParams` is a Lua number here and a `java.lang.Float` in the original; its blue repeats the green, as there.
+- NOT PORTED: placing the object. `IsoCell.DoBuilding` does not send `OnDoTileBuilding_Keyboard`, so there is no ghost under the pointer
+  and a click builds nothing (`RenderGhostTileColor`, `ISBuildAction`, `IsoThumpable.new`, `GameEntityFactory`); workbenches (`CraftBench`).

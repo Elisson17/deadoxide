@@ -77,6 +77,8 @@ pub struct State {
     pub iso_cell: RefCell<Option<Object>>,
     /// IsoCell.drag of that cell: each player's dragged building item (a Lua table), null until setDrag
     pub iso_cell_drag: RefCell<[Option<crate::se::krka::kahlua::vm::object::TableRef>; 4]>,
+    /// IsoObjectPicker.Instance, UIManager.picked and the squares seen
+    pub pick: RefCell<crate::zombie::iso::iso_object_picker::Picking>,
     /// The loaded cell's chunks and chunk maps (set with `iso_cell`), and the IsoGridSquare object of each square
     /// handed to Lua (one per square, as Lua compares them by identity)
     pub world_grid: RefCell<Option<Rc<RefCell<super::world_init_host::WorldGrid>>>>,
@@ -786,6 +788,9 @@ pub(super) use with_this;
 
 /// The written ones of LuaManager.GlobalObject's `@LuaMethod(global = true)` functions.
 pub fn global(name: &str) -> Option<Imp> {
+    if name == "callLuaBool" {
+        return Some(super::crafting::call_lua_bool);
+    }
     if let Some(method) = super::character_spawn::global(name) {
         return Some(method);
     }
@@ -829,6 +834,9 @@ pub fn global(name: &str) -> Option<Imp> {
         return Some(f);
     }
     if let Some(f) = super::exposed_world::global(name) {
+        return Some(f);
+    }
+    if let Some(f) = super::world_click::global(name) {
         return Some(f);
     }
     if let Some(f) = super::exposed_boot::global(name) {
@@ -1250,6 +1258,12 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::exposed_doors::static_method(class, name) {
         return Some(f);
     }
+    if let Some(f) = super::world_click::static_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exercise::static_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::floor_items::static_method(class, name) {
         return Some(f);
     }
@@ -1425,6 +1439,9 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         return Some(f);
     }
     if let Some(f) = super::exposed_doors::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::object_picker::instance_method(class, name) {
         return Some(f);
     }
     if let Some(f) = super::exposed_inventory_item::instance_method(class, name) {

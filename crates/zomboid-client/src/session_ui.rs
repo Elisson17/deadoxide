@@ -298,7 +298,12 @@ static INPUT: Mutex<Option<SessionInput>> = Mutex::new(None);
 /// The game was left for the main menu: the next one starts with none of its player, input or status.
 pub fn reset() {
     set_player(None);
+    set_inventory(None);
     take_changes();
+    if let Ok(mut g) = EXERCISE.lock() {
+        *g = None;
+    }
+    take_pick();
     with_input(|i| *i = SessionInput::default());
     if let Ok(mut status) = STATUS.lock() {
         status.valid = false;
@@ -344,6 +349,49 @@ pub fn take_changes() -> Vec<zomboid_engine::zombie::lua::session_player::Player
         .unwrap_or_default()
 }
 
+/// The exercise of the fitness window, both ways (`characters::exercise`).
+#[derive(Default)]
+struct Exercise {
+    asked: zomboid_engine::zombie::characters::exercise::ExerciseRequest,
+    news: zomboid_engine::zombie::characters::exercise::ExerciseNews,
+}
+
+static EXERCISE: Mutex<Option<Exercise>> = Mutex::new(None);
+
+pub fn ask_exercise(r: zomboid_engine::zombie::characters::exercise::ExerciseRequest) {
+    if let Ok(mut g) = EXERCISE.lock() {
+        let asked = &mut g.get_or_insert_default().asked;
+        asked.set.extend(r.set);
+        asked.start |= r.start;
+    }
+}
+
+pub fn take_asked_exercise() -> zomboid_engine::zombie::characters::exercise::ExerciseRequest {
+    let mut g = EXERCISE.lock().ok();
+    let e = g.as_mut().and_then(|g| g.as_mut());
+    e.map(|e| std::mem::take(&mut e.asked)).unwrap_or_default()
+}
+
+pub fn tell_exercise(n: zomboid_engine::zombie::characters::exercise::ExerciseNews) {
+    if let Ok(mut g) = EXERCISE.lock() {
+        let news = &mut g.get_or_insert_default().news;
+        news.set.extend(n.set);
+        news.events.extend(n.events);
+        news.state = n.state;
+    }
+}
+
+pub fn take_exercise_news() -> zomboid_engine::zombie::characters::exercise::ExerciseNews {
+    let mut g = EXERCISE.lock().ok();
+    let Some(e) = g.as_mut().and_then(|g| g.as_mut()) else {
+        return Default::default();
+    };
+    let state = e.news.state.clone();
+    let news = std::mem::take(&mut e.news);
+    e.news.state = state;
+    news
+}
+
 /// The same of what they changed in the world: a door, the way the player faces, a walk.
 static WORLD_REQUESTS: Mutex<Vec<zomboid_engine::zombie::lua::exposed_doors::WorldRequest>> =
     Mutex::new(Vec::new());
@@ -351,24 +399,65 @@ static WORLD_REQUESTS: Mutex<Vec<zomboid_engine::zombie::lua::exposed_doors::Wor
 type ChangedDoor = (
     (i32, i32, i32),
     usize,
-    zomboid_engine::zombie::iso::iso_object::IsoDoor,
+    zomboid_engine::zombie::iso::iso_object::ObjectKind,
 );
 /// The other way: doors the world scene changed by itself, for the scripts' world.
 static DOORS: Mutex<Vec<ChangedDoor>> = Mutex::new(Vec::new());
 
+/// What is under the cursor in the frame just drawn, and the squares seen, for the session's IsoObjectPicker.
+type Pick = (
+    zomboid_engine::zombie::iso::iso_object_picker::ClickObjects,
+    Vec<(i32, i32, i32)>,
+);
+static PICK: Mutex<Option<Pick>> = Mutex::new(None);
+
+/// The squares of an untaken pick stay: each is told once.
+pub fn set_pick(under: Pick) {
+    if let Ok(mut g) = PICK.lock() {
+        let (objects, mut seen) = under;
+        seen.extend(g.take().into_iter().flat_map(|p| p.1));
+        *g = Some((objects, seen));
+    }
+}
+
+pub fn take_pick() -> Option<Pick> {
+    PICK.lock().ok().and_then(|mut g| g.take())
+}
+
 /// The door of `target` as `scene` has it now.
 pub fn push_door(scene: &zomboid_scene::scene::Scene, target: zomboid_scene::scene::DoorTarget) {
+    push_object(scene, target.square, target.object_index);
+}
+
+/// The door or window at `objects[index]` of the square, as `scene` has it now.
+pub fn push_object(scene: &zomboid_scene::scene::Scene, at: (i32, i32, i32), index: usize) {
     use zomboid_engine::zombie::iso::iso_grid_square::GetSquare;
-    use zomboid_engine::zombie::iso::iso_object::ObjectKind;
-    let (at, index) = (target.square, target.object_index);
-    let door = scene
+    let object = scene
         .state
         .as_ref()
         .and_then(|st| st.get_grid_square(at.0, at.1, at.2))
         .and_then(|q| q.objects.get(index));
-    if let (Some(ObjectKind::IsoDoor(d)), Ok(mut g)) = (door.map(|o| &o.kind), DOORS.lock()) {
-        g.push((at, index, d.clone()));
+    if let (Some(o), Ok(mut g)) = (object, DOORS.lock()) {
+        g.push((at, index, o.kind.clone()));
     }
+}
+
+/// The player's inventory as the session's Lua left it, for the save (None: nothing was read back yet).
+static INVENTORY: Mutex<
+    Option<zomboid_engine::zombie::inventory::runtime::dress_up::PlayerInventoryBlob>,
+> = Mutex::new(None);
+
+pub fn set_inventory(
+    b: Option<zomboid_engine::zombie::inventory::runtime::dress_up::PlayerInventoryBlob>,
+) {
+    if let Ok(mut g) = INVENTORY.lock() {
+        *g = b;
+    }
+}
+
+pub fn inventory(
+) -> Option<zomboid_engine::zombie::inventory::runtime::dress_up::PlayerInventoryBlob> {
+    INVENTORY.lock().ok().and_then(|g| g.clone())
 }
 
 pub fn take_doors() -> Vec<ChangedDoor> {

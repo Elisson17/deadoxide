@@ -25,7 +25,8 @@ use crate::zombie::characters::traits::character_traits::CharacterTraits;
 use crate::zombie::inventory::inventory_item::{InventoryItem, ItemKind};
 use crate::zombie::inventory::item_picker_roll::{script_complex, script_float, script_str};
 use crate::zombie::inventory::runtime::clothing::{covered_parts, parse_blood_location};
-use crate::zombie::iso::iso_object::IsoDoor;
+use crate::zombie::iso::iso_object::ObjectKind;
+use crate::zombie::iso::iso_object_picker::ClickObjects;
 use crate::zombie::scripting::item::Item;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -244,8 +245,16 @@ impl MenuSession {
         out
     }
 
-    /// Doors the world scene changed by itself since the last frame: square, object index, the door as it is.
-    pub fn follow_doors(&self, doors: &[((i32, i32, i32), usize, IsoDoor)]) {
+    /// The world scene's list of what is under the cursor, with those of its squares the player has seen.
+    pub fn follow_pick(&self, under: ClickObjects, seen: Vec<(i32, i32, i32)>) {
+        let mut pick = self.lm.statics.state.pick.borrow_mut();
+        pick.under = under;
+        pick.seen.extend(seen);
+    }
+
+    /// Doors and windows the world scene changed by itself since the last frame: square, object index, the object as
+    /// it is.
+    pub fn follow_doors(&self, doors: &[((i32, i32, i32), usize, ObjectKind)]) {
         for (at, index, door) in doors {
             if super::exposed_doors::follow_door(&self.lm.statics, *at, *index, door).is_err() {
                 eprintln!(
@@ -257,6 +266,7 @@ impl MenuSession {
 
     /// What this frame's Lua changed in the world, for the world scene.
     pub fn take_world_requests(&self) -> Vec<WorldRequest> {
+        super::container_follow::changed_containers(&self.lm.statics);
         std::mem::take(&mut *self.lm.statics.state.world_requests.borrow_mut())
     }
 

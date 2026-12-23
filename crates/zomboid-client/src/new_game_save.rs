@@ -173,9 +173,8 @@ fn copy_live_state(player: &mut IsoPlayer, live: &DesktopPlayer) {
     player.fitness = live.controller.player.fitness.clone();
 }
 
-/// The same save for a player loaded by Continue: position and character state. The inventory keeps the bytes it was
-/// loaded with, because the live one leaves out the items the port cannot make.
-/// shortcut: items taken or dropped are not saved, until the live inventory holds every item.
+/// The same save for a player loaded by Continue: position, character state and the inventory as the session's Lua left
+/// it (`MenuSession::changed_inventory`; the bytes it was loaded with before the session's first frame).
 pub fn write_continued_player(
     root: &Path,
     save_dir: &Path,
@@ -198,7 +197,8 @@ pub fn write_continued_player(
     let dictionary = DictionaryData::load_from_byte_buffer(
         &std::fs::read(save_dir.join("WorldDictionary.bin")).map_err(|e| e.to_string())?,
     )?;
-    let inventory = player.loaded_inventory_blob();
+    let inventory =
+        crate::session_ui::inventory().unwrap_or_else(|| player.loaded_inventory_blob());
     let position = live.position();
     (row.x, row.y, row.z) = (position.x, position.y, position.z);
     row.data = player.save_with(&dictionary, Some(&inventory))?;
@@ -227,6 +227,12 @@ pub fn write_player(
     let dictionary = DictionaryData::load_from_byte_buffer(
         &std::fs::read(save_dir.join("WorldDictionary.bin")).map_err(|e| e.to_string())?,
     )?;
+    if let Some(blob) = crate::session_ui::inventory() {
+        (row.x, row.y, row.z) = (position.x, position.y, position.z);
+        row.data = player.save_with(&dictionary, Some(&blob))?;
+        player_db::update_local_player(&db, &row)?;
+        return save_meta_grid(save_dir, meta_grid);
+    }
     // The inventory: the outfit Dressup made, then the live starting items and whatever was done with them.
     // Item registry ids come from the scripts' new-world numbering, which must be the one the dictionary holds.
     let runtime_scripts = Scripts::new_with_clothing(scripts, root)?;
@@ -252,6 +258,10 @@ pub fn write_player(
     row.z = position.z;
     row.data = player.save_with(&dictionary, Some(&blob))?;
     player_db::update_local_player(&db, &row)?;
+    save_meta_grid(save_dir, meta_grid)
+}
+
+fn save_meta_grid(save_dir: &Path, meta_grid: &IsoMetaGrid) -> Result<(), String> {
     let mut meta = ByteBufferWriter::new();
     meta_grid.save_single_player(&MapMeta::default(), &mut meta)?;
     std::fs::write(save_dir.join("map_meta.bin"), meta.bytes()).map_err(|e| e.to_string())

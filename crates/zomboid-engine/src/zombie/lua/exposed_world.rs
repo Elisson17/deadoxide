@@ -73,7 +73,7 @@ pub fn make_singleton(class: &str) -> Option<Object> {
     })
 }
 
-fn the(s: &Rc<JavaStatics>, class: &str) -> Object {
+pub(super) fn the(s: &Rc<JavaStatics>, class: &str) -> Object {
     singleton(s, class_named(class))
 }
 

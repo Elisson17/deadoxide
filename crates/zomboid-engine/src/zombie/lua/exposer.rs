@@ -230,7 +230,7 @@ impl Userdata for JavaEnum {
     fn class(&self) -> &'static JavaClass {
         self.class
     }
-    /// Enum.toString: the constant's name (IsoPropertyType's own: its property's; ActionSoundTime's and CraftRecipeGroup's: its id).
+    /// Enum.toString: the constant's name (IsoPropertyType's own: its property's; ActionSoundTime's, WallCoveringType's and CraftRecipeGroup's: its id).
     fn java_to_string(&self) -> String {
         if self.class.name == "zombie.core.properties.IsoPropertyType" {
             use crate::zombie::core::properties::iso_property_type::name_of;
@@ -241,6 +241,15 @@ impl Userdata for JavaEnum {
         }
         if self.class.name == "zombie.scripting.objects.ActionSoundTime" {
             return self.name.to_lowercase();
+        }
+        if self.class.name == "zombie.scripting.objects.WallCoveringType" {
+            return match self.name {
+                "PAINT_THUMP" => "paintThump",
+                "PAINT_SIGN" => "paintSign",
+                "PLASTER" => "plaster",
+                _ => "wallpaper",
+            }
+            .into();
         }
         self.name.to_string()
     }

@@ -41,6 +41,28 @@ pub struct GameEntityScript {
     pub debug_only: bool,
     pub sprite_config: Option<SpriteConfigScript>,
     pub sprite_overlay_config: Option<SpriteOverlayConfigScript>,
+    pub ui_config: Option<UiConfigScript>,
+    pub wall_covering: Option<WallCoveringConfigScript>,
+    /// CraftRecipeComponentScript.craftRecipe: its index for `ScriptManager::recipe`
+    pub craft_recipe: Option<usize>,
+    /// The last `component CraftRecipe` block: each load makes the recipe anew
+    recipe_block: Option<Block>,
+}
+
+/// zombie.scripting.entity.components.ui.UiConfigScript
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct UiConfigScript {
+    pub xui_skin_name: Option<String>,
+    pub entity_style: Option<String>,
+}
+
+/// zombie.scripting.entity.components.crafting.WallCoveringConfigScript
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct WallCoveringConfigScript {
+    /// The constant of WallCoveringType
+    pub r#type: Option<&'static str>,
+    /// SignType.getSpriteIndex
+    pub sign: Option<i32>,
 }
 
 /// zombie.scripting.objects.ScriptModule with its ScriptBucket load data: script bodies by (tag, name), in file order.
@@ -90,6 +112,8 @@ pub struct ScriptManager {
     /// zombie.scripting.ScriptManager.getAllCraftRecipes: the craftRecipe scripts that loaded, in the original's list
     /// order (per module, the HashMap order of their names).
     pub craft_recipes: Vec<CraftRecipe>,
+    /// The recipes of the entities' CraftRecipe components, in the entities' order.
+    pub entity_recipes: Vec<CraftRecipe>,
     /// craftRecipe scripts the original drops because a body failed to load (`RemoveLoadError`): (full type, error).
     pub craft_recipe_errors: Vec<(String, String)>,
     /// The exception that ended the craft recipes' OnScriptsLoaded loop (the later recipes are not processed).
@@ -269,6 +293,7 @@ impl ScriptManager {
         // ScriptManager.bucketCollectionList order: Item before CraftRecipe before TimedAction. CraftRecipe.Load only
         // looks items up, and the timed actions are looked up after every collection loaded.
         m.load_craft_recipes();
+        m.load_entity_recipes();
         m.load_timed_actions();
         // ScriptManager.loadScripts: XuiManager.setParseOnce(true), then the six XUI collections (after TimedAction)
         // load; the first one's PostLoadScripts runs XuiManager.ParseScripts, the other five find it parsed.
@@ -288,6 +313,7 @@ impl ScriptManager {
         }
         // ScriptManager.PostWorldDictionaryInit, which the server runs once the world dictionary is set up.
         m.craft_recipes_on_post_world_dictionary_init();
+        m.name_entity_recipes();
         Ok(m)
     }
 
@@ -401,8 +427,7 @@ impl ScriptManager {
                     module: module.name.clone(),
                     enabled: true,
                     debug_only: false,
-                    sprite_config: None,
-                    sprite_overlay_config: None,
+                    ..GameEntityScript::default()
                 };
                 let mut ok = true;
                 // ScriptType.Flags.ResetExisting calls reset() before every later body, but GameEntityScript keeps
@@ -883,11 +908,87 @@ impl ScriptManager {
         self.craft_recipe_errors = errors;
     }
 
+    /// zombie.scripting.entity.components.crafting.CraftRecipeComponentScript.load: the component's block as a recipe
+    /// with the `EntityRecipe` tag. The original does it while the entity loads, before the craftRecipe collection. A
+    /// recipe that throws would end the entity's load there; no script of the game does.
+    fn load_entity_recipes(&mut self) {
+        let items = self.item_index();
+        let get_item = |name: &str| self.get_script(&items, name);
+        let ctx = LoadContext {
+            translator: &self.translator,
+            get_item: &get_item,
+        };
+        let mut all = Vec::new();
+        let mut errors = Vec::new();
+        let mut at = Vec::new();
+        for e in &self.entities {
+            at.push(None);
+            let Some(block) = &e.recipe_block else {
+                continue;
+            };
+            let mut block = block.clone();
+            block.add_value("tags", "EntityRecipe");
+            let mut recipe = CraftRecipe::new(&e.module);
+            recipe.init_load_pp(&e.name, "");
+            if let Err(error) = recipe.load_block(&e.name, &block, &ctx) {
+                errors.push((recipe.get_script_object_full_type(), error));
+                continue;
+            }
+            if let Some(slot) = at.last_mut() {
+                *slot = Some(self.craft_recipes.len() + all.len());
+            }
+            all.push(recipe);
+        }
+        self.entity_recipes = all;
+        self.craft_recipe_errors.extend(errors);
+        for (e, at) in self.entities.iter_mut().zip(at) {
+            e.craft_recipe = at;
+            e.recipe_block = None;
+        }
+    }
+
+    /// zombie.scripting.entity.components.crafting.CraftRecipeComponentScript.OnLoadedAfterLua: the recipe is called as
+    /// the entity's style is (getTranslationName).
+    fn name_entity_recipes(&mut self) {
+        let first = self.craft_recipes.len();
+        for i in 0..self.entities.len() {
+            let Some(at) = self.entities[i].craft_recipe else {
+                continue;
+            };
+            let Some(ui) = &self.entities[i].ui_config else {
+                continue;
+            };
+            let skin = self.xui_manager.get_skin(ui.xui_skin_name.as_deref());
+            let style = skin.map(|s| s.get_entity_ui_style(ui.entity_style.as_deref()));
+            let name = style.and_then(|s| s.display_name.clone());
+            let name = name.or_else(|| {
+                let mut translator = self.translator.clone();
+                translator
+                    .get_text("EC_Entity_DisplayName_Default", &[])
+                    .ok()
+            });
+            self.entity_recipes[at - first].translation_name = name;
+        }
+    }
+
+    /// A recipe by its index: `craft_recipes`, then the entities' own.
+    pub fn recipe(&self, i: usize) -> Option<&CraftRecipe> {
+        let of_entity = || self.entity_recipes.get(i - self.craft_recipes.len());
+        self.craft_recipes.get(i).or_else(of_entity)
+    }
+
+    /// The place in `entities` of the entity with this recipe.
+    pub fn entity_of_recipe(&self, recipe: usize) -> Option<usize> {
+        let mut all = self.entities.iter();
+        all.position(|e| e.craft_recipe == Some(recipe))
+    }
+
     /// ScriptBucketCollection.OnScriptsLoaded for the craft recipes: CraftRecipe.OnScriptsLoaded on every recipe in
     /// list order; the first exception ends the loop (ScriptManager.loadScripts catches it).
     fn craft_recipes_on_scripts_loaded(&mut self) {
         let timed = self.timed_action_index();
         let mut recipes = std::mem::take(&mut self.craft_recipes);
+        let mut of_entities = std::mem::take(&mut self.entity_recipes);
         let get_timed_action = |name: &str| self.get_script(&timed, name);
         let mut error = None;
         for r in &mut recipes {
@@ -896,6 +997,14 @@ impl ScriptManager {
                 break;
             }
         }
+        // the entities' own collection
+        for r in &mut of_entities {
+            if let Err(e) = r.on_scripts_loaded(&get_timed_action) {
+                error = error.or(Some(e));
+                break;
+            }
+        }
+        self.entity_recipes = of_entities;
         self.craft_recipe_scripts_loaded_error = error;
         self.craft_recipes = recipes;
     }
@@ -908,6 +1017,7 @@ impl ScriptManager {
         let items = self.item_index();
         let recipes_index = self.craft_recipe_index();
         let mut recipes = std::mem::take(&mut self.craft_recipes);
+        let mut of_entities = std::mem::take(&mut self.entity_recipes);
         let by_full: HashMap<String, usize> = recipes
             .iter()
             .enumerate()
@@ -934,6 +1044,21 @@ impl ScriptManager {
                 break;
             }
         }
+        // the entities' own collection
+        for r in &mut of_entities {
+            let mut research = Vec::new();
+            let result = r.on_post_world_dictionary_init(&lookups, &mut research);
+            for name in research {
+                if let Some(&j) = find_recipe(&name).and_then(|f| by_full.get(&f)) {
+                    recipes[j].can_be_researched();
+                }
+            }
+            if let Err(e) = result {
+                error = error.or(Some(e));
+                break;
+            }
+        }
+        self.entity_recipes = of_entities;
         self.craft_recipe_post_init_error = error;
         self.craft_recipes = recipes;
     }
@@ -1097,7 +1222,7 @@ impl GameEntityScript {
     }
 
     /// zombie.scripting.entity.GameEntityScript.LoadComponentBlock, for the component types ported so far
-    /// (SpriteConfig and SpriteOverlayConfig).
+    /// (SpriteConfig, SpriteOverlayConfig, UiConfig, WallCoveringConfig and CraftRecipe).
     fn load_component_block(&mut self, block: &Block) {
         if java::equals_ignore_case(&block.r#type, "component") {
             match block.id.as_deref() {
@@ -1109,7 +1234,56 @@ impl GameEntityScript {
                     .sprite_overlay_config
                     .get_or_insert_with(SpriteOverlayConfigScript::default)
                     .load(block),
+                Some("UiConfig") => self
+                    .ui_config
+                    .get_or_insert_with(UiConfigScript::default)
+                    .load(block),
+                Some("WallCoveringConfig") => self
+                    .wall_covering
+                    .get_or_insert_with(WallCoveringConfigScript::default)
+                    .load(block),
+                Some("CraftRecipe") => self.recipe_block = Some(block.clone()),
                 _ => {}
+            }
+        }
+    }
+}
+
+impl UiConfigScript {
+    /// zombie.scripting.entity.components.ui.UiConfigScript.load
+    fn load(&mut self, block: &Block) {
+        for value in &block.values {
+            let (key, val) = (java::trim(value.get_key()), java::trim(value.get_value()));
+            if key.is_empty() || val.is_empty() {
+                continue;
+            }
+            if java::equals_ignore_case(key, "xuiSkin") {
+                self.xui_skin_name = Some(val.to_string());
+            } else if java::equals_ignore_case(key, "entityStyle") {
+                self.entity_style = Some(val.to_string());
+            }
+        }
+    }
+}
+
+impl WallCoveringConfigScript {
+    /// zombie.scripting.entity.components.crafting.WallCoveringConfigScript.load; an unknown type or sign, an exception
+    /// in the original, stays null
+    fn load(&mut self, block: &Block) {
+        const TYPES: [(&str, &str); 4] = [
+            ("paintThump", "PAINT_THUMP"),
+            ("paintSign", "PAINT_SIGN"),
+            ("plaster", "PLASTER"),
+            ("wallpaper", "WALLPAPER"),
+        ];
+        for value in &block.values {
+            let (key, val) = (java::trim(value.get_key()), java::trim(value.get_value()));
+            if java::equals_ignore_case(key, "type") {
+                let mut types = TYPES.iter();
+                let found = types.find(|t| java::equals_ignore_case(t.0, val));
+                self.r#type = found.map(|t| t.1);
+            } else if java::equals_ignore_case(key, "sign") {
+                self.sign = java::parse_int(val).filter(|v| (32..=36).contains(v));
             }
         }
     }

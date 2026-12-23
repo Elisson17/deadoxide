@@ -1,0 +1,252 @@
+//! What the menu session's Lua changed in the containers of the map and of the player, on its way to the world scene
+//! and the save (in the original both are the one IsoWorld), and the sprite a filled shelf shows
+//! (zombie.iso.ContainerOverlays.updateContainerOverlaySprite).
+use std::rc::Rc;
+
+use super::client_boot::MenuSession;
+use super::exposed_doors::{change_at, on, room_index, with_room, WorldRequest};
+use super::exposed_methods::npe;
+use super::exposed_player::MapObjectObject;
+use super::exposed_world::{the, ContainerOverlaysObject};
+use super::exposer::{Fail, JavaStatics};
+use super::floor_items::with_factory;
+use crate::se::krka::kahlua::vm::object::{Object, Userdata};
+use crate::zombie::inventory::item_container::ItemContainer;
+use crate::zombie::inventory::runtime::dress_up::PlayerInventoryBlob;
+use crate::zombie::iso::container_overlays::{ContainerOverlay, ContainerOverlayEntry};
+use crate::zombie::scripting::objects::resource_location::ResourceLocation;
+use crate::zombie::util::location_rng::LocationRng;
+use crate::zombie::util::string_utils::is_null_or_whitespace;
+
+/// The player's items, `leftHandItem`, `rightHandItem` and the worn items (indexes into `saved_items`).
+pub type GivenInventory = (
+    ItemContainer,
+    Option<usize>,
+    Option<usize>,
+    Vec<(ResourceLocation, usize)>,
+);
+
+/// Every container of the map that changed since the last call becomes a request to the world scene.
+pub(super) fn changed_containers(s: &JavaStatics) {
+    let mut found = Vec::new();
+    for (at, q) in s.state.squares.borrow().iter() {
+        let mut here = Vec::new();
+        q.changed_containers(&mut here);
+        found.extend(here.into_iter().map(|c| (*at, c)));
+    }
+    for (at, (index, number, c)) in found {
+        let mut not_written = Vec::new();
+        let made = with_factory(s, |factory| {
+            let c = c.c.borrow();
+            let (raw, _) = c.save_items(factory, &mut not_written)?;
+            Ok(ItemContainer {
+                id: c.id,
+                container_position: c.container_position.clone(),
+                draw_clean: c.draw_clean,
+                ..ItemContainer::from_saved_bytes(&raw, factory)?
+            })
+        });
+        for e in not_written {
+            eprintln!("an item of the container at {at:?} is saved without its last changes: {e}");
+        }
+        match made {
+            // a look inside (`setDrawDirty`, a list made) is no change
+            Ok(now) if now.raw == c.c.borrow().raw => {}
+            Ok(now) => {
+                c.c.borrow_mut().raw.clone_from(&now.raw);
+                s.state
+                    .world_requests
+                    .borrow_mut()
+                    .push(WorldRequest::Container {
+                        at,
+                        index,
+                        number,
+                        container: Box::new(now),
+                    });
+            }
+            Err(e) => eprintln!("the container at {at:?} is not written: {e:?}"),
+        }
+    }
+}
+
+impl MenuSession {
+    /// zombie.characters.IsoPlayer.save, its inventory part: what the player carries, wears and holds in the session,
+    /// when that is not what the last call gave.
+    pub fn changed_inventory(&mut self) -> Option<PlayerInventoryBlob> {
+        let p = self.world_load.player0.clone()?;
+        let ip = p.player.borrow();
+        let c = &ip.character;
+        // a new game's inventory is read back from the save first
+        if c.inventory.items.is_empty() && c.saved_items.is_empty() {
+            return None;
+        }
+        let now = (
+            c.inventory.clone(),
+            c.left_hand,
+            c.right_hand,
+            ip.worn_items.clone(),
+        );
+        if self.world_load.inventory_given.as_ref() == Some(&now) {
+            return None;
+        }
+        let mut not_written = Vec::new();
+        let made = with_factory(&self.lm.statics, |factory| {
+            c.inventory.save_items(factory, &mut not_written)
+        });
+        let blob = match made {
+            Ok((container, saved)) => {
+                // `saved_items` is `items` with the ones that could not be created
+                let in_items = |i: usize| {
+                    let before = c.saved_items.get(..i)?;
+                    c.saved_items.get(i)?.as_ref()?;
+                    Some(before.iter().filter(|o| o.is_some()).count())
+                };
+                let index = |i: Option<usize>| i.and_then(in_items).map_or(-1, |i| i as i32);
+                let in_saved = |i: Option<usize>| {
+                    let at = i.and_then(in_items);
+                    let at = at.and_then(|i| saved.iter().position(|s| *s == i));
+                    at.map_or(-1, |i| i as i16)
+                };
+                Some(PlayerInventoryBlob {
+                    container,
+                    left_hand: index(c.left_hand),
+                    right_hand: index(c.right_hand),
+                    worn: ip
+                        .worn_items
+                        .iter()
+                        .map(|(l, i)| (l.to_string(), in_saved(Some(*i))))
+                        .collect(),
+                    primary: in_saved(c.left_hand),
+                    secondary: in_saved(c.right_hand),
+                })
+            }
+            Err(e) => {
+                eprintln!("the player's inventory is not written: {e:?}");
+                None
+            }
+        };
+        drop(ip);
+        for e in not_written {
+            eprintln!("an item of the player is saved without its last changes: {e}");
+        }
+        self.world_load.inventory_given = Some(now);
+        blob
+    }
+}
+
+/// zombie.iso.ContainerOverlays.ContainerOverlay.pickRandom, with getEntries
+fn pick_random(
+    overlay: &ContainerOverlay,
+    room: &str,
+    (x, y, z): (i32, i32, i32),
+) -> Option<ContainerOverlayEntry> {
+    let entries: Vec<&ContainerOverlayEntry> = overlay
+        .entries
+        .iter()
+        .filter(|e| {
+            e.room
+                .as_ref()
+                .is_some_and(|r| crate::java::equals_ignore_case(r, room))
+        })
+        .collect();
+    if entries.is_empty() {
+        return None;
+    }
+    let n = LocationRng::default().next_int_at(entries.len() as i32, x, y, z);
+    entries.get(n as usize).map(|e| (*e).clone())
+}
+
+/// zombie.iso.ContainerOverlays.updateContainerOverlaySprite, then IsoObject.setOverlaySprite with no colour
+pub(super) fn update_container_overlay_sprite(
+    s: &Rc<JavaStatics>,
+    obj: &Rc<dyn Userdata>,
+) -> Result<(), Fail> {
+    let class = obj.class().name;
+    if class.ends_with(".IsoStove") || class.ends_with(".IsoFeedingTrough") {
+        return Ok(());
+    }
+    let o = obj
+        .as_any()
+        .downcast_ref::<MapObjectObject>()
+        .ok_or_else(npe)?;
+    let count = o
+        .containers(s)?
+        .first()
+        .map_or(0, |c| c.c.borrow().items.len());
+    let (sprite, room) = on(s, o, |q, o, _, t| {
+        let sprite = o.sprite.and_then(|r| t.sprites.sprite(r).name.clone());
+        Ok((sprite, room_index(q)))
+    })?;
+    let room = room
+        .map(|r| with_room(s, r, |r| r.name.clone()))
+        .transpose()?;
+    let mut overlay_sprite_name = None;
+    if let (Some(sprite), true) = (sprite, count > 0) {
+        let overlay = match the(s, "zombie.iso.ContainerOverlays") {
+            Object::Userdata(u) => u
+                .as_any()
+                .downcast_ref::<ContainerOverlaysObject>()
+                .and_then(|c| c.0.borrow().overlay_map.get(&sprite).cloned()),
+            _ => None,
+        };
+        if let Some(overlay) = overlay {
+            let entry = pick_random(&overlay, room.as_deref().unwrap_or("other"), o.at)
+                .or_else(|| pick_random(&overlay, "other", o.at));
+            if let Some(entry) = entry {
+                overlay_sprite_name = entry.many_items;
+                if entry.few_items.is_some() && count < 7 {
+                    overlay_sprite_name = entry.few_items;
+                }
+            }
+        }
+    }
+    let name = overlay_sprite_name.filter(|n| !is_null_or_whitespace(Some(n)));
+    let name = match name {
+        Some(n) if super::instance_item::shared_texture(s, &n)?.is_none() => None,
+        n => n,
+    };
+    set_overlay_sprite(s, o, name)
+}
+
+/// zombie.iso.IsoObject.setOverlaySprite(String, -1, -1, -1, -1, true)
+fn set_overlay_sprite(
+    s: &Rc<JavaStatics>,
+    o: &MapObjectObject,
+    name: Option<String>,
+) -> Result<(), Fail> {
+    let same = on(s, o, |_, o, _, t| {
+        let save = o.save.as_ref();
+        let now = save.and_then(|v| v.overlay_sprite);
+        let same_color = save.is_none_or(|v| v.overlay_sprite_color.is_none());
+        Ok(match (&name, now) {
+            (None, now) => now.is_none(),
+            (Some(n), Some(r)) => same_color && t.sprites.sprite(r).name.as_ref() == Some(n),
+            _ => false,
+        })
+    })?;
+    if same {
+        return Ok(());
+    }
+    let sprite = match &name {
+        Some(n) => {
+            let tables = s.state.world_tables.borrow().clone().ok_or_else(npe)?;
+            let mut tables = tables.borrow_mut();
+            let Some(Ok(t)) = tables.as_mut() else {
+                return Err(npe());
+            };
+            Some(t.sprites.get_sprite(n))
+        }
+        None => None,
+    };
+    let (at, index) = (o.at, o.index.get());
+    change_at(s, at, index, |o| {
+        let save = o.save.get_or_insert_default();
+        save.overlay_sprite = sprite;
+        save.overlay_sprite_color = None;
+    })?;
+    s.state
+        .world_requests
+        .borrow_mut()
+        .push(WorldRequest::Overlay { at, index, name });
+    Ok(())
+}

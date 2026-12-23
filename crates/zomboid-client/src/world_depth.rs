@@ -785,6 +785,10 @@ impl WorldDepth {
     pub fn cutaway_enabled(&self) -> bool {
         self.cut_enabled && self.fbo_enabled
     }
+    /// The frame's cutaway and the static render flags, for what reads the picture back (the object picker).
+    pub fn drawn_view(&self) -> (&StaticRenderFlags, &CutawayFrame) {
+        (&self.static_flags, &self.cut_frame)
+    }
     /// Take the frame `view` just computed; the chunks in `changed` are rebuilt by `refresh_cutaway`.
     pub fn apply_cutaway(&mut self, view: &CutawayView, changed: &[(i32, i32)]) {
         if changed.is_empty() {

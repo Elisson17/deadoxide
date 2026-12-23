@@ -171,16 +171,51 @@ impl DesktopPlayer {
         match r {
             WorldRequest::Door { .. }
             | WorldRequest::Curtain { .. }
+            | WorldRequest::Container { .. }
+            | WorldRequest::Overlay { .. }
+            | WorldRequest::Fluid { .. }
             | WorldRequest::AddFloorItem { .. }
             | WorldRequest::RemoveFloorItem { .. } => match worker {
                 Some(w) => w.set_object(r.clone()).map(|()| false),
                 None => scene.set_object(r).map(|()| true),
             },
+            // the lights are computed from this scene's rooms, the switch is saved by the worker's
+            WorldRequest::Light { .. } => {
+                if let Some(w) = worker {
+                    w.set_object(r.clone())?;
+                }
+                scene.set_object_unrebuilt(r).map(|()| false)
+            }
+            WorldRequest::Window { at, index, open } => {
+                if !self.context_action_available() {
+                    return Err("player busy".into());
+                }
+                let start = self
+                    .controller
+                    .player
+                    .current_square
+                    .ok_or("no square to work the window from")?;
+                let t = scene.window_worked_from(start, *at, *index)?;
+                self.controller.request_window_toggle_with_lock(
+                    t.span.0,
+                    t.span.1,
+                    *open,
+                    t.locked,
+                    t.perma_locked,
+                    t.exterior,
+                )?;
+                self.window_target = Some(t);
+                Ok(false)
+            }
             WorldRequest::Face(x, y) => {
                 let base = &mut self.controller.player.base;
                 base.set_forward_direction(*x, *y).map(|()| false)
             }
             WorldRequest::Zoom(_) => Err("the window's own".into()),
+            WorldRequest::Sneak(v) => {
+                self.controller.player.sneaking = *v;
+                Ok(false)
+            }
             WorldRequest::NullifyAiming => {
                 let p = &mut self.controller.player;
                 p.force_aim = false;

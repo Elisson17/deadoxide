@@ -390,6 +390,34 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             });
             ret(cf, Object::Table(t))
         },
+        // GameTime.getCalender: `calender` set from the date and the time of day; a new object each call
+        (GAME_TIME, "getCalender") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let millis = super::exercise::calendar_millis(s);
+            ret(cf, super::exposed_calendar::pz_calendar_at(millis))
+        },
+        (GAME_TIME, "getYear") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_this!(cf, GameTimeObject, g, g.0.borrow().year);
+            super::exposed_methods::ret_int(cf, v)
+        },
+        (GAME_TIME, "getDay") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_this!(cf, GameTimeObject, g, g.0.borrow().day);
+            super::exposed_methods::ret_int(cf, v)
+        },
+        (GAME_TIME, "setDay") => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = super::exposed_methods::int_arg(cf, 1)?;
+            with_this!(cf, GameTimeObject, g, g.0.borrow_mut().day = v);
+            Ok(0)
+        },
+        (GAME_TIME, "setTimeOfDay") => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = super::exposed_methods::float_arg(cf, 1)?;
+            with_this!(cf, GameTimeObject, g, g.0.borrow_mut().time_of_day = v);
+            Ok(0)
+        },
         (GAME_TIME, "getMonth") => |_, _, cf, n| {
             want_args(n, true, 0)?;
             let m = with_this!(cf, GameTimeObject, g, g.0.borrow().month);

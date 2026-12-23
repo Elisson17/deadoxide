@@ -613,6 +613,18 @@ impl RecipeData {
         self.applied(|_| true)
     }
 
+    /// CraftRecipeData.getFirstInputItemWithTag
+    pub fn first_with_tag(&self, s: &Js, tag: &str) -> Result<Option<Value>, Fail> {
+        for d in self.inputs() {
+            if let Some(i) = d.cache.first_applied().filter(|_| d.is_item()) {
+                if ops::item_has_tag(s, &i, tag)? {
+                    return Ok(Some(i));
+                }
+            }
+        }
+        Ok(None)
+    }
+
     pub fn first_with_flag(&self, flag: InputFlag) -> Option<Value> {
         let inputs = self.inputs.borrow();
         inputs
@@ -1719,14 +1731,8 @@ fn data_method(name: &str) -> Option<Imp> {
         "getFirstInputItemWithTag" => |s, _, cf, n| {
             want_args(n, true, 1)?;
             let tag = manager::item_tag_arg(&cf.get(1))?;
-            for d in own::<RecipeData>(&cf.get(0))?.inputs() {
-                if let Some(i) = d.cache.first_applied().filter(|_| d.is_item()) {
-                    if ops::item_has_tag(s, &i, &tag)? {
-                        return ret(cf, Object::Userdata(i));
-                    }
-                }
-            }
-            ret(cf, Object::Nil)
+            let found = own::<RecipeData>(&cf.get(0))?.first_with_tag(s, &tag)?;
+            ret(cf, item(found))
         },
         "getInputItems" => |_, _, cf, n| {
             want_args(n, true, 1)?;

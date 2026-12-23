@@ -52,6 +52,7 @@ pub mod locks;
 pub mod metal_barricade;
 mod native_export;
 mod native_transaction;
+mod object_picker;
 pub mod population;
 pub mod population_geometry;
 mod vehicle_obstruction;
@@ -5734,6 +5735,15 @@ impl Scene {
         if let R::AddFloorItem { at, .. } | R::RemoveFloorItem { at, .. } = r {
             return self.change_floor_item(*at, r);
         }
+        if let R::Light { at, index, active } = r {
+            return self.switch_light(*at, *index, *active);
+        }
+        if let R::Container { at, index, .. }
+        | R::Overlay { at, index, .. }
+        | R::Fluid { at, index, .. } = r
+        {
+            return self.change_container(*at, *index, r);
+        }
         let (R::Door { at, index, .. } | R::Curtain { at, index, .. }) = r else {
             return Err("not a change of an object".into());
         };
@@ -5790,6 +5800,60 @@ impl Scene {
             }
         }
         sq.recalc_properties(&st.world.sprites);
+        let key = (x.div_euclid(8), y.div_euclid(8));
+        if let Some(stream) = st.stream.as_mut() {
+            stream.dirty.insert(key);
+        }
+        self.stream_touched.insert(key);
+        self.interaction_dirty.insert(key);
+        Ok(())
+    }
+
+    /// A container a script changed, or the sprite that shows how full it is (container_follow).
+    fn change_container(
+        &mut self,
+        (x, y, z): (i32, i32, i32),
+        index: usize,
+        r: &zomboid_engine::zombie::lua::exposed_doors::WorldRequest,
+    ) -> Result<(), String> {
+        use zomboid_engine::zombie::lua::exposed_doors::WorldRequest as R;
+        let st = self.state.as_mut().ok_or("player world unavailable")?;
+        if !can_change_chunks(st, (x, y, z), 0) {
+            return Err("a chunk that is not written back".into());
+        }
+        let ci = st.chunk(x, y).ok_or("chunk not resident")?;
+        let sq = st.chunks[ci]
+            .get_grid_square_mut(x.rem_euclid(8), y.rem_euclid(8), z)
+            .ok_or("square not resident")?;
+        let obj = sq.objects.get_mut(index).ok_or("object removed")?;
+        let save = obj.save.as_mut().ok_or("object without containers")?;
+        match r {
+            R::Container {
+                number, container, ..
+            } => {
+                if matches!(obj.kind, ObjectKind::IsoMannequin) {
+                    // its worn items are saved as indices into the container's items
+                    return Err("a mannequin's container cannot be replaced yet".into());
+                }
+                let old = save
+                    .containers
+                    .get_mut(*number)
+                    .ok_or("container removed")?;
+                if old.r#type != container.r#type {
+                    return Err("container replaced".into());
+                }
+                *old = (**container).clone();
+            }
+            R::Overlay { name, .. } => {
+                save.overlay_sprite = name.as_deref().map(|n| st.world.sprites.get_sprite(n));
+                save.overlay_sprite_color = None;
+            }
+            R::Fluid { bytes, .. } => {
+                let of = save.components.iter_mut().find(|(id, _)| *id == 2);
+                of.ok_or("object without a fluid container")?.1 = bytes.clone();
+            }
+            _ => return Err("not a change of a container".into()),
+        }
         let key = (x.div_euclid(8), y.div_euclid(8));
         if let Some(stream) = st.stream.as_mut() {
             stream.dirty.insert(key);
@@ -7784,11 +7848,9 @@ impl Scene {
             ObjectKind::IsoDoor(d) => {
                 Some(of(d.closed_sprite, DOOR_SOUND).unwrap_or("WoodDoor").into())
             }
-            ObjectKind::IsoThumpable(t) => Some(
-                of(t.closed_sprite, DOOR_SOUND)
-                    .unwrap_or("WoodDoor")
-                    .into(),
-            ),
+            ObjectKind::IsoThumpable(t) => {
+                Some(of(t.closed_sprite, DOOR_SOUND).unwrap_or("WoodDoor").into())
+            }
             _ => None,
         }
     }

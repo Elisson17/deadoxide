@@ -80,6 +80,10 @@ pub struct IsoPlayerObject {
     pub moodles: RefCell<Option<crate::zombie::characters::moodles::moodles::Moodles>>,
     /// IsoGameCharacter.fitness.exercises, in the order Lua gave them (`new_game_player`)
     pub exercises: RefCell<Vec<(String, super::new_game_player::FitnessExercise)>>,
+    /// `fitness.currentExe`
+    pub current_exercise: RefCell<Option<super::new_game_player::FitnessExercise>>,
+    /// The simulated player's root action state
+    pub root_state: RefCell<String>,
     pub parts: RefCell<
         std::collections::HashMap<(&'static str, usize), Rc<super::exposed_character::PartObject>>,
     >,
@@ -149,9 +153,26 @@ pub struct MapObjectObject {
     containers: RefCell<Option<Vec<Rc<super::exposed_item_container::MapContainerObject>>>>,
     /// IsoWorldInventoryObject.item as a Lua value (made by the first getItem)
     pub(super) floor_item: RefCell<Option<Rc<dyn Userdata>>>,
+    /// The FluidContainer component as a Lua value
+    fluid: RefCell<Option<Weak<super::fluid_container::FluidContainerObject>>>,
     /// IsoObject.table as Lua has it (made by the first getModData)
     mod_data: RefCell<Option<crate::se::krka::kahlua::vm::object::TableRef>>,
     me: Weak<MapObjectObject>,
+}
+
+/// A zombie.iso.IsoChunk as a Lua value: that there is one (its members are NOT PORTED).
+struct ChunkObject(i32, i32);
+
+impl Userdata for ChunkObject {
+    fn class(&self) -> &'static JavaClass {
+        class_named("zombie.iso.IsoChunk")
+    }
+    fn java_to_string(&self) -> String {
+        format!("zombie.iso.IsoChunk@{:x}_{:x}", self.0, self.1)
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
 }
 
 impl MapObjectObject {
@@ -162,6 +183,7 @@ impl MapObjectObject {
             class,
             containers: RefCell::new(None),
             floor_item: RefCell::new(None),
+            fluid: RefCell::new(None),
             mod_data: RefCell::new(None),
             me: me.clone(),
         })
@@ -193,6 +215,29 @@ impl MapObjectObject {
                 .ok_or_else(npe)?;
             f(sq.objects.get(self.index.get()).ok_or_else(npe)?, t)
         })
+    }
+    /// The bytes of the FluidContainer component the object was loaded with or got
+    pub(super) fn fluid_bytes(&self, s: &JavaStatics) -> Result<Option<Vec<u8>>, Fail> {
+        self.with(s, |o, _| {
+            let all = o.save.iter().flat_map(|v| &v.components);
+            Ok(all
+                .filter(|(id, _)| *id == 2)
+                .map(|(_, b)| b.clone())
+                .next())
+        })
+    }
+    pub(super) fn set_fluid_bytes(&self, s: &JavaStatics, bytes: Vec<u8>) -> Result<(), Fail> {
+        let grid = s.state.world_grid.borrow().clone().ok_or_else(npe)?;
+        let mut grid = grid.borrow_mut();
+        let sq = grid.square_mut(self.at).ok_or_else(npe)?;
+        let o = sq.objects.get_mut(self.index.get()).ok_or_else(npe)?;
+        let mut all = o.save.iter_mut().flat_map(|v| &mut v.components);
+        let old = all.find(|(id, _)| *id == 2).ok_or_else(npe)?;
+        old.1.clone_from(&bytes);
+        let (at, index) = (self.at, self.index.get());
+        let r = super::exposed_doors::WorldRequest::Fluid { at, index, bytes };
+        s.state.world_requests.borrow_mut().push(r);
+        Ok(())
     }
     /// `getSprite().getProperties().get(name)`
     pub fn property(&self, s: &JavaStatics, name: &str) -> Result<Option<String>, Fail> {
@@ -246,7 +291,7 @@ impl MapObjectObject {
     }
     /// The object's containers. PLACEHOLDER: empty ones for an object the session made from the map (the world scene
     /// rolls the loot; session_world reads the chunks around the player as it saves them).
-    fn containers(
+    pub(super) fn containers(
         &self,
         s: &JavaStatics,
     ) -> Result<Vec<Rc<super::exposed_item_container::MapContainerObject>>, Fail> {
@@ -317,6 +362,29 @@ impl GridSquareObject {
         let l = Rc::new(super::exposed_methods::ArrayListObject(RefCell::new(v)));
         *self.objects.borrow_mut() = Some(l.clone());
         Ok(l)
+    }
+    /// The containers Lua made changes in since the last call: object index, container number, container.
+    pub(super) fn changed_containers(
+        &self,
+        out: &mut Vec<(
+            usize,
+            usize,
+            Rc<super::exposed_item_container::MapContainerObject>,
+        )>,
+    ) {
+        let objects = self.objects.borrow();
+        let objects = objects.as_ref().map(|l| l.0.borrow());
+        for o in objects.iter().flat_map(|l| l.iter()) {
+            let Object::Userdata(u) = o else { continue };
+            let Some(o) = u.as_any().downcast_ref::<MapObjectObject>() else {
+                continue;
+            };
+            for (n, c) in o.containers.borrow().iter().flatten().enumerate() {
+                if c.changed.take() {
+                    out.push((o.index.get(), n, c.clone()));
+                }
+            }
+        }
     }
     /// The square's chunk was replaced: `objects` is read again from the new one.
     pub fn forget_objects(&self) {
@@ -389,6 +457,8 @@ impl IsoPlayerObject {
             off_set_ui: std::cell::Cell::new((0, 0)),
             moodles: RefCell::new(None),
             exercises: Default::default(),
+            current_exercise: Default::default(),
+            root_state: Default::default(),
         })
     }
 
@@ -531,6 +601,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         .or_else(|| super::timed_action::player_method(name))
         .or_else(|| super::transfer::player_method(name))
         .or_else(|| super::floor_items::player_method(name))
+        .or_else(|| super::exercise::player_method(name))
         .or_else(|| super::crafting::player_method(name))
     {
         return Some(f);
@@ -961,6 +1032,13 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 ret_bool(cf, v)
             })
         },
+        "isItemInBothHands" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            player!(cf, p, {
+                let v = is_hand_item(cf, p, true)? && is_hand_item(cf, p, false)?;
+                ret_bool(cf, v)
+            })
+        },
         // IsoGameCharacter.isEquipped: isEquippedClothing (`wornItems.contains`) or isHandItem
         "isEquipped" => |_, _, cf, n| {
             want_args(n, true, 1)?;
@@ -1095,15 +1173,6 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 super::exposed_methods::ret_float(cf, v)
             })
         },
-        // IsoGameCharacter.getCurrentState: the state machine's `currentState`, null until a changeState. PLACEHOLDER
-        // in time: the session runs no IsoPlayer.update, which in the original enters a state on the first update
-        "getCurrentState" => |_, _, cf, n| {
-            want_args(n, true, 0)?;
-            player!(cf, p, {
-                let _ = p;
-                ret(cf, Object::Nil)
-            })
-        },
         // IsoPlayer.isLocalPlayer: one of players[0..numPlayers) (numPlayers 1) is this one; never on a server
         // IsoPlayer.isAiming: true while the throw animation's timer runs (`attackAnimThrowTimer >
         // currentTimeMillis`), else IsoGameCharacter.isAiming: an NPC's AI aiming (no AIComponent on a player),
@@ -1143,6 +1212,11 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         "isSprinting" => |_, _, cf, n| {
             want_args(n, true, 0)?;
             player!(cf, p, ret_bool(cf, p.motion.get().2))
+        },
+        // IsoGameCharacter.isLocal: the NetworkComponent's, true without one (single player)
+        "isLocal" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, _p, ret_bool(cf, true))
         },
         "isLocalPlayer" => |s, _, cf, n| {
             want_args(n, true, 0)?;
@@ -1876,6 +1950,14 @@ fn map_object_method(name: &str) -> Option<Imp> {
             ret(cf, name.map_or(Object::Nil, |v| Object::str(&v)))
         },
         // IsoObject.getSprite: `sprite`
+        // IsoObject.getOverlaySprite: `overlaySprite`
+        "getOverlaySprite" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            map_object!(cf, o);
+            let r = o.with(s, |o, _| Ok(o.save.as_ref().and_then(|v| v.overlay_sprite)))?;
+            use super::exposed_sprites::{sprite_object, SPRITE};
+            ret(cf, r.map_or(Object::Nil, |r| sprite_object(s, r, SPRITE)))
+        },
         "getSprite" => |s, _, cf, n| {
             want_args(n, true, 0)?;
             map_object!(cf, o);
@@ -1944,6 +2026,35 @@ fn map_object_method(name: &str) -> Option<Imp> {
         | "setOutlineHighlightCol" => |_, _, cf, _| {
             map_object!(cf, _o);
             Ok(0)
+        },
+        // IsoObject.getChunk: `getSquare().getChunk()`, null for one off its square
+        "getChunk" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            map_object!(cf, o);
+            if o.index.get() == usize::MAX {
+                return ret(cf, Object::Nil);
+            }
+            let (x, y) = (o.at.0.div_euclid(8), o.at.1.div_euclid(8));
+            ret(cf, Object::Userdata(Rc::new(ChunkObject(x, y))))
+        },
+        // GameEntity.getFluidContainer: the component, null without one
+        "getFluidContainer" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            map_object!(cf, o);
+            if o.fluid_bytes(s)?.is_none() {
+                return ret(cf, Object::Nil);
+            }
+            let made = o.fluid.borrow().as_ref().and_then(Weak::upgrade);
+            let f = match made {
+                Some(f) => f,
+                None => {
+                    let item: Rc<dyn Userdata> = o.me.upgrade().ok_or_else(npe)?;
+                    let f = Rc::new(super::fluid_container::FluidContainerObject { item });
+                    *o.fluid.borrow_mut() = Some(Rc::downgrade(&f));
+                    f
+                }
+            };
+            ret(cf, Object::Userdata(f))
         },
         // IsoWorldInventoryObject.getItem: `item`
         "getItem" => |s, _, cf, n| {

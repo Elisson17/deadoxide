@@ -261,7 +261,7 @@ fn tim_sort_values<T: Clone>(a: &mut [T], mut cmp: impl FnMut(&T, &T) -> R<Order
     Ok(())
 }
 
-pub(super) fn tim_sort(
+pub(in crate::zombie::lua) fn tim_sort(
     _: &Rc<JavaStatics>,
     thread: &mut KahluaThread,
     cf: &FrameRef,

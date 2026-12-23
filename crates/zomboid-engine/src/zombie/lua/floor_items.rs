@@ -27,6 +27,8 @@ use crate::zombie::inventory::inventory_item_factory::InventoryItemFactory;
 use crate::zombie::iso::chunk_save::{ClassSave, ObjectSave, WorldInventorySave};
 use crate::zombie::iso::iso_grid_square::GetSquare;
 
+/// `ComponentType.FluidContainer.GetID()`
+const FLUID_CONTAINER: i16 = 2;
 const WORLD_OBJECT: &str = "zombie.iso.objects.IsoWorldInventoryObject";
 
 /// The bytes of the item as it lies on the ground, turned by the constructor of the world object. An item whose
@@ -36,6 +38,17 @@ fn saved_bytes(
     before: &InventoryItem,
     now: &InventoryItem,
 ) -> Result<Vec<u8>, Fail> {
+    with_factory(s, |factory| {
+        now.save_changed(factory)
+            .or_else(|_| before.save_changed(factory))
+    })
+}
+
+/// Runs `f` with the factory the chunk loads read their items with.
+pub(super) fn with_factory<R>(
+    s: &JavaStatics,
+    f: impl FnOnce(&InventoryItemFactory<'_>) -> Result<R, String>,
+) -> Result<R, Fail> {
     let client = s.state.client.borrow().clone();
     let shared = client
         .as_ref()
@@ -68,11 +81,9 @@ fn saved_bytes(
             f
         }
     };
-    let bytes = now
-        .save_changed(&factory)
-        .or_else(|_| before.save_changed(&factory));
+    let made = f(&factory);
     *item_factory = Some(factory.into_tables());
-    bytes.map_err(|e| not_ported(&e))
+    made.map_err(|e| not_ported(&e))
 }
 
 /// zombie.iso.IsoGridSquare.AddWorldInventoryItem(InventoryItem, float, float, float, boolean)
@@ -82,7 +93,7 @@ fn add_world_inventory_item(
     item: &Rc<dyn Userdata>,
     (mut xoff, mut yoff, zoff): (f32, f32, f32),
 ) -> Result<(), Fail> {
-    let before = read_item(item, |i| Ok(i.clone()))?;
+    let mut before = read_item(item, |i| Ok(i.clone()))?;
     let what = if before.full_type.contains(".Generator") {
         Some("a generator")
     } else if ["Base.CorpseMale", "Base.CorpseFemale", "Base.CorpseAnimal"]
@@ -90,8 +101,6 @@ fn add_world_inventory_item(
         .any(|c| before.full_type.eq_ignore_ascii_case(c))
     {
         Some("a corpse")
-    } else if before.components.is_some() {
-        Some("an item with entity components")
     } else {
         None
     };
@@ -103,6 +112,8 @@ fn add_world_inventory_item(
     }
     // IsoWorldInventoryObject.<init>
     let client = s.state.client.borrow().clone().ok_or_else(npe)?;
+    // GameEntityFactory.TransferComponent(item, this, ComponentType.FluidContainer)
+    let fluid = take_fluid(&mut before.components);
     let mut now = before.clone();
     {
         let mut rand = client.rand_standard.borrow_mut();
@@ -124,6 +135,7 @@ fn add_world_inventory_item(
     let at = (q.x, q.y, q.z);
     let save = ObjectSave {
         key_id: now.key_id,
+        components: fluid.into_iter().collect(),
         class: ClassSave::WorldInventory(Box::new(WorldInventorySave {
             xoff,
             yoff,
@@ -175,6 +187,17 @@ fn add_world_inventory_item(
     Ok(())
 }
 
+/// The FluidContainer component, taken off its entity (one left without components has none)
+fn take_fluid(components: &mut Option<Vec<(i16, Vec<u8>)>>) -> Option<(i16, Vec<u8>)> {
+    let list = components.as_mut()?;
+    let at = list.iter().position(|(id, _)| *id == FLUID_CONTAINER)?;
+    let fluid = list.remove(at);
+    if list.is_empty() {
+        *components = None;
+    }
+    Some(fluid)
+}
+
 /// The item goes to the player's inventory: what this port does with one it cannot put on the ground.
 fn give_back(
     s: &Rc<JavaStatics>,
@@ -221,12 +244,14 @@ fn remove_floor_object(
         ));
     }
     let at = (q.x, q.y, q.z);
-    let id = {
+    let (id, fluid) = {
         let grid = s.state.world_grid.borrow().clone().ok_or_else(npe)?;
         let mut grid = grid.borrow_mut();
         let sq = grid.square_mut(at).ok_or_else(npe)?;
         sq.objects.get(index).ok_or_else(npe)?;
-        sq.remove_object(index).floor_item_id()
+        let gone = sq.remove_object(index);
+        let mut components = gone.save.as_ref().map(|v| v.components.clone());
+        (gone.floor_item_id(), take_fluid(&mut components))
     };
     list.0.borrow_mut().remove(index);
     for (i, o) in list.0.borrow().iter().enumerate().skip(index) {
@@ -239,6 +264,14 @@ fn remove_floor_object(
     if let Some(m) = obj.as_any().downcast_ref::<MapObjectObject>() {
         m.index.set(usize::MAX);
         if let Some(item) = m.floor_item.borrow().as_ref() {
+            // removeFromSquare: TransferComponent(this, item, ComponentType.FluidContainer)
+            if let Some(fluid) = fluid {
+                write_item(&item_of(item)?.place(), |i| {
+                    let components = i.components.get_or_insert_default();
+                    components.retain(|(id, _)| *id != FLUID_CONTAINER);
+                    components.push(fluid);
+                })?;
+            }
             *item_of(item)?.removed_world_item.borrow_mut() = m.weak().upgrade();
         }
     }

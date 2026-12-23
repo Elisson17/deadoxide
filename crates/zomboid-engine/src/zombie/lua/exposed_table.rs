@@ -54,6 +54,9 @@
 //! HAND-SPLICED (2026-12-22): the classes of tools/lua_expose_classes.d/treatment.txt (312 to 318) from the same measurement.
 //! HAND-SPLICED (2026-12-23): the classes of tools/lua_expose_classes.d/sound.txt from a new Windows luaexpose
 //! measurement (the client with sound).
+//! HAND-SPLICED (2026-12-23): the classes of tools/lua_expose_classes.d/building.txt from the same measurement.
+//! HAND-SPLICED (2026-12-23): the classes of tools/lua_expose_classes.d/exercises.txt from the same measurement.
+//! HAND-SPLICED (2026-12-23): the classes of tools/lua_expose_classes.d/mouse.txt from the same measurement.
 //! HAND-SPLICED (2026-12-23): the classes of tools/lua_expose_classes.d/craft.txt (341 on) from the same measurement.
 #![allow(clippy::all)]
 //! HAND-SPLICED (2026-12-10): ResourceLocation, ItemVisual and ClothingItem are from the Windows luaexpose
@@ -66,7 +69,7 @@ use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 386] = [
+pub static JAVA_CLASSES: [JavaClass; 407] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -455,10 +458,31 @@ pub static JAVA_CLASSES: [JavaClass; 386] = [
     JavaClass { name: "zombie.scripting.ui.XuiSkin$ComponentUiStyle", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.scripting.ui.XuiSkin$EntityUiStyle", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "java.util.RegularEnumSet", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.iso.IsoObjectPicker", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.entity.components.build.BuildLogic", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.entity.components.spriteconfig.SpriteConfigManager", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.entity.components.spriteconfig.SpriteConfigManager$ObjectInfo", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.entity.components.spriteconfig.SpriteConfigManager$FaceInfo", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.entity.components.spriteconfig.SpriteConfigManager$TileInfo", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.iso.IsoObjectPicker$1", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.ai.states.IdleState", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.ai.states.FitnessState", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.ai.states.FishingState", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.iso.IsoChunk", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "[[B", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "java.lang.Object", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.scripting.entity.GameEntityScript", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.scripting.entity.components.crafting.CraftRecipeComponentScript", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.scripting.entity.components.spriteconfig.SpriteConfigScript", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.scripting.entity.components.spriteconfig.SpriteConfigScript$FaceScript", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.scripting.objects.WallCoveringType", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.scripting.entity.components.spriteconfig.SpriteConfigScript$ZLayer", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.scripting.entity.components.spriteconfig.SpriteConfigScript$XRow", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.scripting.entity.components.spriteconfig.SpriteConfigScript$TileScript", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 350] = [
+pub static CLASSES: [Exposed; 368] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -2908,6 +2932,132 @@ pub static CLASSES: [Exposed; 350] = [
         has_metatable: true,
         statics: &[("class", S::Class), ("new", S::Method(1))],
         methods: &[("getDisplayName", 1), ("getDescription", 1), ("getXuiStyle", 1), ("getLuaOpenWindow", 1), ("getBuildDescription", 1), ("getComponentUiStyle", 1), ("isComponentEnabled", 1), ("getIcon", 1), ("getLuaWindowClass", 1), ("getLuaCanOpenWindow", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 386,
+        global: Some("IsoObjectPicker"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("Instance", S::Object(386, "")), ("comp", S::Object(392, "")), ("new", S::Method(1))],
+        methods: &[("getInstance", 1), ("Init", 1), ("Add", 1), ("PickVehicle", 1), ("PickThumpable", 1), ("StartRender", 1), ("PickWindowFrame", 1), ("PickHoppable", 1), ("PickCorpse", 1), ("PickTarget", 1), ("PickWindow", 1), ("Pick", 1), ("PickDoor", 1), ("PickTree", 1), ("ContextPick", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 387,
+        global: Some("BuildLogic"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("filterAndSortRecipeList", S::Method(1)), ("callLuaBool", S::Method(1)), ("callLuaObject", S::Method(1)), ("callLua", S::Method(3)), ("getFavouriteModDataString", S::Method(2)), ("new", S::Method(1))],
+        methods: &[("getRecipeData", 1), ("setRecipe", 1), ("getAllConsumedItems", 1), ("areAllInputItemsSatisfied", 1), ("getLastSelectedRecipe", 1), ("stopCraftAction", 1), ("updateFloorContainer", 2), ("getRecipeSortMode", 1), ("setSelectedRecipeStyle", 1), ("setLastSelectedRecipe", 1), ("setLastManualInputMode", 1), ("isCraftActionInProgress", 1), ("performCurrentRecipe", 1), ("getRecipeList", 1), ("getSelectedRecipeStyle", 1), ("setRecipeSortMode", 1), ("startCraftAction", 1), ("isInputSatisfied", 1), ("getRecipeDataInProgress", 1), ("getSelectedBuildObject", 1), ("getWallCoveringParams", 1), ("getAllBuildableRecipes", 1), ("getRecipe", 1), ("getContainers", 1), ("removeInputItem", 1), ("offerInputItem", 1), ("setRecipes", 1), ("clearTargetVariableInputRatio", 1), ("setTargetVariableInputRatio", 1), ("getManualSelectInputScriptFilter", 1), ("getMulticraftConsumedResources", 1), ("getMulticraftConsumedItemsFor", 1), ("getAllViableInputInventoryItems", 1), ("cachedCanPerformCurrentRecipe", 1), ("shouldShowManualSelectInputs", 1), ("isCharacterInRangeOfWorkbench", 1), ("setManualSelectInputScriptFilter", 1), ("updateManualInputAllowedItemTypes", 1), ("getSatisfiedInputInventoryItems", 1), ("getPossibleCraftCount", 1), ("clearManualInputs", 1), ("getModelHandTwo", 1), ("populateInputs", 1), ("getModelHandOne", 1), ("getManualInputsFor", 1), ("getVariableInputRatio", 1), ("setManualInputsFor", 1), ("filterRecipeList", 3), ("setContainers", 1), ("canPerformCurrentRecipe", 1), ("setManualSelectInputs", 1), ("isContainersAccessible", 1), ("getCachedRecipeInfo", 1), ("isManualSelectInputs", 1), ("hasRequiredWorkstation", 1), ("autoPopulateInputs", 1), ("getInputItemNodes", 1), ("getInputUses", 1), ("getCategoryList", 1), ("getInputItemNodesForInput", 1), ("getAllViableInputResources", 1), ("addEventListener", 2), ("copyManualInputsFrom", 1), ("setShowManualSelectInputs", 1), ("getMulticraftConsumedItems", 1), ("sortRecipeList", 1), ("getSatisfiedInputFluids", 1), ("getSatisfiedInputItems", 1), ("clearManualInputsFor", 1), ("getInputCount", 1), ("refresh", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 388,
+        global: Some("SpriteConfigManager"),
+        has_metatable: true,
+        statics: &[("TileInfo", S::Nested("zombie.entity.components.spriteconfig.SpriteConfigManager$TileInfo")), ("ObjectInfo", S::Nested("zombie.entity.components.spriteconfig.SpriteConfigManager$ObjectInfo")), ("FaceInfo", S::Nested("zombie.entity.components.spriteconfig.SpriteConfigManager$FaceInfo")), ("class", S::Class), ("Reset", S::Method(1)), ("GetObjectInfo", S::Method(1)), ("GetFaceIdForString", S::Method(1)), ("HasLoadErrors", S::Method(1)), ("getObjectInfoFromSprite", S::Method(1)), ("InitScriptsPostTileDef", S::Method(1)), ("GetObjectInfoList", S::Method(1)), ("FACE_SINGLE", S::Str("single")), ("FACE_N", S::Str("n")), ("FACE_W", S::Str("w")), ("FACE_S", S::Str("s")), ("FACE_E", S::Str("e")), ("FACE_N_OPEN", S::Str("n_open")), ("FACE_W_OPEN", S::Str("w_open")), ("FACE_ID_SINGLE", S::Object(124, "")), ("FACE_ID_N", S::Object(124, "")), ("FACE_ID_W", S::Object(124, "")), ("FACE_ID_S", S::Object(124, "")), ("FACE_ID_E", S::Object(124, "")), ("FACE_ID_CARDINAL_MAX", S::Object(124, "")), ("FACE_ID_N_OPEN", S::Object(124, "")), ("FACE_ID_W_OPEN", S::Object(124, "")), ("FACE_ID_MAX", S::Object(124, "")), ("new", S::Method(1))],
+        methods: &[("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 389,
+        global: Some("ObjectInfo"),
+        has_metatable: true,
+        statics: &[("class", S::Class)],
+        methods: &[("getName", 1), ("getTime", 1), ("getScript", 1), ("getVersion", 1), ("getFace", 2), ("canRotate", 1), ("isProp", 1), ("getRequiredSkillCount", 1), ("getIconTexture", 1), ("needToBeLearn", 1), ("getFaceForSprite", 1), ("isSingleFace", 1), ("getMainSpriteNameUI", 1), ("getRecipe", 1), ("getTags", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 390,
+        global: Some("FaceInfo"),
+        has_metatable: true,
+        statics: &[("class", S::Class)],
+        methods: &[("getHeight", 1), ("getzLayers", 1), ("getMasterY", 1), ("getMasterX", 1), ("getMasterZ", 1), ("getTileInfo", 1), ("getFaceName", 1), ("getMasterTileInfo", 1), ("getTileInfoForSprite", 1), ("isMultiSquare", 1), ("verifyObject", 1), ("isMasterSet", 1), ("getWidth", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 391,
+        global: Some("TileInfo"),
+        has_metatable: true,
+        statics: &[("class", S::Class)],
+        methods: &[("isEmpty", 1), ("isBlocking", 1), ("getX", 1), ("getZ", 1), ("getY", 1), ("getSpriteName", 1), ("isMaster", 1), ("getMasterOffsetX", 1), ("getMasterOffsetZ", 1), ("getMasterOffsetY", 1), ("verifyObject", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 393,
+        global: Some("IdleState"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("instance", S::Method(1))],
+        methods: &[("exit", 1), ("enter", 1), ("setParams", 1), ("animEvent", 1), ("getName", 1), ("execute", 1), ("getParams", 1), ("isSyncOnSquare", 1), ("isSyncOnEnter", 1), ("awayCheckDistance", 1), ("processOnEnter", 1), ("isSyncInIdle", 1), ("isSyncOnExit", 1), ("isProcessedOnEnter", 1), ("isProcessedOnExit", 1), ("processOnExit", 1), ("loadFrom", 1), ("getMinimumSimulationLevel", 1), ("getDeltaModifiers", 1), ("getAnimEventBroadcaster", 1), ("isIgnoreCollide", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1), ("addAnimEventListener", 10), ("isMoving", 1), ("canRagdoll", 1), ("causesDamageToVehicleWhenHit", 1), ("isDoingActionThatCanBeCancelled", 1), ("isAttacking", 1), ("canSlowDownVehicleWhenHit", 1), ("canBeHitByVehicle", 1)],
+    },
+    Exposed {
+        class: 394,
+        global: Some("FitnessState"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("instance", S::Method(1)), ("FITNESS_FINISHED", S::Object(133, "fitness_finished")), ("EXERCISE_ENDED", S::Object(133, "exercise_ended")), ("EXERCISE_TYPE", S::Object(133, "exercise_type")), ("EXERCISE_HAND", S::Object(133, "exercise_hand")), ("FITNESS_SPEED", S::Object(133, "fitness_speed")), ("FITNESS_STRUGGLE", S::Object(133, "fitness_struggle"))],
+        methods: &[("exit", 1), ("enter", 1), ("setParams", 1), ("animEvent", 1), ("getName", 1), ("execute", 1), ("getParams", 1), ("isSyncOnSquare", 1), ("isSyncOnEnter", 1), ("awayCheckDistance", 1), ("processOnEnter", 1), ("isSyncInIdle", 1), ("isSyncOnExit", 1), ("isProcessedOnEnter", 1), ("isProcessedOnExit", 1), ("processOnExit", 1), ("loadFrom", 1), ("getMinimumSimulationLevel", 1), ("getDeltaModifiers", 1), ("getAnimEventBroadcaster", 1), ("isIgnoreCollide", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1), ("addAnimEventListener", 10), ("isMoving", 1), ("canRagdoll", 1), ("causesDamageToVehicleWhenHit", 1), ("isDoingActionThatCanBeCancelled", 1), ("isAttacking", 1), ("canSlowDownVehicleWhenHit", 1), ("canBeHitByVehicle", 1)],
+    },
+    Exposed {
+        class: 395,
+        global: Some("FishingState"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("instance", S::Method(1)), ("FISHING_FINISHED", S::Object(133, "fishing_finished")), ("FISHING_STAGE", S::Object(133, "fishing_stage")), ("FISHING_X", S::Object(133, "fishing_x")), ("FISHING_Y", S::Object(133, "fishing_y")), ("AIM", S::Object(133, "aim"))],
+        methods: &[("exit", 1), ("enter", 1), ("execute", 1), ("setParams", 1), ("awayCheckDistance", 1), ("processOnEnter", 1), ("isProcessedOnEnter", 1), ("isProcessedOnExit", 1), ("processOnExit", 1), ("getName", 1), ("getParams", 1), ("animEvent", 1), ("isSyncOnSquare", 1), ("isSyncOnEnter", 1), ("isSyncInIdle", 1), ("isSyncOnExit", 1), ("loadFrom", 1), ("getMinimumSimulationLevel", 1), ("getDeltaModifiers", 1), ("getAnimEventBroadcaster", 1), ("isIgnoreCollide", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1), ("addAnimEventListener", 10), ("isMoving", 1), ("canRagdoll", 1), ("causesDamageToVehicleWhenHit", 1), ("isDoingActionThatCanBeCancelled", 1), ("isAttacking", 1), ("canSlowDownVehicleWhenHit", 1), ("canBeHitByVehicle", 1)],
+    },
+    Exposed {
+        class: 396,
+        global: Some("IsoChunk"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("doSpawnedVehiclesInInvalidPosition", S::Method(1)), ("SafeRead", S::Method(1)), ("SafeWrite", S::Method(1)), ("FileExists", S::Method(1)), ("Reset", S::Method(1)), ("addFromCheckedVehicles", S::Method(1)), ("IsDebugSave", S::Method(1)), ("updatePlayerInBullet", S::Method(1)), ("removeFromCheckedVehicles", S::Method(1)), ("validateByteBufferHeader", S::Method(1)), ("Fix2x", S::Method(2)), ("doServerRequests", S::Bool(true)), ("doWorldgen", S::Bool(true)), ("doForaging", S::Bool(true)), ("doAttachments", S::Bool(true)), ("renderByIndex", S::Object(397, "")), ("LB_PATHFIND", S::Object(183, "")), ("loadGridSquare", S::Object(128, "")), ("BLOCK_SIZE", S::Object(124, "")), ("WriteLock", S::Object(398, "")), ("new", S::Method(2))],
+        methods: &[("update", 1), ("setCache", 1), ("setSquare", 1), ("getMaxLevel", 1), ("checkLightingLater_AllPlayers_AllLevels", 1), ("checkLightingLater_AllPlayers_OneLevel", 1), ("invalidateRenderChunkLevels", 1), ("checkPhysicsLaterForActiveRagdoll", 1), ("setRandomVehicleStoryToSpawnLater", 1), ("checkLightingLater_OnePlayer_AllLevels", 1), ("checkLightingLater_OnePlayer_OneLevel", 1), ("getMinLevel", 1), ("getLevelData", 1), ("addGeneratorPos", 1), ("checkForMissingGenerators", 1), ("removeGeneratorPos", 1), ("updateSounds", 1), ("getRoom", 1), ("getGridSquare", 1), ("removeFromWorld", 1), ("Blam", 1), ("hasFence", 1), ("addModded", 1), ("rmModded", 1), ("isNewChunk", 1), ("AddCorpses", 1), ("getLoadID", 1), ("doPathfind", 1), ("isBlam", 1), ("getRenderLevels", 1), ("hasWaterSquare", 1), ("isModded", 3), ("invalidateVispolyChunkLevel", 1), ("removeObjectPoweredByGenerator", 1), ("addObjectPoweredByGenerator", 1), ("RandomizeModel", 1), ("addSurvivorInHorde", 1), ("addRandomCarCrash", 1), ("setModifDepth", 2), ("resetForStore", 1), ("LoadFromDisk", 1), ("assignLoadID", 1), ("LoadFromBuffer", 1), ("addSpawnedRoom", 1), ("isValidLevel", 1), ("ignorePathfind", 1), ("squaresIndexOfLevel", 1), ("getVispolyData", 1), ("AddVehicles", 1), ("updateVehicleStory", 1), ("getCutawayData", 1), ("setMinMaxLevel", 1), ("loadInMainThread", 1), ("doReuseGridsquares", 1), ("saveObjectState", 1), ("isSpawnedRoom", 1), ("getAttachmentsState", 1), ("getVehicleWithSqlId", 1), ("getVispolyDataForLevel", 1), ("updatePhysicsForLevel", 1), ("isBlendingDonePartial", 1), ("setBlendingDonePartial", 1), ("isBlendingDone", 1), ("setAttachmentsDoneFull", 1), ("isAttachmentsDone", 1), ("getAttachmentsPartial", 1), ("hasAttachmentsPartial", 1), ("attachmentsPartialSize", 1), ("setAttachmentsState", 1), ("hasEmptySquaresOnLevelZero", 1), ("getModifDepth", 1), ("setBlendingModified", 1), ("getSquaresForLevel", 1), ("isAttachmentsDoneFull", 1), ("isBlendingDoneFull", 1), ("canAddRandomCarCrash", 1), ("setBlendingDoneFull", 1), ("checkPhysicsLater", 1), ("setAttachmentsPartial", 1), ("recalcNeighboursNow", 1), ("loadInWorldStreamerThread", 1), ("SaveLoadedChunk", 1), ("containsPoint", 1), ("isGeneratorPoweringSquare", 1), ("getCutawayDataForLevel", 1), ("getScavengeZone", 1), ("hasVehicleWithSqlId", 1), ("setCacheIncludingNull", 1), ("doLoadGridsquare", 1), ("getNumberOfWaterTiles", 1), ("LoadChunk", 1), ("addBloodSplat", 1), ("AddBlood", 1), ("flagForHotSave", 1), ("getErosionData", 1), ("loadObjectState", 1), ("IsOnScreen", 1), ("Save", 2), ("invalidateRenderChunkLevel", 1), ("removeObjectAmbientEmitter", 1), ("addObjectAmbientEmitter", 1), ("hasObjectAmbientEmitter", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 399,
+        global: Some("GameEntityScript"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("getName", 1), ("getModuleName", 1), ("copyFrom", 1), ("getFullName", 1), ("Load", 1), ("LoadComponentBlock", 1), ("LoadAttribute", 1), ("getExistsAsVanilla", 1), ("getFileAbsPath", 1), ("getDisplayNameDebug", 1), ("getComponentScriptFor", 1), ("getComponentScripts", 1), ("getModID", 1), ("InitLoadPP", 1), ("PreReload", 1), ("OnScriptsLoaded", 1), ("OnLoadedAfterLua", 1), ("OnPostWorldDictionaryInit", 1), ("setRegistry_id", 1), ("setModID", 1), ("getRegistry_id", 1), ("hasComponents", 1), ("containsComponent", 1), ("reset", 1), ("getModule", 1), ("getParent", 1), ("isEnabled", 1), ("debugString", 1), ("setParent", 1), ("getVersion", 1), ("setModule", 1), ("addLoadedScriptBody", 1), ("getLoadedScriptBodies", 1), ("getLoadedScriptBodyCount", 1), ("LoadCommonBlock", 2), ("getScriptObjectName", 1), ("getScriptLines", 1), ("getBodyScriptLines", 1), ("getScriptVersion", 1), ("isDebugOnly", 1), ("calculateScriptVersion", 1), ("getAllScriptLines", 1), ("getScriptObjectType", 1), ("resetLoadedScriptBodies", 1), ("getObsolete", 1), ("getScriptObjectFullType", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 400,
+        global: Some("CraftRecipeComponentScript"),
+        has_metatable: true,
+        statics: &[("class", S::Class)],
+        methods: &[("PreReload", 1), ("OnScriptsLoaded", 1), ("OnLoadedAfterLua", 1), ("OnPostWorldDictionaryInit", 1), ("getCraftRecipe", 1), ("getIconTexture", 1), ("getBuildCategory", 1), ("getName", 1), ("isoMasterOnly", 1), ("reset", 1), ("getModule", 1), ("getParent", 1), ("isEnabled", 1), ("debugString", 1), ("setParent", 1), ("getVersion", 1), ("Load", 1), ("InitLoadPP", 1), ("setModule", 1), ("addLoadedScriptBody", 1), ("getLoadedScriptBodies", 1), ("getLoadedScriptBodyCount", 1), ("LoadCommonBlock", 2), ("getScriptObjectName", 1), ("getScriptLines", 1), ("getBodyScriptLines", 1), ("getScriptVersion", 1), ("isDebugOnly", 1), ("calculateScriptVersion", 1), ("getAllScriptLines", 1), ("getScriptObjectType", 1), ("resetLoadedScriptBodies", 1), ("getObsolete", 1), ("getScriptObjectFullType", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 401,
+        global: Some("SpriteConfigScript"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("FaceScript", S::Nested("zombie.scripting.entity.components.spriteconfig.SpriteConfigScript$FaceScript")), ("ZLayer", S::Nested("zombie.scripting.entity.components.spriteconfig.SpriteConfigScript$ZLayer")), ("XRow", S::Nested("zombie.scripting.entity.components.spriteconfig.SpriteConfigScript$XRow")), ("TileScript", S::Nested("zombie.scripting.entity.components.spriteconfig.SpriteConfigScript$TileScript"))],
+        methods: &[("isValid", 1), ("getVersion", 1), ("getBreakSound", 1), ("getLightRadius", 1), ("getHealth", 1), ("getCornerSprite", 1), ("getSkillBaseHealth", 1), ("getIsThumpable", 1), ("getDontNeedFrame", 1), ("getDebugItem", 1), ("getPreviousStages", 1), ("getOnCreate", 1), ("isMultiTile", 1), ("getLightsourceItem", 1), ("getLightsourceFuel", 1), ("getOnIsValid", 1), ("getNeedWindowFrame", 1), ("getCanBePadlocked", 1), ("getLightsourceTagItem", 1), ("getBonusHealth", 1), ("getNeedToBeAgainstWall", 1), ("getTimedActionOnIsValid", 1), ("isoMasterOnly", 1), ("getFace", 1), ("isProp", 1), ("PreReload", 1), ("OnScriptsLoaded", 1), ("isPole", 1), ("getAllTileNames", 1), ("isSingleFace", 1), ("getName", 1), ("reset", 1), ("getModule", 1), ("getParent", 1), ("isEnabled", 1), ("debugString", 1), ("setParent", 1), ("Load", 1), ("InitLoadPP", 1), ("setModule", 1), ("addLoadedScriptBody", 1), ("getLoadedScriptBodies", 1), ("getLoadedScriptBodyCount", 1), ("LoadCommonBlock", 2), ("getScriptObjectName", 1), ("OnLoadedAfterLua", 1), ("OnPostWorldDictionaryInit", 1), ("getScriptLines", 1), ("getBodyScriptLines", 1), ("getScriptVersion", 1), ("isDebugOnly", 1), ("calculateScriptVersion", 1), ("getAllScriptLines", 1), ("getScriptObjectType", 1), ("resetLoadedScriptBodies", 1), ("getObsolete", 1), ("getScriptObjectFullType", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 402,
+        global: Some("FaceScript"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("getLayer", 1), ("getLightsourceOffsetX", 1), ("getLightsourceOffsetY", 1), ("getLightsourceOffsetZ", 1), ("getZLayers", 1), ("getFaceName", 1), ("getTotalHeight", 1), ("getTotalWidth", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 403,
+        global: Some("WallCoveringType"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("values", S::Method(1)), ("valueOf", S::Method(2)), ("typeOf", S::Method(1)), ("PAINT_THUMP", S::Enum(403, "PAINT_THUMP", 0)), ("PAINT_SIGN", S::Enum(403, "PAINT_SIGN", 1)), ("PLASTER", S::Enum(403, "PLASTER", 2)), ("WALLPAPER", S::Enum(403, "WALLPAPER", 3))],
+        methods: &[("toString", 1), ("name", 1), ("equals", 1), ("hashCode", 1), ("compareTo", 2), ("describeConstable", 1), ("getDeclaringClass", 1), ("ordinal", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 404,
+        global: Some("ZLayer"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("getHeight", 1), ("getRow", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 405,
+        global: Some("XRow"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("getTile", 1), ("getWidth", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 406,
+        global: Some("TileScript"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("isEmptySpace", 1), ("isBlocksSquare", 1), ("getTileName", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
     },
 ];
 

@@ -283,6 +283,8 @@ pub struct CutawayView {
     published: Option<Arc<VisSnapshot>>,
     /// lighting-thread mode: the colour half must run again (light power or sky changed) at the next pass
     colour_dirty: bool,
+    /// the cached light feed is stale (`lights_changed`)
+    relight: bool,
 }
 
 /// One pass asked of the lighting thread (`LightingJNI.update` on the main thread hands it the squares and the player).
@@ -724,6 +726,15 @@ impl CutawayView {
         }
     }
 
+    /// A light switch changed: the lights are read again from the loaded rooms and objects.
+    pub fn lights_changed(&mut self) {
+        self.relight = true;
+        self.colour_dirty = true;
+        if self.lighting_thread.is_none() {
+            self.light_map = None;
+        }
+    }
+
     /// The power inputs of `LightingJNI.checkLights` (`IsoWorld.isHydroPowerOn`, `GameTime.getNight`). `Some` feeds the room
     /// lights and placed lamps of the loaded rooms and objects to the colour half; `None` feeds none.
     pub fn set_light_power(&mut self, power: Option<LightPower>) {
@@ -854,7 +865,8 @@ impl CutawayView {
                 let window = full.then(|| FedWindow::new(p, &mut self.fed, sm, alias, sky));
                 let colour = sky.map(|sky| {
                     let power = self.light_power;
-                    let feed = match p.feed.take().filter(|f| f.0 == power) {
+                    let relight = std::mem::take(&mut self.relight);
+                    let feed = match p.feed.take().filter(|f| f.0 == power && !relight) {
                         Some((_, feed)) => feed,
                         None => light_feed(meta, sm, alias, &p.st, &p.handles, center, power),
                     };

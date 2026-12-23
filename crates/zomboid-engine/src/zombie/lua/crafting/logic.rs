@@ -1,5 +1,5 @@
-//! zombie.entity.components.crafting.BaseCraftingLogic and its HandcraftLogic: the recipes the window lists, sorted
-//! and filtered, the chosen one, what it takes and whether it can be made.
+//! zombie.entity.components.crafting.BaseCraftingLogic with its HandcraftLogic and BuildLogic: the recipes the window
+//! lists, sorted and filtered, the chosen one, what it takes and whether it can be made.
 //!
 //! NOT PORTED: a workbench (`craftBench` is always null) and its resources; the vehicle and the lock tests of
 //! isContainersAccessible.
@@ -12,19 +12,19 @@ use crate::java;
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
-use crate::se::krka::kahlua::vm::object::{Object, TableRef, Throwable};
+use crate::se::krka::kahlua::vm::object::{JavaClass, Object, TableRef, Throwable, Userdata};
 use crate::zombie::entity::components::resources::resource_type::ResourceType;
 use crate::zombie::lua::container_items::world_item;
 use crate::zombie::lua::exposed_item_container::ContainerObject;
 use crate::zombie::lua::exposed_methods::{
-    bool_arg, float_arg, npe, ret, ret_bool, ret_float, ret_int, ret_str, string_arg, table_arg,
-    ud, want_args, ArrayListObject,
+    bool_arg, float_arg, hash, npe, ret, ret_bool, ret_float, ret_int, ret_str, string_arg,
+    table_arg, ud, want_args, ArrayListObject,
 };
 use crate::zombie::lua::exposed_player::{
     mod_data, GridSquareObject, IsoPlayerObject, MapObjectObject,
 };
 use crate::zombie::lua::exposed_ui::call_void;
-use crate::zombie::lua::exposer::{Fail, Imp};
+use crate::zombie::lua::exposer::{class_named, Fail, Imp};
 use crate::zombie::lua::item_place::{outer_container, read_item, write_container};
 
 use super::data::{InputData, RecipeData};
@@ -39,6 +39,7 @@ use super::{
 };
 
 pub(super) const HANDCRAFT: &str = "zombie.entity.components.crafting.recipe.HandcraftLogic";
+pub(super) const BUILD: &str = "zombie.entity.components.build.BuildLogic";
 const BASE: &str = "zombie.entity.components.crafting.BaseCraftingLogic";
 const CACHED: &str = "zombie.entity.components.crafting.BaseCraftingLogic$CachedRecipeInfo";
 
@@ -82,8 +83,11 @@ enum FilterMode {
 
 type Handler = (Object, Object);
 
-/// zombie.entity.components.crafting.recipe.HandcraftLogic
+/// zombie.entity.components.crafting.recipe.HandcraftLogic, and zombie.entity.components.build.BuildLogic with
+/// `in_progress`
 pub(super) struct HandcraftLogic {
+    /// BuildLogic.recipeDataInProgress. Its `selectedRecipe` is `data`'s recipe here.
+    in_progress: Option<Rc<RecipeData>>,
     player: Rc<IsoPlayerObject>,
     iso_object: RefCell<Object>,
     events: RefCell<HashMap<&'static str, Vec<Handler>>>,
@@ -112,7 +116,20 @@ pub(super) struct HandcraftLogic {
     craft_actions: Cell<i32>,
     craft_action_table: RefCell<Option<TableRef>>,
 }
-java_class!(HandcraftLogic, HANDCRAFT);
+impl Userdata for HandcraftLogic {
+    fn class(&self) -> &'static JavaClass {
+        class_named(self.class_name())
+    }
+    fn java_to_string(&self) -> String {
+        format!("{}@{:x}", self.class_name(), hash(self))
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_rc(self: Rc<Self>) -> Option<Rc<dyn std::any::Any>> {
+        Some(self)
+    }
+}
 
 const EVENTS: [&str; 10] = [
     "onShowManualSelectChanged",
@@ -165,7 +182,18 @@ impl HandcraftLogic {
         player: Rc<IsoPlayerObject>,
         iso_object: Object,
     ) -> Result<Rc<HandcraftLogic>, Fail> {
+        HandcraftLogic::make(s, t, player, iso_object, false)
+    }
+
+    fn make(
+        s: &Js,
+        t: &mut KahluaThread,
+        player: Rc<IsoPlayerObject>,
+        iso_object: Object,
+        build: bool,
+    ) -> Result<Rc<HandcraftLogic>, Fail> {
         let logic = Rc::new(HandcraftLogic {
+            in_progress: build.then(|| RecipeData::new(Some(player.clone()))),
             iso_object: RefCell::new(iso_object),
             events: RefCell::new(EVENTS.iter().map(|e| (*e, Vec::new())).collect()),
             all_items: Rc::default(),
@@ -195,23 +223,46 @@ impl HandcraftLogic {
         });
         let sort = logic.recipe_sort_mode()?;
         logic.set_sort_mode(&sort);
-        let manual = matches!(logic.mod_data("handcraftManualInputs")?, Object::String(v)
+        let manual = matches!(logic.mod_data("ManualInputs")?, Object::String(v)
             if crate::se::krka::kahlua::vm::object::rstr(&v) == "true");
         logic.set_manual_select(s, t, manual)?;
         Ok(logic)
     }
 
+    fn is_build(&self) -> bool {
+        self.in_progress.is_some()
+    }
+
+    fn class_name(&self) -> &'static str {
+        if self.is_build() {
+            BUILD
+        } else {
+            HANDCRAFT
+        }
+    }
+
+    /// The window's name before the key
+    fn mod_data_key(&self, key: &str) -> Object {
+        let panel = if self.is_build() {
+            "build"
+        } else {
+            "handcraft"
+        };
+        Object::str(&format!("{panel}{key}"))
+    }
+
     fn mod_data(&self, key: &str) -> Result<Object, Fail> {
-        KahluaTableImpl::rawget(&mod_data(&self.player), &Object::str(key)).map_err(Fail::Lua)
+        let key = self.mod_data_key(key);
+        KahluaTableImpl::rawget(&mod_data(&self.player), &key).map_err(Fail::Lua)
     }
 
     fn set_mod_data(&self, key: &str, v: Object) {
-        KahluaTableImpl::rawset(&mod_data(&self.player), Object::str(key), v);
+        KahluaTableImpl::rawset(&mod_data(&self.player), self.mod_data_key(key), v);
     }
 
     /// BaseCraftingLogic.getRecipeSortMode
     fn recipe_sort_mode(&self) -> Result<String, Fail> {
-        Ok(match self.mod_data("handcraftRecipeSort")? {
+        Ok(match self.mod_data("RecipeSort")? {
             Object::String(v) => crate::se::krka::kahlua::vm::object::rstr(&v),
             _ => "RecipeName".to_string(),
         })
@@ -301,6 +352,9 @@ impl HandcraftLogic {
             };
             self.filtered.set_initial_expanded_states(&mut can)?;
             self.trigger(t, "onUpdateRecipeList", &[ud(self.filtered.clone())])?;
+        }
+        if self.is_build() {
+            return Ok(());
         }
         self.filtered
             .remove_if(&mut |r| Ok(recipe_info(s, r)?.has_tag("RightClickOnly")))
@@ -503,17 +557,21 @@ impl HandcraftLogic {
         })
     }
 
-    /// HandcraftLogic.rebuildCachedRecipeInfo
+    /// HandcraftLogic.rebuildCachedRecipeInfo; BaseCraftingLogic's looks in no container and leaves the chosen recipe's
+    /// answer as it is
     fn rebuild_cached(&self, s: &Js, t: &mut KahluaThread) -> Result<(), Fail> {
         if self.cached_dirty.get() {
             let recipes = self.complete.borrow().clone();
             let containers = values(&self.containers);
             let allowed = values(&self.all_items);
+            let of = (!self.is_build()).then_some(containers.as_slice());
             for r in recipes {
-                self.create_cached(s, t, r, Some(&containers), &allowed)?;
+                self.create_cached(s, t, r, of, &allowed)?;
             }
             self.cached_dirty.set(false);
-            self.can_perform_dirty.set(true);
+            if !self.is_build() {
+                self.can_perform_dirty.set(true);
+            }
         }
         Ok(())
     }
@@ -557,8 +615,11 @@ impl HandcraftLogic {
         self.create_cached(s, t, recipe, None, &values(&self.all_items))
     }
 
-    /// HandcraftLogic.isCharacterInRangeOfWorkbench
+    /// HandcraftLogic.isCharacterInRangeOfWorkbench; BaseCraftingLogic's is always true
     fn in_range(&self) -> Result<bool, Fail> {
+        if self.is_build() {
+            return Ok(true);
+        }
         let at = object_square(&self.iso_object.borrow())?;
         Ok(at.is_some_and(|at| distance(at, &self.player) < 3.0))
     }
@@ -581,7 +642,7 @@ impl HandcraftLogic {
             Some(r) => Object::str(&recipe_info(s, r)?.full_type),
             None => Object::Nil,
         };
-        self.set_mod_data("handcraftLastRecipe", full);
+        self.set_mod_data("LastRecipe", full);
         self.data.set_recipe(s, recipe)?;
         let items = values(&self.all_items);
         self.data
@@ -617,8 +678,11 @@ impl HandcraftLogic {
         self.cached_dirty.set(true);
         self.sort_recipe_list(s, t)?;
         self.trigger(t, "onSetRecipeList", &[ud(self.filtered.clone())])?;
-        // getLastSelectedRecipe always gives null
-        if !self.filtered.is_empty() && !self.filtered.contains(self.data.recipe())? {
+        // HandcraftLogic only; getLastSelectedRecipe always gives null
+        if !self.is_build()
+            && !self.filtered.is_empty()
+            && !self.filtered.contains(self.data.recipe())?
+        {
             let best = self.filtered.first_recipe()?;
             self.set_recipe(s, t, best)?;
         }
@@ -872,6 +936,111 @@ impl HandcraftLogic {
             .perform(s, t, &self.player, items, Some(&containers))
     }
 
+    /// BuildLogic.updateFloorContainer
+    fn update_build_floor(&self, s: &Js, t: &mut KahluaThread) -> Result<(), Fail> {
+        if self.update_floor_container(s)? {
+            self.possible_craft_count(s, t, true)?;
+            self.can_perform_current_recipe(s, t)?;
+        }
+        Ok(())
+    }
+
+    /// BuildLogic.startCraftAction
+    fn start_build(
+        &self,
+        s: &Js,
+        t: &mut KahluaThread,
+        doing: &RecipeData,
+        action: Object,
+    ) -> Result<(), Fail> {
+        self.craft_action_in_progress.set(true);
+        doing.set_recipe(s, self.data.recipe())?;
+        self.update_build_floor(s, t)?;
+        if self.manual_select.get() {
+            let recipe = recipe_info(s, self.data.recipe().ok_or_else(npe)?)?;
+            for input in &recipe.inputs {
+                let items = self.multicraft_items_for(s, t, *input, Vec::new())?;
+                doing.set_manual_inputs_for(s, t, *input, &items)?;
+            }
+        }
+        self.trigger(t, "onStartCraft", &[action])
+    }
+
+    /// BuildLogic.performCurrentRecipe
+    fn perform_build(
+        &self,
+        s: &Js,
+        t: &mut KahluaThread,
+        doing: &RecipeData,
+    ) -> Result<bool, Fail> {
+        if !self.containers_accessible()? {
+            return Ok(false);
+        }
+        self.update_build_floor(s, t)?;
+        let all = values(&self.all_items);
+        let items = (!self.manual_select.get()).then_some(all.as_slice());
+        let containers = values(&self.containers);
+        doing.perform(s, t, &self.player, items, Some(&containers))
+    }
+
+    /// BaseCraftingLogic.copyManualInputsFrom
+    fn copy_manual_inputs_from(
+        &self,
+        s: &Js,
+        t: &mut KahluaThread,
+        from: &HandcraftLogic,
+    ) -> Result<(), Fail> {
+        if std::ptr::eq(self, from)
+            || !from.manual_select.get()
+            || from.data.recipe() != self.data.recipe()
+        {
+            return Ok(());
+        }
+        self.set_manual_select(s, t, true)?;
+        self.data.clear_manual_inputs(None);
+        let recipe = recipe_info(s, from.data.recipe().ok_or_else(npe)?)?;
+        for input in &recipe.inputs {
+            if input_info(s, *input)?.r#type() == ResourceType::Item {
+                let items = from.data.manual_inputs_for(s, *input)?;
+                self.data.set_manual_inputs_for(s, t, *input, &items)?;
+            }
+        }
+        self.data.can_consume_inputs(s, t, None, true, false)?;
+        self.possible_craft_count(s, t, true)?;
+        Ok(())
+    }
+
+    /// BaseCraftingLogic.getMulticraftConsumedItemsFor: `list` with what the line would use
+    fn multicraft_items_for(
+        &self,
+        s: &Js,
+        t: &mut KahluaThread,
+        input: Io,
+        mut list: Vec<Value>,
+    ) -> Result<Vec<Value>, Fail> {
+        let consumed = values(&self.multicraft_items);
+        let mut types = Vec::new();
+        let d = self.data.data_for(input).ok_or_else(npe)?;
+        for item in d.cache.applied() {
+            let ty = super::script_index(s, &item)?;
+            if !types.contains(&ty) {
+                types.push(ty);
+            }
+            if position(&consumed, &item).is_some() {
+                list.push(item);
+            }
+        }
+        for item in &consumed {
+            if position(&list, item).is_none()
+                && manager::can_use_item(s, t, input, item, &self.player)?
+                && types.contains(&super::script_index(s, item)?)
+            {
+                list.push(item.clone());
+            }
+        }
+        Ok(list)
+    }
+
     /// The data of an input line of the chosen recipe, None when the line is another recipe's.
     fn data_of(&self, input: Option<Io>) -> Option<Option<Rc<InputData>>> {
         let input = input?;
@@ -1038,6 +1207,29 @@ fn logic(cf: &FrameRef) -> Result<Rc<HandcraftLogic>, Fail> {
     own(&cf.get(0))
 }
 
+/// KahluaThread.pcallBoolean of a function with one argument, or none when it fails or gives no boolean
+fn pcall_boolean(t: &mut KahluaThread, f: &Object, args: &[Object]) -> Result<Option<bool>, Fail> {
+    let r = t.pcall_args(f, args).map_err(Fail::Lua)?;
+    crate::zombie::lua::exposed_ui::report_failure(&r);
+    Ok(match (r.first(), r.get(1)) {
+        (Some(Object::Boolean(true)), Some(Object::Boolean(v))) => Some(*v),
+        _ => None,
+    })
+}
+
+/// zombie.Lua.LuaManager.GlobalObject.callLuaBool: a name with a dot is no function here
+pub(in crate::zombie::lua) fn call_lua_bool(
+    s: &Js,
+    t: &mut KahluaThread,
+    cf: &FrameRef,
+    n: i32,
+) -> Result<i32, Fail> {
+    want_args(n, false, 2)?;
+    let f = KahluaTableImpl::rawget(&s.env()?, &cf.get(0)).map_err(Fail::Lua)?;
+    let v = pcall_boolean(t, &f, &[cf.get(1), Object::Nil])?;
+    ret(cf, v.map_or(Object::Nil, Object::Boolean))
+}
+
 /// BaseCraftingLogic.getFavouriteModDataString
 pub(super) fn favourite_mod_data_string(recipe: &str) -> String {
     format!("recipeFavourite:{recipe}")
@@ -1055,8 +1247,27 @@ pub(super) fn static_method(class: &str, name: &str) -> Option<Imp> {
             let logic = HandcraftLogic::new(s, t, player, cf.get(2))?;
             ret(cf, ud(logic))
         },
+        (HANDCRAFT | BUILD | BASE, "callLuaBool") => |s, t, cf, n| {
+            want_args(n, false, 2)?;
+            let name = string_arg(cf, 0)?.unwrap_or_default();
+            let v = match crate::zombie::lua::container_items::function_object(s, &name)? {
+                Some(f) => pcall_boolean(t, &f, &[cf.get(1)])? == Some(true),
+                None => false,
+            };
+            ret_bool(cf, v)
+        },
+        // BuildLogic(IsoGameCharacter, CraftBench, IsoObject)
+        (BUILD, "new") => |s, t, cf, n| {
+            want_args(n, false, 3)?;
+            let player = manager::player_of(&cf.get(0))?.ok_or_else(npe)?;
+            if !matches!(cf.get(1), Object::Nil) {
+                return Err(crate::zombie::lua::item_place::not_ported("CraftBench"));
+            }
+            let logic = HandcraftLogic::make(s, t, player, cf.get(2), true)?;
+            ret(cf, ud(logic))
+        },
         // getFavouriteModDataString(CraftRecipe) and (String)
-        (HANDCRAFT | BASE, "getFavouriteModDataString") => |s, _, cf, n| {
+        (HANDCRAFT | BUILD | BASE, "getFavouriteModDataString") => |s, _, cf, n| {
             want_args(n, false, 1)?;
             let name = match cf.get(0) {
                 Object::String(_) => string_arg(cf, 0)?,
@@ -1086,10 +1297,23 @@ pub(super) fn method(class: &str, name: &str) -> Option<Imp> {
             _ => return None,
         });
     }
-    if class != HANDCRAFT && class != BASE {
+    if class == BUILD {
+        let of_build = build_method(name);
+        if of_build.is_some() {
+            return of_build;
+        }
+    } else if class != HANDCRAFT && class != BASE {
         return None;
     }
     Some(match name {
+        "copyManualInputsFrom" => |s, t, cf, n| {
+            want_args(n, true, 1)?;
+            if !matches!(cf.get(1), Object::Nil) {
+                let from = own::<HandcraftLogic>(&cf.get(1))?;
+                logic(cf)?.copy_manual_inputs_from(s, t, &from)?;
+            }
+            Ok(0)
+        },
         "addEventListener" => |_, _, cf, n| {
             if n != 4 {
                 want_args(n, true, 2)?;
@@ -1223,25 +1447,25 @@ pub(super) fn method(class: &str, name: &str) -> Option<Imp> {
             want_args(n, true, 1)?;
             let mode = string_arg(cf, 1)?.ok_or_else(npe)?;
             let l = logic(cf)?;
-            l.set_mod_data("handcraftRecipeSort", Object::str(&mode));
+            l.set_mod_data("RecipeSort", Object::str(&mode));
             l.set_sort_mode(&mode);
             Ok(0)
         },
         "getSelectedRecipeStyle" => |_, _, cf, n| {
             want_args(n, true, 0)?;
-            let v = logic(cf)?.mod_data("handcraftRecipeView")?;
+            let v = logic(cf)?.mod_data("RecipeView")?;
             ret(cf, v)
         },
         "setSelectedRecipeStyle" => |_, _, cf, n| {
             want_args(n, true, 1)?;
             string_arg(cf, 1)?;
-            logic(cf)?.set_mod_data("handcraftRecipeView", cf.get(1));
+            logic(cf)?.set_mod_data("RecipeView", cf.get(1));
             Ok(0)
         },
         "setLastManualInputMode" => |_, _, cf, n| {
             want_args(n, true, 1)?;
             let v = if bool_arg(cf, 1)? { "true" } else { "false" };
-            logic(cf)?.set_mod_data("handcraftManualInputs", Object::str(v));
+            logic(cf)?.set_mod_data("ManualInputs", Object::str(v));
             Ok(0)
         },
         "getVariableInputRatio" => |_, _, cf, n| {
@@ -1512,27 +1736,8 @@ pub(super) fn method(class: &str, name: &str) -> Option<Imp> {
             want_args(n, true, 2)?;
             let input = input_arg(cf, 1)?.ok_or_else(npe)?;
             let list = list_arg(&cf.get(2))?;
-            let l = logic(cf)?;
-            let consumed = values(&l.multicraft_items);
-            let mut types = Vec::new();
-            let d = l.data.data_for(input).ok_or_else(npe)?;
-            for item in d.cache.applied() {
-                let ty = super::script_index(s, &item)?;
-                if !types.contains(&ty) {
-                    types.push(ty);
-                }
-                if position(&consumed, &item).is_some() {
-                    list.0.borrow_mut().push(Object::Userdata(item));
-                }
-            }
-            for item in &consumed {
-                if position(&values(&list), item).is_none()
-                    && manager::can_use_item(s, t, input, item, &l.player)?
-                    && types.contains(&super::script_index(s, item)?)
-                {
-                    list.0.borrow_mut().push(Object::Userdata(item.clone()));
-                }
-            }
+            let items = logic(cf)?.multicraft_items_for(s, t, input, values(&list))?;
+            *list.0.borrow_mut() = objects(&items);
             ret(cf, cf.get(2))
         },
         "startCraftAction" => |s, t, cf, n| {
@@ -1640,6 +1845,92 @@ pub(super) fn method(class: &str, name: &str) -> Option<Imp> {
             let r = recipe_arg(cf, 1)?.ok_or_else(npe)?;
             let v = logic(cf)?.cached_info(s, t, r)?.can_perform;
             ret_bool(cf, v)
+        },
+        _ => return None,
+    })
+}
+
+/// What BuildLogic adds to BaseCraftingLogic or does its own way.
+fn build_method(name: &str) -> Option<Imp> {
+    fn build(cf: &FrameRef) -> Result<(Rc<HandcraftLogic>, Rc<RecipeData>), Fail> {
+        let l = logic(cf)?;
+        let doing = l.in_progress.clone().ok_or_else(npe)?;
+        Ok((l, doing))
+    }
+    Some(match name {
+        "getRecipeDataInProgress" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            ret(cf, ud(build(cf)?.1))
+        },
+        "getSelectedBuildObject" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let recipe = logic(cf)?.data.recipe();
+            ret(cf, super::build::selected_build_object(s, recipe)?)
+        },
+        "getWallCoveringParams" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let l = logic(cf)?;
+            ret(cf, super::build::wall_covering_params(s, &l.data)?)
+        },
+        "getAllBuildableRecipes" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            ret(cf, super::build::all_buildable_recipes(s)?)
+        },
+        // BaseCraftingLogic.getLastSelectedRecipe always gives null
+        "getLastSelectedRecipe" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            ret(cf, Object::Nil)
+        },
+        "areAllInputItemsSatisfied" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let l = logic(cf)?;
+            let v = match l.data.recipe() {
+                None => false,
+                Some(r) => recipe_info(s, r)?.inputs.iter().all(|i| {
+                    let d = l.data.data_for(*i);
+                    d.is_some_and(|d| d.cache.can_consume.get())
+                }),
+            };
+            ret_bool(cf, v)
+        },
+        "isInputSatisfied" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let input = input_arg(cf, 1)?;
+            let v = match logic(cf)?.data_of(input) {
+                Some(d) => d.ok_or_else(npe)?.cache.can_consume.get(),
+                None => false,
+            };
+            ret_bool(cf, v)
+        },
+        "startCraftAction" => |s, t, cf, n| {
+            want_args(n, true, 1)?;
+            let (l, doing) = build(cf)?;
+            l.start_build(s, t, &doing, cf.get(1))?;
+            Ok(0)
+        },
+        "stopCraftAction" => |s, t, cf, n| {
+            want_args(n, true, 0)?;
+            let (l, doing) = build(cf)?;
+            l.craft_action_in_progress.set(false);
+            doing.set_recipe(s, None)?;
+            l.trigger(t, "onStopCraft", &[])?;
+            Ok(0)
+        },
+        "updateFloorContainer" => |s, t, cf, n| {
+            want_args(n, true, 0)?;
+            logic(cf)?.update_build_floor(s, t)?;
+            Ok(0)
+        },
+        "performCurrentRecipe" => |s, t, cf, n| {
+            want_args(n, true, 0)?;
+            let (l, doing) = build(cf)?;
+            let v = l.perform_build(s, t, &doing)?;
+            ret_bool(cf, v)
+        },
+        "getAllConsumedItems" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let items = logic(cf)?.data.applied(|i| !i.is_keep());
+            ret(cf, as_list(objects(&items)))
         },
         _ => return None,
     })

@@ -313,6 +313,12 @@ impl App {
                 eprintln!("ingame: players[0] from the simulated player: {e}");
             }
         }
+        if live.is_some() {
+            let news = crate::session_ui::take_exercise_news();
+            if let Err(e) = self.session.follow_exercise(news) {
+                eprintln!("ingame: the exercise: {e}");
+            }
+        }
         let (lock_fps, uncapped) = self.session.frame_rate();
         crate::view_options::set(crate::view_options::ViewOptions {
             zoom: self.session.core_option_bool("optionZoom"),
@@ -335,6 +341,9 @@ impl App {
             self.session.follow_view(zoom, camera);
         }
         self.session.follow_doors(&crate::session_ui::take_doors());
+        if let Some((under, seen)) = crate::session_ui::take_pick() {
+            self.session.follow_pick(under, seen);
+        }
         zomboid_engine::zombie::lua::exposed_game_time::set_climate(
             &self.session.lm.statics,
             crate::session_ui::status().climate,
@@ -353,6 +362,12 @@ impl App {
             crate::session_ui::push_changes(changes);
         }
         crate::session_ui::push_world_requests(self.session.take_world_requests());
+        if let Some(r) = self.session.take_exercise() {
+            crate::session_ui::ask_exercise(r);
+        }
+        if let Some(b) = self.session.changed_inventory() {
+            crate::session_ui::set_inventory(Some(b));
+        }
         let (before, world, ui) = (t_world - frame, t_ui - t_world, t_ui.elapsed());
         if (before + world + ui).as_millis() >= 6 {
             log::debug!("session frame: input {before:.1?}, saved world {world:.1?}, UI {ui:.1?}");

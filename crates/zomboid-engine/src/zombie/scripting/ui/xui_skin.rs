@@ -59,6 +59,8 @@ pub struct EntityUiStyle {
     pub build_description: Option<String>,
     /// EntityUiStyle.icon, a Texture by name (always null on the server).
     pub icon: Option<String>,
+    /// Every icon path the scripts gave, in order: a client's icon is the last that has a texture.
+    pub icon_paths: Vec<String>,
 }
 
 impl EntityUiStyle {
@@ -100,6 +102,7 @@ impl EntityUiStyle {
             self.build_description = script.build_description.clone();
         }
         if let Some(path) = &script.icon_path {
+            self.icon_paths.push(path.clone());
             match try_get_texture(path) {
                 Some(tex) => self.icon = Some(tex),
                 None => {

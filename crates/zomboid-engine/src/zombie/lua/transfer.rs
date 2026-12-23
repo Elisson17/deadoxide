@@ -1,7 +1,7 @@
 //! What ISInventoryTransferAction and ISTransferAction call to move an item between the containers of the character:
 //! the checks of the item, the containers and the squares around (`hasOpenFlame` of the smoking action looks at the
-//! same squares). NOT PORTED: a container of the map (its animation's position, facing it, its overlay sprite) and the
-//! floor (AddWorldInventoryItem, transmitRemoveItemFromSquare).
+//! same squares). NOT PORTED: a container of the map's animation position. Its overlay sprite is in `container_follow`,
+//! the floor in `floor_items`.
 use std::rc::Rc;
 
 use super::container_items::{inside_bag_at, on_ground_at};
@@ -11,6 +11,7 @@ use super::exposed_methods::{
 };
 use super::exposed_player::{
     floor_weight, square_arg, square_xyz, with_tables, CellSquares, IsoPlayerObject,
+    MapObjectObject,
 };
 use super::exposer::{Fail, Imp, JavaEnum, JavaStatics};
 use super::item_place::{chain_contains_containing_item, not_ported, read_item, write_container};
@@ -279,13 +280,16 @@ pub(super) fn static_method(class: &str, name: &str) -> Option<Imp> {
             };
             ret_bool(cf, v)
         },
-        // ItemPickerJava.updateOverlaySprite: a character has no container and gets no overlay sprite (NOT PORTED: a
-        // map object's ContainerOverlays)
-        ("zombie.inventory.ItemPickerJava", "updateOverlaySprite") => |_, _, cf, n| {
+        // ItemPickerJava.updateOverlaySprite: a character has no container and gets no overlay sprite
+        ("zombie.inventory.ItemPickerJava", "updateOverlaySprite") => |s, _, cf, n| {
             want_args(n, false, 1)?;
             match cf.get(0) {
                 Object::Nil => Ok(0),
                 Object::Userdata(u) if u.as_any().is::<IsoPlayerObject>() => Ok(0),
+                Object::Userdata(u) if u.as_any().is::<MapObjectObject>() => {
+                    super::container_follow::update_container_overlay_sprite(s, &u)?;
+                    Ok(0)
+                }
                 _ => Err(not_ported("ItemPickerJava.updateOverlaySprite")),
             }
         },

@@ -20,7 +20,7 @@ use crate::zombie::ui::{
     ui_element::{self as ue, ui_element, UIElementObject},
 };
 
-mod services;
+pub(super) mod services;
 mod tooltip;
 pub use tooltip::{do_item_tooltip, do_item_tooltip_with_read_pages, install_tooltip};
 
@@ -613,7 +613,7 @@ pub(super) fn global_method(name: &str) -> Option<Imp> {
     ))
 }
 
-fn wall_clock_ms() -> i64 {
+pub(super) fn wall_clock_ms() -> i64 {
     use std::time::{SystemTime, UNIX_EPOCH};
     match SystemTime::now().duration_since(UNIX_EPOCH) {
         Ok(elapsed) => elapsed.as_millis().min(i64::MAX as u128) as i64,
@@ -1236,7 +1236,6 @@ local cases = {
     -- DrawTextureScaledColor is ported (exposed_ui, the menudraw oracle) and validates its arguments first; this
     -- one only the live runtime answers
     { function() element:DrawTextureScaled() end, 'zombie.ui.UIElement.DrawTextureScaled' },
-    { function() timSort({}, nil) end, 'zombie.Lua.LuaManager$GlobalObject.timSort' },
     { function() getSoundManager() end, 'zombie.Lua.LuaManager$GlobalObject.getSoundManager' },
 }
 for _, case in ipairs(cases) do

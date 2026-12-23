@@ -171,6 +171,8 @@ pub struct WorldLoad {
     /// IsoPlayer.players[0] as `IsoCell.LoadPlayer` loaded it (PlayerDB.loadLocalPlayer), or None. IsoWorldInit's own
     /// `players[0]` stays the oracle probe's view (its LoadPlayer is a redirected call that makes no player).
     pub player0: Option<std::rc::Rc<super::exposed_player::IsoPlayerObject>>,
+    /// what `changed_inventory` gave last: the items, the hands and what is worn
+    pub inventory_given: Option<super::container_follow::GivenInventory>,
     /// The square of IsoWorld.init's last `currentCell.getGridSquare(x, y, z)` (single player, no saved player): where
     /// `new IsoPlayer(cell, getLuaPlayerDesc(), sq.getX(), sq.getY(), sq.getZ())` puts the new player
     pub spawn_square: Option<(i32, i32, i32)>,
@@ -262,6 +264,7 @@ impl Default for WorldLoad {
             map_animals: None,
             player: None,
             player0: None,
+            inventory_given: None,
             spawn_square: None,
             chunk_map: HashMap::new(),
             s_world: None,

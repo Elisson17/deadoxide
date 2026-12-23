@@ -4,7 +4,7 @@
 //!
 //! The session's own squares change at once, as the original's do; the world scene, which draws and saves the world,
 //! gets the same change as a `WorldRequest`. NOT PORTED: the doors of several squares (double and garage doors),
-//! vehicles in front of a door, generators, the zones without power, switching a light, the shake and the note above
+//! vehicles in front of a door, generators, the zones without power, the shake and the note above
 //! the head of a blocked door, the exposed doors of IsoThumpable.
 //! PLACEHOLDER: walking. The original's PathFindBehavior2 asks PolygonalMap2; here the world scene walks the player
 //! over its own square path and says when it arrived.
@@ -40,7 +40,7 @@ const ROOM: &str = "zombie.iso.areas.IsoRoom";
 const PATH: &str = "zombie.pathfind.PathFindBehavior2";
 const RESULT: &str = "zombie.pathfind.PathFindBehavior2$BehaviorResult";
 
-type At = (i32, i32, i32);
+pub(super) type At = (i32, i32, i32);
 
 /// What Lua changed in the world, for the scene that draws and saves it.
 #[derive(Clone, Debug, PartialEq)]
@@ -49,6 +49,29 @@ pub enum WorldRequest {
     Door { at: At, index: usize, door: IsoDoor },
     /// The curtain at `objects[index]` of the square: open or drawn.
     Curtain { at: At, index: usize, open: bool },
+    /// IsoGameCharacter.openWindow / closeWindow of the window at `objects[index]`: the player's state works it.
+    Window { at: At, index: usize, open: bool },
+    /// IsoLightSwitch.setActive of the switch at `objects[index]`, with its room's light.
+    Light { at: At, index: usize, active: bool },
+    /// The `number`-th container of the object at `objects[index]`, as it is now.
+    Container {
+        at: At,
+        index: usize,
+        number: usize,
+        container: Box<crate::zombie::inventory::item_container::ItemContainer>,
+    },
+    /// The FluidContainer component of the object at `objects[index]`, changed.
+    Fluid {
+        at: (i32, i32, i32),
+        index: usize,
+        bytes: Vec<u8>,
+    },
+    /// IsoObject.setOverlaySprite of the object at `objects[index]`.
+    Overlay {
+        at: At,
+        index: usize,
+        name: Option<String>,
+    },
     /// An item put on the ground, last of the square's `objects`.
     AddFloorItem {
         at: At,
@@ -64,6 +87,8 @@ pub enum WorldRequest {
     Zoom(i32),
     /// IsoPlayer.nullifyAiming
     NullifyAiming,
+    /// IsoGameCharacter.setSneaking
+    Sneak(bool),
 }
 
 /// PathFindBehavior2.BehaviorResult
@@ -115,12 +140,12 @@ macro_rules! userdata {
 userdata!(PathObject, PATH);
 userdata!(RoomObject, ROOM);
 
-fn request(s: &JavaStatics, r: WorldRequest) {
+pub(super) fn request(s: &JavaStatics, r: WorldRequest) {
     s.state.world_requests.borrow_mut().push(r);
 }
 
 /// The square's room (IsoGridSquare.getRoom: null while `roomId` is -1).
-fn room_index(q: &IsoGridSquare) -> Option<usize> {
+pub(super) fn room_index(q: &IsoGridSquare) -> Option<usize> {
     if q.room_id == -1 {
         None
     } else {
@@ -129,7 +154,7 @@ fn room_index(q: &IsoGridSquare) -> Option<usize> {
 }
 
 /// What the session knows of a room.
-fn with_room<R>(
+pub(super) fn with_room<R>(
     s: &JavaStatics,
     room: usize,
     f: impl FnOnce(&SessionRoom) -> R,
@@ -146,16 +171,16 @@ fn building_key(s: &JavaStatics, room: Option<usize>) -> Result<Option<i32>, Fai
 }
 
 /// The receiver as an object of the map.
-fn receiver(cf: &FrameRef) -> Result<Rc<dyn Userdata>, Fail> {
+pub(super) fn receiver(cf: &FrameRef) -> Result<Rc<dyn Userdata>, Fail> {
     this::<MapObjectObject>(cf)
 }
 
-fn map_object(u: &Rc<dyn Userdata>) -> Result<&MapObjectObject, Fail> {
+pub(super) fn map_object(u: &Rc<dyn Userdata>) -> Result<&MapObjectObject, Fail> {
     u.as_any().downcast_ref::<MapObjectObject>().ok_or_else(npe)
 }
 
 /// Runs `f` on the object's square, the object, the loaded squares and their tables.
-fn on<R>(
+pub(super) fn on<R>(
     s: &JavaStatics,
     o: &MapObjectObject,
     f: impl FnOnce(&IsoGridSquare, &IsoObject, &CellSquares, &ChunkTables) -> Result<R, Fail>,
@@ -173,6 +198,16 @@ fn change<R>(
     o: &MapObjectObject,
     f: impl FnOnce(&mut IsoObject) -> R,
 ) -> Result<R, Fail> {
+    change_at(s, o.at, o.index.get(), f)
+}
+
+/// `change` of the object at `objects[index]`.
+pub(super) fn change_at<R>(
+    s: &JavaStatics,
+    at: At,
+    index: usize,
+    f: impl FnOnce(&mut IsoObject) -> R,
+) -> Result<R, Fail> {
     let grid = s.state.world_grid.borrow().clone().ok_or_else(npe)?;
     let tables = s.state.world_tables.borrow().clone().ok_or_else(npe)?;
     let mut grid = grid.borrow_mut();
@@ -182,18 +217,19 @@ fn change<R>(
             "the chunk loads' tables are not loaded",
         )));
     };
-    let q = grid.square_mut(o.at).ok_or_else(npe)?;
-    let r = f(q.objects.get_mut(o.index.get()).ok_or_else(npe)?);
+    let q = grid.square_mut(at).ok_or_else(npe)?;
+    let r = f(q.objects.get_mut(index).ok_or_else(npe)?);
     q.recalc_properties(&t.sprites);
     Ok(r)
 }
 
-/// A door the world scene changed itself (the use key, a walk), in the session's square.
+/// A door or window the world scene changed itself (the use key, a walk, a finished window action), in the session's
+/// square.
 pub(super) fn follow_door(
     s: &JavaStatics,
     at: At,
     index: usize,
-    door: &IsoDoor,
+    scene: &ObjectKind,
 ) -> Result<(), Fail> {
     let grid = s.state.world_grid.borrow().clone().ok_or_else(npe)?;
     let tables = s.state.world_tables.borrow().clone().ok_or_else(npe)?;
@@ -205,8 +241,26 @@ pub(super) fn follow_door(
     let Some(o) = q.objects.get_mut(index) else {
         return Err(npe());
     };
-    match &mut o.kind {
-        ObjectKind::IsoDoor(d) if d.north == door.north => {
+    match (&mut o.kind, scene) {
+        (ObjectKind::IsoWindow(w), ObjectKind::IsoWindow(now)) if w.north == now.north => {
+            w.open = now.open;
+            w.locked = now.locked;
+            w.perma_locked = now.perma_locked;
+            w.smashed = now.smashed;
+            w.glass_removed = now.glass_removed;
+            w.health = now.health;
+            // the sprite of the state, as IsoWindow's own changes leave it
+            o.sprite = if w.glass_removed {
+                w.glass_removed_sprite
+            } else if w.smashed {
+                w.smashed_sprite
+            } else if w.open {
+                w.open_sprite
+            } else {
+                w.closed_sprite
+            };
+        }
+        (ObjectKind::IsoDoor(d), ObjectKind::IsoDoor(door)) if d.north == door.north => {
             d.open = door.open;
             d.locked = door.locked;
             d.locked_by_key = door.locked_by_key;
@@ -224,7 +278,7 @@ pub(super) fn follow_door(
 }
 
 /// `north` of an object that stands on an edge (BarricadeAble.isNorth, IsoCurtain.getNorth).
-fn north_of(o: &IsoObject) -> Option<bool> {
+pub(super) fn north_of(o: &IsoObject) -> Option<bool> {
     match &o.kind {
         ObjectKind::IsoDoor(d) => Some(d.north),
         ObjectKind::IsoWindow(w) => Some(w.north),
@@ -235,7 +289,7 @@ fn north_of(o: &IsoObject) -> Option<bool> {
     }
 }
 
-fn beyond((x, y, z): At, north: bool) -> At {
+pub(super) fn beyond((x, y, z): At, north: bool) -> At {
     if north {
         (x, y - 1, z)
     } else {
@@ -244,7 +298,7 @@ fn beyond((x, y, z): At, north: bool) -> At {
 }
 
 /// zombie.iso.objects.IsoDoor.isHoppable: a closed gate.
-fn door_is_hoppable(d: &IsoDoor, t: &ChunkTables) -> bool {
+pub(super) fn door_is_hoppable(d: &IsoDoor, t: &ChunkTables) -> bool {
     !d.open
         && d.closed_sprite.is_some_and(|r| {
             let p = &t.sprites.sprite(r).properties;
@@ -253,7 +307,12 @@ fn door_is_hoppable(d: &IsoDoor, t: &ChunkTables) -> bool {
 }
 
 /// zombie.iso.objects.IsoDoor.getSpriteEdge(boolean)
-fn sprite_edge(o: &IsoObject, d: &IsoDoor, t: &ChunkTables, ignore_open: bool) -> IsoDirections {
+pub(super) fn sprite_edge(
+    o: &IsoObject,
+    d: &IsoDoor,
+    t: &ChunkTables,
+    ignore_open: bool,
+) -> IsoDirections {
     use IsoDirections as D;
     let closed = if d.north { D::N } else { D::W };
     if !d.open || ignore_open || o.has_property_str(&t.sprites, &t.alias, "GarageDoor") {
@@ -543,6 +602,15 @@ fn toggle_curtain(
         });
         Ok(format!("Curtain{}", kind.as_deref().unwrap_or("Short")))
     })?;
+    let open = toggle_curtain_silent(s, o)?;
+    match p {
+        Some(p) => door_sound(s, p, sound + if open { "Open" } else { "Close" }),
+        None => Ok(()),
+    }
+}
+
+/// zombie.iso.objects.IsoCurtain.ToggleDoorSilent; whether it is open now.
+pub(super) fn toggle_curtain_silent(s: &JavaStatics, o: &MapObjectObject) -> Result<bool, Fail> {
     let open = change(s, o, |o| {
         let ObjectKind::IsoCurtain(c) = &mut o.kind else {
             return false;
@@ -563,15 +631,12 @@ fn toggle_curtain(
             open,
         },
     );
-    match p {
-        Some(p) => door_sound(s, p, sound + if open { "Open" } else { "Close" }),
-        None => Ok(()),
-    }
+    Ok(open)
 }
 
 /// zombie.iso.objects.IsoLightSwitch.canSwitchLight with hasElectricityAround. NOT PORTED: generators, the zones
 /// without power, the fascia of a building next to the switch.
-fn can_switch_light(s: &JavaStatics, o: &MapObjectObject) -> Result<bool, Fail> {
+pub(super) fn can_switch_light(s: &JavaStatics, o: &MapObjectObject) -> Result<bool, Fail> {
     let grid = s.state.world_grid.borrow().clone().ok_or_else(npe)?;
     let power = grid.borrow().power_grid_exists;
     on(s, o, |q, o, g, _| {
@@ -602,7 +667,7 @@ fn can_switch_light(s: &JavaStatics, o: &MapObjectObject) -> Result<bool, Fail> 
 }
 
 /// The player at argument `i`; None for nil.
-fn player_arg(cf: &FrameRef, i: i32) -> Result<Option<Rc<dyn Userdata>>, Fail> {
+pub(super) fn player_arg(cf: &FrameRef, i: i32) -> Result<Option<Rc<dyn Userdata>>, Fail> {
     match cf.get(i) {
         Object::Nil => Ok(None),
         Object::Userdata(u) if u.as_any().is::<IsoPlayerObject>() => Ok(Some(u)),
@@ -610,7 +675,7 @@ fn player_arg(cf: &FrameRef, i: i32) -> Result<Option<Rc<dyn Userdata>>, Fail> {
     }
 }
 
-fn as_player(u: &Rc<dyn Userdata>) -> Result<&IsoPlayerObject, Fail> {
+pub(super) fn as_player(u: &Rc<dyn Userdata>) -> Result<&IsoPlayerObject, Fail> {
     u.as_any().downcast_ref::<IsoPlayerObject>().ok_or_else(npe)
 }
 
@@ -881,7 +946,7 @@ fn object_method(name: &str) -> Option<Imp> {
 }
 
 /// The receiver square and the one at argument 1, for the edge between them.
-fn between(
+pub(super) fn between(
     s: &JavaStatics,
     cf: &FrameRef,
     f: impl FnOnce(&IsoGridSquare, &IsoGridSquare, &CellSquares) -> bool,
@@ -1054,7 +1119,7 @@ fn first_special(
 }
 
 /// `objects[i]` of the square at `at`, as a Lua value.
-fn object_at(s: &Rc<JavaStatics>, at: At, i: Option<usize>) -> Result<Object, Fail> {
+pub(super) fn object_at(s: &Rc<JavaStatics>, at: At, i: Option<usize>) -> Result<Object, Fail> {
     let Some(i) = i else {
         return Ok(Object::Nil);
     };
@@ -1471,8 +1536,12 @@ fn along((x, y, z): At, north: bool, step: i32) -> At {
 
 pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     match class {
-        "zombie.iso.IsoGridSquare" => square_method(name),
-        "zombie.characters.IsoPlayer" => player_method(name),
+        "zombie.iso.IsoGridSquare" => {
+            square_method(name).or_else(|| super::world_click::square_method(name))
+        }
+        "zombie.characters.IsoPlayer" => {
+            player_method(name).or_else(|| super::world_click::player_method(name))
+        }
         ROOM => room_method(name),
         PATH => path_method(name),
         _ => {
@@ -1484,7 +1553,8 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 None if class != "zombie.iso.IsoObject" => return None,
                 _ => None,
             };
-            own.or_else(|| object_method(name))
+            own.or_else(|| super::world_click::object_method(class, name))
+                .or_else(|| object_method(name))
         }
     }
 }

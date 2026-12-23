@@ -1994,3 +1994,206 @@ fn inventory_windows_draw_and_the_pause_menu_dims_the_world() {
     drop(sprites);
     let _ = std::fs::remove_dir_all(&cache);
 }
+
+/// The mouse on the world and between the item windows, as a player uses it in a save of the real game: a click opens
+/// and closes a door, an item dragged from the inventory goes into a container, back, on the ground and back. Then an
+/// exercise from its window, with the animation's loops counted.
+#[test]
+fn the_mouse_opens_doors_and_drags_items() {
+    use zomboid_engine::zombie::characters::exercise::ExerciseNews;
+    use zomboid_engine::zombie::lua::exposed_doors::WorldRequest;
+    let root = std::env::var_os("PZ_ROOT").map_or_else(
+        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."),
+        std::path::PathBuf::from,
+    );
+    let Some(real) = real_save(&root).filter(|_| root.join("media/lua").is_dir()) else {
+        eprintln!("skipped: no game install or no save of the real game in profile/Saves/Sandbox");
+        return;
+    };
+    let cache = std::env::temp_dir().join(format!("pz-mouse-save-{}", std::process::id()));
+    copy_real_save(&real, &cache);
+    let mut s = MenuSession::boot(&root, &cache.to_string_lossy(), 0, true).expect("boot");
+    {
+        let mut game = s.lm.statics.state.game.borrow_mut();
+        game.game_mode = "Sandbox".into();
+        game.game_save_world = "R".into();
+    }
+    s.start_loading();
+    for _ in 0..2104 {
+        s.frame(false).expect("loading");
+    }
+    s.mouse(
+        0,
+        0,
+        [true, false, false, false, false, false, false, false],
+        100,
+    );
+    s.frame(false).expect("click");
+    let mut now = 200;
+    let mut state = String::from("idle");
+    let mut requests = Vec::new();
+    // `n` frames with the mouse at MX, MY of the script
+    let mut frames = |s: &mut MenuSession, n: i32, down: bool| {
+        let at =
+            s.run_lua("error('MM ' .. math.floor(MX or 1) .. ' ' .. math.floor(MY or 1) .. ' MM')");
+        let at = at.expect_err("the mouse");
+        let at: Vec<i32> = (at.split("MM").nth(1).expect("the mouse"))
+            .split_whitespace()
+            .map(|v| v.parse().expect("a number"))
+            .collect();
+        for i in 0..n {
+            now += 33;
+            s.make_speed_controls();
+            let asked = s.take_exercise().unwrap_or_default();
+            if asked.start {
+                state = "fitness".into();
+            }
+            if (asked.set.iter()).any(|(n, v)| *n == "FitnessFinished" && v.is_some()) {
+                state = "idle".into();
+            }
+            let looped = state == "fitness" && i % 10 == 0;
+            let news = ExerciseNews {
+                state: state.clone(),
+                events: (looped.then(|| ("ActiveAnimLooped".into(), String::new())))
+                    .into_iter()
+                    .collect(),
+                set: Vec::new(),
+            };
+            s.follow_exercise(news).expect("the exercise");
+            let buttons = [down, false, false, false, false, false, false, false];
+            s.mouse(at[0], at[1], buttons, now);
+            s.frame(i % 3 == 0).expect("frame");
+            requests.extend(s.take_world_requests());
+        }
+        std::mem::take(&mut requests)
+    };
+    s.run_lua(
+        "UIManager.getSpeedControls():SetCurrentGameSpeed(1)
+         p = getPlayer()
+         function find(r, f) for d = 0, r do for dx = -d, d do for dy = -d, d do
+           local sq = getCell():getGridSquare(p:getX() + dx, p:getY() + dy, p:getZ())
+           for i = 0, sq and sq:getObjects():size() - 1 or -1 do local o = sq:getObjects():get(i) if f(o) then return o end end
+         end end end end
+         function click(o) ISObjectClickHandler.lastClickTime = nil ISObjectClickHandler.onObjectLeftMouseButtonDown(o, 5, 5)
+           ISObjectClickHandler.onObjectLeftMouseButtonUp(o, 5, 5) end
+         door = find(30, function(o) return instanceof(o, 'IsoDoor') end)
+         cont = find(30, function(o) return o:getContainer() ~= nil end)
+         function row(pane) MX = pane:getAbsoluteX() + pane.column2 + 20
+           MY = pane:getAbsoluteY() + pane.headerHgt + 0.5 * pane.itemHgt + pane:getYScroll() end
+         function count() return p:getInventory():getItems():size() end",
+    )
+    .expect("a door and a container near");
+    // next to `o`, as the world scene's player would stand
+    let stand = |s: &mut MenuSession, o: &str| {
+        let at = s.run_lua(&format!(
+            "local q = {o}:getSquare() error('GO ' .. q:getX() .. ' ' .. q:getY() .. ' GO')"
+        ));
+        let at = at.expect_err("the square");
+        let at: Vec<f32> = (at.split("GO").nth(1).expect("the square"))
+            .split_whitespace()
+            .map(|v| v.parse().expect("a number"))
+            .collect();
+        let mut live = simulated(s);
+        live.position = (at[0] + 0.5, at[1] + 0.5, live.position.2);
+        (live.player_moving, live.running) = (false, false);
+        s.sync_player(&live).expect("sync");
+    };
+    stand(&mut s, "door");
+    s.run_lua("was = door:IsOpen() click(door)").expect("click");
+    frames(&mut s, 40, false);
+    s.run_lua("assert(door:IsOpen() ~= was, 'the door did not move') click(door)")
+        .expect("the door opens or closes");
+    frames(&mut s, 40, false);
+    s.run_lua("assert(door:IsOpen() == was, 'the door did not move back')")
+        .expect("the door moves back");
+
+    stand(&mut s, "cont");
+    s.run_lua("click(cont)").expect("the container");
+    s.run_lua(
+        "local ui = UIManager.getUI() for i = ui:size() - 1, 0, -1 do local t = ui:get(i):getTable()
+           if t and t.Type == 'SurvivalGuide' then t:setVisible(false) t:removeFromUIManager() end end
+         for _, w in ipairs({getPlayerInventory(0), getPlayerLoot(0)}) do w.isCollapsed = false w.pin = true
+           w:setVisible(true) w:clearMaxDrawHeight() end
+         inv, loot = getPlayerInventory(0).inventoryPane, getPlayerLoot(0).inventoryPane",
+    )
+    .expect("the item windows");
+    frames(&mut s, 6, false);
+    s.run_lua("mine, theirs, ground = count(), cont:getContainer():getItems():size(), p:getCurrentSquare():getWorldObjects():size()")
+        .expect("counts");
+    let mut drag = |s: &mut MenuSession, from: &str, to: &str| {
+        s.run_lua(&format!("row({from})")).expect("the row");
+        frames(s, 2, false);
+        frames(s, 2, true);
+        s.run_lua("MX = MX + 12").expect("move");
+        frames(s, 3, true);
+        s.run_lua(to).expect("move");
+        frames(s, 3, true);
+        frames(s, 200, false)
+    };
+    let into =
+        |pane: &str| format!("MX = {pane}:getAbsoluteX() + 60 MY = {pane}:getAbsoluteY() + 80");
+    let sent = drag(&mut s, "inv", &into("loot"));
+    assert!(
+        sent.iter()
+            .any(|r| matches!(r, WorldRequest::Container { .. })),
+        "{sent:?}"
+    );
+    s.run_lua("assert(count() < mine and cont:getContainer():getItems():size() > theirs, 'into the container')")
+        .expect("into the container");
+    drag(&mut s, "loot", &into("inv"));
+    s.run_lua("assert(count() > mine - 1, 'out of the container ' .. count() .. ' ' .. mine) mine = count()")
+        .expect("out of the container");
+    let sent = drag(&mut s, "inv", "MX = 640 MY = 500");
+    assert!(
+        sent.iter()
+            .any(|r| matches!(r, WorldRequest::AddFloorItem { .. })),
+        "{sent:?}"
+    );
+    s.run_lua(
+        "local near = 0 for dx = -1, 1 do for dy = -1, 1 do
+           local q = getCell():getGridSquare(p:getX() + dx, p:getY() + dy, p:getZ()) near = near + (q and q:getWorldObjects():size() or 0) end end
+         assert(count() < mine and near > 0, 'on the ground ' .. count() .. ' ' .. mine .. ' ' .. near .. ' ' .. ground)
+         local w = getPlayerLoot(0)
+         for _, b in ipairs(w.backpacks) do if b.inventory:getType() == 'floor' then w:selectContainer(b) end end",
+    )
+    .expect("on the ground");
+    let sent = drag(&mut s, "loot", &into("inv"));
+    assert!(
+        sent.iter()
+            .any(|r| matches!(r, WorldRequest::RemoveFloorItem { .. })),
+        "{sent:?}"
+    );
+    // what is in a bottle goes to the ground with it, and comes back
+    s.run_lua(
+        "local b = instanceItem('Base.WaterBottle') p:getInventory():AddItem(b)
+         local full = b:getFluidContainer():getAmount() assert(full > 0.5)
+         local sq = p:getCurrentSquare() sq:AddWorldInventoryItem(b, 0.5, 0.5, 0) local w = b:getWorldItem()
+         assert(b:getFluidContainer() == nil and w:getFluidContainer():getAmount() == full, 'on the ground')
+         w:getFluidContainer():adjustAmount(0.25)
+         sq:transmitRemoveItemFromSquare(w) sq:removeWorldObject(w) b:setWorldItem(nil)
+         assert(b:getFluidContainer():getAmount() == 0.25, 'back')",
+    )
+    .expect("a bottle on the ground");
+
+    s.run_lua(
+        "UI = ISFitnessUI:new(100, 100, 600, 350, p, p:getCurrentSquare()) UI:initialise() UI:addToUIManager()
+         UI.selectedExe = 'pushups' UI:selectedNewExercise() UI:onClick(UI.ok)
+         function first() return ISTimedActionQueue.getTimedActionQueue(p).queue[1] end
+         rested, xp = p:getStats():get(CharacterStat.ENDURANCE), p:getXp():getXP(Perks.Strength)",
+    )
+    .expect("the exercise window");
+    frames(&mut s, 60, false);
+    s.run_lua(
+        "assert(first().Type == 'ISFitnessAction' and first().repnb >= 4, first().Type)
+         assert(p:getStats():get(CharacterStat.ENDURANCE) < rested and p:getXp():getXP(Perks.Strength) > xp)
+         assert(p:getFitness():getRegularity('pushups') > 0 and UI.cancel.enable)
+         UI:onClick(UI.cancel)",
+    )
+    .expect("push-ups");
+    frames(&mut s, 6, false);
+    s.run_lua(
+        "assert(first() == nil and p:getFitness():getCurrentExe() == nil, 'still exercising')",
+    )
+    .expect("the exercise stops");
+    let _ = std::fs::remove_dir_all(&cache);
+}

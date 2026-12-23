@@ -283,6 +283,20 @@ impl InventoryItem {
     /// base part is written, the subclass's part taken from the bytes the item was loaded from. An item whose
     /// subclass state changed since, or whose base part does not come out as it was read, is an error.
     pub fn save_changed(&self, factory: &dyn ItemFactory) -> Result<Vec<u8>, String> {
+        let mut not_written = Vec::new();
+        let bytes = self.save_changed_into(factory, &mut not_written)?;
+        match not_written.pop() {
+            Some(e) => Err(e),
+            None => Ok(bytes),
+        }
+    }
+
+    /// `save_changed`, where the items in a bag that cannot be written as they are only get named.
+    pub(super) fn save_changed_into(
+        &self,
+        factory: &dyn ItemFactory,
+        not_written_inside: &mut Vec<String>,
+    ) -> Result<Vec<u8>, String> {
         let mut w = ByteBufferWriter::new();
         if self.save_item_with_size(&mut w).is_ok() {
             return Ok(w.bytes().to_vec());
@@ -303,14 +317,24 @@ impl InventoryItem {
             raw[7..11].copy_from_slice(&self.id.to_be_bytes());
             return Ok(raw);
         }
-        if self.kind != loaded.kind {
-            return Err(not_written());
-        }
+        // zombie.inventory.types.InventoryContainer.save after `super.save`
+        let bag = match &self.kind {
+            _ if self.kind == loaded.kind => None,
+            ItemKind::Container(b) => {
+                let mut w = ByteBufferWriter::new();
+                w.put_int(b.container.id);
+                w.put_int(b.weight_reduction);
+                w.put_bytes(&b.container.save_items(factory, not_written_inside)?.0);
+                Some(w.bytes().to_vec())
+            }
+            _ => return Err(not_written()),
+        };
         let mut read = ByteBufferWriter::new();
         loaded.save_base(&mut read, loaded.id)?;
         let subclass = self.raw[4..]
             .strip_prefix(read.bytes())
             .ok_or_else(not_written)?;
+        let subclass = bag.as_deref().unwrap_or(subclass);
         let mut body = ByteBufferWriter::new();
         self.save_base(&mut body, self.id)?;
         let mut out = ((body.bytes().len() + subclass.len()) as i32)

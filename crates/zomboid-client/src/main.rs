@@ -2828,6 +2828,8 @@ struct App {
     real_player: Option<DesktopPlayer>,
     player_failed: bool,
     diagnostic_inventory: bool,
+    /// The last failure of the context key's target, so that it is logged once
+    context_error: Option<String>,
     acc: f32,
     keys: std::collections::HashSet<KeyCode>,
     drag: Option<(f64, f64)>,
@@ -4468,7 +4470,11 @@ impl ApplicationHandler for App {
                     } else if let Some((pressed, origin)) = l.world_right_down.take() {
                         // Distinguish a short world context click from held RMB aim.
                         let moved = (l.cursor[0] - origin[0]).hypot(l.cursor[1] - origin[1]);
-                        if pressed.elapsed().as_secs_f32() < 0.25 && moved <= 6.0 {
+                        // the session's own scripts answer the click (ISObjectClickHandler)
+                        if self.session_ui.is_none()
+                            && pressed.elapsed().as_secs_f32() < 0.25
+                            && moved <= 6.0
+                        {
                             if let (Some(p), Some(ui)) = (&self.real_player, &mut l.lua_inventory) {
                                 // PlayerCamera.XToIso adds the truncated getOffX/getOffY: the picture as drawn
                                 let drawn =
@@ -4838,7 +4844,13 @@ impl ApplicationHandler for App {
                                         }
                                     }
                                     Ok(None) => {}
-                                    Err(e) => log::error!("player context: {e}"),
+                                    Err(e) => {
+                                        // the same one each frame while the player stands there
+                                        if self.context_error.as_ref() != Some(&e) {
+                                            log::error!("player context: {e}");
+                                            self.context_error = Some(e);
+                                        }
+                                    }
                                 }
                             }
                             if let Some(message) = player.take_context_feedback() {
@@ -5035,6 +5047,11 @@ impl ApplicationHandler for App {
                                                         self.world.clock.as_ref(),
                                                     )?;
                                                     l.gfx.set_instances(&self.scene);
+                                                    session_ui::push_object(
+                                                        &self.scene,
+                                                        target.square,
+                                                        target.object_index,
+                                                    );
                                                     window_feedback(&l.window, mutation, Ok(()));
                                                 }
                                                 Err(e) => {
@@ -5228,6 +5245,11 @@ impl ApplicationHandler for App {
                         let accepted = result.is_ok();
                         if accepted {
                             desktop_player::player_sound::window(&self.scene, target, mutation);
+                            session_ui::push_object(
+                                &self.scene,
+                                target.square,
+                                target.object_index,
+                            );
                         }
                         let result = player.complete_window_mutation(
                             &self.scene,
@@ -5400,6 +5422,25 @@ impl ApplicationHandler for App {
                         if !newly_seen.is_empty() {
                             self.scene.remember_seen(&newly_seen);
                         }
+                        // FBORenderObjectPicker over the frame just drawn, for the session's next UIManager.update
+                        if let (Some(_), Some(p), Some(depth)) =
+                            (&self.session_ui, &self.real_player, &l.gfx.world_depth)
+                        {
+                            let drawn = self.cam.player_camera(size);
+                            let at = |c: f64, half: u32, center: f32| {
+                                center + (c as f32 - half as f32 * 0.5) / drawn.zoom
+                            };
+                            let cursor = [
+                                at(l.cursor[0], size.0, drawn.center[0]),
+                                at(l.cursor[1], size.1, drawn.center[1]),
+                            ];
+                            let (flags, frame) = depth.drawn_view();
+                            let z = p.position().z.floor() as i32;
+                            let (under, mut seen) =
+                                self.scene.objects_under_cursor(flags, frame, cursor, z);
+                            seen.extend(newly_seen);
+                            session_ui::set_pick((under, seen));
+                        }
                         if let Some(z) = &l.zombie_renderers {
                             profile.zombie_prepare = z.prepare_ms;
                             profile.zombie_uploads = z.uploaded;
@@ -5503,11 +5544,19 @@ impl ApplicationHandler for App {
                                 changes.apply(&mut p.controller.player);
                             }
                         }
+                        if let Some(p) = &mut self.real_player {
+                            p.controller
+                                .request_exercise(session_ui::take_asked_exercise());
+                            session_ui::tell_exercise(p.controller.exercise_news());
+                        }
                         // and what they changed in the world
                         for r in session_ui::take_world_requests() {
                             if let WorldRequest::Zoom(del) = r {
                                 self.zoom.do_zoom_scroll(del);
                                 continue;
+                            }
+                            if matches!(r, WorldRequest::Light { .. }) {
+                                l.gfx.cutaway.lights_changed();
                             }
                             let result = match &mut self.real_player {
                                 Some(p) => {
@@ -9168,6 +9217,7 @@ fn run_main_with_character(
         pending_player,
         player_failed: false,
         diagnostic_inventory: a.iter().any(|s| s == "--diagnostic-inventory"),
+        context_error: None,
         acc: 0.0,
         // `--hold-keys WD`: those keys held from the start (a diagnostic of the moving scene, as `--capture-frames`)
         keys: a

@@ -268,7 +268,7 @@ impl IsoMetaGrid {
     pub fn grid_y(&self) -> i32 {
         self.height
     }
-    pub(crate) fn room_mut(&mut self, r: RoomRef) -> &mut RoomDef {
+    pub fn room_mut(&mut self, r: RoomRef) -> &mut RoomDef {
         &mut self.room_defs[r.0 as usize]
     }
     pub(crate) fn building_mut(&mut self, b: BuildingRef) -> &mut BuildingDef {

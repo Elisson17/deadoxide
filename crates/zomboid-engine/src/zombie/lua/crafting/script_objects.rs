@@ -14,6 +14,7 @@ use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
 use crate::se::krka::kahlua::vm::object::Object;
 use crate::zombie::characters::body_damage::body_part_type::from_string;
+use crate::zombie::core::textures::texture::TextureRef;
 use crate::zombie::entity::components::crafting::fluid_match_mode::FluidMatchMode;
 use crate::zombie::entity::components::crafting::input_flag::InputFlag;
 use crate::zombie::entity::components::crafting::item_apply_mode::ItemApplyMode;
@@ -25,8 +26,8 @@ use crate::zombie::inventory::item_picker_roll::{script_bool, script_float, scri
 use crate::zombie::lua::exposed_game::{item_object, ItemObject};
 use crate::zombie::lua::exposed_inventory_item::{item_arg, try_get_texture};
 use crate::zombie::lua::exposed_methods::{
-    bool_arg, int_arg, npe, ret, ret_bool, ret_float, ret_int, ret_str, string_arg_nn, type_error,
-    ud, want_args, ArrayListObject,
+    bool_arg, int_arg, npe, ret, ret_bool, ret_float, ret_int, ret_str, string_arg, string_arg_nn,
+    type_error, ud, want_args, ArrayListObject,
 };
 use crate::zombie::lua::exposed_player::IsoPlayerObject;
 use crate::zombie::lua::exposer::{Fail, Imp};
@@ -44,7 +45,7 @@ use crate::zombie::scripting::entity::components::crafting::output_script::{
     MapperRef, OutputScript,
 };
 use crate::zombie::scripting::objects::timed_action_script::TimedActionScript;
-use crate::zombie::scripting::script_manager::ScriptManager;
+use crate::zombie::scripting::script_manager::{GameEntityScript, ScriptManager};
 
 use super::item_ops as ops;
 use super::manager;
@@ -122,6 +123,8 @@ pub struct CraftingState {
     any: RefCell<HashMap<AnyItem, Items>>,
     fluids: RefCell<Option<Rc<Vec<String>>>>,
     pub(super) tags: RefCell<Option<manager::Tags>>,
+    /// SpriteConfigManager.objectInfosList
+    pub(super) object_infos: RefCell<Option<Rc<Vec<Rc<super::build::ObjectInfo>>>>>,
     /// CraftRecipeManager.RecipeList
     pub(super) unique: Rc<ArrayListObject>,
 }
@@ -161,10 +164,16 @@ pub(super) struct RecipeInfo {
     pub outputs: Vec<Io>,
 }
 
+/// The recipe of an index `recipe_info` already found.
+fn recipe_at(scripts: &ScriptManager, i: usize) -> &CraftRecipe {
+    let of_entity = || &scripts.entity_recipes[i - scripts.craft_recipes.len()];
+    scripts.craft_recipes.get(i).unwrap_or_else(of_entity)
+}
+
 impl Deref for RecipeInfo {
     type Target = CraftRecipe;
     fn deref(&self) -> &CraftRecipe {
-        &self.scripts.craft_recipes[self.index]
+        recipe_at(&self.scripts, self.index)
     }
 }
 
@@ -173,7 +182,7 @@ pub(super) fn recipe_info(s: &Js, recipe: usize) -> Result<Rc<RecipeInfo>, Fail>
         return Ok(r.clone());
     }
     let scripts = scripts(s)?;
-    let r = scripts.craft_recipes.get(recipe).ok_or_else(npe)?;
+    let r = scripts.recipe(recipe).ok_or_else(npe)?;
     let of = |v: &[usize]| v.iter().map(|&line| Io { recipe, line }).collect();
     let info = Rc::new(RecipeInfo {
         full_type: r.get_script_object_full_type(),
@@ -341,7 +350,42 @@ pub(super) fn recipe_icon(s: &Js, recipe: usize) -> Result<Object, Fail> {
             }
         }
     }
+    if let Some(e) = r.scripts.entity_of_recipe(recipe) {
+        icon = entity_icon(s, &r.scripts.entities[e], icon)?;
+    }
     Ok(texture_value(s, icon.as_ref()))
+}
+
+/// CraftRecipeComponentScript.getIconTexture over the recipe's own: the entity style's, else the first tile's
+fn entity_icon(
+    s: &Js,
+    e: &GameEntityScript,
+    own: Option<TextureRef>,
+) -> Result<Option<TextureRef>, Fail> {
+    let client = client(s)?;
+    let shared = |name: &str| {
+        let mut textures = client.textures.borrow_mut();
+        textures.get_shared_texture(&client.fs, Some(name))
+    };
+    let Some(ui) = &e.ui_config else {
+        let tiles = e.sprite_config.as_ref().map(|c| &c.all_tile_names);
+        let name = tiles.map(|t| t.first().map_or("default", String::as_str));
+        return Ok(name.map_or(own, shared));
+    };
+    let scripts = scripts(s)?;
+    let skin = scripts.xui_manager.get_skin(ui.xui_skin_name.as_deref());
+    let Some(style) = skin.map(|k| k.get_entity_ui_style(ui.entity_style.as_deref())) else {
+        return Ok(own);
+    };
+    let mut icon = None;
+    for path in &style.icon_paths {
+        match try_get_texture(s, path)? {
+            Some(t) => icon = Some(t),
+            None if icon.is_none() => icon = shared("media/inventory/Question_On.png"),
+            None => {}
+        }
+    }
+    Ok(icon.or(own))
 }
 
 // ---- CraftRecipeGroup ----
@@ -387,7 +431,7 @@ pub(super) struct InputInfo {
 impl Deref for InputInfo {
     type Target = InputScript;
     fn deref(&self) -> &InputScript {
-        self.scripts.craft_recipes[self.io.recipe].input(self.io.line)
+        recipe_at(&self.scripts, self.io.recipe).input(self.io.line)
     }
 }
 
@@ -433,7 +477,7 @@ pub(super) fn input_info(s: &Js, io: Io) -> Result<Rc<InputInfo>, Fail> {
     let client = client(s)?;
     let shared = client.shared.get().ok_or_else(npe)?;
     let scripts = &shared.scripts;
-    let recipe = &scripts.craft_recipes[io.recipe];
+    let recipe = recipe_at(scripts, io.recipe);
     let input = recipe.input(io.line);
     let at = |line: Option<usize>| {
         line.map(|line| Io {
@@ -902,13 +946,13 @@ pub(super) struct OutputInfo {
 
 impl OutputInfo {
     fn line(&self) -> &OutputScript {
-        match &self.scripts.craft_recipes[self.io.recipe].io_lines[self.io.line] {
+        match &recipe_at(&self.scripts, self.io.recipe).io_lines[self.io.line] {
             IoScript::Output(o) => o,
             _ => unreachable!("io line {:?} is an output", self.io),
         }
     }
     fn mapper(&self) -> Option<&OutputMapper> {
-        mapper_of(&self.scripts.craft_recipes[self.io.recipe], self.line())
+        mapper_of(recipe_at(&self.scripts, self.io.recipe), self.line())
     }
     pub fn r#type(&self) -> ResourceType {
         self.line().r#type
@@ -994,7 +1038,7 @@ pub(super) fn output_info(s: &Js, io: Io) -> Result<Rc<OutputInfo>, Fail> {
     }
     let client = client(s)?;
     let shared = client.shared.get().ok_or_else(npe)?;
-    let recipe = &shared.scripts.craft_recipes[io.recipe];
+    let recipe = recipe_at(&shared.scripts, io.recipe);
     let IoScript::Output(output) = &recipe.io_lines[io.line] else {
         return Err(npe());
     };
@@ -1076,7 +1120,7 @@ pub(super) fn io_object(s: &Js, io: Option<Io>) -> Result<Object, Fail> {
         return Ok(Object::Nil);
     };
     let scripts = scripts(s)?;
-    let recipe = &scripts.craft_recipes[io.recipe];
+    let recipe = recipe_at(&scripts, io.recipe);
     let mut all = s.state.crafting.io_objects.borrow_mut();
     let o = all
         .entry(io)
@@ -1367,6 +1411,7 @@ fn recipe_method(name: &str) -> Option<Imp> {
         "isCanWalk" => get!(ret_bool, |s, r| r.can_walk),
         "getOnAddToMenu" => get!(ret_str, |s, r| r.on_add_to_menu.as_deref()),
         "isAnySurfaceCraft" => tag!("AnySurfaceCraft"),
+        "isWallLike" => tag!("WallLike"),
         "isInHandCraftCraft" => tag!("InHandCraft"),
         "canBeDoneInDark" => tag!("CanBeDoneInDark"),
         "isCanBeDoneFromFloor" => tag!("CanBeDoneFromFloor"),
@@ -1516,7 +1561,18 @@ fn input_method(name: &str) -> Option<Imp> {
             let item = item_script_arg(cf, 1)?;
             ret_bool(cf, i.uses_partial(item))
         },
+        // (InventoryItem, IsoGameCharacter) and (String)
         "canUseItem" => |s, t, cf, n| {
+            if n == 2 {
+                let i = input_info(s, input_arg(cf, 0)?.ok_or_else(npe)?)?;
+                let name = string_arg(cf, 1)?;
+                let v = i.r#type() == ResourceType::Item
+                    && i.items.iter().any(|x| {
+                        let x = &i.scripts.items[*x];
+                        Some(x.full_name()) == name || Some(&x.name) == name.as_ref()
+                    });
+                return ret_bool(cf, v);
+            }
             want_args(n, true, 2)?;
             let i = input_info(s, input_arg(cf, 0)?.ok_or_else(npe)?)?;
             let p = manager::player_of(&cf.get(2))?;

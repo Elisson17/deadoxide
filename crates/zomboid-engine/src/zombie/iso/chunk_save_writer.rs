@@ -123,6 +123,19 @@ pub fn native_world_item_record(
     Ok(w.bytes().to_vec())
 }
 
+/// zombie.entity.GameEntity.saveEntity: a count, then one ByteBlock (its length, the id, the bytes) per component
+fn write_entity(w: &mut ByteBufferWriter, components: &[(i16, Vec<u8>)]) -> Result<(), String> {
+    w.put(i8::try_from(components.len()).map_err(|_| "native component count exceeds byte")?);
+    for (id, bytes) in components {
+        let length = bytes.len().checked_add(2);
+        let length = length.ok_or("component length overflow")?;
+        w.put_int(i32::try_from(length).map_err(|_| "component length exceeds int")?);
+        w.put_short(*id);
+        w.put_bytes(bytes);
+    }
+    Ok(())
+}
+
 /// zombie.iso.objects.IsoWorldInventoryObject.save (its own format, without IsoObject.save).
 fn write_world_item(w: &mut ByteBufferWriter, obj: &IsoObject) -> Result<(), String> {
     let saved = obj.save.as_deref();
@@ -131,9 +144,6 @@ fn write_world_item(w: &mut ByteBufferWriter, obj: &IsoObject) -> Result<(), Str
     };
     if i.raw_item.is_empty() {
         return Err("a ground item without its saved bytes".into());
-    }
-    if saved.is_some_and(|s| !s.components.is_empty()) {
-        return Err("cannot persist a ground item with entity components".into());
     }
     w.put(1);
     w.put(6);
@@ -145,6 +155,11 @@ fn write_world_item(w: &mut ByteBufferWriter, obj: &IsoObject) -> Result<(), Str
     let mut bits = BitHeaderWrite::alloc_write(HeaderSize::Byte, w);
     if i.ignore_remove_sandbox {
         bits.add_flags(1);
+    }
+    let components = saved.map_or(&[][..], |s| &s.components);
+    if !components.is_empty() {
+        bits.add_flags(2);
+        write_entity(w, components)?;
     }
     if i.extended_placement {
         bits.add_flags(4);
@@ -394,20 +409,7 @@ fn write_object(
     // GameEntity.saveEntity: opaque component ID and original length-delimited bytes.
     if !s.components.is_empty() {
         extra.add_flags(4096);
-        w.put(i8::try_from(s.components.len()).map_err(|_| "native component count exceeds byte")?);
-        for (id, bytes) in &s.components {
-            w.put_int(
-                i32::try_from(
-                    bytes
-                        .len()
-                        .checked_add(2)
-                        .ok_or("component length overflow")?,
-                )
-                .map_err(|_| "component length exceeds int")?,
-            );
-            w.put_short(*id);
-            w.put_bytes(bytes);
-        }
+        write_entity(w, &s.components)?;
     }
     if let Some(name) = &s.sprite_model_name {
         extra.add_flags(8192);

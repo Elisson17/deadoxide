@@ -21,8 +21,11 @@ use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, TableRef, Userdata};
+use crate::zombie::characters::exercise::{
+    ExerciseRequest, ExerciseVariables, VariableChanges, VARIABLES,
+};
 use crate::zombie::core::skinnedmodel::advancedanimation::animation_variable_source::{
-    AnimationVariableHandlePool, AnimationVariableSource,
+    AnimationVariableHandlePool, AnimationVariableSource, SlotValue,
 };
 
 const CLASS: &str = "zombie.characters.CharacterTimedActions.LuaTimedActionNew";
@@ -42,6 +45,9 @@ pub struct ActionFields {
     /// AttachedItems of the group "Human": location and item, in the group's order. A save keeps only the items' slot:
     /// the hotbar's Lua attaches them again.
     attached: RefCell<Vec<(String, Rc<dyn Userdata>)>>,
+    /// What the simulated player was told of the exercise's variables, and `reportEvent("EventFitness")`
+    exercise: RefCell<ExerciseVariables>,
+    exercise_start: Cell<bool>,
     pub(super) sounds: RefCell<std::collections::HashMap<i64, String>>,
     /// IsoGameCharacter.effectiveEdibleBuffTimer and depressDelta
     pub(super) edible_buff_timer: Cell<f32>,
@@ -54,7 +60,42 @@ impl ActionFields {
         source.set_variable_string(pool, key, value);
     }
 
-    fn set_bool(&self, key: &str, value: bool) {
+    pub(super) fn set_float(&self, key: &str, value: f32) {
+        let (pool, source) = &mut *self.variables.borrow_mut();
+        source.set_variable_float(pool, key, value);
+    }
+
+    pub(super) fn clear(&self, key: &str) {
+        self.variables.borrow_mut().1.clear_variable(key);
+    }
+
+    pub(super) fn take_exercise(&self) -> ExerciseRequest {
+        let mut mine = self.exercise.borrow_mut();
+        let source = &self.variables.borrow().1;
+        for name in VARIABLES {
+            mine.set(name, source.get_variable(name).map(|v| v.value.clone()));
+        }
+        ExerciseRequest {
+            set: mine.give(),
+            start: self.exercise_start.take(),
+        }
+    }
+
+    /// What the simulated player's state and animation set.
+    pub(super) fn follow_exercise(&self, set: VariableChanges) {
+        for (name, value) in &set {
+            match value {
+                Some(SlotValue::Bool(b)) => self.set_bool(name, *b),
+                Some(SlotValue::Float(v)) => self.set_float(name, *v),
+                Some(SlotValue::String(Some(v))) => self.set_string(name, v),
+                _ => self.clear(name),
+            }
+        }
+        let mut mine = self.exercise.borrow_mut();
+        mine.take(set);
+    }
+
+    pub(super) fn set_bool(&self, key: &str, value: bool) {
         let (pool, source) = &mut *self.variables.borrow_mut();
         source.set_variable_bool(pool, key, value);
     }
@@ -510,6 +551,30 @@ fn update_actions(
     Ok(())
 }
 
+/// zombie.characters.CharacterTimedActions.LuaTimedActionNew.OnAnimEvent of the first action, as
+/// IsoGameCharacter.OnAnimEvent passes it on.
+pub(super) fn on_anim_event(
+    thread: &mut KahluaThread,
+    p: &IsoPlayerObject,
+    name: &str,
+    parameter: &str,
+) -> Result<(), Fail> {
+    let Some(u) = first(p) else {
+        return Ok(());
+    };
+    let act = action(&u)?;
+    let f = act.lua("animEvent")?;
+    if f.is_nil() {
+        return Ok(());
+    }
+    let args = [
+        Object::Table(act.table.clone()),
+        Object::str(name),
+        Object::str(parameter),
+    ];
+    call_void(thread, &f, &args)
+}
+
 impl MenuSession {
     /// The timed action of players[0] in IsoWorld.update: IsoPlayer.update drops it when the character walks or runs,
     /// then IsoGameCharacter.update runs it. (The rest of the player's update is the simulated player's.) The
@@ -518,6 +583,7 @@ impl MenuSession {
         let Some(p) = self.world_load.player0.clone() else {
             return Ok(());
         };
+        self.update_fitness();
         let s = self.lm.statics.clone();
         let thread = &mut self.lm.thread;
         let (moving, running, sprinting) = p.motion.get();
@@ -1226,7 +1292,10 @@ pub(super) fn player_method(name: &str) -> Option<Imp> {
         },
         "reportEvent" => |_, _, cf, n| {
             want_args(n, true, 1)?;
-            string_arg(cf, 1)?;
+            let p = player(cf)?;
+            if string_arg(cf, 1)?.is_some_and(|e| e.eq_ignore_ascii_case("EventFitness")) {
+                p.actions.exercise_start.set(true);
+            }
             Ok(0)
         },
         "resetModel" | "resetModelNextFrame" | "resetEquippedHandsModels" => |_, _, cf, n| {
