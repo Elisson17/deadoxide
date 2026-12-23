@@ -71,15 +71,14 @@ impl HumanVisual {
     /// zombie.core.skinnedmodel.visual.HumanVisual.save(ByteBuffer): optional colours and models,
     /// body-part byte arrays, ItemVisuals and natural colours in original order.
     pub fn save(&self, output: &mut ByteBufferWriter) -> Result<(), String> {
-        let mut flags1 = 0i8;
+        // the original's skinColor is never null: `None` is ImmutableColor.white
+        let skin_color = Some(self.skin_color.unwrap_or([255; 3]));
+        let mut flags1 = 8i8;
         if self.hair_color.is_some() {
             flags1 |= 4;
         }
         if self.beard_color.is_some() {
             flags1 |= 2;
-        }
-        if self.skin_color.is_some() {
-            flags1 |= 8;
         }
         if self.beard_model.is_some() {
             flags1 |= 16;
@@ -91,7 +90,7 @@ impl HumanVisual {
             flags1 |= 64;
         }
         output.put(flags1);
-        for color in [self.hair_color, self.beard_color, self.skin_color]
+        for color in [self.hair_color, self.beard_color, skin_color]
             .into_iter()
             .flatten()
         {

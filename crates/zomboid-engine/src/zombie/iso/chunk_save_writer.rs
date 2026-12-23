@@ -6,7 +6,9 @@ use std::fs;
 use std::io::Write as _;
 use std::path::Path;
 
-use super::chunk_save::{ChunkSave, ClassSave, ObjectSave, SquareSave, WORLD_VERSION};
+use super::chunk_save::{
+    ChunkSave, ClassSave, MannequinSave, ObjectSave, SquareSave, WORLD_VERSION,
+};
 use super::iso_chunk::IsoChunk;
 use super::iso_grid_square::IsoGridSquare;
 use super::iso_object::{IsoObject, ObjectKind};
@@ -77,6 +79,17 @@ fn write_saved_container(
     }
     w.put_bytes(&c.raw);
     Ok(())
+}
+
+/// `IsoObject.save(ByteBuffer)` of any object of a square outside every room.
+pub fn native_object_record(
+    obj: &IsoObject,
+    sprites: &IsoSpriteManager,
+    dictionary: Option<&DictionaryData>,
+) -> Result<Vec<u8>, String> {
+    let mut w = ByteBufferWriter::new();
+    write_object(&mut w, obj, sprites, dictionary, -1)?;
+    Ok(w.bytes().to_vec())
 }
 
 /// The canonical native door record, used for optimistic interaction identity.
@@ -172,9 +185,11 @@ fn write_object(
     if matches!(obj.kind, ObjectKind::IsoWorldInventoryObject) {
         return write_world_item(w, obj);
     }
-    // IsoObject.factoryGetClassID; classes absent from the Rust load path are deliberately rejected.
+    // IsoObject.factoryGetClassID; no `_` arm: a new kind without its class id must not compile.
     let id = match obj.kind {
         ObjectKind::IsoObject => 0,
+        ObjectKind::IsoWorldInventoryObject => 6,
+        ObjectKind::IsoJukebox => 7,
         ObjectKind::IsoCurtain(_) => 8,
         ObjectKind::IsoRadio => 9,
         ObjectKind::IsoTelevision => 10,
@@ -187,17 +202,13 @@ fn write_object(
         ObjectKind::IsoThumpable(_) => 18,
         ObjectKind::IsoBrokenGlass => 20,
         ObjectKind::IsoCompost => 23,
+        ObjectKind::IsoMannequin => 24,
         ObjectKind::IsoWindow(_) => 26,
+        ObjectKind::IsoBarricade(_) => 27,
         ObjectKind::IsoTree(_) => 28,
         ObjectKind::IsoLightSwitch => 29,
         ObjectKind::IsoCombinationWasherDryer => 34,
         ObjectKind::IsoWindowFrame { .. } => 41,
-        _ => {
-            return Err(format!(
-                "cannot persist unsupported object {}",
-                obj.kind.class_name()
-            ))
-        }
     };
     let saved = obj.save.as_deref();
     let empty = ObjectSave::default();
@@ -321,7 +332,8 @@ fn write_object(
             );
         }
     }
-    if !s.containers.is_empty() {
+    // IsoMannequin.save takes its container away during super.save and writes it in its own part
+    if !s.containers.is_empty() && !matches!(obj.kind, ObjectKind::IsoMannequin) {
         extra.add_flags(2);
         w.put(i8::try_from(s.containers.len()).map_err(|_| "native container count exceeds byte")?);
         for c in &s.containers {
@@ -411,7 +423,41 @@ fn write_object(
 
     // IsoObject subclasses append their own fields after the base BitHeader.
     match &obj.kind {
-        ObjectKind::IsoObject | ObjectKind::IsoBrokenGlass => {}
+        ObjectKind::IsoObject | ObjectKind::IsoBrokenGlass | ObjectKind::IsoJukebox => {}
+        // zombie.iso.objects.IsoMannequin.save
+        ObjectKind::IsoMannequin => {
+            let fresh = MannequinSave::default();
+            let m = match &s.class {
+                ClassSave::Mannequin(m) => m.as_ref(),
+                ClassSave::None => &fresh,
+                _ => return Err("mannequin's saved class is incompatible".into()),
+            };
+            w.put(m.dir as i8);
+            for v in [m.init, m.female, m.zombie, m.skeleton] {
+                w.put(byte(v));
+            }
+            write_string(w, Some(&m.mannequin_script_name));
+            write_string(w, Some(&m.pose));
+            m.human_visual.save(w)?;
+            match s.containers.first() {
+                Some(c) => {
+                    w.put(1);
+                    w.put_int(c.id);
+                    if c.raw.is_empty() && c.items.is_empty() {
+                        // the empty container `load` gives a mannequin saved without one
+                        c.save_plain_items(w)?;
+                    } else {
+                        write_saved_container(w, c)?;
+                    }
+                    w.put(i8::try_from(m.worn_items.len()).map_err(|_| "too many worn items")?);
+                    for (location, index) in &m.worn_items {
+                        write_string(w, Some(location));
+                        w.put_short(*index);
+                    }
+                }
+                None => w.put(0),
+            }
+        }
         ObjectKind::IsoTree(t) => {
             w.put(t.log_yield as i8);
             w.put((t.damage / 10) as i8);
@@ -817,7 +863,8 @@ fn write_object(
             }
             w.put(0);
         }
-        _ => return Err(format!("unsupported save class {}", obj.kind.class_name())),
+        // written above, in their own formats
+        ObjectKind::IsoBarricade(_) | ObjectKind::IsoWorldInventoryObject => {}
     }
     Ok(())
 }
@@ -1299,6 +1346,23 @@ mod tests {
         }
     }
 
+    /// A house with a mannequin or a jukebox used to close the game when its new chunk was saved.
+    #[test]
+    fn mannequin_and_jukebox_made_from_the_map_survive_a_save() {
+        let mut sprites = IsoSpriteManager::new();
+        for kind in [ObjectKind::IsoMannequin, ObjectKind::IsoJukebox] {
+            let bytes = native_object_record(&IsoObject::new(kind.clone(), None), &sprites, None)
+                .expect("writer");
+            let restored = read_native_object(&bytes, &mut sprites);
+            assert_eq!(restored.kind, kind);
+            let class = restored.save.as_ref().map(|s| &s.class);
+            assert_eq!(
+                matches!(class, Some(ClassSave::Mannequin(m)) if !m.init),
+                kind == ObjectKind::IsoMannequin
+            );
+        }
+    }
+
     #[test]
     fn native_container_bytes_preserved_and_metadata_checked() {
         use crate::zombie::inventory::item_container::ItemContainer;
@@ -1351,7 +1415,7 @@ mod tests {
         let mut chunk = IsoChunk::new(1, 1);
         let mut sq = IsoGridSquare::new(8, 8, 0);
         sq.objects
-            .push(IsoObject::new(ObjectKind::IsoMannequin, None));
+            .push(IsoObject::new(ObjectKind::IsoWorldInventoryObject, None));
         chunk.set_square(0, 0, 0, Some(sq));
         assert!(chunk.save_to_buffer(&sprites, None).is_err());
     }
