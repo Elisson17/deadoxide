@@ -159,8 +159,8 @@ fn prefetch_world(
         Some(&start.save_dir),
         player,
         radius,
-        // `--persist-worldgen`, as the scene of a new game has it
-        start.character.is_some(),
+        // `--persist-worldgen`, as the scene has it
+        start.character.is_some() || new_game_save::writes_chunks(&start.save_dir),
         Some(cache_dir),
         (Some(decoded_pages.clone()), Some(world_metadata.clone())),
         menu_world,
@@ -181,7 +181,7 @@ fn prefetch_world(
     }
 }
 
-/// The World Streamer worker of a scene: the one that makes, fills and writes the chunks of a new world with
+/// The World Streamer worker of a scene: the one that makes, fills and writes the chunks of a world with
 /// `persist_worldgen`, else one that only reads (and fills the corpses of a saved game).
 #[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
 fn spawn_world_streamer(
@@ -6026,7 +6026,7 @@ fn run_main_with_character(
                 "--cachedir".into(),
                 cache_for_world.clone(),
             ];
-            if start.character.is_some() {
+            if start.character.is_some() || new_game_save::writes_chunks(&start.save_dir) {
                 args.push("--persist-worldgen".into());
             }
             args.extend(forward.iter().cloned());

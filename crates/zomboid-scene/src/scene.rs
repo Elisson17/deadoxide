@@ -941,6 +941,7 @@ fn load_region_from_save_internal(
     let mut chunks = Vec::new();
     let mut loaded_from_save = 0usize;
     let mut generated_chunks = HashSet::new();
+    let mut kept_files = HashSet::new();
     let (mut zmin, mut zmax) = (i32::MAX, i32::MIN);
     // a mirror reads no chunk: the worker's first snapshot brings them
     for cx in x0..=(if mirror { x0 - 1 } else { x1 }) {
@@ -961,7 +962,7 @@ fn load_region_from_save_internal(
                             .join("map")
                             .join(wx.to_string())
                             .join(format!("{wy}.bin"));
-                        let data = vfs::read(&path).ok()?;
+                        let data = read_saved_chunk(&path, (wx, wy), &mut kept_files)?;
                         let has_lot_header = ctx.meta_grid.get_header(cx, cy).is_some();
                         let mut sctx = SaveLoadContext {
                             sprites: &mut *ctx.sprites,
@@ -973,11 +974,23 @@ fn load_region_from_save_internal(
                             has_lot_header,
                         };
                         match IsoChunk::load_from_disk_or_buffer(&data, wx, wy, &mut sctx) {
-                            Ok(ch) => Some(ch),
+                            Ok(ch) => {
+                                if persist_worldgen {
+                                    let sprites = &*sctx.sprites;
+                                    if let Err(e) =
+                                        ch.writes_back(sprites, Some(&sv.dictionary))
+                                    {
+                                        log::warn!("chunk {wx},{wy}: {e}; its file stays as it is");
+                                        kept_files.insert((wx, wy));
+                                    }
+                                }
+                                Some(ch)
+                            }
                             Err(e) => {
                                 log::warn!(
-                                    "chunk {wx},{wy} from the save: {e}; created from the map"
+                                    "chunk {wx},{wy} from the save: {e}; created from the map, its file stays as it is"
                                 );
+                                kept_files.insert((wx, wy));
                                 None
                             }
                         }
@@ -991,7 +1004,9 @@ fn load_region_from_save_internal(
                             ch
                         }
                         None => {
-                            generated_chunks.insert((wx, wy));
+                            if !kept_files.contains(&(wx, wy)) {
+                                generated_chunks.insert((wx, wy));
+                            }
                             let mut errors = Vec::new();
                             let mut ch = match worldgen.as_mut() {
                                 Some(runtime) => runtime
@@ -1090,9 +1105,8 @@ fn load_region_from_save_internal(
         let sv = save
             .as_ref()
             .ok_or_else(|| anyhow!("missing save metadata"))?;
-        // Preflight every native serialization before touching any file. This is deliberately
-        // restricted to newly generated chunks: overwriting a player's existing chunks could
-        // discard object state that the Rust loader has not yet ported.
+        // Preflight every native serialization before touching any file. Only the new chunks: those of the
+        // save are written by `Scene::save_changed_chunks` once they change.
         let mut ready = Vec::with_capacity(generated_chunks.len());
         for chunk in &chunks {
             if generated_chunks.contains(&(chunk.wx, chunk.wy)) {
@@ -1227,6 +1241,7 @@ fn load_region_from_save_internal(
         dirty: worldgen_dirty,
         pending_save: HashSet::new(),
         own_chunks: generated_chunks,
+        kept_files,
     });
     let chunk_index = chunks
         .iter()
@@ -1395,9 +1410,11 @@ struct WorldStreamState {
     // Fresh generated chunks cannot be persisted until their neighbour handshakes
     // finish. Keep them in memory if they leave a partially loaded window.
     pending_save: HashSet<(i32, i32)>,
-    // `--persist-worldgen`: the chunks this session made. Only these are written again after a change; a chunk read
-    // from the save can hold object state the writer does not know.
+    // `--persist-worldgen`: the chunks this session made, whose containers it fills.
     own_chunks: HashSet<(i32, i32)>,
+    // `--persist-worldgen`: the chunks of the save the port cannot read or write back whole
+    // (`IsoChunk::writes_back`). They do not change and their files are never written.
+    kept_files: HashSet<(i32, i32)>,
 }
 
 /// IsoChunk.update mutates the same blending and attachment flags that IsoChunk.Save
@@ -1423,6 +1440,24 @@ impl From<&ChunkSave> for WorldGenSaveStamp {
             attachments_done_full: save.attachments_done_full,
             attachments_state: save.attachments_state,
             attachments_partial: save.attachments_partial.clone(),
+        }
+    }
+}
+
+/// The file of a chunk of the save; `None` where the save has none, and for one that cannot be read, which is then kept.
+fn read_saved_chunk(
+    path: &Path,
+    key: (i32, i32),
+    kept_files: &mut HashSet<(i32, i32)>,
+) -> Option<Vec<u8>> {
+    match vfs::read(path) {
+        Ok(data) => Some(data),
+        Err(e) => {
+            if path.exists() {
+                log::error!("{}: {e}; its file stays as it is", path.display());
+                kept_files.insert(key);
+            }
+            None
         }
     }
 }
@@ -1827,6 +1862,7 @@ pub struct StreamSnapshot {
     pub dirty_chunks: HashSet<(i32, i32)>,
     /// `--persist-worldgen`: the chunks this session made (`WorldStreamState::own_chunks`).
     own_chunks: HashSet<(i32, i32)>,
+    kept_files: HashSet<(i32, i32)>,
     construction_flags: Vec<usize>,
 }
 
@@ -2309,6 +2345,11 @@ impl Scene {
                 .as_ref()
                 .map(|s| s.own_chunks.clone())
                 .unwrap_or_default(),
+            kept_files: state
+                .stream
+                .as_ref()
+                .map(|s| s.kept_files.clone())
+                .unwrap_or_default(),
             construction_flags: state
                 .stream
                 .as_ref()
@@ -2488,6 +2529,7 @@ impl Scene {
         if let Some(stream) = state.stream.as_mut() {
             stream.dirty.extend(snapshot.dirty_chunks.iter().copied());
             stream.own_chunks.extend(snapshot.own_chunks);
+            stream.kept_files.extend(snapshot.kept_files);
             for chunk in parked {
                 stream.park(chunk);
             }
@@ -2753,6 +2795,7 @@ impl Scene {
                         &sv.recorded_media_lua,
                     ),
                 });
+                let kept_files = &mut stream.kept_files;
                 let mut ctx = LoadContext {
                     sprites: &mut state.world.sprites,
                     alias: &state.world.alias,
@@ -2787,7 +2830,7 @@ impl Scene {
                     }
                     let from_save = stream.save.as_ref().zip(factory.as_ref()).and_then(|(sv, f)| {
                         let path = sv.dir.join("map").join(wx.to_string()).join(format!("{wy}.bin"));
-                        let data = vfs::read(&path).ok()?;
+                        let data = read_saved_chunk(&path, (*wx, *wy), kept_files)?;
                         let has_lot_header = ctx.meta_grid.get_header(wx.div_euclid(32), wy.div_euclid(32)).is_some();
                         let mut sctx = SaveLoadContext {
                             sprites: &mut *ctx.sprites,
@@ -2799,9 +2842,19 @@ impl Scene {
                             has_lot_header,
                         };
                         match IsoChunk::load_from_disk_or_buffer(&data, *wx, *wy, &mut sctx) {
-                            Ok(c) => Some(c),
+                            Ok(c) => {
+                                if stream.persist_worldgen {
+                                    let sprites = &*sctx.sprites;
+                                    if let Err(e) = c.writes_back(sprites, Some(&sv.dictionary)) {
+                                        log::warn!("chunk {wx},{wy}: {e}; its file stays as it is");
+                                        kept_files.insert((*wx, *wy));
+                                    }
+                                }
+                                Some(c)
+                            }
                             Err(e) => {
-                                log::warn!("stream chunk {wx},{wy} corrupt: {e}; generating from lotpack");
+                                log::warn!("stream chunk {wx},{wy} corrupt: {e}; generating from lotpack, its file stays as it is");
+                                kept_files.insert((*wx, *wy));
                                 None
                             }
                         }
@@ -2813,7 +2866,9 @@ impl Scene {
                         }
                         saved
                     } else {
-                        generated.insert((*wx, *wy));
+                        if !kept_files.contains(&(*wx, *wy)) {
+                            generated.insert((*wx, *wy));
+                        }
                         let mut errors = Vec::new();
                         let mut generated_chunk = match state.worldgen.as_mut() {
                             Some(runtime) => runtime
@@ -3213,10 +3268,11 @@ impl Scene {
 }
 
 impl Scene {
-    /// zombie.iso.IsoChunk.Save for what the player changed: with `--persist-worldgen`, writes again every chunk this
-    /// session made that has changed since it was written. The game saves a chunk when it leaves the map and all of them
-    /// when the world is left; `leaving` also writes the changed chunks whose neighbours never loaded (their blending
-    /// flags are in the file, the next load goes on from them). Returns how many were written.
+    /// zombie.iso.IsoChunk.Save for what the player changed: with `--persist-worldgen`, writes every chunk that has
+    /// changed since it was made, read or written, but those in `kept_files`. The game saves a chunk when it leaves the
+    /// map and all of them when the world is left; `leaving` also writes the changed chunks whose neighbours never loaded
+    /// (their blending flags are in the file, the next load goes on from them). As in ChunkSaveWorker.WriteQueuedSave, a
+    /// chunk that fails does not stop the others; it stays changed. Returns how many were written.
     pub fn save_changed_chunks(&mut self, leaving: bool) -> Result<usize> {
         let Some(st) = self.state.as_mut() else {
             return Ok(0);
@@ -3230,25 +3286,34 @@ impl Scene {
         let mut keys: Vec<_> = stream
             .dirty
             .iter()
-            .filter(|k| stream.own_chunks.contains(k))
+            .filter(|k| !stream.kept_files.contains(k))
             .filter(|k| leaving || !stream.pending_save.contains(k))
             .copied()
             .collect();
         keys.sort_unstable();
         let mut written = 0;
+        let mut failed = Vec::new();
         for (wx, wy) in keys {
             let resident = st.chunks.iter().find(|c| (c.wx, c.wy) == (wx, wy));
             let Some(chunk) = resident.or_else(|| stream.parked.get(&(wx, wy))) else {
                 continue;
             };
-            let data = chunk
+            let done = chunk
                 .save_to_buffer(&st.world.sprites, Some(&sv.dictionary))
-                .map_err(|e| anyhow!("serialize changed chunk {wx},{wy}: {e}"))?;
-            IsoChunk::rewrite_own_chunk(&sv.dir, wx, wy, &data)
-                .map_err(|e| anyhow!("save changed chunk {wx},{wy}: {e}"))?;
+                .and_then(|data| IsoChunk::rewrite_chunk(&sv.dir, wx, wy, &data));
+            if let Err(e) = done {
+                failed.push(format!("chunk {wx},{wy}: {e}"));
+                continue;
+            }
             stream.dirty.remove(&(wx, wy));
             stream.pending_save.remove(&(wx, wy));
             written += 1;
+        }
+        if !failed.is_empty() {
+            return Err(anyhow!(
+                "{written} changed chunks saved, not saved: {}",
+                failed.join("; ")
+            ));
         }
         Ok(written)
     }
@@ -3912,14 +3977,14 @@ fn window_context_edge(
     C::None
 }
 
-/// Whether the chunks within `reach` tiles of a square can be changed: always in memory; with `--persist-worldgen` only
-/// the chunks this session made, which `Scene::save_changed_chunks` writes again.
+/// Whether the chunks within `reach` tiles of a square can be changed: always in memory; with `--persist-worldgen` all but
+/// those whose files are kept, which `Scene::save_changed_chunks` does not write.
 fn can_change_chunks(st: &SceneState, square: (i32, i32, i32), reach: i32) -> bool {
     let Some(stream) = st.stream.as_ref().filter(|s| s.persist_worldgen) else {
         return true;
     };
     let chunks = |v: i32| (v - reach).div_euclid(8)..=(v + reach).div_euclid(8);
-    chunks(square.0).all(|wx| chunks(square.1).all(|wy| stream.own_chunks.contains(&(wx, wy))))
+    chunks(square.0).all(|wx| chunks(square.1).all(|wy| !stream.kept_files.contains(&(wx, wy))))
 }
 
 /// zombie.iso.objects.IsoDoor.ToggleDoorActual/isDoorObstructed: ordinary
@@ -3935,9 +4000,7 @@ fn checked_door(
     use IsoFlagType as F;
     let reject = |why: &str| format!("unsupported door {square:?} object {index}: {why}");
     if !can_change_chunks(st, square, 0) {
-        return Err(reject(
-            "a chunk read from the save is not written back by --persist-worldgen",
-        ));
+        return Err(reject("a chunk of the save that is not written back"));
     }
     let end = (
         start.0.wrapping_add(dir.dx()),
@@ -4338,9 +4401,7 @@ fn checked_window_geometry(
     use IsoFlagType as F;
     let reject = |why: &str| format!("unsupported window {square:?} object {index}: {why}");
     if rope_top.is_none() && !can_change_chunks(st, square, 0) {
-        return Err(reject(
-            "a chunk read from the save is not written back by --persist-worldgen",
-        ));
+        return Err(reject("a chunk of the save that is not written back"));
     }
     let end = (
         start.0.wrapping_add(dir.dx()),
@@ -7086,10 +7147,7 @@ impl Scene {
         if candidates.next().is_some() {
             return Err("ambiguous multiple floor glass objects".into());
         }
-        if st.stream.as_ref().is_some_and(|s| s.persist_worldgen)
-            || sq.save.is_some()
-            || obj.save.is_some()
-        {
+        if !can_change_chunks(st, coords, 0) || sq.save.is_some() || obj.save.is_some() {
             return Err("persistent or save-backed floor glass pickup not ported".into());
         }
         // All existing world actions identify objects by square and index.
@@ -10202,6 +10260,7 @@ mod world_stream_unit_tests {
             dirty: HashSet::new(),
             pending_save: HashSet::new(),
             own_chunks: HashSet::new(),
+            kept_files: HashSet::new(),
         };
         stream.dirty.insert((0, 0));
         for x in 0..300 {
@@ -12356,6 +12415,7 @@ mod low_fence_tests {
             dirty: HashSet::new(),
             pending_save: HashSet::new(),
             own_chunks: HashSet::new(),
+            kept_files: HashSet::new(),
         });
         scene
     }

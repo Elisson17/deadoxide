@@ -69,6 +69,8 @@ pub struct ChunkSave {
     /// The saved length or CRC differs from the bytes read (the original only logs this).
     pub length_mismatch: bool,
     pub crc_mismatch: bool,
+    /// Bytes of the file left after the load (the original does not look at them).
+    pub unread: usize,
     pub blending_done_full: bool,
     pub blending_modified: [bool; 4],
     pub blending_done_partial: bool,
@@ -91,6 +93,7 @@ impl Default for ChunkSave {
             world_version: 0,
             length_mismatch: false,
             crc_mismatch: false,
+            unread: 0,
             blending_done_full: false,
             blending_modified: [false; 4],
             blending_done_partial: false,
@@ -1510,6 +1513,7 @@ impl IsoChunk {
                 c.spawned_rooms.push(id);
             }
         }
+        c.unread = b.remaining();
         ch.save = Some(Box::new(c));
         Ok(ch)
     }

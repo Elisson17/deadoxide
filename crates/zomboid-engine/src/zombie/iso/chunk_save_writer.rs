@@ -863,10 +863,15 @@ fn write_object(
             w.put(byte(da));
         }
         ObjectKind::IsoRadio | ObjectKind::IsoTelevision => {
-            if !matches!(&s.class, ClassSave::None | ClassSave::WaveSignal(None)) {
-                return Err("radio device data writer not ported".into());
+            // zombie.iso.objects.IsoWaveSignal.save
+            match &s.class {
+                ClassSave::WaveSignal(Some(d)) => {
+                    w.put(1);
+                    d.save(w);
+                }
+                ClassSave::None | ClassSave::WaveSignal(None) => w.put(0),
+                _ => return Err("radio saved class is incompatible".into()),
             }
-            w.put(0);
         }
         // written above, in their own formats
         ObjectKind::IsoBarricade(_) | ObjectKind::IsoWorldInventoryObject => {}
@@ -987,14 +992,13 @@ impl IsoChunk {
         } else {
             w.put_short(0);
         }
+        // only the last 1000 splats
+        let blood = &s.floor_blood_splats[s.floor_blood_splats.len().saturating_sub(1000)..];
         let levels = w.position();
         w.put_int(self.get_max_level());
         w.put_int(self.get_min_level());
-        w.put_int(
-            i32::try_from(s.floor_blood_splats.len())
-                .map_err(|_| "floor blood count exceeds int")?,
-        );
-        for blood in &s.floor_blood_splats {
+        w.put_int(i32::try_from(blood.len()).map_err(|_| "floor blood count exceeds int")?);
+        for blood in blood {
             // Original IsoFloorBloodSplat.save: floor(x / 8 * 255), clamped to byte.
             for value in [blood.x, blood.y, blood.z] {
                 if !value.is_finite() {
@@ -1117,9 +1121,35 @@ impl IsoChunk {
         written
     }
 
+    /// The bytes the port writes over the file of a chunk it read, or why that could lose something: the file is of a
+    /// version whose kept item bytes the present one reads differently (249 to 252 are read alike:
+    /// `InventoryItem.load` 252 adds flag 2, which the versions before never set), it is damaged, the port did not
+    /// read all of it, or it holds something the port does not write. The oracle case `chunkresave` checks that the
+    /// original reads these bytes as it reads the file.
+    pub fn writes_back(
+        &self,
+        sprites: &IsoSpriteManager,
+        dictionary: Option<&DictionaryData>,
+    ) -> Result<Vec<u8>, String> {
+        let Some(s) = self.save.as_ref() else {
+            return Err("not written back: it was not read from a save".into());
+        };
+        if s.world_version < 249 {
+            return Err(format!(
+                "not written back: it is of world version {}",
+                s.world_version
+            ));
+        }
+        if s.length_mismatch || s.crc_mismatch || s.unread != 0 {
+            return Err("not written back: its file is damaged or not read to its end".into());
+        }
+        self.save_to_buffer(sprites, dictionary)
+            .map_err(|e| format!("not written back: {e}"))
+    }
+
     /// IsoChunk.SafeWrite of a chunk that was written before: replaces its file. Only for a chunk the running session
-    /// made itself; `save_bytes_to_disk` keeps refusing everything else.
-    pub fn rewrite_own_chunk(save_dir: &Path, wx: i32, wy: i32, data: &[u8]) -> Result<(), String> {
+    /// made or `writes_back`; `save_bytes_to_disk` keeps refusing everything else.
+    pub fn rewrite_chunk(save_dir: &Path, wx: i32, wy: i32, data: &[u8]) -> Result<(), String> {
         let dir = save_dir.join("map").join(wx.to_string());
         fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let path = dir.join(format!("{wy}.bin"));

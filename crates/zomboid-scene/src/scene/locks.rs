@@ -423,11 +423,11 @@ impl super::Scene {
         let Some(st) = &self.state else {
             return vec![];
         };
-        if st.stream.as_ref().is_some_and(|s| s.persist_worldgen) {
-            return vec![];
-        }
         let mut targets = Vec::new();
         for square in self.reachable_storage_squares(approach) {
+            if !super::can_change_chunks(st, square, 0) {
+                continue;
+            }
             let Some(sq) = st.get_grid_square(square.0, square.1, square.2) else {
                 continue;
             };
