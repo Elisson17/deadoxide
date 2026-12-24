@@ -54,6 +54,7 @@ pub mod metal_barricade;
 mod native_export;
 mod native_transaction;
 mod object_picker;
+mod player_square;
 pub mod population;
 pub mod population_geometry;
 mod vehicle_obstruction;

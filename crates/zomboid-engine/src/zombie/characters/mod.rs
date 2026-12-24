@@ -25,6 +25,7 @@ pub mod iso_zombie_sense;
 pub mod iso_zombie_sp;
 pub mod iso_zombie_states;
 pub mod iso_zombie_thump;
+pub mod live_body;
 pub mod moodles;
 pub mod player_aim;
 pub mod player_ballistics;

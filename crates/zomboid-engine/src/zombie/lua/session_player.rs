@@ -18,6 +18,7 @@ use crate::zombie::characters::body_damage::body_part_type;
 use crate::zombie::characters::body_damage::nutrition::Nutrition;
 use crate::zombie::characters::body_damage::thermoregulator::ClothingLayer;
 use crate::zombie::characters::iso_game_character::Xp;
+use crate::zombie::characters::live_body::MedicineEffects;
 use crate::zombie::characters::moodles::moodles::Moodles;
 use crate::zombie::characters::player_runtime::LocalPlayer;
 use crate::zombie::characters::stats::{Stats, ALL_STATS};
@@ -40,6 +41,7 @@ pub struct SimulatedPlayerState {
     pub health: f32,
     pub nutrition: Nutrition,
     pub action_calories_modifier: Option<f32>,
+    pub effects: MedicineEffects,
     pub traits: CharacterTraits,
     pub xp: Xp,
     pub moodles: Moodles,
@@ -72,6 +74,7 @@ impl SimulatedPlayerState {
             health: p.base.health,
             nutrition: p.nutrition,
             action_calories_modifier: p.action_calories_modifier,
+            effects: p.effects,
             traits: p.traits.clone(),
             xp: p.xp.clone(),
             moodles: p.moodles.clone(),
@@ -112,6 +115,8 @@ pub struct PlayerChanges {
     /// the experience and the skill levels, as they were and as they are
     pub xp: Option<(Xp, Xp)>,
     pub traits: Option<CharacterTraits>,
+    /// the medicines, as they were and as they are
+    pub effects: Option<(MedicineEffects, MedicineEffects)>,
 }
 
 /// By node (body part index), in the order worn.
@@ -144,6 +149,9 @@ impl PlayerChanges {
         n.set_lipids(n.lipids + lipids);
         if let Some((before, now)) = &self.xp {
             p.xp.take_changes(before, now);
+        }
+        if let Some((before, now)) = &self.effects {
+            p.effects.take_changes(before, now);
         }
         if let Some(traits) = &self.traits {
             p.traits.clone_from(traits);
@@ -295,6 +303,10 @@ impl MenuSession {
         let parts = (before.iter().zip(&c.body_damage.body_parts).enumerate())
             .filter(|(_, (before, now))| before != now)
             .map(|(i, (before, now))| (i, before.clone(), now.clone()));
+        let effects = MedicineEffects {
+            sleeping_pills: ip.sleeping_pills,
+            ..MedicineEffects::of(c)
+        };
         let changes = PlayerChanges {
             stats: std::array::from_fn(|i| by(c.stats.values[i], taken.stats.values[i])),
             nutrition: std::array::from_fn(|i| by(n[i], n0[i])),
@@ -306,12 +318,14 @@ impl MenuSession {
             parts: parts.collect(),
             xp: (c.xp != taken.xp).then(|| (taken.xp.clone(), c.xp.clone())),
             traits: (c.traits != taken.traits).then(|| c.traits.clone()),
+            effects: (effects != taken.effects).then_some((taken.effects, effects)),
         };
         if changes.metabolic_target.is_some()
             || changes.clothing.is_some()
             || !changes.parts.is_empty()
             || changes.xp.is_some()
             || changes.traits.is_some()
+            || changes.effects.is_some()
             || changes.action_calories_modifier != taken.action_calories_modifier
         {
             return Some(changes);
@@ -348,7 +362,9 @@ impl MenuSession {
             c.moving.dir = live.dir;
             c.asleep = live.asleep;
             c.sneaking = live.sneaking;
+            live.effects.give(c);
             ip.nutrition = live.nutrition;
+            ip.sleeping_pills = live.effects.sleeping_pills;
         }
         p.walk.forward.set(Some(live.forward));
         p.walk.pressed_movement.set(live.pressed_movement);

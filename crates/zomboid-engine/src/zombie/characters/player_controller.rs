@@ -7,9 +7,7 @@ use super::action::{
     action_context::ActionContext,
     action_group::{ActionGroup, ActionGroups},
 };
-use super::body_damage::body_sim::{
-    update_awake_hunger_fatigue, update_awake_thirst, AwakeNeedsInput, CharCtx,
-};
+use super::live_body::{BodyActivity, BodyFacts, LiveBody};
 use super::player_collision::{
     bump_fall_bound, bump_side, BumpChance, BumpSide, CharacterBump, CharacterContact, WallContact,
 };
@@ -54,7 +52,11 @@ use crate::zombie::{
     },
     game_time::GameTime,
     inventory::inventory_item::not_ported,
-    iso::{iso_directions::IsoDirections, vector2::Vector2},
+    iso::{
+        iso_directions::IsoDirections,
+        vector2::Vector2,
+        weather::climate_manager::{ClimateManager, FLOAT_TEMPERATURE},
+    },
     sandbox_options::SandboxOptions,
     zomboid_file_system::ZomboidFileSystem,
     zomboid_globals::ZomboidGlobals,
@@ -3129,18 +3131,19 @@ pub struct PlayerController {
     end_regen: i32,
     sandbox: SandboxOptions,
     climb_correction: Option<([f32; 2], [f32; 2])>,
-    live_wounds: Option<super::body_damage::body_update::LiveWoundFacts>,
-    wound_outcome: Option<super::body_damage::body_update::LiveWoundOutcome>,
-    air: Option<PlayerAir>,
+    live_body: LiveBody,
+    body_step: BodyStep,
 }
 
-/// What the Thermoregulator reads of the ClimateManager at the player's square.
-#[derive(Clone, Copy, Debug)]
-pub struct PlayerAir {
-    /// `getAirTemperatureForCharacter(character, false)` and `(character, true)`
-    pub temperature: f32,
-    pub with_wind: f32,
-    pub humidity: f32,
+/// What the body does in the next tick.
+#[derive(Default)]
+enum BodyStep {
+    /// nobody said: a step of the tick's own length, outdoors on a mild day
+    #[default]
+    Unset,
+    /// the game's clock did not move
+    Wait,
+    Step(Box<BodyFacts>),
 }
 
 impl PlayerController {
@@ -3185,9 +3188,8 @@ impl PlayerController {
             end_regen: assets.end_regen,
             sandbox: assets.sandbox.clone(),
             climb_correction: None,
-            live_wounds: None,
-            wound_outcome: None,
-            air: None,
+            live_body: LiveBody::new(assets.sandbox.clone(), assets.globals.clone()),
+            body_step: BodyStep::Unset,
         })
     }
 
@@ -3300,7 +3302,7 @@ impl PlayerController {
         if self.player.is_dead() && !self.state.death_from_fall {
             self.validate_input(&input, rates)?;
             self.stop_fatal_input();
-            self.live_wounds = None;
+            self.body_step = BodyStep::Wait;
             self.input_prepared = true;
             return Ok(());
         }
@@ -3924,110 +3926,13 @@ impl PlayerController {
             self.input_prepared = true;
             return Ok(());
         }
-        // IsoPlayer.updateInternal1:2075 -> IsoGameCharacter.update:8952 ->
-        // calculateStats:9059. Moodles read the stats before calculateStats.
-        let dead = self.player.is_dead();
-        self.player
-            .moodles
-            .update_endurance(&self.player.stats, &self.player.body_damage, dead)?;
-        let carried = self.player.inventory.current_carry_weight()?;
-        self.player.moodles.update_heavy_load(
-            carried,
-            self.player.max_weight,
-            &self.player.body_damage,
-            dead,
-        )?;
-        self.player.moodles.update_awake_needs(
-            &self.player.stats,
-            &self.player.body_damage,
-            dead,
-        )?;
-        self.player
-            .moodles
-            .update_food_eaten(&self.player.body_damage, dead);
-        self.player
-            .moodles
-            .update_injuries(&self.player.stats, &self.player.body_damage, dead)?;
-        self.player.update_carry_strength();
-        // BodyDamage.Update occurs after Moodles.Update and before calculateStats.
-        if let Some(facts) = self.live_wounds.take() {
-            let rng = rand
-                .as_deref_mut()
-                .ok_or("live wounds require explicit RNG")?;
-            let outcome = self.player.body_damage.tick_live_wounds(
-                &mut self.player.stats,
-                &self.player.moodles,
-                rng,
-                facts,
-            )?;
-            self.wound_outcome = Some(outcome);
-            if outcome.force_wake_up {
-                self.player.asleep = false;
-            }
-            if outcome.dead {
-                self.player.base.health = 0.0;
-                self.stop_fatal_input();
-                self.input_prepared = true;
-                return Ok(());
-            }
-        } else {
-            // Standing healthy slice: food healing is handled by the full body tick
-            // once injuries/health updates are live.
-            self.player.body_damage.advance_food_timer(time.multiplier);
-            // The initial glass injury is live. Project its stored damage and pain
-            // without claiming the still-unconnected BodyPart.DamageUpdate lifecycle.
-            if self.player.body_damage.body_parts.iter().any(|p| {
-                p.health < 100.0
-                    || p.deep_wound_time > 0.0
-                    || p.scratch_time > 0.0
-                    || p.cut_time > 0.0
-            }) {
-                let severity = self
-                    .sandbox
-                    .get_int("InjurySeverity")
-                    .ok_or("missing InjurySeverity sandbox option")?;
-                self.player.body_damage.refresh_local_injury_pain(
-                    &mut self.player.stats,
-                    severity,
-                    time.multiplier,
-                );
-                self.player.body_damage.refresh_local_injury_health();
-            }
-        }
+        // IsoPlayer.updateInternal2 -> IsoGameCharacter.updateInternal
+        self.update_body(time, rand.as_deref_mut(), auto_drink)?;
         if self.player.is_dead() {
             self.stop_fatal_input();
             self.input_prepared = true;
             return Ok(());
         }
-        self.player.stats.last_endurance = self.player.stats.get(CharacterStat::Endurance);
-        // IsoGameCharacter.updateThirst / updateStats_Awake call IsRunning(), which
-        // observes the endurance moodle just updated above, not the raw input flag.
-        let needs = AwakeNeedsInput {
-            multiplier: time.multiplier,
-            delta_minutes_per_day: time.delta_minutes_per_day,
-            is_local_instance: true,
-            running: self.player.is_running(),
-            player_moving: self.player.player_moving,
-            ..Default::default()
-        };
-        update_awake_thirst(
-            &mut self.player.stats,
-            &self.player.traits,
-            &self.player.body_damage,
-            &self.sandbox,
-            &self.globals,
-            needs,
-        );
-        auto_drink(&mut self.player)?;
-        update_awake_hunger_fatigue(
-            &mut self.player.stats,
-            &self.player.traits,
-            &self.player.moodles,
-            &self.player.body_damage,
-            &self.sandbox,
-            &self.globals,
-            needs,
-        );
         self.state
             .update_momentum(&self.player, time.animation_delta);
         // OpenWindowState/CloseWindowState.execute is in StateMachine.update,
@@ -4263,87 +4168,63 @@ impl PlayerController {
         })
     }
 
-    /// The air of the tick to finish. Without it the body keeps its temperature.
-    pub fn set_air(&mut self, air: Option<PlayerAir>) {
-        self.air = air;
+    /// The world around the body for the next tick, on the game's clock; None: the clock did not move since the last one.
+    pub fn set_body_facts(&mut self, facts: Option<BodyFacts>) {
+        self.body_step = facts.map_or(BodyStep::Wait, |f| BodyStep::Step(Box::new(f)));
     }
 
-    /// BodyDamage.Update's `thermoregulator.update()` and `UpdateTemperatureState()`. NOT PORTED here: `UpdateWetness`
-    /// (the skin and the clothes stay as wet as they are) and an exercise under way.
-    fn update_body_temperature(&mut self, time: PlayerFrameTime) -> Result<(), String> {
-        let Some(air) = self.air else {
-            return Ok(());
-        };
-        let attacking = self
-            .state
-            .melee_attack
-            .is_some_and(|a| !a.attack_type.is_empty());
-        let p = &mut self.player;
-        if p.is_dead() {
-            return Ok(());
-        }
-        let (sprinting, running) = (p.is_sprinting(), p.is_running());
-        let Some(thermo) = p.body_damage.thermoregulator.as_mut() else {
-            return Ok(());
-        };
-        let stage = thermo.update(&mut super::body_damage::thermoregulator::ThermoInputs {
-            stats: &mut p.stats,
-            parts: &p.body_damage.body_parts,
-            hypothermia: p.moodles.get_moodle_level(MoodleType::Hypothermia),
-            hyperthermia: p.moodles.get_moodle_level(MoodleType::Hyperthermia),
-            air_temperature: air.temperature,
-            air_and_wind: air.with_wind,
-            multiplier: time.multiplier,
-            gwsslu: time.world_seconds,
-            humidity: air.humidity,
-            weight: p.nutrition.weight,
-            capacity_weight: p.inventory.current_carry_weight()?,
-            max_weight: p.max_weight,
-            player_moving: p.player_moving,
-            sprinting,
-            running,
-            sneaking: p.sneaking,
-            current_speed: p.current_speed,
-            attacking: attacking.then_some(self.state.equipment_weapon),
-            fitness_exercise: self.state.ai == AiState::Fitness,
-        })?;
-        p.body_damage.cold_damage_stage = stage;
-        if p.body_damage.update_live_temperature_state() {
-            p.base.health = 0.0;
-        }
-        Ok(())
+    pub fn live_body(&mut self) -> &mut LiveBody {
+        &mut self.live_body
     }
 
-    /// IsoPlayer.update's `nutrition.update()`, after the movement. NOT PORTED: the damage of a weight below 35.
-    fn update_nutrition(&mut self, world_seconds: f32) {
-        let enabled = matches!(
-            self.sandbox.get("Nutrition"),
-            Some(crate::zombie::sandbox_options::Value::Boolean(true))
-        );
-        let p = &mut self.player;
-        let energy = p
-            .body_damage
-            .thermoregulator
-            .as_ref()
-            .map(|t| t.energy_multiplier);
-        let mut c = CharCtx {
-            is_dead: p.is_dead(),
-            first_action_calories_modifier: p.action_calories_modifier,
-            in_swipe_or_climb_state: self.state.melee_attack.is_some()
+    /// The body's part of the update: `LiveBody::tick`. Without the caller's RNG the body draws from its own.
+    fn update_body(
+        &mut self,
+        time: PlayerFrameTime,
+        rand: Option<&mut RandAbstract<Random>>,
+        auto_drink: impl FnOnce(&mut LocalPlayer) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let facts = match std::mem::replace(&mut self.body_step, BodyStep::Unset) {
+            BodyStep::Wait => return auto_drink(&mut self.player),
+            BodyStep::Step(facts) => *facts,
+            BodyStep::Unset => {
+                let mut mild = ClimateManager::default();
+                mild.climate_floats[FLOAT_TEMPERATURE].final_value = 22.0;
+                let game_time = GameTime {
+                    minutes_per_day: 30.0 / time.delta_minutes_per_day,
+                    fps_multiplier: time.multiplier / 0.8,
+                    ..Default::default()
+                };
+                BodyFacts::outdoors(game_time, 1.0 / time.real_seconds, Rc::new(mild))
+            }
+        };
+        let ai = self.state.ai;
+        let melee = self.state.melee_attack.as_ref();
+        let activity = BodyActivity {
+            attacking: melee
+                .is_some_and(|a| !a.attack_type.is_empty())
+                .then_some(self.state.equipment_weapon),
+            fitness_exercise: ai == AiState::Fitness,
+            in_swipe_state: melee.is_some(),
+            in_swipe_or_climb_state: melee.is_some()
                 || matches!(
-                    self.state.ai,
+                    ai,
                     AiState::ClimbFence | AiState::ClimbWindow | AiState::Shove | AiState::Stomp
                 ),
-            running: p.is_running(),
-            sprinting: p.is_sprinting(),
-            player_moving: p.player_moving,
-            asleep: p.asleep,
-            traits: std::mem::take(&mut p.traits),
-            ..Default::default()
+            sitting: ai == AiState::SitOnGround,
         };
-        p.nutrition
-            .update_for(&mut c, enabled, world_seconds, energy);
-        p.traits = c.traits;
+        let mut own = None;
+        let rand = match rand {
+            Some(r) => r,
+            None => own.insert(self.live_body.body.world.rand.clone()),
+        };
+        let done = self
+            .live_body
+            .tick(&mut self.player, facts, activity, rand, auto_drink);
+        if let Some(r) = own {
+            self.live_body.body.world.rand = r;
+        }
+        done
     }
 
     /// BumpedState.exit calls fallenOnKnees synchronously before clearing the
@@ -4365,8 +4246,6 @@ impl PlayerController {
         if self.player.current_square.is_none() {
             return Err("player postupdate has no resolved square".into());
         }
-        self.update_body_temperature(time)?;
-        self.update_nutrition(time.world_seconds);
         self.state.indoors = in_room;
         let severity = self
             .sandbox
@@ -5926,16 +5805,6 @@ impl PlayerController {
         self.state.shove_candidate = None;
         self.player.aiming = false;
     }
-    /// Supply the live owner facts for the next BodyDamage.Update stage.
-    /// Oracle and other controlled callers keep their original narrow tick.
-    pub fn set_live_wound_facts(&mut self, facts: super::body_damage::body_update::LiveWoundFacts) {
-        self.live_wounds = Some(facts);
-    }
-    pub fn take_live_wound_outcome(
-        &mut self,
-    ) -> Option<super::body_damage::body_update::LiveWoundOutcome> {
-        self.wound_outcome.take()
-    }
     pub fn hit_reaction_active(&self) -> bool {
         self.state.hit_reaction.is_some()
     }
@@ -6605,16 +6474,16 @@ mod tests {
         assert_eq!(current, next);
     }
 
-    /// BodyDamage.Update's thermoregulator over ten minutes of game: naked in the frost the skin cools and the core
-    /// follows, clothes slow it, and without the air nothing moves. (The numbers themselves: the oracle `body`.)
+    /// BodyDamage.Update over ten minutes of game: naked in the frost the skin cools and the core follows, clothes slow
+    /// it, and while the clock stands still nothing moves. (The numbers themselves: the oracles `body` and `playerday`.)
     #[test]
     #[ignore = "requires original game assets (PZ_ROOT)"]
-    fn real_player_asset_body_cools_in_the_frost() {
+    fn real_player_asset_body_follows_the_clock() {
         use crate::zombie::characters::body_damage::thermoregulator::{ClothingLayer, CORE};
         let root = std::env::var_os("PZ_ROOT").expect("PZ_ROOT");
         let fs = ZomboidFileSystem::init(std::path::Path::new(&root)).unwrap();
         let assets = PlayerLocomotionAssets::load(&fs).unwrap();
-        let after = |air: Option<PlayerAir>, dressed: bool| {
+        let after = |cold: Option<f32>, dressed: bool| {
             let mut rand = RandAbstract::new(Random::new(42));
             let mut c = PlayerController::new(test_player(&mut rand), &assets).unwrap();
             let t = c.player.body_damage.thermoregulator.as_mut().unwrap();
@@ -6627,7 +6496,9 @@ mod tests {
                     has_hole: false,
                 });
             }
-            c.set_air(air);
+            let mut climate = ClimateManager::default();
+            climate.climate_floats[FLOAT_TEMPERATURE].final_value = cold.unwrap_or(0.0);
+            let climate = Rc::new(climate);
             let time = PlayerFrameTime {
                 multiplier: 1.6,
                 thirty_fps_multiplier: 1.0,
@@ -6637,42 +6508,30 @@ mod tests {
                 world_seconds: 0.8,
             };
             for _ in 0..750 {
-                c.update_body_temperature(time).unwrap();
+                c.set_body_facts(cold.map(|_| {
+                    let game_time = GameTime {
+                        fps_multiplier: 2.0,
+                        ..Default::default()
+                    };
+                    BodyFacts::outdoors(game_time, 30.0, Rc::clone(&climate))
+                }));
+                c.update_body(time, Some(&mut rand), |_| Ok(())).unwrap();
             }
             let node = &c.player.body_damage.thermoregulator.as_ref().unwrap().nodes[&CORE];
-            (node.skin_celcius, node.celcius)
+            let hunger = c.player.stats.get(CharacterStat::Hunger);
+            (node.skin_celcius, node.celcius, hunger)
         };
-        let frost = Some(PlayerAir {
-            temperature: -15.0,
-            with_wind: -20.0,
-            humidity: 0.5,
-        });
-        let (still, naked, dressed) = (after(None, false), after(frost, false), after(frost, true));
-        assert_eq!(still, (33.0, 37.0));
-        assert!(naked.0 < 32.0 && naked.1 < 37.0, "{naked:?}");
+        let (still, naked, dressed) = (
+            after(None, false),
+            after(Some(-15.0), false),
+            after(Some(-15.0), true),
+        );
+        assert_eq!(still, (33.0, 37.0, 0.0));
+        assert!(
+            naked.0 < 32.0 && naked.1 < 37.0 && naked.2 > 0.0,
+            "{naked:?}"
+        );
         assert!(dressed.0 > naked.0, "{dressed:?} against {naked:?}");
-    }
-
-    /// The rates are Nutrition.updateCalories' for a character of 80 kg that stands (0.016 a second) and the modifier
-    /// of its first action.
-    #[test]
-    #[ignore = "requires original game assets (PZ_ROOT)"]
-    fn real_player_asset_nutrition_moves_with_time() {
-        let root = std::env::var_os("PZ_ROOT").expect("PZ_ROOT");
-        let fs = ZomboidFileSystem::init(std::path::Path::new(&root)).unwrap();
-        let assets = PlayerLocomotionAssets::load(&fs).unwrap();
-        let mut rand = RandAbstract::new(Random::new(42));
-        let mut c = PlayerController::new(test_player(&mut rand), &assets).unwrap();
-        c.player.body_damage.thermoregulator = None;
-        let spent = |c: &mut PlayerController, modifier| {
-            c.player.action_calories_modifier = modifier;
-            let before = c.player.nutrition.calories;
-            c.update_nutrition(100.0);
-            before - c.player.nutrition.calories
-        };
-        assert!((spent(&mut c, None) - 1.6).abs() < 1e-3);
-        assert!((spent(&mut c, Some(8.0)) - 12.8).abs() < 1e-3);
-        assert!((c.player.nutrition.carbohydrates + 0.7).abs() < 1e-3);
     }
 
     /// Every exercise of the fitness window: the state is entered by its event, its clip loops and tells so, and the
@@ -8665,7 +8524,8 @@ mod tests {
                 assert!(bump.fall && bump.report_was_bumped && bump.target_hit_from_behind);
                 // Even the unconditional sprint fall evaluates Rand.Next
                 // once before the sprint condition. No draw for duplicate.
-                assert_eq!(rand.id(), (before + 1) % 10000);
+                // IsoGameCharacter.updateDirt rolls once for one who runs or sprints.
+                assert_eq!(rand.id(), (before + 2) % 10000);
                 if mode == 4 {
                     assert!(!c.player.is_sprinting());
                 }

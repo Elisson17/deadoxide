@@ -18,17 +18,10 @@ use std::rc::Rc;
 
 const FITNESS: &str = "zombie.characters.BodyDamage.Fitness";
 
-/// zombie.GameTime.getCalender().getTimeInMillis(): `updateCalendar` sets the year to the minute, the seconds stay
-/// the ones of the first `new GregorianCalendar()`, here 0. PLACEHOLDER: in UTC, the original in the computer's zone
-/// (Fitness.exeTimer keeps the value in the save: one written by the original is off by the zone's hours).
+/// `GameTime.instance`'s calendar.
 pub(super) fn calendar_millis(s: &Rc<JavaStatics>) -> i64 {
     let mut millis = 0;
-    super::exposed_game_time::with_game_time(s, |g| {
-        let t = g.time_of_day;
-        let (hour, minute) = (t as i32, ((t - (t as i32) as f32) * 60.0) as i32);
-        millis =
-            crate::java_calendar::compute_time(g.year, g.month, g.day, hour, minute, 0, 0, false);
-    });
+    super::exposed_game_time::with_game_time(s, |g| millis = g.calendar_millis());
     millis
 }
 

@@ -1685,6 +1685,7 @@ fn simulated(s: &MenuSession) -> zomboid_engine::zombie::lua::session_player::Si
     let c = &ip.character;
     SimulatedPlayerState {
         action_calories_modifier: None,
+        effects: Default::default(),
         stats: c.stats.clone(),
         body_damage: c.body_damage.clone(),
         health: 1.0,

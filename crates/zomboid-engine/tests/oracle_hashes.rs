@@ -1624,6 +1624,15 @@ fn body_matches_original() {
     check("body", &[cases.to_str().expect("utf-8 path")]);
 }
 
+/// Several game hours of a single-player character with and without the traits that change its needs: the whole
+/// `IsoGameCharacter.updateInternal`, over the scenarios of tests/player_day_cases.txt.
+#[test]
+fn playerday_matches_original() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let cases = root.join("tests/player_day_cases.txt");
+    check("playerday", &[cases.to_str().expect("utf-8 path")]);
+}
+
 /// The FMOD bank list of `FMODManager.init()` (per-bank event and VCA counts) and the RIFF container of the bank files.
 #[test]
 fn fmodbanks_matches_original() {

@@ -119,7 +119,12 @@ impl Nutrition {
     }
 
     /// `Nutrition.update`
-    pub fn update(&mut self, c: &mut CharCtx, w: &BodyWorld, energy_multiplier: Option<f64>) {
+    pub fn update<G: crate::java::JavaRandom>(
+        &mut self,
+        c: &mut CharCtx,
+        w: &BodyWorld<G>,
+        energy_multiplier: Option<f64>,
+    ) {
         let secs = w.game_time.get_game_world_seconds_since_last_update();
         self.update_for(c, w.sandbox_bool("Nutrition"), secs, energy_multiplier);
     }

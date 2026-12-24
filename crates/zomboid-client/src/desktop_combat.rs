@@ -11,7 +11,7 @@ use zomboid_engine::{
             action::action_group::ActionGroups,
             body_damage::{
                 body_part::BodySandbox,
-                body_update::{LiveWoundFacts, LiveWoundOutcome},
+                body_update::LiveWoundFacts,
                 zombie_attack::{
                     self, AttackSide, ZombieAttackFacts, ZombieContactFacts, ZombieDefenseFacts,
                 },
@@ -116,8 +116,7 @@ pub(super) struct DesktopCombat {
     pub(super) actors: Vec<Option<IsoZombie>>,
     pub(super) live: bool,
     pub(super) suspended: std::collections::HashSet<usize>,
-    hours_survived: f64,
-    wound_effects: Option<LiveWoundOutcome>,
+    pub(super) hours_survived: f64,
     pub(super) climate: Option<zomboid_engine::zombie::iso::weather::climate_live::LiveClimate>,
     /// `IsoWorld.isHydroPowerOn()` of the loaded world
     pub(super) power_grid: bool,
@@ -1164,7 +1163,7 @@ impl DesktopPlayer {
     fn wound_facts(&self, time: PlayerFrameTime) -> LiveWoundFacts {
         let p = &self.controller.player;
         let s = self.assets.inventory_sandbox();
-        let effects = self.combat.wound_effects;
+        let effects = p.effects;
         LiveWoundFacts {
             multiplier: time.multiplier,
             thirty_fps_multiplier: time.thirty_fps_multiplier,
@@ -1176,33 +1175,9 @@ impl DesktopPlayer {
             prone_to_illness: p.has_trait("ProneToIllness"),
             asleep: p.asleep,
             current_square: p.current_square.is_some(),
-            reduce_infection_power: effects.map_or(0.0, |o| o.reduce_infection_power),
-            pain_effect: effects.map_or(0.0, |o| o.pain_effect),
+            reduce_infection_power: effects.reduce_infection_power,
+            pain_effect: effects.pain_effect,
             ..Default::default()
-        }
-    }
-
-    pub(super) fn prepare_live_wounds(&mut self, time: PlayerFrameTime) {
-        if !self.combat.live || self.controller.player.is_dead() {
-            return;
-        }
-        // GameTime.update: local player's survival hours accumulate by the
-        // actual game-day duration, independent of world age.
-        let minutes = 30.0 / time.delta_minutes_per_day;
-        match crate::session_ui::world_time() {
-            Some((_, t)) => self.combat.hours_survived = t.hours_survived,
-            None => {
-                self.combat.hours_survived += (1.0 / minutes / 60.0 * time.multiplier / 2.0) as f64;
-            }
-        }
-        if self.ordinary_wound_clothing() {
-            self.controller.set_live_wound_facts(self.wound_facts(time));
-        }
-    }
-
-    pub(super) fn finish_live_wounds(&mut self) {
-        if let Some(o) = self.controller.take_live_wound_outcome() {
-            self.combat.wound_effects = Some(o);
         }
     }
 
@@ -1480,7 +1455,8 @@ impl DesktopPlayer {
         let updated =
             p.body_damage
                 .tick_live_wounds(&mut p.stats, &p.moodles, &mut self.rng, wound)?;
-        self.combat.wound_effects = Some(updated);
+        p.effects.reduce_infection_power = updated.reduce_infection_power;
+        p.effects.pain_effect = updated.pain_effect;
         if let Some(actor) = self.combat.actors.get_mut(id).and_then(Option::as_mut) {
             actor.sp.attack_did_damage = out.attack_did_damage;
             actor.sp.hit_dir = zomboid_engine::zombie::iso::vector2::Vector2::new(

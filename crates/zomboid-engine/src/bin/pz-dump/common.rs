@@ -5151,7 +5151,7 @@ pub fn body(root: &Path, cases: &Path) -> Result<String, String> {
     use zomboid_engine::se::krka::kahlua::vm::object::Object;
     use zomboid_engine::zombie::characters::body_damage::body_fields::{
         body_field, char_field, node_field, part_field, thermo_field, BODY_FIELDS, CHAR_FIELDS,
-        NODE_FIELDS, PART_FIELDS, THERMO_FIELDS,
+        EFFECT_FIELDS, NODE_FIELDS, PART_FIELDS, THERMO_FIELDS,
     };
     use zomboid_engine::zombie::characters::body_damage::body_sim::{BodyWorld, PlayerBody};
     use zomboid_engine::zombie::characters::stats::{CharacterStat, ALL_STATS};
@@ -5249,7 +5249,7 @@ pub fn body(root: &Path, cases: &Path) -> Result<String, String> {
                 _ => {}
             }
         }
-        world.climate = climate;
+        world.climate = climate.into();
         let mut pl = PlayerBody::new(world);
         // the headless player the probe builds: outdoors on (8280, 11670, 0), no `square` field, nothing carried
         pl.ch.current_square = Some(SquareFacts {
@@ -5258,7 +5258,10 @@ pub fn body(root: &Path, cases: &Path) -> Result<String, String> {
             z: 0,
         });
         pl.ch.bed_type = "averageBed".to_string();
-        pl.ch.sleep_blocked = true;
+        let single_player = opt("sp", "0") == "1";
+        pl.world.server = !single_player;
+        pl.ch.is_local_instance = single_player;
+        pl.ch.sleep_blocked = !single_player;
         for (k, v) in &o {
             match k.as_str() {
                 _ if k.starts_with("stat.") => {
@@ -5288,6 +5291,7 @@ pub fn body(root: &Path, cases: &Path) -> Result<String, String> {
                 "delay" => pl.ch.delay_to_actually_sleep = parse_f(v)?,
                 "fitness" => pl.ch.perk_fitness = v.parse().map_err(|e| format!("fitness: {e}"))?,
                 "sleep" => pl.ch.sleep_blocked = v != "1",
+                "lastsq" => pl.ch.last_square_same = v == "1",
                 "sqfield" => pl.ch.square_field_set = v == "1",
                 "strength" => {
                     pl.ch.perk_strength = v.parse().map_err(|e| format!("strength: {e}"))?
@@ -5346,6 +5350,16 @@ pub fn body(root: &Path, cases: &Path) -> Result<String, String> {
                         sq.in_room = v == "1";
                     }
                 }
+                // HumanVisual.setBlood keeps a byte
+                "blood" => {
+                    pl.ch.total_blood = f32::from((parse_f(v)? * 255.0) as u8) / 255.0;
+                }
+                // the room of a loaded chunk has no squares in its list
+                "room" if v == "1" => pl.ch.room_size = 0,
+                "room" => {}
+                "roomsize" => {
+                    pl.ch.room_size = v.parse().map_err(|e| format!("roomsize: {e}"))?;
+                }
                 "roof" => {
                     if let Some(sq) = pl.ch.current_square.as_mut() {
                         sq.have_roof = v == "1";
@@ -5360,12 +5374,13 @@ pub fn body(root: &Path, cases: &Path) -> Result<String, String> {
                     || matches!(
                         k,
                         "mult"
+                            | "sp"
+                            | "clock"
                             | "mpd"
                             | "temp"
                             | "wind"
                             | "daylight"
                             | "night"
-                            | "room"
                             | "rain"
                             | "humidity"
                             | "tod"
@@ -5411,7 +5426,7 @@ pub fn body(root: &Path, cases: &Path) -> Result<String, String> {
         let sq = pl.ch.current_square;
         let _ = writeln!(
             sb,
-            "FACTS inroom={} z={} hydro={} capw={} maxw={} lastsq={} vehicle={} building={} toxic={} sleepblock={} allasleep={} instance={} heatsources=0 airtemp={} airwind={} windchill={} fitnessperk={} strperk={} hours={:x} corpses={} cdm={} mwbase={} mwdelta={} roof={} health={} allowsprint={} movespeed={} rain={} humidity={}",
+            "FACTS inroom={} z={} hydro={} capw={} maxw={} lastsq={} vehicle={} building={} toxic={} sleepblock={} allasleep={} instance={} heatsources=0 airtemp={} airwind={} windchill={} fitnessperk={} strperk={} hours={:x} corpses={} cdm={} mwbase={} mwdelta={} roof={} health={} allowsprint={} movespeed={} rain={} humidity={} rsize={}",
             u8::from(sq.is_some_and(|s| s.in_room)),
             sq.map_or(0, |s| s.z),
             u8::from(pl.world.hydro_power_on),
@@ -5439,11 +5454,34 @@ pub fn body(root: &Path, cases: &Path) -> Result<String, String> {
             u8::from(pl.ch.allow_sprint),
             hx(pl.ch.move_speed),
             hx(pl.world.climate.get_rain_intensity()),
-            hx(pl.world.climate.get_humidity())
+            hx(pl.world.climate.get_humidity()),
+            pl.ch.room_size
         );
+        let clock = opt("clock", "0") == "1";
         for n in 1..=ticks {
+            if clock {
+                let gt = &mut pl.world.game_time;
+                let hours = gt.get_game_world_seconds_since_last_update() / 3600.0;
+                gt.last_time_of_day = gt.time_of_day;
+                gt.time_of_day += hours;
+                if gt.time_of_day >= 24.0 {
+                    gt.time_of_day -= 24.0;
+                    gt.nights_survived += 1;
+                }
+                pl.ch.hours_survived += f64::from(hours);
+            }
             for r in &run {
                 match *r {
+                    "update" => {
+                        pl.update_until_drinking()?;
+                        pl.finish_update();
+                        // BloodClothingType.addDirt on bare skin: one draw for each patch that goes through every layer
+                        for (count, all_layers) in std::mem::take(&mut pl.ch.dirt) {
+                            for _ in 0..if all_layers { count } else { 0 } {
+                                pl.world.rand.next_bool(95);
+                            }
+                        }
+                    }
                     "nutrition" => pl.update_nutrition(),
                     "calc" => pl.calculate_stats()?,
                     "moodles" => pl.update_moodles()?,
@@ -5542,6 +5580,12 @@ pub fn body(root: &Path, cases: &Path) -> Result<String, String> {
                             }
                             sb.push_str(" |");
                             for name in CHAR_FIELDS {
+                                let _ = write!(sb, " {}", char_field(&mut pl.ch, name)?.show());
+                            }
+                        }
+                        "effects" => {
+                            sb.push_str(" effects");
+                            for name in EFFECT_FIELDS {
                                 let _ = write!(sb, " {}", char_field(&mut pl.ch, name)?.show());
                             }
                         }

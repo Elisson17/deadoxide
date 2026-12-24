@@ -11,10 +11,11 @@
     clippy::if_same_then_else
 )]
 use super::body_part_type;
-use super::body_sim::PlayerBody;
+use super::body_sim::{PlayerBody, Sneeze};
 use super::metabolics::Metabolics;
 use super::thermoregulator::ThermoInputs;
 use crate::java;
+use crate::zombie::characters::moodles::moodle_stat::MoodleStat;
 use crate::zombie::characters::stats::CharacterStat;
 use crate::zombie::core::math::pz_math;
 use crate::zombie::scripting::objects::moodle_type::MoodleType;
@@ -25,14 +26,14 @@ fn not_ported(what: &str) -> String {
     format!("not ported: {what}")
 }
 
-impl PlayerBody {
-    fn wound_stage(&mut self) -> WoundTick<'_, Box<dyn crate::java::JavaRandom>> {
+impl<G: java::JavaRandom> PlayerBody<G> {
+    fn wound_stage(&mut self) -> WoundTick<'_, G> {
         // The headless body oracle uses a dedicated server; the zombie-attack
         // oracle uses single-player with the original 60 FPS lock.
         let facts = LiveWoundFacts {
             multiplier: self.mult_f(),
             thirty_fps_multiplier: self.thirty_fps(),
-            lock_fps: 60.0,
+            lock_fps: self.world.lock_fps,
             hours_survived: self.ch.hours_survived,
             mortality: self.world.sandbox_int("ZombieLore.Mortality"),
             injury_severity: self.injury_severity(),
@@ -260,7 +261,7 @@ impl PlayerBody {
             if month_survived > 5 {
                 month_survived = 5;
             }
-            delta += self.body.panic_reduction_value * month_survived as f32;
+            delta += self.body.panic_reduction_value * month_survived as f32 * self.thirty_fps();
             if self.ch.asleep {
                 delta *= 2.0;
             }
@@ -324,7 +325,10 @@ impl PlayerBody {
         if self.world.sandbox_int("DecayingCorpseHealthImpact") != 1 {
             let mut rate = self.get_sickness_from_corpses_rate(self.ch.corpse_count);
             if rate > 0.0 {
-                // getCorpseSicknessDefense of a character wearing nothing: 0
+                let defense = self.ch.corpse_sickness_defense;
+                if defense > 0.0 {
+                    rate *= java::math_max_f32(0.0, 1.0 - defense / 100.0);
+                }
                 if self.ch.has_trait("Resilient") {
                     rate *= 0.75;
                 } else if self.ch.has_trait("ProneToIllness") {
@@ -394,6 +398,16 @@ impl PlayerBody {
         discomfort_mod += wet_mod;
         discomfort_mod += vehicle_mod;
         discomfort_mod *= drunk_mod;
+        if let (Some(panic), Some(discomfort)) = (
+            MoodleStat::get(MoodleType::Panic),
+            MoodleStat::get(MoodleType::Uncomfortable),
+        ) {
+            if self.stats.get(CharacterStat::Panic) >= panic.moderate {
+                // panickedDiscomfortCap
+                let cap = (discomfort.lowest - 1.0) / 100.0;
+                discomfort_mod = java::math_min_f32(cap, discomfort_mod);
+            }
+        }
         let discomfort_target = pz_math::clamp(discomfort_mod, 0.0, 1.0) * 100.0;
         let mut step = 0.005f32 * self.mult_f();
         if discomfort_target > self.stats.get(CharacterStat::Discomfort) {
@@ -434,7 +448,7 @@ impl PlayerBody {
         if self.ch.asleep {
             return Ok(());
         }
-        let g = |s: &PlayerBody, n: &str| s.world.globals.field(n);
+        let g = |s: &Self, n: &str| s.world.globals.field(n);
         let mult = f64::from(self.mult_f());
         let in_room = self.ch.current_square.is_some_and(|s| s.in_room);
         if !in_room && !(self.ch.idle_square_time >= 1800.0) {
@@ -510,7 +524,7 @@ impl PlayerBody {
     }
 
     /// zombie.characters.BodyDamage.BodyDamage.UpdateCold
-    fn update_cold(&mut self) -> R {
+    fn update_cold(&mut self) {
         if self.body.has_a_cold {
             let mut recovering = true;
             let in_room = self.ch.current_square.is_some_and(|s| s.in_room);
@@ -573,7 +587,7 @@ impl PlayerBody {
             {
                 self.body.time_to_sneeze_or_cough -= 1.0;
                 if self.body.time_to_sneeze_or_cough <= 0.0 {
-                    return Err(not_ported("BodyDamage.TriggerSneezeCough (a sound)"));
+                    self.trigger_sneeze_cough();
                 }
             }
         } else if self.ch.has_trait("Smoker") {
@@ -591,7 +605,7 @@ impl PlayerBody {
                         .get_game_world_seconds_since_last_update();
                     self.body.time_to_sneeze_or_cough -= g;
                     if self.body.time_to_sneeze_or_cough <= 0.0 {
-                        return Err(not_ported("BodyDamage.TriggerSneezeCough (a sound)"));
+                        self.trigger_sneeze_cough();
                     }
                 }
             } else {
@@ -600,7 +614,53 @@ impl PlayerBody {
                     43200.0 + self.world.rand.next(129600 - 43200) as f32;
             }
         }
-        Ok(())
+    }
+
+    /// zombie.characters.BodyDamage.BodyDamage.TriggerSneezeCough: the tissue used and the noise are the owner's
+    /// (`CharCtx.sneeze`)
+    fn trigger_sneeze_cough(&mut self) {
+        if self.body.sneeze_cough_active > 0 {
+            return;
+        }
+        let cold = self.lvl(MoodleType::HasACold);
+        let smoker = cold < 1 && self.ch.has_trait("Smoker");
+        self.body.sneeze_cough_active = if self.world.rand.next(100) > 50 && !smoker {
+            1
+        } else {
+            2
+        };
+        if cold == 2 {
+            self.body.sneeze_cough_active = 1;
+        }
+        // sneezeCoughDelay
+        self.body.sneeze_cough_time = 25;
+        let timer = match cold {
+            4 => Some((200, 300)),
+            3 => Some((300, 600)),
+            2 => Some((600, 800)),
+            _ if smoker => Some((43200, 129600)),
+            _ => None,
+        };
+        if let Some((min, max)) = timer {
+            self.body.time_to_sneeze_or_cough = (min + self.world.rand.next(max - min)) as f32;
+        }
+        let (radius, volume) = if self.body.sneeze_cough_active == 1 {
+            (20, 25)
+        } else {
+            (35, 40)
+        };
+        let muffled = self.ch.tissue_in_hand;
+        if muffled {
+            self.body.sneeze_cough_active += 2;
+        }
+        self.ch.sneeze = Some(Sneeze {
+            muffled,
+            radius,
+            volume,
+        });
+        if self.world.server && matches!(self.body.sneeze_cough_active, 1 | 3) {
+            self.world.rand.next(2);
+        }
     }
 
     /// zombie.characters.BodyDamage.BodyDamage.UpdateWetness
@@ -780,14 +840,7 @@ impl PlayerBody {
                 running,
                 sneaking: self.ch.sneaking,
                 current_speed: self.ch.current_speed,
-                attacking: if self.ch.attacking {
-                    return Err(
-                        "not ported: Thermoregulator.updateMetabolicRate while attacking (no weapon here)"
-                            .into(),
-                    );
-                } else {
-                    None
-                },
+                attacking: self.ch.attacking.then_some(self.ch.attack_weapon),
                 fitness_exercise: self.ch.fitness_exercise,
             };
             t.update(&mut i)
@@ -823,7 +876,7 @@ impl PlayerBody {
         self.update_thermoregulator()?;
         self.update_dragging_corpse();
         self.update_wetness()?;
-        self.update_cold()?;
+        self.update_cold();
         self.update_boredom()?;
         self.update_strength();
         self.update_panic_state()?;

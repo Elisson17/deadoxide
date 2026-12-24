@@ -1,7 +1,7 @@
 //! zombie.characters.Moodles.Moodle: one moodle and the rule that turns the character's state into its level.
 use super::moodle_stat::MoodleStat;
 use crate::zombie::characters::body_damage::body_damage::BodyDamage;
-use crate::zombie::characters::body_damage::body_sim::{BodyWorld, CharCtx};
+use crate::zombie::characters::body_damage::body_sim::CharCtx;
 use crate::zombie::characters::stats::{CharacterStat, Stats};
 use crate::zombie::scripting::objects::moodle_type::MoodleType;
 
@@ -40,7 +40,10 @@ pub struct MoodleCtx<'a> {
     pub stats: &'a Stats,
     pub body: &'a BodyDamage,
     pub ch: &'a mut CharCtx,
-    pub world: &'a BodyWorld,
+    /// `Temperature.getWindChillAmountForPlayer`
+    pub wind_chill: f32,
+    /// the sandbox's `DecayingCorpseHealthImpact`
+    pub corpse_health_impact: i32,
 }
 
 fn threshold(t: MoodleType) -> Result<MoodleStat, String> {
@@ -479,7 +482,7 @@ impl Moodle {
             }
         }
         if t == T::Windchill {
-            let amount = c.ch.wind_chill_amount(c.world);
+            let amount = c.wind_chill;
             let s = threshold(T::Windchill)?;
             if amount > s.highest {
                 level = LOW_LEVEL;
@@ -513,7 +516,7 @@ impl Moodle {
                     "not ported: Moodle NOXIOUS_SMELL in a toxic building (isProtectedFromToxic)"
                         .into(),
                 );
-            } else if c.world.sandbox_int("DecayingCorpseHealthImpact") != 1 {
+            } else if c.corpse_health_impact != 1 {
                 let rate = c.ch.corpse_sickness_rate;
                 if rate > 0.0 {
                     let s = threshold(T::NoxiousSmell)?;
