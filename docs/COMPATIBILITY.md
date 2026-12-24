@@ -4368,6 +4368,9 @@ Also new in the played game, each from its Java class:
   `onIdlePerformFidgets`: `sh tools/oracle.sh idlefidget`, 25,200 cases). Which state follows which is checked by tests on the game's graph
   and clips (`real_player_asset_sitting_and_emotes`, `real_player_asset_idle_fidgets`), not by an oracle.
 
+Seen in the window (a copy of a save, 1280x720, `--menu --menu-save anim --menu-lua <script> --capture-frames`, 1100 frames): sitting down,
+getting up, clapping, burpees and an apple in the hand, no error of the player. The fights were run in the client's tick, not in the window.
+
 - NOT PORTED: ragdolls (the original can use one for a shot zombie, a fall and a death; the port plays the clips); the mask of an
   `ItemReplacement` and the smart textures of a held or attached item (a dish's colour, blood, dirt), the weapon parts on an attached gun; the
   items attached to zombies; warming the hands at a fire (`PlayerSitOnGroundState.checkFire`); sitting on furniture and lying on a bed; sneezing
@@ -4380,4 +4383,5 @@ Also new in the played game, each from its Java class:
   clips no animation uses); the live reload of `AdvancedAnimator.checkModifiedFiles`; the vehicle lights of `ModelManager.update`.
 - UNKNOWN: whether the original player's bone poses during a timed action's sub-layer equal the port's (each clip and the masked blend have
   their own oracles, `bonepose` and `maskedpose`; the whole is not compared); the prop bones turn 50 to 174 degrees in a tick when push-ups,
-  sit-ups and barbell curls end, not compared with the original.
+  sit-ups and barbell curls end, not compared with the original; the getting-up details
+  `getUpQuick` and `SurfaceStandUp`; the animated objects of the world (trees in the wind, doors), not examined here.

@@ -7046,7 +7046,7 @@ mod tests {
                 };
                 let ticked = c
                     .begin_tick_with_contacts(
-                        input.clone(),
+                        input,
                         &rates,
                         time,
                         &mut rand,
@@ -7452,7 +7452,7 @@ mod tests {
                     ..Default::default()
                 };
                 for _ in 0..60 {
-                    c.begin_tick(input.clone(), &MovementRateInputs::default(), time)
+                    c.begin_tick(input, &MovementRateInputs::default(), time)
                         .unwrap();
                     c.finish_tick(time, false, &mut rand).unwrap();
                 }
