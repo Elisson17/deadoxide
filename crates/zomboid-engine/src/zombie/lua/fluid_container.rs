@@ -1004,7 +1004,7 @@ pub(super) fn can_transfer(
 }
 
 /// The FluidContainer of an item; None without one
-fn live_of(s: &Rc<JavaStatics>, item: &Rc<dyn Userdata>) -> Result<Option<Live>, Fail> {
+pub(super) fn live_of(s: &Rc<JavaStatics>, item: &Rc<dyn Userdata>) -> Result<Option<Live>, Fail> {
     let c = saved_fluid(s, item)?;
     c.map(|c| Live::new(s, c)).transpose()
 }

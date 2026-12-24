@@ -165,7 +165,7 @@ fn luaitems(
         let client = client.ok_or("no client startup")?;
         reseed(&client);
     }
-    if matches!(case, "luatreatment" | "luacraft" | "luabuild") {
+    if matches!(case, "luatreatment" | "luacraft" | "luabuild" | "luaitemfields") {
         let f = Object::Function(Rc::new(Global("reseed", s.lm.statics.clone())));
         KahluaTableImpl::rawset(&s.lm.env, Object::str("reseed"), f);
     }
@@ -223,6 +223,9 @@ pub fn route(a: &[String]) -> Option<Result<String, String>> {
                     | "luacraft"
                     | "luabuild"
                     | "luaexercise"
+                    | "luaitemfields"
+                    | "luamapstyle"
+                    | "luarole"
                     | "forageinit"
                     | "itemtooltip"
             ) =>

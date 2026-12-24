@@ -81,7 +81,7 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
     Some(match (class, name) {
         (CLASS, "getInstance") => |s, t, cf, n| {
             want_args(n, false, 0)?;
-            let v = instance(s, &mut || map_all_known(s, t))?;
+            let v = get_instance(s, t)?;
             ret(cf, Object::Userdata(v))
         },
         (CLASS, "Reset") => |s, _, _, n| {
@@ -91,6 +91,14 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
         },
         _ => return None,
     })
+}
+
+/// `WorldMapVisited.getInstance()` as Lua's calls reach it
+pub(super) fn get_instance(
+    s: &Rc<JavaStatics>,
+    t: &mut crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread,
+) -> Result<Rc<WorldMapVisitedObject>, Fail> {
+    instance(s, &mut || map_all_known(s, t))
 }
 
 /// SandboxOptions.map.mapAllKnown

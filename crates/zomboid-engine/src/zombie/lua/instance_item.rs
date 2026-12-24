@@ -11,7 +11,7 @@ use super::exposed_inventory_item::moveable_texture;
 use super::exposed_inventory_item::{question_texture, try_get_texture};
 use super::exposed_methods::{hash, npe, ret, ret_bool, ret_int, string_arg, this, want_args};
 use super::exposed_sprites::with_sprites;
-use super::exposer::{class_named, Fail, Imp, JavaStatics};
+use super::exposer::{class_named, Fail, Imp, JavaEnum, JavaStatics};
 use super::item_on_create::own_texture;
 use super::item_place::{loose_item, not_ported};
 use super::new_game_player::create_item_seeded;
@@ -408,6 +408,8 @@ pub enum HashSetObject {
     SplitCsv(Rc<dyn Userdata>, usize),
     /// Item.forageFocusCategories of the item script
     ForageFocus(usize),
+    /// Role.capabilities of a role, as the names of the constants
+    Capabilities(Rc<dyn Userdata>),
 }
 
 impl HashSetObject {
@@ -427,6 +429,14 @@ impl HashSetObject {
             HashSetObject::ForageFocus(index) => {
                 let items = s.state.forage_items.borrow();
                 items.get(index).map(|i| i.1.clone()).unwrap_or_default()
+            }
+            HashSetObject::Capabilities(role) => {
+                let role = role
+                    .as_any()
+                    .downcast_ref::<super::exposed_role::RoleObject>();
+                let set = role.ok_or_else(npe)?.capabilities.borrow();
+                // a null among them as an empty name
+                set.iter().map(|c| c.unwrap_or("").to_string()).collect()
             }
         })
     }
@@ -451,12 +461,26 @@ pub(super) fn instance_method(class: &str, name: &str) -> Option<Imp> {
         return None;
     }
     Some(match name {
-        // HashSet.contains(Object): only a string can be in it
+        // HashSet.contains(Object): only a string can be in it, or a Capability in a role's
         "contains" => |s, _, cf, n| {
             want_args(n, true, 1)?;
             let u = this::<HashSetObject>(cf)?;
             let set = u.as_any().downcast_ref::<HashSetObject>();
-            let set = set.ok_or_else(npe)?.elements(s)?;
+            let set = set.ok_or_else(npe)?;
+            if let HashSetObject::Capabilities(_) = set {
+                let of = |e: &JavaEnum| e.class.name == "zombie.characters.Capability";
+                let name = match cf.get(1) {
+                    Object::Nil => Some(""),
+                    Object::Userdata(u) => {
+                        let e = u.as_any().downcast_ref::<JavaEnum>();
+                        e.filter(|e| of(e)).map(|e| e.name)
+                    }
+                    _ => None,
+                };
+                let set = set.elements(s)?;
+                return ret_bool(cf, name.is_some_and(|n| set.contains(n)));
+            }
+            let set = set.elements(s)?;
             let found = matches!(cf.get(1), Object::String(_))
                 && string_arg(cf, 1)?.is_some_and(|x| set.contains(&x));
             ret_bool(cf, found)
