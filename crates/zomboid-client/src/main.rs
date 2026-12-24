@@ -182,7 +182,7 @@ fn prefetch_world(
 }
 
 /// The World Streamer worker of a scene: the one that makes, fills and writes the chunks of a new world with
-/// `persist_worldgen`, else one that only reads.
+/// `persist_worldgen`, else one that only reads (and fills the corpses of a saved game).
 #[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
 fn spawn_world_streamer(
     root: &std::path::Path,
@@ -198,13 +198,14 @@ fn spawn_world_streamer(
     menu: Option<scene::MenuWorld>,
 ) -> Result<AsyncWorldStreamer, String> {
     let root = root.to_path_buf();
-    if !persist_worldgen {
-        let save = save.map(std::path::Path::to_path_buf);
+    let Some(save) = save.map(std::path::Path::to_path_buf) else {
+        if persist_worldgen {
+            return Err("missing --save directory".into());
+        }
         return AsyncWorldStreamer::spawn_with_menu(
-            root, save, player, radius, false, pages, metadata, menu,
+            root, None, player, radius, false, pages, metadata, menu,
         );
-    }
-    let save = save.ok_or("missing --save directory")?.to_path_buf();
+    };
     let mut sandbox = zomboid_engine::zombie::sandbox_options::SandboxOptions::new();
     if let Ok(bytes) = std::fs::read(save.join("map_sand.bin")) {
         sandbox.load(&bytes)?;
@@ -220,7 +221,15 @@ fn spawn_world_streamer(
         cache_dir: cache_dir.map_or_else(|| save.to_string_lossy().into_owned(), str::to_owned),
     };
     AsyncWorldStreamer::spawn_new_world(
-        root, save, player, radius, pages, metadata, menu, new_world,
+        root,
+        save,
+        player,
+        radius,
+        persist_worldgen,
+        pages,
+        metadata,
+        menu,
+        new_world,
     )
 }
 

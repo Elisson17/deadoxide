@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use zomboid_engine::zombie::game_time::GameTime;
 use zomboid_engine::zombie::inventory::item_container::ItemContainer;
 use zomboid_engine::zombie::iso::iso_directions::IsoDirections;
+use zomboid_engine::zombie::iso::objects::iso_dead_body::IsoDeadBody;
 use zomboid_engine::zombie::sandbox_options::SandboxOptions;
 use zomboid_scene::async_stream::{AsyncWorldStreamer, Completion, NewWorld};
 use zomboid_scene::new_chunk_loot::NewChunkLoot;
@@ -224,6 +225,7 @@ fn the_worker_of_a_new_world_fills_and_saves_it() {
         save.clone(),
         PLAYER,
         2,
+        true,
         None,
         None,
         None,
@@ -277,22 +279,10 @@ fn the_worker_of_a_new_world_fills_and_saves_it() {
     remove(&save);
 }
 
-/// A corpse's loot is rolled once, what Lua takes from it leaves it, and the save keeps both.
-#[test]
-fn a_looted_corpse_is_saved() {
+/// A zombie dressed as a policeman, dead at the player's feet and not looked into yet; each `i` another one.
+fn dead(i: usize) -> IsoDeadBody {
     use zomboid_engine::zombie::iso::iso_moving_object::IsoMovingObject;
-    use zomboid_engine::zombie::iso::objects::iso_dead_body::IsoDeadBody;
-    use zomboid_engine::zombie::lua::exposed_doors::WorldRequest;
-    let Some((root, save)) = new_world("persist-corpse") else {
-        return;
-    };
-    let mut scene = load(&root, &save);
-    let cache = save.to_string_lossy().into_owned();
-    let mut loot = NewChunkLoot::load(&root, &cache, SandboxOptions::new()).expect("distributions");
-    let clock = GameTime::default();
-    let square = (PLAYER.0 as i32, PLAYER.1 as i32, 0);
-    let chunk = (square.0.div_euclid(8), square.1.div_euclid(8));
-    let dead = |i: usize| IsoDeadBody {
+    IsoDeadBody {
         moving: IsoMovingObject::at(PLAYER.0, PLAYER.1, 0.0),
         female: i.is_multiple_of(2),
         was_zombie: true,
@@ -319,7 +309,22 @@ fn a_looted_corpse_is_saved() {
         fake_dead: false,
         ragdoll_fall: false,
         died_bone_transforms: Vec::new(),
+    }
+}
+
+/// A corpse's loot is rolled once, what Lua takes from it leaves it, and the save keeps both.
+#[test]
+fn a_looted_corpse_is_saved() {
+    use zomboid_engine::zombie::lua::exposed_doors::WorldRequest;
+    let Some((root, save)) = new_world("persist-corpse") else {
+        return;
     };
+    let mut scene = load(&root, &save);
+    let cache = save.to_string_lossy().into_owned();
+    let mut loot = NewChunkLoot::load(&root, &cache, SandboxOptions::new()).expect("distributions");
+    let clock = GameTime::default();
+    let square = (PLAYER.0 as i32, PLAYER.1 as i32, 0);
+    let chunk = (square.0.div_euclid(8), square.1.div_euclid(8));
     for i in 0..8 {
         let drop = scene::corpses::CorpseDrop {
             at: square,
@@ -445,5 +450,72 @@ fn a_built_object_is_saved() {
         assert_eq!(state(&scene, air), [(100, 500, true, 1, 50)]);
         assert_eq!(scene.square(ground).expect("it").objects.len(), before + 1);
     }
+    remove(&save);
+}
+
+/// A continued game's worker fills no chunk, but the corpses there have their loot when they are looked into.
+#[test]
+fn a_continued_game_gives_a_corpse_its_loot() {
+    use zomboid_engine::zombie::lua::exposed_doors::WorldRequest;
+    let Some((root, save)) = new_world("continued-corpse") else {
+        return;
+    };
+    let new_world = NewWorld {
+        sandbox: SandboxOptions::new(),
+        clock: GameTime::default(),
+        cache_dir: save.to_string_lossy().into_owned(),
+    };
+    let (own, at) = (save.clone(), PLAYER);
+    let mut worker = AsyncWorldStreamer::spawn_new_world(
+        root.clone(),
+        own,
+        at,
+        2,
+        false,
+        None,
+        None,
+        None,
+        new_world,
+    )
+    .expect("worker");
+    let square = (at.0 as i32, at.1 as i32, 0);
+    let chunk = (square.0.div_euclid(8), square.1.div_euclid(8));
+    for i in 0..8 {
+        let body = dead(i);
+        let place = body.place();
+        worker
+            .add_corpse(scene::corpses::CorpseDrop {
+                at: square,
+                body,
+                garments: Vec::new(),
+                seed: 1,
+            })
+            .expect("a corpse");
+        let look = WorldRequest::FillCorpse { at: square, place };
+        worker.set_object(look).expect("a look into it");
+    }
+    let mut scene =
+        scene::load_streaming_mirror(&root, Some(&save), at.0, at.1, 2, false, None, None, None)
+            .expect("mirror");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    let explored = |scene: &Scene| {
+        let all = scene.corpses(chunk).filter_map(|b| b.container.as_ref());
+        let all: Vec<_> = all.filter(|c| c.explored).map(|c| c.items.len()).collect();
+        all
+    };
+    while explored(&scene).len() < 8 {
+        assert!(std::time::Instant::now() < deadline, "no answer");
+        for c in worker.poll() {
+            match c {
+                Completion::Prepared(s) => drop(scene.accept_stream_snapshot(s).expect("snapshot")),
+                Completion::Failed(e) => panic!("{e}"),
+                _ => {}
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(explored(&scene).iter().sum::<usize>() > 0, "all are empty");
+    assert!(containers(&scene).is_empty(), "its chunks are left alone");
+    drop(worker);
     remove(&save);
 }

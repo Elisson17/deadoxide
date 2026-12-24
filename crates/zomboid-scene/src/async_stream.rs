@@ -221,13 +221,15 @@ impl AsyncWorldStreamer {
         )
     }
 
-    /// A worker that makes and writes the chunks of a new world, fills their containers and keeps what changes in them.
+    /// A worker that makes and writes the chunks of a new world, fills their containers and keeps what changes in them;
+    /// without `persist_worldgen` (a continued game) one that only gives the corpses their loot.
     #[allow(clippy::too_many_arguments)]
     pub fn spawn_new_world(
         root: PathBuf,
         save: PathBuf,
         player: (f32, f32),
         radius: i32,
+        persist_worldgen: bool,
         shared: Option<SharedDecodedPages>,
         metadata: Option<SharedWorldMetadata>,
         menu: Option<MenuWorld>,
@@ -238,7 +240,7 @@ impl AsyncWorldStreamer {
             Some(save),
             player,
             radius,
-            true,
+            persist_worldgen,
             shared,
             metadata,
             menu,
@@ -882,28 +884,34 @@ fn handle_command(
 struct Filler {
     /// `None` when the distribution tables could not be made: the containers stay away, the world still runs.
     loot: Option<NewChunkLoot>,
+    /// What the tables are made of, until they are first needed: a continued game that looks into no corpse has none.
+    tables: Option<(PathBuf, NewWorld)>,
     clock: GameTime,
 }
 
 impl Filler {
     fn new(root: &std::path::Path, w: NewWorld) -> Self {
-        let started = std::time::Instant::now();
-        let loot = match NewChunkLoot::load(root, &w.cache_dir, w.sandbox) {
-            Ok(l) => Some(l),
-            Err(e) => {
-                log::error!("loot tables: {e:#}");
-                None
-            }
-        };
-        log::info!("loot tables in {:.2}s", started.elapsed().as_secs_f64());
         Filler {
-            loot,
-            clock: w.clock,
+            loot: None,
+            clock: w.clock.clone(),
+            tables: Some((root.to_path_buf(), w)),
         }
+    }
+
+    fn load_tables(&mut self) {
+        let Some((root, w)) = self.tables.take() else {
+            return;
+        };
+        let started = std::time::Instant::now();
+        self.loot = NewChunkLoot::load(&root, &w.cache_dir, w.sandbox)
+            .inspect_err(|e| log::error!("loot tables: {e:#}"))
+            .ok();
+        log::info!("loot tables in {:.2}s", started.elapsed().as_secs_f64());
     }
 
     /// Whether a chunk changed.
     fn fill(&mut self, scene: &mut Scene, player: (f32, f32)) -> bool {
+        self.load_tables();
         let Some(loot) = &mut self.loot else {
             return false;
         };
@@ -935,9 +943,10 @@ fn fill_corpse(filler: &mut Option<Filler>, scene: &mut Scene, cmd: &Command) {
     let Command::Object(WorldRequest::FillCorpse { at, place }) = cmd else {
         return;
     };
-    let filler = filler
-        .as_mut()
-        .and_then(|f| Some((f.loot.as_mut()?, &f.clock)));
+    let filler = filler.as_mut().and_then(|f| {
+        f.load_tables();
+        Some((f.loot.as_mut()?, &f.clock))
+    });
     let Some((loot, clock)) = filler else {
         log::warn!("no loot tables: the corpse at {at:?} has only what it wore");
         return;
@@ -989,7 +998,7 @@ fn run_worker(
     );
     // a new world's containers are full in the first snapshot: the original loads its chunks before "click to start"
     let mut filler = new_world.map(|w| Filler::new(&root, w));
-    if let Some(f) = &mut filler {
+    if let Some(f) = filler.as_mut().filter(|_| persist_worldgen) {
         if f.fill(&mut scene, player) {
             f.save(&mut scene);
         }
@@ -1066,7 +1075,7 @@ fn run_worker(
                 if priority.is_some_and(|(wx, wy)| scene.stream_chunk_resident(wx, wy)) {
                     priority = None;
                 }
-                if let Some(f) = &mut filler {
+                if let Some(f) = filler.as_mut().filter(|_| persist_worldgen) {
                     f.fill(&mut scene, (x, y));
                     if report.unloaded > 0 {
                         f.save(&mut scene);
