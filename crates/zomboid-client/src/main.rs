@@ -312,6 +312,8 @@ struct PreparingWorld {
 }
 
 thread_local! {
+    /// The player of a continued game was not saved: the session's files would be of a later day than the player.
+    pub(crate) static PLAYER_NOT_SAVED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Set by the menu's flow while it asks the world scene to save and leave for the main menu; the scene clears it
     /// once it has saved.
     pub(crate) static TO_MENU: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -3316,7 +3318,10 @@ impl App {
                 player,
             ) {
                 Ok(()) => log::info!("saved the player"),
-                Err(e) => log::error!("the player was not saved: {e}"),
+                Err(e) => {
+                    log::error!("the player was not saved: {e}");
+                    PLAYER_NOT_SAVED.set(true);
+                }
             }
         }
     }

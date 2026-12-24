@@ -545,7 +545,7 @@ pub(super) fn player_method(name: &str) -> Option<Imp> {
                 return Err(npe());
             };
             let p = as_player(u)?;
-            let dead = p.health <= 0.0
+            let dead = p.health.get() <= 0.0
                 || p.player.borrow().character.body_damage.overall_body_health <= 0.0;
             ret_bool(cf, !dead)
         },

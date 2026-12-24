@@ -5005,6 +5005,12 @@ impl PlayerController {
         let animal = ["petanimal", "milkanimal", "shearanimal"];
         let mut others = request.others;
         others.retain(|(name, _)| !animal.contains(&name.as_str()));
+        for (name, value) in &others {
+            // IsoGameCharacter.setSitOnGround
+            if name == "sitonground" {
+                self.state.sit_on_ground = *value == SlotValue::Bool(true);
+            }
+        }
         self.state.session_variables.extend(others);
         if let Some(hands) = request.hands {
             self.state.hand_models = hands;
@@ -5073,6 +5079,11 @@ impl PlayerController {
         &self.state.hand_models
     }
 
+    /// IsoGameCharacter.isSitOnGround
+    pub fn is_sit_on_ground(&self) -> bool {
+        self.state.sit_on_ground
+    }
+
     /// What the fitness state and its animation did since the last call.
     pub fn exercise_news(&mut self) -> super::exercise::ExerciseNews {
         super::exercise::ExerciseNews {
@@ -5082,6 +5093,7 @@ impl PlayerController {
             force_stop: std::mem::take(&mut self.state.force_stop_action),
             stop_actions: std::mem::take(&mut self.state.stop_actions),
             others: std::mem::take(&mut self.state.shared_news),
+            emote: self.state.emote,
         }
     }
 

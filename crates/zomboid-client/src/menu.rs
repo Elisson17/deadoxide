@@ -1206,6 +1206,12 @@ impl Flow<'_, '_> {
 }
 
 fn save_session(session: &mut MenuSession) {
+    if crate::PLAYER_NOT_SAVED.take() {
+        eprintln!(
+            "ingame: the player was not saved, so the world's clock and state stay as they were"
+        );
+        return;
+    }
     for e in session.save_game() {
         eprintln!("ingame: saving the game: {e}");
     }

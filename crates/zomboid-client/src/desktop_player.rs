@@ -694,7 +694,16 @@ impl DesktopPlayer {
         let inv = &self.controller.player.inventory;
         let e = inv.equipment();
         let welding = self.pending_metal.is_some();
-        let hide = self.controller.fence_climb_pending_or_active()
+        use zomboid_engine::zombie::inventory::runtime::item::{ItemId, Kind};
+        let weapon = |id: Option<ItemId>| {
+            id.and_then(|id| inv.items().get(id))
+                .is_some_and(|i| matches!(i.kind, Kind::WindowTool | Kind::HandWeapon(_)))
+        };
+        // PlayerSitOnGroundState.enter: setHideWeaponModel unless a hand has a weapon
+        let sitting =
+            self.controller.is_sit_on_ground() && !weapon(e.primary()) && !weapon(e.secondary());
+        let hide = sitting
+            || self.controller.fence_climb_pending_or_active()
             || self.controller.rope_pending_or_active()
             || (self.controller.window_action_pending_or_active() && !welding);
         let key = (

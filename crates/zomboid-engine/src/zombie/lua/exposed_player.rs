@@ -31,7 +31,7 @@ pub struct IsoPlayerObject {
     /// `playerIndex` (0 for `new IsoPlayer(cell)`: the field's default)
     pub player_index: i32,
     /// IsoGameCharacter.health (`1.0F`, not saved)
-    pub health: f32,
+    pub health: std::cell::Cell<f32>,
     /// the CharacterInputComponent the constructor adds: `joypadBind` -1 until a joypad is bound (the port binds none)
     pub joypad_bind: i32,
     /// IsoGameCharacter.characterActions (`new Stack<>()`)
@@ -431,7 +431,7 @@ impl IsoPlayerObject {
         Rc::new_cyclic(|me| IsoPlayerObject {
             player: RefCell::new(player),
             player_index: 0,
-            health: 1.0,
+            health: std::cell::Cell::new(1.0),
             joypad_bind: -1,
             character_actions: Rc::new(StackObject::default()),
             away: Default::default(),
@@ -621,22 +621,16 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         // (BodyDamage.getHealth: getOverallBodyHealth)
         "isDead" => |_, _, cf, n| {
             want_args(n, true, 0)?;
-            player!(cf, p, {
-                let dead = p.health <= 0.0
-                    || p.player.borrow().character.body_damage.overall_body_health <= 0.0;
-                ret_bool(cf, dead)
-            })
+            player!(cf, p, ret_bool(cf, super::ingame_time::is_dead(p)))
         },
         // IsoPlayer.isDoingActionThatCanBeCancelled: a timed action or an emote. NOT PORTED: the other states that can be
         // cancelled (opening, closing, forcing or smashing a window): the session's player has no state machine
         "isDoingActionThatCanBeCancelled" => |_, _, cf, n| {
             want_args(n, true, 0)?;
             player!(cf, p, {
-                let dead = p.health <= 0.0
-                    || p.player.borrow().character.body_damage.overall_body_health <= 0.0;
-                let emote = p.actions.is_true("EmotePlaying");
-                let busy = !p.character_actions.0.borrow().is_empty() || emote;
-                ret_bool(cf, !dead && busy)
+                // the state, not the variable `EmotePlaying`: an emote the player's state refused leaves that one set
+                let busy = !p.character_actions.0.borrow().is_empty() || p.actions.emote.get();
+                ret_bool(cf, !super::ingame_time::is_dead(p) && busy)
             })
         },
         // IsoGameCharacter.isInventive: hasTrait(INVENTIVE, INVENTIVE_PROF)
@@ -770,15 +764,14 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 ret_bool(cf, v)
             })
         },
-        // IsoGameCharacter.isAsleep: `asleep`
+        // IsoGameCharacter.setSitOnGround: the simulated player's field, reached through the variable that shows it
         "setSitOnGround" => |_, _, cf, n| {
             want_args(n, true, 1)?;
-            if super::exposed_methods::bool_arg(cf, 1)? {
-                return Err(super::item_place::not_ported(
-                    "IsoGameCharacter.setSitOnGround",
-                ));
-            }
-            Ok(0)
+            let sitting = super::exposed_methods::bool_arg(cf, 1)?;
+            player!(cf, p, {
+                p.actions.set_bool("sitonground", sitting);
+                Ok(0)
+            })
         },
         // IsoObject.transmitModData: only a client and a server send it (NOT PORTED: flagForHotSave)
         "transmitModData" => |_, _, cf, n| {
@@ -786,6 +779,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             let _ = cf;
             Ok(0)
         },
+        // IsoGameCharacter.isAsleep: `asleep`
         "isAsleep" => |_, _, cf, n| {
             want_args(n, true, 0)?;
             player!(cf, p, {
@@ -1808,7 +1802,9 @@ fn square_method(name: &str) -> Option<Imp> {
         "HasTree" => |s, _, cf, n| {
             want_args(n, true, 0)?;
             let (x, y, z) = square_xyz(cf)?;
-            let tree = with_world(s, |g, _| Ok(g.get_grid_square(x, y, z).is_some_and(|q| q.has_tree)))?;
+            let tree = with_world(s, |g, _| {
+                Ok(g.get_grid_square(x, y, z).is_some_and(|q| q.has_tree))
+            })?;
             ret_bool(cf, tree)
         },
         // IsoGridSquare.isCanSee / getCanSee, isCouldSee (int playerIndex): LightingJNI's `vis` bits 2 and 4, from the world window's lighting; nothing is seen before its first light

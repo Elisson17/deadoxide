@@ -1443,6 +1443,7 @@ fn simulated(s: &MenuSession) -> zomboid_engine::zombie::lua::session_player::Si
         action_calories_modifier: None,
         stats: c.stats.clone(),
         body_damage: c.body_damage.clone(),
+        health: 1.0,
         nutrition: ip.nutrition,
         traits: c.traits.clone(),
         xp: c.xp.clone(),
@@ -2275,6 +2276,20 @@ fn the_mouse_opens_doors_and_drags_items() {
     .expect("emote");
     let asked = s.take_exercise().expect("asked");
     assert_eq!(asked.reported, ["EventEmote", "EventSitOnGround"]);
+    // an emote the player's state refused is nothing to cancel, so Escape still opens the menu
+    s.run_lua("assert(not p:isDoingActionThatCanBeCancelled())")
+        .expect("no emote");
+    for emote in [true, false] {
+        s.follow_exercise(ExerciseNews {
+            emote,
+            ..Default::default()
+        })
+        .expect("news");
+        s.run_lua(&format!(
+            "assert(p:isDoingActionThatCanBeCancelled() == {emote})"
+        ))
+        .expect("emote state");
+    }
     for sitting in [true, false] {
         let on = sitting.then_some(zomboid_engine::zombie::core::skinnedmodel::advancedanimation::animation_variable_source::SlotValue::Bool(true));
         s.follow_exercise(ExerciseNews {
@@ -2285,5 +2300,9 @@ fn the_mouse_opens_doors_and_drags_items() {
         s.run_lua(&format!("assert(p:isSitOnGround() == {sitting})"))
             .expect("sitting");
     }
+    s.run_lua("p:setSitOnGround(false)").expect("stand");
+    let asked = s.take_exercise().expect("asked").others;
+    let off = zomboid_engine::zombie::core::skinnedmodel::advancedanimation::animation_variable_source::SlotValue::Bool(false);
+    assert!(asked.contains(&("sitonground".into(), off)), "{asked:?}");
     let _ = std::fs::remove_dir_all(&cache);
 }

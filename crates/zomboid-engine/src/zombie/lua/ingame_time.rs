@@ -32,7 +32,7 @@ pub struct WorldTime {
 /// zombie.characters.IsoGameCharacter.isDead
 pub(super) fn is_dead(p: &super::exposed_player::IsoPlayerObject) -> bool {
     let body = p.player.borrow().character.body_damage.overall_body_health;
-    p.health <= 0.0 || body <= 0.0
+    p.health.get() <= 0.0 || body <= 0.0
 }
 
 /// The session's `GameTimeHost`.

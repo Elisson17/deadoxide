@@ -157,10 +157,11 @@ impl IngameHost for MenuSession {
                 return Ok(());
             }
             "iso.IsoWorld.update" => {
+                // updateInternal: ClimateManager before updateWorld's characters; both draw from Rand
+                self.climate_update()?;
                 self.update_character_actions()?;
                 self.update_overhead_text();
                 self.ingame_sound(name, &args);
-                self.climate_update()?;
                 return Ok(());
             }
             "iso.weather.ClimateManager.update" => return self.climate_update(),

@@ -58,6 +58,8 @@ pub struct ExerciseNews {
     pub stop_actions: bool,
     /// The other variables the player's states set (`Some`) or cleared (`None`), by their lower-case name
     pub others: Vec<(String, Option<SlotValue>)>,
+    /// PlayerEmoteState is a sub-state of the player's
+    pub emote: bool,
 }
 
 /// The variables as one side has them, and what the other side has not been told.

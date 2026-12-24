@@ -90,7 +90,10 @@ const ANSWERED: &[(&str, &str)] = &[
         "characters.IsoPlayer.setSceneCulled",
         "the client always draws its player",
     ),
-    ("characters.IsoPlayer.visitAllPlayers", "one player"),
+    (
+        "characters.IsoPlayer.visitAllPlayers",
+        "onInGameStateEnter turns the input back on: the port never turned it off",
+    ),
     (
         "players[0].dirtyRecalcGridStackTime",
         "the piles' order is made again when a square changes",
@@ -104,7 +107,6 @@ const ANSWERED: &[(&str, &str)] = &[
         "flag iso.IsoWorld.doChunkMapUpdate",
         "main.rs: the chunks around the player",
     ),
-    ("iso.IsoChunk.doLoadGridsquare", "new_chunk_loot.rs"),
     (
         "iso.objects.RainManager.Update",
         "ambience.rs and the scene take the rain of ClimateManager",
