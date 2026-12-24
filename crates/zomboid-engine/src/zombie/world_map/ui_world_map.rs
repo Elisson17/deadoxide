@@ -459,6 +459,8 @@ pub struct UIWorldMapObject {
     pub apis: [Rc<UIWorldMapApi>; 3],
     /// zombie.worldMap.UIWorldMap.style
     pub style: Rc<super::styles::WorldMapStyle>,
+    /// zombie.worldMap.WorldMap's streets and the streets API's mouse-over street
+    pub streets: RefCell<super::streets::world_map_streets::StreetData>,
 }
 
 impl UIWorldMapObject {
@@ -476,6 +478,7 @@ impl UIWorldMapObject {
                 })
             }),
             style: Default::default(),
+            streets: Default::default(),
         })
     }
 }
