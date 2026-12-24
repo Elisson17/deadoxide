@@ -1161,6 +1161,24 @@ pub(super) fn object_method(class: &str, name: &str) -> Option<Imp> {
             o.save.as_ref().map(|v| &v.class),
             Some(ClassSave::LightSwitch(l)) if l.bulb_item.is_some()
         )),
+        ("IsoLightSwitch", "getUseBattery") => is!(|_, o, _, _| matches!(
+            o.save.as_ref().map(|v| &v.class),
+            Some(ClassSave::LightSwitch(l)) if l.use_battery
+        )),
+        ("IsoLightSwitch", "getHasBattery") => is!(|_, o, _, _| matches!(
+            o.save.as_ref().map(|v| &v.class),
+            Some(ClassSave::LightSwitch(l)) if l.has_battery
+        )),
+        ("IsoLightSwitch", "getPower") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = on(s, map_object(&receiver(cf)?)?, |_, o, _, _| {
+                Ok(match o.save.as_ref().map(|v| &v.class) {
+                    Some(ClassSave::LightSwitch(l)) => l.power,
+                    _ => 0.0,
+                })
+            })?;
+            ret_float(cf, v)
+        },
         ("IsoLightSwitch", "getBulbItem") => |s, _, cf, n| {
             want_args(n, true, 0)?;
             let v = on(s, map_object(&receiver(cf)?)?, |_, o, _, _| {
