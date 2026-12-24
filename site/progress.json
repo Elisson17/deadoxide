@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-23",
+  "generated": "2026-12-24",
   "game": "Project Zomboid 42.23.0 (Steam build 27379912)",
   "overall": 45.4,
   "note": "Area values and weighted total are subjective author estimates, not measured full-game parity. Source tests and legacy measurement dates are documented independently.",
@@ -70,6 +70,7 @@
       "erosion.windows",
       "erosionini.linux",
       "erosionini.windows",
+      "exercisepose.windows",
       "fbxanims.windows",
       "fbxanimscene.windows",
       "fbxmodels.windows",
@@ -93,6 +94,7 @@
       "gamestates.linux",
       "gamestates.windows",
       "gametime.windows",
+      "gametimeupdate.windows",
       "glbanims.linux",
       "glbanims.windows",
       "glbanimscene.linux",
@@ -105,6 +107,7 @@
       "glbscene.windows",
       "gos.windows",
       "humanpose.windows",
+      "idlefidget.windows",
       "ingame.linux",
       "ingame.windows",
       "invbytes.windows",
@@ -181,6 +184,7 @@
       "modellights.windows",
       "mods.linux",
       "mods.windows",
+      "moodlesui.windows",
       "msmain.linux",
       "msmain.windows",
       "msrender.linux",
@@ -197,6 +201,7 @@
       "outfitrandom.linux",
       "outfitrandom.windows",
       "outfits.windows",
+      "overheadtext.windows",
       "pathfind.linux",
       "pathfind.windows",
       "pathfindnative.windows",
@@ -303,6 +308,7 @@
       "zombieattack.windows",
       "zombieattackx.windows",
       "zombieclimb.windows",
+      "zombieclimbhit.windows",
       "zombiecrawl.windows",
       "zombiecrawlmove.windows",
       "zombiehit.linux",
@@ -378,7 +384,9 @@
         "The Java original accepted 22 v249 firearm/magazine frames; this does not prove the full combat RNG or save lifecycle",
         "The containers of a new world are filled as the original does (chunkcontainers, chunkloot and worlditem oracles), without fluid items, radios and freezers",
         "Crafting by hand in the game's own window (luacraft oracle); the building window lists and checks its recipes (luabuild oracle); workbenches and placing a building are missing",
-        "Missing original zombie population, vehicles, animal AI, farming, broad health systems, world ballistics, multiplayer and much more"
+        "A normal game has the original's zombie population on Windows, run by the game's own PZPopMan64.dll (docs/COMPATIBILITY.md, 2026-12-23); killed zombies stay as corpses in the save (corpsesave oracle); looting them from the interface is missing",
+        "The clock runs, and the climate and erosion follow it (gametimeupdate oracle); mood icons, speech, sitting, gestures and exercises work (2026-12-24)",
+        "Missing: driving and vehicle physics, animal AI, plants that grow, sleeping, panic, stress, sickness, cold and heat in the live player, electricity and fire, ragdolls, world ballistics, multiplayer and much more"
       ],
       "measured": false,
       "percent": 30
@@ -394,8 +402,8 @@
         "Selected native world chunks, doors, barricades, keys, bags, eyewear and player equipment persist transactionally with restart/Java acceptance checks",
         "Six weapon and five magazine families have v249 original-Java frame roundtrip fixtures",
         "New-game save writers ported piecewise and compared byte for byte (newgamesave: map_ver, WorldDictionary, players.db row, ObjectIDManager, map_meta, map_t, the player blob components and clothing); the client writes them, and the new game can be continued",
-        "A continued game saves position and character state on exit; items taken or dropped, container contents and the time are not saved",
-        "Not complete: general zombie persistence, all inventory/equipment classes, arbitrary player state, world population and complete saved-game compatibility"
+        "A continued game saves position, character state, items moved between the inventory, containers and the ground, the time and the map's visited squares; corpses are saved as the original reads them (corpsesave oracle)",
+        "Not complete: animals (map_animals.bin), metagrid, reanimated.bin, vehicles, house alarms, the object ID file, some item and clothing classes, arbitrary player state and complete saved-game compatibility"
       ],
       "measured": false,
       "percent": 42

@@ -90,6 +90,8 @@ public final class ServerHarness {
         });
         watcher.setDaemon(true);
         watcher.start();
-        GameServer.main(new String[]{"-cachedir=" + dir.getAbsolutePath(), "-nosteam", "-adminpassword", "oracle", "-servername", "oracle", "-seed=DeadOxideOracle"});
+        // two probes at once need two ports (the original's default is 16261)
+        int port = Integer.getInteger("oracle.port", 16261);
+        GameServer.main(new String[]{"-cachedir=" + dir.getAbsolutePath(), "-nosteam", "-adminpassword", "oracle", "-servername", "oracle", "-seed=DeadOxideOracle", "-port", String.valueOf(port), "-udpport", String.valueOf(port + 1)});
     }
 }

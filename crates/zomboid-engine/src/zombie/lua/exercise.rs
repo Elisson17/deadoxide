@@ -333,6 +333,7 @@ impl MenuSession {
                 .map_err(|e| format!("{name}: {e:?}"))?;
         }
         p.actions.follow_others(news.others);
+        p.actions.emote.set(news.emote);
         if news.stop_actions {
             super::timed_action::stop_all_actions(&mut self.lm.thread, &p)
                 .map_err(|e| format!("StopAllActionQueue: {e:?}"))?;

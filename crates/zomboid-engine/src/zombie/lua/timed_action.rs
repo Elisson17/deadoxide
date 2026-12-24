@@ -39,6 +39,8 @@ pub struct ActionFields {
     retrigger: RefCell<Option<Rc<dyn Userdata>>>,
     /// IsoPlayer.isFarming
     farming: Cell<bool>,
+    /// the simulated player is in PlayerEmoteState
+    pub(super) emote: Cell<bool>,
     /// The variables Lua and the actions set. The ones the character computes (callback slots) are NOT here.
     variables: RefCell<(AnimationVariableHandlePool, AnimationVariableSource)>,
     /// DummyCharacterSoundEmitter.sounds: the session's client is the one without sound (`-nosound`).
@@ -69,11 +71,6 @@ impl ActionFields {
     pub(super) fn set_float(&self, key: &str, value: f32) {
         let (pool, source) = &mut *self.variables.borrow_mut();
         source.set_variable_float(pool, key, value);
-    }
-
-    pub(super) fn is_true(&self, key: &str) -> bool {
-        let source = &self.variables.borrow().1;
-        source.get_variable(key).is_some_and(|v| v.get_value_bool())
     }
 
     pub(super) fn clear(&self, key: &str) {

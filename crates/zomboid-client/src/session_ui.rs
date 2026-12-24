@@ -450,6 +450,7 @@ pub fn tell_exercise(n: zomboid_engine::zombie::characters::exercise::ExerciseNe
         news.force_stop |= n.force_stop;
         news.stop_actions |= n.stop_actions;
         news.others.extend(n.others);
+        news.emote = n.emote;
     }
 }
 
@@ -458,9 +459,9 @@ pub fn take_exercise_news() -> zomboid_engine::zombie::characters::exercise::Exe
     let Some(e) = g.as_mut().and_then(|g| g.as_mut()) else {
         return Default::default();
     };
-    let state = e.news.state.clone();
+    let (state, emote) = (e.news.state.clone(), e.news.emote);
     let news = std::mem::take(&mut e.news);
-    e.news.state = state;
+    (e.news.state, e.news.emote) = (state, emote);
     news
 }
 

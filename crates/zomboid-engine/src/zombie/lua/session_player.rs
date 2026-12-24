@@ -36,6 +36,8 @@ use std::rc::Rc;
 pub struct SimulatedPlayerState {
     pub stats: Stats,
     pub body_damage: BodyDamage,
+    /// IsoGameCharacter.health
+    pub health: f32,
     pub nutrition: Nutrition,
     pub action_calories_modifier: Option<f32>,
     pub traits: CharacterTraits,
@@ -67,6 +69,7 @@ impl SimulatedPlayerState {
         SimulatedPlayerState {
             stats: p.stats.clone(),
             body_damage: p.body_damage.clone(),
+            health: p.base.health,
             nutrition: p.nutrition,
             action_calories_modifier: p.action_calories_modifier,
             traits: p.traits.clone(),
@@ -356,6 +359,7 @@ impl MenuSession {
         }
         *p.moodles.borrow_mut() = Some(live.moodles.clone());
         p.max_weight.set(live.max_weight);
+        p.health.set(live.health);
         p.motion
             .set((live.player_moving, live.running, live.sprinting));
         p.is_aiming.set(live.aiming);
