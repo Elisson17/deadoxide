@@ -122,6 +122,12 @@ pub fn visited(root: &Path, save: &Path, cases: &Path) -> Result<String, String>
                 let _ = writeln!(sb, "SAVE {n} file={}", file_text(&file));
             }
             "dump" => dump(&mut sb, n, inst.as_ref().ok_or("dump before open")?),
+            "forget" => inst.as_mut().ok_or("forget before open")?.forget(),
+            "update" => {
+                let f = |i: usize| t[i].parse::<f32>().map_err(|e| format!("{line}: {e}"));
+                let v = inst.as_mut().ok_or("update before open")?;
+                v.update_player(0, f(1)?, f(2)?);
+            }
             cmd => {
                 let v = inst.as_mut().ok_or("mutator before open")?;
                 let (a, b, c, d) = (int(1)?, int(2)?, int(3)?, int(4)?);

@@ -43,7 +43,6 @@ pub struct Loading {
     /// SoundManager.instance's music state (setMusicState)
     pub sound: crate::zombie::audio::sound_manager::SoundManager,
     /// WorldMapVisited.instance
-    pub world_map_visited: Option<crate::zombie::world_map::world_map_visited::WorldMapVisited>,
     /// ChunkMapFilenames.instance
     pub chunk_map_filenames: crate::zombie::chunk_map_filenames::ChunkMapFilenames,
     /// AnimatedTextures.textures: the walking man of `renderProgressIndicator`
@@ -132,6 +131,9 @@ fn animated_texture_of<'a>(
 
 impl MenuSession {
     pub(super) fn not_ported(&mut self, member: &str) {
+        if super::ingame_members::answered(member) {
+            return;
+        }
         if self.loading.not_ported.insert(member.to_string()) {
             eprintln!("not ported: {member}");
         }
@@ -473,9 +475,7 @@ impl GameLoadingHost for MenuSession {
         Ok(())
     }
     fn world_map_visited_reset(&mut self) -> Result<(), String> {
-        crate::zombie::world_map::world_map_visited::WorldMapVisited::reset(
-            &mut self.loading.world_map_visited,
-        );
+        super::exposed_map_visited::reset(&self.lm.statics);
         Ok(())
     }
     fn release_all_video_textures(&mut self) -> Result<(), String> {
@@ -654,14 +654,15 @@ impl GameLoadingHost for MenuSession {
     /// zombie.ui.UIManager.init: `showPausedMessage`, the UI list cleared (the loading screen's elements go), a new
     /// SpeedControls (`SpeedControls.instance`), `visibleAllUi`; with a player the SpeedControls join the UI list and
     /// UIManager.resize places them (`speed_controls_resize`). NOT PORTED: debugUI, the fade infos, the picked objects,
-    /// and the Clock (the host draws it after the UI: `MenuSession::render_clock`), ObjectTooltip, UIDebugConsole,
-    /// MoodlesUI and the ActionProgressBars it also adds.
+    /// UIDebugConsole (hidden without the debug mode). The Clock is the host's, drawn after the UI
+    /// (`MenuSession::render_clock`), as is the ObjectTooltip.
     fn ui_init(&mut self) {
         let s = self.lm.statics.clone();
         {
             let mut ui = super::exposed_ui::ui_manager(&s).borrow_mut();
             ui.show_paused_message = true;
             ui.ui.clear();
+            ui.moodle_ui = None;
         }
         let controls = s.state.client.borrow().clone().map(|client| {
             let mut textures = client.textures.borrow_mut();
@@ -695,9 +696,19 @@ impl GameLoadingHost for MenuSession {
             }
         }
         if has_player {
+            let moodles = super::exposed_moodles_ui::make(&s);
+            {
+                let mut ui = super::exposed_ui::ui_manager(&s).borrow_mut();
+                ui.ui.push(moodles.clone());
+                ui.moodle_ui = Some(moodles);
+            }
             // UIManager.resize before the host's Clock exists: placed as for a hidden clock at y 10
             super::client_boot::speed_controls_resize(&s, false, 10.0, 0.0, true);
-            self.not_ported("ui.UIManager.init (Clock, ObjectTooltip, UIDebugConsole, MoodlesUI, ActionProgressBar)");
+            super::exposed_ui::ui_manager(&self.lm.statics)
+                .borrow_mut()
+                .fades
+                .init();
+            self.init_progress_bar();
         }
     }
     fn set_fade_before_ui(&mut self, _player: i32, _fade: bool) {}

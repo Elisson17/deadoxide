@@ -863,6 +863,17 @@ impl Session<'_> {
     /// (`exposed_map_zones`), which registers the map's zones, streets, water, spawn origins and basements.
     fn load_map_zones(&mut self) -> Result<(), String> {
         let state = self.s.lm.statics.clone();
+        // what WorldMapVisited.getInstance reads of the world
+        state.state.map_visited.borrow_mut().world = self.load.meta_grid.as_ref().map(|g| {
+            let bounds = crate::zombie::world_map::world_map_visited::GridBounds {
+                min_x: g.min_x,
+                min_y: g.min_y,
+                max_x: g.max_x,
+                max_y: g.max_y,
+            };
+            let file = GameLoadingHost::file_in_current_save(self.s, "map_visited.bin");
+            (bounds, file)
+        });
         state.state.map_zones.borrow_mut().grid = self.load.meta_grid.take();
         let r = self.trigger("OnLoadMapZones", &[]);
         let mut m = state.state.map_zones.borrow_mut();

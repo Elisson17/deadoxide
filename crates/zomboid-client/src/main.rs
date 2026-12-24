@@ -1906,6 +1906,7 @@ impl Gfx {
                 },
                 time_ms,
             );
+            session_ui::set_square_vis(self.cutaway.light_map());
             if let Some(d) = self.world_depth.as_mut() {
                 d.apply_cutaway(&self.cutaway, &changed);
                 d.apply_lighting(
@@ -3862,9 +3863,12 @@ impl ApplicationHandler for App {
                         }
                     }
                 }
-                WindowEvent::Focused(false) => {
-                    i.buttons = [false; 8];
-                    i.keys.clear();
+                WindowEvent::Focused(gained) => {
+                    i.focus.push(*gained);
+                    if !gained {
+                        i.buttons = [false; 8];
+                        i.keys.clear();
+                    }
                 }
                 _ => {}
             }
@@ -4734,7 +4738,15 @@ impl ApplicationHandler for App {
             }
             WindowEvent::RedrawRequested => {
                 let now = std::time::Instant::now();
-                let time_scale = l.live_hud.as_ref().map_or(1.0, |h| h.sim_time_scale());
+                let time_scale = session_ui::time_scale()
+                    .unwrap_or_else(|| l.live_hud.as_ref().map_or(1.0, |h| h.sim_time_scale()));
+                // GameTime.update ran in the session's frame
+                if let Some((_, t)) = session_ui::world_time() {
+                    if let Some(clock) = &mut self.world.clock {
+                        clock.follow(&t.game_time);
+                        self.world.clock_followed = true;
+                    }
+                }
                 let dt = (now - self.last).as_secs_f32() * time_scale;
                 self.last = now;
                 self.profile_frame_id += 1;

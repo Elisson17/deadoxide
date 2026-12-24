@@ -1,7 +1,7 @@
 //! zombie.characters.CharacterTimedActions.LuaTimedActionNew (with its BaseAction) as a Lua value, and what
 //! IsoGameCharacter does with the action in its `characterActions`: start, one update per tick, perform, complete, stop.
 //!
-//! NOT PORTED: UIManager.trySetProgressBarValue (the bar over the character), PlayerActionsState and the hand models an
+//! NOT PORTED: PlayerActionsState and the hand models an
 //! action overrides (the values are kept, no model is reset), pathfinding, network transactions.
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -387,7 +387,21 @@ impl TimedActionObject {
     /// LuaTimedActionNew.update
     fn update(&self, s: &Rc<JavaStatics>, thread: &mut KahluaThread) -> Result<(), Fail> {
         let m = multiplier(s);
-        self.a.borrow_mut().update(m);
+        let bar = {
+            let mut a = self.a.borrow_mut();
+            a.update(m);
+            // Core.isOptionProgressBar is always true, so `forceProgressBar` changes nothing
+            a.use_progress_bar.then(|| {
+                if a.max_time == -1 {
+                    f32::INFINITY
+                } else {
+                    a.delta
+                }
+            })
+        };
+        if let Some(v) = bar {
+            super::overhead_text::try_set_progress_bar_value(s, v);
+        }
         self.call(thread, "update")
     }
 

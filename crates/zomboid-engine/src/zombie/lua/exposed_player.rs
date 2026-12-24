@@ -1739,6 +1739,23 @@ pub(super) fn square_arg(cf: &FrameRef, i: i32) -> Result<Rc<dyn Userdata>, Fail
     }
 }
 
+/// The `vis` bit of zombie.iso.LightingJNI.JNILighting for the square and the player index given (one player)
+fn square_vis(
+    s: &Rc<JavaStatics>,
+    cf: &crate::se::krka::kahlua::vm::coroutine::FrameRef,
+    n: i32,
+    bit: u8,
+) -> Result<i32, Fail> {
+    want_args(n, true, 1)?;
+    let (x, y, z) = square_xyz(cf)?;
+    let player = super::exposed_methods::int_arg(cf, 1)?;
+    let vis = s.state.square_vis.borrow();
+    ret_bool(
+        cf,
+        player == 0 && vis.as_ref().is_some_and(|f| f(x, y, z) & bit != 0),
+    )
+}
+
 fn square_method(name: &str) -> Option<Imp> {
     Some(match name {
         // IsoGridSquare.getX / getY / getZ: the square's int coordinates
@@ -1787,6 +1804,16 @@ fn square_method(name: &str) -> Option<Imp> {
             })?;
             ret_bool(cf, r)
         },
+        // IsoGridSquare.HasTree: `hasTree`, false for a square that is not loaded
+        "HasTree" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let (x, y, z) = square_xyz(cf)?;
+            let tree = with_world(s, |g, _| Ok(g.get_grid_square(x, y, z).is_some_and(|q| q.has_tree)))?;
+            ret_bool(cf, tree)
+        },
+        // IsoGridSquare.isCanSee / getCanSee, isCouldSee (int playerIndex): LightingJNI's `vis` bits 2 and 4, from the world window's lighting; nothing is seen before its first light
+        "isCanSee" | "getCanSee" => |s, _, cf, n| square_vis(s, cf, n, 2),
+        "isCouldSee" => |s, _, cf, n| square_vis(s, cf, n, 4),
         // IsoGridSquare.isOutside: `properties.has(IsoFlagType.exterior)`
         "isOutside" => |s, _, cf, n| {
             want_args(n, true, 0)?;
@@ -1946,7 +1973,6 @@ fn map_object_method(name: &str) -> Option<Imp> {
             })?;
             ret(cf, name.map_or(Object::Nil, |v| Object::str(&v)))
         },
-        // IsoObject.getSprite: `sprite`
         // IsoObject.getOverlaySprite: `overlaySprite`
         "getOverlaySprite" => |s, _, cf, n| {
             want_args(n, true, 0)?;
@@ -1955,6 +1981,26 @@ fn map_object_method(name: &str) -> Option<Imp> {
             use super::exposed_sprites::{sprite_object, SPRITE};
             ret(cf, r.map_or(Object::Nil, |r| sprite_object(s, r, SPRITE)))
         },
+        // IsoObject.getAttachedAnimSprite: `attachedAnimSprite`, null or a list; here a copy, so what Lua adds to it is lost
+        "getAttachedAnimSprite" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            map_object!(cf, o);
+            let attached = o.with(s, |o, _| Ok(o.attached_anim_sprite.clone()))?;
+            use super::exposed_sprites::{sprite_object, SPRITE_INSTANCE};
+            let list = attached.map(|l| {
+                l.into_iter()
+                    .map(|r| sprite_object(s, r, SPRITE_INSTANCE))
+                    .collect()
+            });
+            ret(
+                cf,
+                list.map_or(Object::Nil, |l| {
+                    let l = super::exposed_methods::ArrayListObject(RefCell::new(l));
+                    Object::Userdata(Rc::new(l))
+                }),
+            )
+        },
+        // IsoObject.getSprite: `sprite`
         "getSprite" => |s, _, cf, n| {
             want_args(n, true, 0)?;
             map_object!(cf, o);

@@ -27,6 +27,8 @@ pub struct WorldMapVisited {
     /// `byte[] visited`: two bits per unit, `getSpan()` bytes per row.
     pub visited: Vec<u8>,
     pub main_menu: bool,
+    /// `updateMinX`, `updateMinY`, `updateMaxX`, `updateMaxY` of each player
+    update_box: [[i32; 4]; 4],
 }
 
 /// zombie.worldMap.WorldMapVisited.HEADER_BYTES
@@ -62,7 +64,7 @@ fn be_int(buf: &[u8], at: usize) -> i32 {
 
 impl WorldMapVisited {
     /// zombie.worldMap.WorldMapVisited.destroy: the texture is released (PLACEHOLDER: none here), `visited = null`.
-    fn destroy(&mut self) {
+    pub fn destroy(&mut self) {
         self.visited = Vec::new();
     }
 
@@ -109,6 +111,7 @@ impl WorldMapVisited {
             max_y: 0,
             visited: Vec::new(),
             main_menu: false,
+            update_box: [[-1; 4]; 4],
         };
         v.set_bounds(grid.min_x, grid.min_y, grid.max_x, grid.max_y);
         v
@@ -286,6 +289,40 @@ impl WorldMapVisited {
     /// `clearVisitedInSquares`
     pub fn clear_visited_in_squares(&mut self, min_x: i32, min_y: i32, max_x: i32, max_y: i32) {
         self.clear_flags(min_x, min_y, max_x, max_y, 1);
+    }
+
+    /// `forget`: the whole grid unknown and unvisited again
+    pub fn forget(&mut self) {
+        self.clear_known_in_cells(self.min_x, self.min_y, self.max_x, self.max_y);
+        self.clear_visited_in_cells(self.min_x, self.min_y, self.max_x, self.max_y);
+        self.update_box = [[-1; 4]; 4];
+    }
+
+    /// `update`'s body for one player, `players[index]` at (x, y), alive: the squares around are visited and known once
+    /// the player crosses into another unit.
+    pub fn update_player(&mut self, index: usize, x: f32, y: f32) {
+        let (x, y) = (x as i32, y as i32);
+        let min_x = x.wrapping_sub(25) / 32;
+        let min_y = y.wrapping_sub(25) / 32;
+        let mut max_x = x.wrapping_add(25) / 32;
+        let mut max_y = y.wrapping_add(25) / 32;
+        if x.wrapping_add(25) % 32 == 0 {
+            max_x -= 1;
+        }
+        if y.wrapping_add(25) % 32 == 0 {
+            max_y -= 1;
+        }
+        let now = [min_x, min_y, max_x, max_y];
+        if now != self.update_box[index] {
+            self.update_box[index] = now;
+            self.set_flags(
+                x.wrapping_sub(25),
+                y.wrapping_sub(25),
+                x.wrapping_add(25),
+                y.wrapping_add(25),
+                3,
+            );
+        }
     }
 
     /// `saveHeader` and the array: the bytes `save()` writes.

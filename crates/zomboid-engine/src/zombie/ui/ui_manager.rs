@@ -15,7 +15,7 @@ pub struct UIManager {
     pub to_remove: Vec<Rc<dyn Userdata>>,
     /// `black` (getBlack/setBlack): "black.png", set by the first render
     pub black: Option<crate::zombie::core::textures::texture::TextureRef>,
-    /// `showPausedMessage` (true: read by render's paused message, which no menu frame reaches)
+    /// `showPausedMessage` (true: read by render's paused message)
     pub show_paused_message: bool,
     /// `suspend` (TISLogoState sets it while the logos show: update and render then do nothing)
     pub suspend: bool,
@@ -49,6 +49,10 @@ pub struct UIManager {
     pub speed: SpeedControlsState,
     /// `speedControls` (UIManager.init makes it; null before)
     pub speed_controls: Option<Rc<dyn Userdata>>,
+    /// `MoodleUI[0]`, which is also MoodlesUI.getInstance
+    pub moodle_ui: Option<Rc<super::moodles_ui::MoodlesUiObject>>,
+    /// The black over the screen (`fadeAlpha`, `playerFadeInfo` and their like)
+    pub fades: super::screen_fades::ScreenFades,
 }
 
 /// zombie.ui.SpeedControls' fields `currentSpeed`, `speedBeforePause`, `multiBeforePause` (the buttons are not ported:
@@ -82,7 +86,9 @@ impl Default for SpeedControlsState {
 impl SpeedControlsState {
     /// zombie.ui.SpeedControls.SetCurrentGameSpeed (SetCorrectIconStates only moves the buttons: not ported).
     /// zombie.Lua.LuaManager.GlobalObject.setGameSpeed does nothing while there are no speed controls.
-    pub fn set_current_game_speed(&mut self, new_speed: i32) {
+    /// `frame_multiplier` is GameTime.getMultiplier() at `multiplier` 1: what the pause keeps in `multiBeforePause`, so the
+    /// game goes on from a pause at that multiplier (0.8 at 60 frames a second), as the original does.
+    pub fn set_current_game_speed(&mut self, new_speed: i32, frame_multiplier: f32) {
         let mut new_speed = new_speed;
         if self.current_speed > 0 && new_speed == 0 {
             self.pending_music_state = Some("PauseMenu");
@@ -92,7 +98,7 @@ impl SpeedControlsState {
         self.multiplier = 1.0;
         if new_speed == 0 {
             self.speed_before_pause = self.current_speed;
-            self.multi_before_pause = self.multiplier;
+            self.multi_before_pause = frame_multiplier;
         }
         if new_speed == 5 {
             new_speed = self.speed_before_pause;
@@ -128,10 +134,12 @@ impl Default for UIManager {
             visible_all_ui: true,
             speed: SpeedControlsState::default(),
             speed_controls: None,
+            moodle_ui: None,
             player_inventory_ui: None,
             player_loot_ui: None,
             player_inventory_tooltip: None,
             player_loot_tooltip: None,
+            fades: Default::default(),
         }
     }
 }

@@ -410,6 +410,16 @@ pub struct GameClock {
 }
 
 impl GameClock {
+    /// The date and time of the menu session's GameTime, the game's one.
+    pub fn follow(&mut self, t: &zomboid_engine::zombie::game_time::GameTime) {
+        self.time = t.time_of_day;
+        self.year = t.year;
+        self.month = t.month as u8;
+        self.day = t.day as u8;
+        self.minutes_per_day = t.minutes_per_day;
+        self.nights_survived = t.nights_survived;
+    }
+
     /// zombie.GameTime.getCalender / FishSchoolManager.getCurrentGameTimeInMinutes.
     /// Ambiguous local times choose the later instant, like Java's standard-time preference;
     /// nonexistent local times are rejected rather than guessed.
@@ -648,6 +658,8 @@ pub struct World {
     pub clock: Option<GameClock>,
     /// Signals emitted in the most recent step; client dispatches Lua immediately, weather is not connected.
     pub clock_events: Vec<ClockEvent>,
+    /// The host sets the clock (`GameClock::follow`): `step` leaves it alone
+    pub clock_followed: bool,
 }
 
 impl World {
@@ -676,6 +688,7 @@ impl World {
             zombies,
             clock: None,
             clock_events: Vec::new(),
+            clock_followed: false,
         }
     }
 
@@ -721,6 +734,7 @@ impl World {
         self.clock_events = self
             .clock
             .as_mut()
+            .filter(|_| !self.clock_followed)
             .map_or_else(Vec::new, |clock| clock.advance(false));
         self.tick += 1;
     }

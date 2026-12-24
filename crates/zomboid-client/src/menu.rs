@@ -279,7 +279,15 @@ impl App {
         }
         // the world window's devices (session_ui::SessionInput), as Mouse.update / GameKeyboard.update read them
         let inp = crate::session_ui::input();
-        crate::session_ui::with_input(|i| i.wheel = 0.0);
+        crate::session_ui::with_input(|i| {
+            i.wheel = 0.0;
+            i.focus.clear();
+        });
+        for gained in &inp.focus {
+            if let Err(e) = self.session.display_focus(*gained) {
+                eprintln!("ingame: the window's focus: {e}");
+            }
+        }
         self.session.mouse_wheel(inp.wheel);
         if inp.window.0 > 0 && inp.window.1 > 0 {
             self.display_size = inp.window;
@@ -341,14 +349,11 @@ impl App {
         if let Some((zoom, camera)) = crate::view_options::take_view() {
             self.session.follow_view(zoom, camera);
         }
+        *self.session.lm.statics.state.square_vis.borrow_mut() = crate::session_ui::square_vis();
         self.session.follow_doors(&crate::session_ui::take_doors());
         if let Some((under, seen)) = crate::session_ui::take_pick() {
             self.session.follow_pick(under, seen);
         }
-        zomboid_engine::zombie::lua::exposed_game_time::set_climate(
-            &self.session.lm.statics,
-            crate::session_ui::status().climate,
-        );
         let t_world = std::time::Instant::now();
         if let Err(e) = self.session.follow_saved_world() {
             eprintln!("ingame: the saved world for the UI: {e}");
@@ -362,6 +367,8 @@ impl App {
         if let Some(changes) = live.and_then(|l| self.session.player_changes(&l)) {
             crate::session_ui::push_changes(changes);
         }
+        let sounds = std::mem::take(&mut self.session.meta_sounds);
+        crate::session_ui::set_world_time(self.session.world_time(), sounds);
         crate::session_ui::push_world_requests(self.session.take_world_requests());
         if let Some(r) = self.session.take_exercise() {
             crate::session_ui::ask_exercise(r);
@@ -1198,6 +1205,12 @@ impl Flow<'_, '_> {
     }
 }
 
+fn save_session(session: &mut MenuSession) {
+    for e in session.save_game() {
+        eprintln!("ingame: saving the game: {e}");
+    }
+}
+
 impl ApplicationHandler for Flow<'_, '_> {
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         self.reboot_step(el);
@@ -1283,6 +1296,10 @@ impl ApplicationHandler for Flow<'_, '_> {
             if menu.session.lm.statics.state.close_requested.replace(false) {
                 w.window_event(el, id, WindowEvent::CloseRequested);
             }
+            // GameWindow.save: the files whose state the session keeps, once the scene closed
+            if el.exiting() {
+                save_session(&mut menu.session);
+            }
             if self.auto_quit == Some(self.ticks) {
                 self.auto_quit = None;
                 menu.session.lm.statics.state.exiting.set(true);
@@ -1294,6 +1311,7 @@ impl ApplicationHandler for Flow<'_, '_> {
                 // still set: the scene kept the session (a rejected save)
                 if !crate::TO_MENU.replace(false) {
                     w.exiting(el);
+                    save_session(&mut menu.session);
                     if let Err(e) = menu.session.run_lua("triggerEvent('OnPostSave')") {
                         eprintln!("ingame: OnPostSave: {e}");
                     }

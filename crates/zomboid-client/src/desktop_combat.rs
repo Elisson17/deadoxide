@@ -1188,7 +1188,12 @@ impl DesktopPlayer {
         // GameTime.update: local player's survival hours accumulate by the
         // actual game-day duration, independent of world age.
         let minutes = 30.0 / time.delta_minutes_per_day;
-        self.combat.hours_survived += (1.0 / minutes / 60.0 * time.multiplier / 2.0) as f64;
+        match crate::session_ui::world_time() {
+            Some((_, t)) => self.combat.hours_survived = t.hours_survived,
+            None => {
+                self.combat.hours_survived += (1.0 / minutes / 60.0 * time.multiplier / 2.0) as f64;
+            }
+        }
         if self.ordinary_wound_clothing() {
             self.controller.set_live_wound_facts(self.wound_facts(time));
         }
@@ -1717,13 +1722,17 @@ impl DesktopPlayer {
                 ShoveDamageInput {
                     rolled_damage,
                     strength: p.perk_level("Strength"),
-                    arms_pain: p
-                        .body_damage
-                        .body_parts
-                        .iter()
-                        .take(6)
-                        .map(|b| b.get_pain(severity))
-                        .sum(),
+                    arms_pain: {
+                        let pain = p
+                            .body_damage
+                            .body_parts
+                            .iter()
+                            .take(6)
+                            .map(|b| b.get_pain(severity))
+                            .sum::<f32>();
+                        p.moodles.wiggle_for_hit(pain);
+                        pain
+                    },
                     trait_damage_modifier: [
                         ("Underweight", 0.8),
                         ("Very Underweight", 0.6),
@@ -2240,6 +2249,8 @@ impl DesktopPlayer {
             1 => FloorHit::Body,
             _ => FloorHit::Legs,
         };
+        // NOT PORTED: getDamage's division of a stomp by the legs' pain, so a stomp with sore legs does not shake them
+        p.moodles.wiggle_for_hit(0.0);
         let split = player_combat::stomp_damage(
             self.rng.next_float(0.7, 1.0),
             p.perk_level("Strength"),

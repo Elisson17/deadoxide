@@ -4385,3 +4385,53 @@ getting up, clapping, burpees and an apple in the hand, no error of the player. 
   their own oracles, `bonepose` and `maskedpose`; the whole is not compared); the prop bones turn 50 to 174 degrees in a tick when push-ups,
   sit-ups and barbell curls end, not compared with the original; the getting-up details
   `getUpQuick` and `SurfaceStandUp`; the animated objects of the world (trees in the wind, doors), not examined here.
+
+## The `not ported:` lines of a normal game (feat/not-ported, 2026-12-24, 42.23, Windows)
+
+The game's own clock now runs in a session (before, the loop called it and nothing happened), and what the ported states ask for is
+answered or listed. `lua/ingame_members.rs` holds the members that need nothing, each with the reason read in the original's body (it is empty,
+it is a debug option, or the window client does it, with the file); only the others are printed.
+
+- By oracle, original against port, identical: `gametimeupdate` (`GameTime.update`, 16000 lines: the hour, day, month, year, the moon, the multipliers,
+  the events' moments), `overheadtext` (`TextDrawObject`, `ChatElement`, `ActionProgressBar`: 9452 lines of sizes, clocks and queued draws),
+  `moodlesui` (`MoodlesUI` in four sizes: slots, shaking, colours, the text under the pointer, 7862 lines), `visited` (now with the player's
+  `WorldMapVisited.update` and `forget`, 97 lines).
+- New in the game: the climate and the erosion follow that clock, and the clock and climate the world scene draws are the session's; the time
+  is kept by the save; speech over the head, halo notes and the bar of a timed action; the mood icons at the right; the fades and the
+  "game paused" text; the pause when the window loses the focus (option); the map's visited squares, in the save; the search mode's update;
+  `UIManager.getSpeedControls`, `getMoodleUI`, `MoodlesUI.wiggle`, `IsoPlayer.getUsername`, `IsoGridSquare.isCanSee`, `isCouldSee` and `HasTree`,
+  `RainManager.isRaining` (the rain barrels), `getOnlinePlayers`, `IsoObject.getAttachedAnimSprite` (a copy).
+- Played on a save copy (muted, isolated profile): entering at 09:03, playing, leaving and continuing starts at 09:10; the paused text, the mood icons'
+  object and the speech were seen or answered; of the 118 lines of the log before, 34 are left: 30 seen again
+  with Continue, 2 for a save with `id_manager_data.bin` (`ObjectIDManager`; the save played had none) and 2 only a new game asks for (`generateChunks`, `SpawnBasementInChunk`; seen in the `new_game_enters` test, no new game was played in
+  the window). Of the other 84, 48 are answered by the table and 36 by code or a corrected log. 5 more come only in a longer game; all are listed below or are another session's.
+- Checks (2026-12-24, Windows): 24 oracle cases identical, `luagame` among them (one earlier run differed in the last bit of a menu size, on the
+  original's side: its Java gave another value than in the main checkout and in the next run). Tests of engine, scene and client pass but the
+  path-dependent goldens `luagame` and `msstartup` in a worktree. Clippy: nothing in this work's files, 8 older findings. Linux not run.
+- The order of the mood icons is the registry's; the original's is that of a map keyed by identity hash, which changes from run to run.
+- No oracle, by test or reading only: the fades and the paused text (`screen_fades.rs`, 2 tests), the pause on focus loss, the squares' visibility
+  given to Lua (it is the lighting library's own answer, the one the world is drawn with).
+- PLACEHOLDER: at the fast speeds the scene makes more steps of 1/30 s, at most a quarter of a second's worth a frame, so at 20x and 40x
+  the zombies and the player can lag behind the session's clock.
+
+Still printed, or a gap without a line of its own:
+
+- Time and weather: in `GameTime.update` the helicopter's target, falling asleep and waking (`asleepTime`, `SleepingEvent`), the radio's
+  transmissions and two-way speech; `checkHaveElectricity` (which sound a powered object makes); `LootRespawn.update` when the option is on.
+- `IsoWorld.update` no longer prints as a whole; not done in it: `WorldSimulation.update`, `HutchManager`, `ImprovedFog`, the helicopter, the world
+  emitters, `checkTriggers`, `ZombieGroupManager.preupdate`.
+- World: items that age or run by themselves (`ItemContainer.addItemsToProcessItems`); `Meta.update` (hours since a zone was seen);
+  `WorldSoundManager.update`; `GameEntityManager.Update`; `ObjectIDManager` (its file is not read, a new game writes zeros);
+  `WorldGenChunk.generateChunks`, `ZoneGenerator.genForaging`, `SpawnBasementInChunk`, `RDSTableStory.init`; `map_animals.bin` and `metagrid`
+  are not written; the scripts a save's dictionary does not know (`WorldDictionary.init`); `FliesSound` and `CorpseFlies`.
+- Farming: every ten minutes `SFarmingSystem` now gets as far as writing a plant's data into its world object and stops there with an error
+  in the log (`IsoObject.hasModData`, `getModData` of a plain object): the plants of loaded squares do not grow, dry or die.
+- Losing strength and fitness by laziness: the timers run; at 20000 (about 14 days) `IsoGameCharacter.getPerkInfo` and `LoseLevel` are missing.
+- Vehicles and physics: `Bullet` (meshes and `WorldSimulation.create`), `VehiclesDB2.loadVehiclesInMeta`, `IsoCell.putInVehicle`: no driving.
+- Animals: `AnimalPopulationManager.init` and `save`.
+- Moods: the icons draw every mood, but only endurance, tiredness, hunger, thirst, load, food, bleeding, injury and pain change in the live player.
+  Panic, stress, sickness, boredom, sadness, wet, cold and heat stay at zero there, so their icons never come.
+- Drawing: the visited squares on the world map; `WorldMarkers` (arrows, homing points); `ModelOutlines`, `FBORenderOcclusion`,
+  `FBORenderObjectHighlight`; the FPS graph; elements that follow the world in the UI list; blinking moods (the tutorial).
+- Paths: `PathfindNative`: the client has its own path finder (`desktop_zombie_paths.rs`).
+- Another session's: `ModelManager.update`, `execRuntimeAnimationScripts`, `AdvancedAnimator.checkModifiedFiles`.

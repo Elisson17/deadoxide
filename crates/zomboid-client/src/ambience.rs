@@ -22,6 +22,7 @@ use zomboid_engine::zombie::iso::weather::climate_manager::{
     FLOAT_FOG_INTENSITY, FLOAT_NIGHT_STRENGTH, FLOAT_WIND_INTENSITY,
 };
 use zomboid_engine::zombie::iso::weather::thunder_storm::ThunderEvent;
+use zomboid_engine::zombie::lua::ingame_time::MetaSoundRequest;
 use zomboid_engine::zombie::lua::sound_host::Ambience;
 use zomboid_engine::zombie::scripting::objects::moodle_type::MoodleType;
 use zomboid_scene::scene::{Scene, SceneState, WindowTarget};
@@ -228,6 +229,7 @@ impl DesktopPlayer {
         // SandboxOptions.doesPowerGridExist(offset)
         let elec_shut = sandbox.get_int("ElecShutModifier").unwrap_or(14);
         let power = |offset: i32| days as f32 <= elec_shut.wrapping_add(offset) as f32;
+        let session = crate::session_ui::world_time();
         let facts = MetaFacts {
             x: s.x,
             y: s.y,
@@ -240,7 +242,7 @@ impl DesktopPlayer {
             meta_event: sandbox.get_int("MetaEvent").unwrap_or(2),
             // the ticks of the simulation stand for the frames of PerformanceSettings.getLockFPS
             lock_fps: (30.0 / scale).round() as i32,
-            game_speed: 1,
+            game_speed: session.as_ref().map_or(1, |t| t.1.game_speed),
         };
         let now = gt.time_of_day;
         let (rand, last, last_last) = self.ambience.meta.get_or_insert_with(|| {
@@ -248,12 +250,25 @@ impl DesktopPlayer {
             (RefCell::new(RandAbstract::new(Random::new(seed))), now, now)
         });
         let m = &mut am.meta;
-        m.game_time_update(a, &facts, gt, *last_last, false, rand);
-        if *last <= 7.0 && now > 7.0 {
-            m.do_meta_events(facts.meta_event, rand);
+        let mut thunder = std::mem::take(&mut c.manager.thunder_storm.local_thunder_events);
+        if session.is_some() {
+            // the session's GameTime.update decided
+            let (sounds, storm) = crate::session_ui::take_meta_sounds();
+            for sound in sounds {
+                match sound {
+                    MetaSoundRequest::RandomAmbient => m.add_random_ambient(a, &facts, gt, rand),
+                    MetaSoundRequest::GunEvent => m.do_gun_event(a, &facts, rand),
+                }
+            }
+            thunder.extend(storm);
+        } else {
+            m.game_time_update(a, &facts, gt, *last_last, false, rand);
+            if *last <= 7.0 && now > 7.0 {
+                m.do_meta_events(facts.meta_event, rand);
+            }
         }
         (*last_last, *last) = (*last, now);
-        for e in c.manager.thunder_storm.local_thunder_events.drain(..) {
+        for e in thunder {
             m.enqueue_thunder_event(e, (s.x, s.y));
         }
         m.update_thunder(a, gt, facts.game_speed);

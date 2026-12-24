@@ -484,12 +484,12 @@ fn ported_static_method(class: &str, name: &str) -> Option<Imp> {
             let c = ui_manager(s).borrow().speed_controls.clone();
             ret(cf, c.map_or(Object::Nil, Object::Userdata))
         },
-        // UIManager.getMoodleUI(double): `MoodleUI[(int)index]`. PLACEHOLDER: null (UIManager.init's MoodlesUI elements
-        // are not made as Lua values; the world scene draws the moodles)
-        ("zombie.ui.UIManager", "getMoodleUI") => |_, _, cf, n| {
+        // UIManager.getMoodleUI(double): `MoodleUI[(int)index]`, the one player's (the other three stay out of the list)
+        ("zombie.ui.UIManager", "getMoodleUI") => |s, _, cf, n| {
             static_args(n, 1)?;
-            int_arg(cf, 0)?;
-            ret(cf, Object::Nil)
+            let i = int_arg(cf, 0)?;
+            let m = ui_manager(s).borrow().moodle_ui.clone().filter(|_| i == 0);
+            ret(cf, m.map_or(Object::Nil, |m| Object::Userdata(m)))
         },
         // UIManager.getClock: `clock`. PLACEHOLDER: null (the client draws the clock, it is not a Lua value)
         ("zombie.ui.UIManager", "getClock") => |_, _, cf, n| {
@@ -541,6 +541,26 @@ fn ported_static_method(class: &str, name: &str) -> Option<Imp> {
             static_args(n, 0)?;
             let ui = ui_manager(s).borrow().ui.clone();
             ret_bool(cf, ui.iter().any(|u| ue::is_modal_visible(u, &ui)))
+        },
+        // FadeIn/FadeOut(double seconds) and (double playerIndex, double seconds)
+        ("zombie.ui.UIManager", "FadeIn") => |s, _, cf, n| fade(s, cf, n, false),
+        ("zombie.ui.UIManager", "FadeOut") => |s, _, cf, n| fade(s, cf, n, true),
+        ("zombie.ui.UIManager", "setFadeBeforeUI") => |s, _, cf, n| {
+            static_args(n, 2)?;
+            let (p, b) = (int_arg(cf, 0)?, boolean_arg(cf, 1)?);
+            let m = &mut ui_manager(s).borrow_mut();
+            m.fades
+                .player_fade_info
+                .get_mut(p as usize)
+                .ok_or_else(npe)?
+                .fade_before_ui = b;
+            Ok(0)
+        },
+        ("zombie.ui.UIManager", "setbFadeBeforeUI") => |s, _, cf, n| {
+            static_args(n, 1)?;
+            let b = boolean_arg(cf, 0)?;
+            ui_manager(s).borrow_mut().fades.fade_before_ui = b;
+            Ok(0)
         },
         ("zombie.ui.UIManager", "isShowPausedMessage") => |s, _, cf, n| {
             static_args(n, 0)?;
@@ -601,6 +621,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         && class != "zombie.ui.RadialMenu"
         && class != "zombie.ui.VehicleGauge"
         && class != "zombie.ui.SpeedControls"
+        && class != "zombie.ui.MoodlesUI"
         && class != "zombie.ui.UI3DModel"
         && class != "zombie.ui.UITextBox2"
         && class != "zombie.worldMap.UIWorldMap"
@@ -2070,6 +2091,12 @@ pub fn render(
     {
         return super::exposed_speed_controls::render(s, thread, u);
     }
+    // MoodlesUI.render: the moodles, then UIElement.render
+    if u.as_any()
+        .is::<crate::zombie::ui::moodles_ui::MoodlesUiObject>()
+    {
+        return super::exposed_moodles_ui::render(s, thread, u);
+    }
     // HUDButton.render (SCButton.render)
     if u.as_any()
         .is::<crate::zombie::ui::new_health_panel::HudButtonObject>()
@@ -2532,12 +2559,32 @@ fn text_box2_render(
     Ok(())
 }
 
+/// zombie.ui.UIManager.FadeIn and FadeOut
+fn fade(s: &Rc<JavaStatics>, cf: &FrameRef, n: i32, out: bool) -> Result<i32, Fail> {
+    let fps = s.state.performance_settings.borrow().lock_fps;
+    let m = &mut ui_manager(s).borrow_mut();
+    if n == 1 {
+        m.fades.fade(double_arg(cf, 0)?, out, fps);
+        return Ok(0);
+    }
+    static_args(n, 2)?;
+    let p = double_arg(cf, 0)? as i32;
+    let seconds = double_arg(cf, 1)? as i32;
+    let info = m
+        .fades
+        .player_fade_info
+        .get_mut(p as usize)
+        .ok_or_else(npe)?;
+    info.fade(seconds, out, fps);
+    Ok(0)
+}
+
 /// zombie.ui.UIManager.render, the frame of a main-menu state: `useUiFbo` is false (so `glBlendFunc`), the wall
 /// clock is not read (`uiRenderIntervalMS`, UITransition.UpdateAll: their transitions keep elapsed 0, see
 /// zombie::ui::ui_transition), `stencilLevel` starts at 0 again (a window whose Lua `close` calls its own `prerender`
-/// leaves a level behind), OnPreUIDraw, the elements of `UI` (TutorialManager.stealControl is false), OnPostUIDraw. Not reached here and not
-/// ported: the fade overlays (no camera character, no player), the tooltip (null) and the paused message (no
-/// SpeedControls).
+/// leaves a level behind), OnPreUIDraw, the elements of `UI` (TutorialManager.stealControl is false), OnPostUIDraw. The fade
+/// overlays and the paused message are the ones of the player's game. NOT PORTED: the tooltip (the world scene draws its
+/// own) and `modal` (null: no ported element is set as one).
 pub fn ui_manager_render(
     s: &Rc<JavaStatics>,
     env: &TableRef,
@@ -2576,6 +2623,14 @@ pub fn ui_manager_render(
     s.events
         .trigger_event("OnPreUIDraw", env, thread, &[])
         .map_err(Fail::Lua)?;
+    if ui_manager(s).borrow().fades.fade_before_ui {
+        render_fade_overlay(s);
+    }
+    {
+        let f = &mut ui_manager(s).borrow_mut().fades;
+        f.last_alpha = f.fade_alpha;
+    }
+    render_player_fades(s, true);
     let mut i = 0;
     loop {
         let element = ui_manager(s).borrow().ui.get(i).cloned();
@@ -2591,14 +2646,111 @@ pub fn ui_manager_render(
         }
         i += 1;
     }
+    render_paused_message(s)?;
+    if !ui_manager(s).borrow().fades.fade_before_ui {
+        render_fade_overlay(s);
+    }
+    render_player_fades(s, false);
     s.events
         .trigger_event("OnPostUIDraw", env, thread, &[])
         .map_err(Fail::Lua)?;
     Ok(())
 }
 
+/// `IsoCamera.getCameraCharacter() != null`, which is also `IsoPlayer.players[0] != null`: the player's game
+fn has_camera_character(s: &Rc<JavaStatics>) -> bool {
+    s.state.camera.borrow().is_some()
+}
+
+/// zombie.ui.UIManager.DrawTexture(getBlack(), ...) over the screen of the one player
+fn draw_black(s: &Rc<JavaStatics>, alpha: f32) {
+    let (w, h) = super::exposed_methods::core_size(s);
+    let black = ui_manager(s).borrow().get_black();
+    let at = black.as_ref().map_or((0, 0), |t| {
+        let t = t.borrow();
+        (t.offset_x, t.offset_y)
+    });
+    s.state.sprite_renderer.borrow_mut().renderi(
+        black.as_ref(),
+        at.0,
+        at.1,
+        w,
+        h,
+        1.0,
+        1.0,
+        1.0,
+        alpha,
+    );
+}
+
+/// zombie.ui.UIManager.renderFadeOverlay
+fn render_fade_overlay(s: &Rc<JavaStatics>) {
+    let camera = has_camera_character(s);
+    let alpha = ui_manager(s).borrow_mut().fades.render_fade_overlay(camera);
+    if let Some(alpha) = alpha {
+        draw_black(s, alpha);
+    }
+}
+
+/// The players' fades of zombie.ui.UIManager.render that are drawn before (`before`) or after the UI
+fn render_player_fades(s: &Rc<JavaStatics>, before: bool) {
+    if !has_camera_character(s) {
+        return;
+    }
+    let alpha = {
+        let p = &mut ui_manager(s).borrow_mut().fades.player_fade_info[0];
+        if p.fade_before_ui == before {
+            p.render()
+        } else {
+            None
+        }
+    };
+    if let Some(alpha) = alpha {
+        draw_black(s, alpha);
+    }
+}
+
+/// The paused message of zombie.ui.UIManager.render
+fn render_paused_message(s: &Rc<JavaStatics>) -> Result<(), Fail> {
+    {
+        let m = ui_manager(s).borrow();
+        if !(m.show_paused_message && m.speed.is_game_paused() && m.visible_all_ui) {
+            return Ok(());
+        }
+    }
+    let text = super::exposed_methods::translator_get_text(s, "IGUI_GamePaused", &[])?;
+    let text: Vec<u16> = text.encode_utf16().collect();
+    let (width, height) = super::exposed_methods::core_size(s);
+    with_tm(s, |tm| -> Result<(), String> {
+        let box_width =
+            tm.measure_string_x(Some(crate::zombie::ui::ui_font::UIFont::Small), Some(&text))? + 32;
+        let font = tm.font.as_ref().ok_or("java.lang.NullPointerException")?;
+        let font_height = font.borrow().get_line_height();
+        let box_height = (f64::from(font_height) * 1.5).ceil() as i32;
+        let sr = &mut s.state.sprite_renderer.borrow_mut();
+        sr.renderi(
+            None,
+            width / 2 - box_width / 2,
+            height / 6 - box_height / 2,
+            box_width,
+            box_height,
+            0.0,
+            0.0,
+            0.0,
+            0.75,
+        );
+        // DrawStringCentre without a font: TextManager.font
+        let f = font.borrow();
+        let x = f64::from(width / 2) - f64::from(f.get_width(&text) / 2);
+        let y = height / 6 - font_height / 2;
+        f.draw_string(sr, x as f32, y as f32, &text, 1.0, 1.0, 1.0, 1.0);
+        Ok(())
+    })?
+    .map_err(box_fail)
+}
+
 /// Runs `f` with TextManager.instance (the startup's, which the Lua state's TextManager object holds).
-pub(super) fn with_tm<T>(
+pub fn with_tm<T>(
     s: &Rc<JavaStatics>,
     f: impl FnOnce(&crate::zombie::ui::text_manager::TextManager) -> T,
 ) -> Result<T, Fail> {
@@ -2615,7 +2767,7 @@ pub(super) fn with_tm<T>(
 }
 
 /// A UITextBox2 step's failure: a Java exception the original throws, or a path not ported.
-fn box_fail(m: String) -> Fail {
+pub(super) fn box_fail(m: String) -> Fail {
     if m == "java.lang.NullPointerException" {
         npe()
     } else if let Some(msg) = m.strip_prefix("java.lang.ArithmeticException: ") {

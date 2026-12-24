@@ -641,6 +641,11 @@ pub fn on_mouse_move(
     {
         return super::exposed_speed_controls::on_mouse_move(s, thread, u, dx, dy);
     }
+    if u.as_any()
+        .is::<crate::zombie::ui::moodles_ui::MoodlesUiObject>()
+    {
+        return super::exposed_moodles_ui::on_mouse_move(s, thread, u, dx, dy);
+    }
     on_mouse_move_element(s, thread, u, dx, dy)
 }
 
@@ -737,6 +742,11 @@ pub fn on_mouse_move_outside(
     {
         return super::exposed_speed_controls::on_mouse_move_outside(s, thread, u, dx, dy);
     }
+    if u.as_any()
+        .is::<crate::zombie::ui::moodles_ui::MoodlesUiObject>()
+    {
+        return super::exposed_moodles_ui::on_mouse_move_outside(s, thread, u, dx, dy);
+    }
     on_mouse_move_outside_element(s, thread, u, dx, dy)
 }
 
@@ -798,6 +808,11 @@ pub fn update(
         .is::<crate::zombie::ui::speed_controls::SpeedControlsObject>()
     {
         return super::exposed_speed_controls::update(s, thread, u, do_tick);
+    }
+    if u.as_any()
+        .is::<crate::zombie::ui::moodles_ui::MoodlesUiObject>()
+    {
+        return super::exposed_moodles_ui::update(s, thread, u, do_tick);
     }
     update_element(s, thread, u, do_tick)
 }
@@ -931,6 +946,8 @@ pub fn ui_manager_update(
         m.ui.retain(|u| !to_remove.iter().any(|r| Rc::ptr_eq(r, u)));
         let to_add = std::mem::take(&mut m.to_add);
         m.ui.extend(to_add);
+        // IsoPlayer.numPlayers
+        m.fades.update(1);
     }
     if do_tick {
         let now = s.platform.current_time_millis.get();

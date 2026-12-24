@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use super::exposed_methods::{hash, ret, ret_float, ud, want_args, with_this};
+use super::exposed_methods::{hash, ret, ret_bool, ret_float, ud, want_args, with_this};
 use super::exposer::{class_named, Imp, JavaStatics};
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, Userdata};
 use crate::zombie::game_time::GameTime;
@@ -260,6 +260,46 @@ pub(super) fn set_loaded_game_time(s: &Rc<JavaStatics>, loaded: GameTime) {
     }
 }
 
+/// GameTime.instance.setMultiplier; the speed controls' copy follows.
+pub(super) fn set_multiplier(s: &Rc<JavaStatics>, multiplier: f32) {
+    super::exposed_ui::ui_manager(s)
+        .borrow_mut()
+        .speed
+        .multiplier = multiplier;
+    with_game_time(s, |g| g.multiplier = multiplier);
+}
+
+/// The speed and GameTime's multiplier of zombie.ui.SpeedControls.SetCurrentGameSpeed.
+pub(super) fn set_current_game_speed(s: &Rc<JavaStatics>, speed: i32) {
+    let mut frame = 0.0;
+    with_game_time(s, |g| {
+        g.multiplier = 1.0;
+        frame = g.get_multiplier();
+    });
+    let multiplier = {
+        let mut ui = super::exposed_ui::ui_manager(s).borrow_mut();
+        ui.speed.set_current_game_speed(speed, frame);
+        ui.speed.multiplier
+    };
+    with_game_time(s, |g| g.multiplier = multiplier);
+}
+
+/// `GameTime.instance` as GameTime.save writes it: with the mod data the Lua has.
+pub(super) fn game_time_to_save(s: &Rc<JavaStatics>) -> Result<GameTime, String> {
+    let Object::Userdata(u) = instance(s) else {
+        return Err("no GameTime".into());
+    };
+    let g = u
+        .as_any()
+        .downcast_ref::<GameTimeObject>()
+        .ok_or("no GameTime")?;
+    let mut time = g.0.borrow().clone();
+    if let Some(live) = &*g.1.borrow() {
+        time.table = Some(super::exposed_global_objects::saved_table(live, None));
+    }
+    Ok(time)
+}
+
 /// Runs `f` on `GameTime.instance`'s state.
 pub fn with_game_time(s: &Rc<JavaStatics>, f: impl FnOnce(&mut GameTime)) {
     if let Object::Userdata(u) = instance(s) {
@@ -280,6 +320,22 @@ pub fn global(name: &str) -> Option<Imp> {
         "getGameTime" => |s, _, cf, n| {
             want_args(n, false, 0)?;
             ret(cf, instance(s))
+        },
+        // LuaManager.GlobalObject.getLoosingXpTick: 10 (30000 only with the debug mode's FastLooseXp)
+        "getLoosingXpTick" => |_, _, cf, n| {
+            want_args(n, false, 1)?;
+            super::exposed_methods::ret_int(cf, 10)
+        },
+        // LuaManager.GlobalObject.getLoosingXpValue: -1 (-100 only with that same debug cheat)
+        "getLoosingXpValue" => |_, _, cf, n| {
+            want_args(n, false, 0)?;
+            super::exposed_methods::ret_int(cf, -1)
+        },
+        // LuaManager.GlobalObject.getOnlinePlayers: a new empty ArrayList in single player
+        "getOnlinePlayers" => |_, _, cf, n| {
+            want_args(n, false, 0)?;
+            let list = super::exposed_methods::ArrayListObject(RefCell::new(Vec::new()));
+            ret(cf, super::exposed_methods::ud(Rc::new(list)))
         },
         // LuaManager.GlobalObject.getClimateManager: `ClimateManager.getInstance()`
         "getClimateManager" => |s, _, cf, n| {
@@ -311,16 +367,9 @@ pub fn global(name: &str) -> Option<Imp> {
         "setGameSpeed" => |s, _, cf, n| {
             want_args(n, false, 1)?;
             let speed = super::exposed_methods::int_arg(cf, 0)?;
-            let m = {
-                let mut ui = super::exposed_ui::ui_manager(s).borrow_mut();
-                if !ui.speed.exists {
-                    return Ok(0);
-                }
-                ui.speed.set_current_game_speed(speed);
-                ui.speed.multiplier
-            };
-            // GameTime.instance.setMultiplier
-            with_game_time(s, |g| g.multiplier = m);
+            if super::exposed_ui::ui_manager(s).borrow().speed.exists {
+                set_current_game_speed(s, speed);
+            }
             Ok(0)
         },
         _ => return None,
@@ -330,6 +379,12 @@ pub fn global(name: &str) -> Option<Imp> {
 /// The static methods this module owns.
 pub fn static_method(class: &str, name: &str) -> Option<Imp> {
     Some(match (class, name) {
+        // zombie.iso.objects.RainManager.isRaining: `ClimateManager.getInstance().isRaining()`
+        ("zombie.iso.objects.RainManager", "isRaining") => |s, _, cf, n| {
+            want_args(n, false, 0)?;
+            let raining = with_climate(s, |c| c.is_raining()).map_err(super::exposed_ui::box_fail)?;
+            ret_bool(cf, raining)
+        },
         // zombie.GameTime.getInstance: `instance`
         (GAME_TIME, "getInstance") => |s, _, cf, n| {
             want_args(n, false, 0)?;

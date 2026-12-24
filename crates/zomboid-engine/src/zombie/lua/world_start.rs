@@ -6,7 +6,7 @@ use crate::zombie::game_states::choose_game_info::ChooseGameInfo;
 use crate::zombie::game_states::game_loading_state::GameLoadingHost;
 use crate::zombie::iso::iso_world::TileDefinitionLoad;
 use crate::zombie::iso::objects::object_render_effects::ObjectRenderEffectsStatics;
-use crate::zombie::iso::weather::climate_manager::{ClimateEnv, ClimateManager};
+use crate::zombie::iso::weather::climate_manager::ClimateManager;
 use crate::zombie::iso::weather::fog::improved_fog::ImprovedFog;
 use crate::zombie::iso::weather::fx::weather_fx_mask::WeatherFxMask;
 
@@ -179,35 +179,7 @@ impl Session<'_> {
     /// zombie.iso.weather.ClimateManager.init(metaGrid). WorldFlares.Clear: the port has no flares; ClimateHistory.init is
     /// empty.
     fn climate_init(&mut self) -> Result<(), String> {
-        let env = {
-            let o = self.sandbox()?;
-            let o = o.0.borrow();
-            let int = |name: &str| {
-                o.get_int(name)
-                    .ok_or_else(|| format!("no sandbox option {name}"))
-            };
-            ClimateEnv {
-                server: false,
-                client: false,
-                debug: GameLoadingHost::debug(self.s),
-                rain_modifier: int("Rain")?,
-                climate_cycle: int("ClimateCycle")?,
-                fog_cycle: int("FogCycle")?,
-                day_night_cycle: int("DayNightCycle")?,
-                fog_quality: self
-                    .s
-                    .lm
-                    .statics
-                    .state
-                    .performance_settings
-                    .borrow()
-                    .fog_quality,
-                // the window has its weather shader and offscreen buffer (read by `update` only)
-                weather_shader: true,
-                no_players: false,
-                disable_lightning_during_storms: false,
-            }
-        };
+        let env = self.s.climate_env()?;
         let mode = GameLoadingHost::game_mode(self.s);
         let time = self.s.game_time();
         let g = self
