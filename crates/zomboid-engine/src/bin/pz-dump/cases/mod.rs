@@ -86,6 +86,7 @@ cases! {
     mannequin,
     mapmeta,
     mapmetasave,
+    mapstreets,
     mapver,
     mapzone,
     mapzones,
