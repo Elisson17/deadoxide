@@ -4465,6 +4465,10 @@ difference) and `luagame` (the Java's last digit, line 11) are the known two (`l
 `actual_pistol_rounds_and_magazine_conservation`, `real_window_material_factory` and `real_reported_door_interactions` (written for 42.21, the cause was
 not looked for).
 
+On the merged code 65 cases the work can affect ran again: 64 identical. `luabuild` depends on the run: in four runs in a row the ORIGINAL gave three
+different answers (which of twine, rags and dirty rags it takes for a wall or a table), one of them the recorded golden, which the port gives every
+time. UNKNOWN: what the original's choice depends on. A `FAIL` of this case with the golden unchanged is that, not the port.
+
 ## What a save holds, and what the port writes back (feat/saves, 2026-12-24, 42.23, Windows)
 
 Read in `decompiled/` (`GameWindow.save`, `IsoWorld.init`, each class named) and in the port. "Kept" means the port leaves a file it does not
