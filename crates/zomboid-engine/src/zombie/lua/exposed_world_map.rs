@@ -389,7 +389,15 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 let rect = ui_rect(&ui);
                 let mut map = ui.map.borrow_mut();
                 let had = !map.data.is_empty();
-                map.add_data(&abs, exists);
+                if map.add_data(&abs, exists) {
+                    let client = s.state.client.borrow().clone();
+                    let client = client.ok_or_else(super::exposed_methods::npe)?;
+                    let mut cache = s.state.world_map_data.borrow_mut();
+                    if let Some(data) = cache.get_or_create(&abs, &client.fs.open_path(&abs)) {
+                        data.relative_file_name = name;
+                    }
+                    map.update_data_bounds(&cache);
+                }
                 map.api_first_added(had, rect);
             }
             Ok(0)
@@ -495,7 +503,41 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         },
         (UI_WORLD_MAP_V3, "isDataLoaded") => |_, _, cf, n| {
             want_args(n, true, 0)?;
-            ret_bool(cf, false)
+            ret_bool(cf, true)
+        },
+        // zombie.worldMap.UIWorldMapV1.setBoundsFromData, setBoundsFromWorld: the meta grid of the loaded world
+        (UI_WORLD_MAP_V3, "setBoundsFromData") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let ui = api_ui(cf)?;
+            let mut map = ui.map.borrow_mut();
+            let bounds = map.data_bounds;
+            map.set_bounds_in_cells(bounds);
+            Ok(0)
+        },
+        (UI_WORLD_MAP_V3, "setBoundsFromWorld") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let world = s.state.map_visited.borrow().world.as_ref().map(|w| w.0);
+            let g = world.ok_or_else(super::exposed_methods::npe)?;
+            let ui = api_ui(cf)?;
+            ui.map
+                .borrow_mut()
+                .set_bounds_in_cells([g.min_x, g.min_y, g.max_x, g.max_y]);
+            Ok(0)
+        },
+        // zombie.worldMap.UIWorldMapV1.getOptionCount, getOptionByIndex, getMarkersAPI
+        (UI_WORLD_MAP_V3, "getOptionCount") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let count = api_ui(cf)?.map.borrow().renderer.options.len();
+            ret_int(cf, i32::try_from(count).unwrap_or(i32::MAX))
+        },
+        (UI_WORLD_MAP_V3, "getOptionByIndex") => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let index = int_arg(cf, 1)?;
+            super::exposed_map_windows::option_by_index(&api_ui(cf)?, cf, index)
+        },
+        (UI_WORLD_MAP_V3, "getMarkersAPI") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            ret(cf, ud(api_ui(cf)?.markers.clone()))
         },
         _ => return None,
     })

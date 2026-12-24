@@ -382,7 +382,8 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
         // zombie.iso.objects.RainManager.isRaining: `ClimateManager.getInstance().isRaining()`
         ("zombie.iso.objects.RainManager", "isRaining") => |s, _, cf, n| {
             want_args(n, false, 0)?;
-            let raining = with_climate(s, |c| c.is_raining()).map_err(super::exposed_ui::box_fail)?;
+            let raining =
+                with_climate(s, |c| c.is_raining()).map_err(super::exposed_ui::box_fail)?;
             ret_bool(cf, raining)
         },
         // zombie.GameTime.getInstance: `instance`

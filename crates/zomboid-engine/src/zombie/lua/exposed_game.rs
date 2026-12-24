@@ -1093,12 +1093,25 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             if name == "getSpriteName" {
                 |s, _, cf, n| {
                     want_args(n, true, 0)?;
-                    with_item(s, cf, |i| ret_str(cf, crate::zombie::inventory::item_picker_roll::script_str(i, "spriteName")))
+                    with_item(s, cf, |i| {
+                        ret_str(
+                            cf,
+                            crate::zombie::inventory::item_picker_roll::script_str(i, "spriteName"),
+                        )
+                    })
                 }
             } else {
                 |s, _, cf, n| {
                     want_args(n, true, 0)?;
-                    with_item(s, cf, |i| ret_str(cf, crate::zombie::inventory::item_picker_roll::script_str(i, "clothingItem")))
+                    with_item(s, cf, |i| {
+                        ret_str(
+                            cf,
+                            crate::zombie::inventory::item_picker_roll::script_str(
+                                i,
+                                "clothingItem",
+                            ),
+                        )
+                    })
                 }
             }
         }

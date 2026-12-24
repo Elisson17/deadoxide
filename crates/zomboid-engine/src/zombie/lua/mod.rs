@@ -33,6 +33,7 @@ pub mod exposed_io;
 pub mod exposed_item_container;
 pub mod exposed_map_style;
 pub mod exposed_map_visited;
+pub mod exposed_map_windows;
 pub mod exposed_map_zones;
 pub mod exposed_methods;
 pub mod exposed_moodles_ui;

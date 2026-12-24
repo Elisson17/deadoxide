@@ -1,0 +1,4 @@
+# the map windows (ISWorldMap, ISMiniMap): their saved settings, the markers and the options
+zombie.worldMap.WorldMapSettings
+zombie.worldMap.markers.WorldMapMarkersV1
+zombie.worldMap.WorldMapRenderer$WorldMapBooleanOption

@@ -51,6 +51,14 @@ pub type SquareVis = Rc<dyn Fn(i32, i32, i32) -> u8>;
 pub struct State {
     /// zombie.worldMap.WorldMapImages.s_filenameToImages
     pub world_map_images: RefCell<crate::zombie::world_map::world_map_images::WorldMapImagesCache>,
+    /// zombie.worldMap.WorldMapData.s_fileNameToData
+    pub world_map_data: RefCell<crate::zombie::world_map::world_map_data::WorldMapDataCache>,
+    /// zombie.iso.MapFiles.getCurrentMapFiles of the loaded world, without their lot headers
+    pub map_files: RefCell<Vec<crate::zombie::iso::map_files::MapFiles>>,
+    /// zombie.worldMap.WorldMapSettings.instance
+    pub map_settings: RefCell<Option<Rc<super::exposed_map_windows::SettingsObject>>>,
+    /// zombie.core.Core.blinkAlpha
+    pub blink: RefCell<super::exposed_map_windows::Blink>,
     /// zombie.GameWindow.closeRequested, set by Core.quitToDesktop.
     pub close_requested: std::cell::Cell<bool>,
     /// zombie.core.Core.exiting, set by Core.quit in a game and by Core.exitToMenu.
@@ -1347,6 +1355,9 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::exposed_map_visited::static_method(class, name) {
         return Some(f);
     }
+    if let Some(f) = super::exposed_map_windows::static_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_search_mode::static_method(class, name) {
         return Some(f);
     }
@@ -1519,6 +1530,9 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         return Some(f);
     }
     if let Some(f) = super::exposed_map_visited::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_map_windows::instance_method(class, name) {
         return Some(f);
     }
     if let Some(f) = super::exposed_search_mode::instance_method(class, name) {

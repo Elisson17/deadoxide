@@ -2210,8 +2210,7 @@ fn gl_quad(q: [f32; 8]) -> [f32; 8] {
 /// renderer its place, updates the view (UIManager.getMillisSinceLastRender, System.currentTimeMillis) and draws
 /// (WorldMapRenderer.render: the Drawer, here between WorldMapImages.startFrame and endFrame as the render thread
 /// does, after GameWindow's WorldMapImages.checkLoadingQueue of the frame), then clears and repaints the stencil.
-/// Not reached by the spawn map (their options are off or it has none): markers, players, street labels, debug
-/// overlays.
+/// NOT PORTED: the debug overlays.
 fn world_map_render(
     s: &Rc<JavaStatics>,
     u: &Rc<dyn Userdata>,
@@ -2255,26 +2254,9 @@ fn world_map_render(
     map.renderer
         .set_map(abs_x as i32, abs_y as i32, width as i32, height as i32);
     map.renderer.update_view(&bounds, ms, now);
-    // WorldMapRenderer.render -> Drawer.init, Drawer.renderInternal (no data: the image pyramids, the areas
-    // outside the bounds, the world bounds)
     let mut drawer = Drawer::default();
-    {
-        let mut cache = s.state.world_map_images.borrow_mut();
-        cache.check_loading_queue();
-        cache.start_frame();
-        drawer.init(&map.renderer, &bounds, color);
-        let images = map.images.clone();
-        for path in images.iter().rev() {
-            if let Some(im) = cache.get_mut(path) {
-                drawer.render_image_pyramid(&map.renderer, &bounds, im);
-            }
-        }
-        cache.end_frame();
-    }
-    drawer.paint_areas_outside_bounds(&map.renderer, &bounds);
-    if map.renderer.get_boolean("WorldBounds") {
-        drawer.render_world_bounds(&map.renderer, &bounds);
-    }
+    drawer.init(&map.renderer, &bounds, color);
+    super::exposed_map_windows::draw_content(s, m, &map, &mut drawer);
     drop(map);
     {
         let (ox, oy) = (abs_x as f32, abs_y as f32);
@@ -2282,13 +2264,27 @@ fn world_map_render(
         let sr = sr_ref.populating.get_active_state();
         for d in &drawer.draws {
             match d {
+                MapDraw::Runs(runs) => sr.draw_generic(runs.clone()),
                 MapDraw::Tile {
                     texture,
                     xy,
                     uv,
                     rgba,
-                    ..
+                    min_filter,
+                    mag_filter,
                 } => {
+                    let upright = xy[0][1] == xy[1][1]
+                        && xy[1][0] == xy[2][0]
+                        && xy[2][1] == xy[3][1]
+                        && xy[3][0] == xy[0][0];
+                    if !upright {
+                        let xy = xy.map(|[x, y]| [ox + x, oy + y]);
+                        let filters = (*min_filter, *mag_filter);
+                        sr.draw_generic(super::exposed_map_windows::quad_run(
+                            texture, xy, *uv, *rgba, filters,
+                        ));
+                        continue;
+                    }
                     let tex = Rc::new(RefCell::new(
                         crate::zombie::core::textures::texture::Texture::from_texture_id(
                             texture, 256, 256,
@@ -2362,6 +2358,12 @@ fn world_map_render(
                 }
             }
         }
+    }
+    {
+        let map = m.map.borrow();
+        let at = [ue::get_absolute_x(e), ue::get_absolute_y(e)];
+        super::exposed_map_windows::draw_markers(s, m, &map, at);
+        super::exposed_map_windows::draw_players(s, u, &map)?;
     }
     if do_stencil {
         clear_stencil_rect(s);
