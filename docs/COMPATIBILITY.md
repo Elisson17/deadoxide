@@ -4340,8 +4340,9 @@ it is a debug option, or the window client does it, with the file); only the oth
   `UIManager.getSpeedControls`, `getMoodleUI`, `MoodlesUI.wiggle`, `IsoPlayer.getUsername`, `IsoGridSquare.isCanSee`, `isCouldSee` and `HasTree`,
   `RainManager.isRaining` (the rain barrels), `getOnlinePlayers`, `IsoObject.getAttachedAnimSprite` (a copy).
 - Played on a save copy (muted, isolated profile): entering at 09:03, playing, leaving and continuing starts at 09:10; the paused text, the mood icons'
-  object and the speech were seen or answered; of the 118 lines of the log before, 30 are left (48 of the others are answered by
-  the table, 40 by code or a corrected log), with 5 more that only a longer game reaches; all are listed below or are another session's.
+  object and the speech were seen or answered; of the 118 lines of the log before, 34 are left: 30 seen again
+  with Continue, 2 for a save with `id_manager_data.bin` (`ObjectIDManager`; the save played had none) and 2 only a new game asks for (`generateChunks`, `SpawnBasementInChunk`; seen in the `new_game_enters` test, no new game was played in
+  the window). Of the other 84, 48 are answered by the table and 36 by code or a corrected log. 5 more come only in a longer game; all are listed below or are another session's.
 - Checks (2026-12-24, Windows): 24 oracle cases identical, `luagame` among them (one earlier run differed in the last bit of a menu size, on the
   original's side: its Java gave another value than in the main checkout and in the next run). Tests of engine, scene and client pass but the
   path-dependent goldens `luagame` and `msstartup` in a worktree. Clippy: nothing in this work's files, 8 older findings. Linux not run.
