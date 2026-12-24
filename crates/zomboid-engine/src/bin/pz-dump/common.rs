@@ -5755,6 +5755,12 @@ pub enum MenuFrame {
     },
     /// ClockDrawProbe: zombie.ui.Clock.render for the probe's scenarios
     Clock,
+    /// A case's own output over the loaded menu (OverheadTextProbe, MoodlesUiProbe)
+    Dump(
+        fn(
+            &std::rc::Rc<zomboid_engine::zombie::lua::exposer::JavaStatics>,
+        ) -> Result<String, String>,
+    ),
 }
 
 /// ClockDrawProbe's scenarios: size, 24 h, date format, celsius, time of day, day, month, digital, alarm set,
@@ -6346,6 +6352,9 @@ pub fn luaload_after(
     }
     if let Some(MenuFrame::Clock) = frame {
         return clock_scenarios(&lm);
+    }
+    if let Some(MenuFrame::Dump(dump)) = frame {
+        return dump(&lm.statics);
     }
     if let Some(MenuFrame::Draw { ready }) = frame {
         if ready {

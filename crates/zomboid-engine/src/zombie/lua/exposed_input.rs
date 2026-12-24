@@ -42,10 +42,19 @@ fn down_arg(s: &Rc<JavaStatics>, cf: &FrameRef, was: bool) -> Result<bool, Fail>
         return key_down(s, int_arg(cf, 0)?, was);
     }
     let name = super::exposed_core::key_name_arg(cf, 0)?;
+    named_down(s, name.as_deref(), was)
+}
+
+/// GameKeyboard.isKeyDown(String) for the session itself
+pub(super) fn binding_down(s: &Rc<JavaStatics>, name: &str) -> bool {
+    named_down(s, Some(name), false).unwrap_or(false)
+}
+
+fn named_down(s: &Rc<JavaStatics>, name: Option<&str>, was: bool) -> Result<bool, Fail> {
     let (key, alt) = {
         let c = super::exposed_methods::core(s);
         let maps = c.key_maps.borrow();
-        let b = maps.get_key_binding(name.as_deref());
+        let b = maps.get_key_binding(name);
         if was {
             // wasKeyDown(String) reads both keys without the shift/ctrl check
             let (key, alt) = (b.key_value, b.alt_key);

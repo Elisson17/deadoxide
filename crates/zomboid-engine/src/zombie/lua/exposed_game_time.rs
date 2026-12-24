@@ -260,6 +260,46 @@ pub(super) fn set_loaded_game_time(s: &Rc<JavaStatics>, loaded: GameTime) {
     }
 }
 
+/// GameTime.instance.setMultiplier; the speed controls' copy follows.
+pub(super) fn set_multiplier(s: &Rc<JavaStatics>, multiplier: f32) {
+    super::exposed_ui::ui_manager(s)
+        .borrow_mut()
+        .speed
+        .multiplier = multiplier;
+    with_game_time(s, |g| g.multiplier = multiplier);
+}
+
+/// The speed and GameTime's multiplier of zombie.ui.SpeedControls.SetCurrentGameSpeed.
+pub(super) fn set_current_game_speed(s: &Rc<JavaStatics>, speed: i32) {
+    let mut frame = 0.0;
+    with_game_time(s, |g| {
+        g.multiplier = 1.0;
+        frame = g.get_multiplier();
+    });
+    let multiplier = {
+        let mut ui = super::exposed_ui::ui_manager(s).borrow_mut();
+        ui.speed.set_current_game_speed(speed, frame);
+        ui.speed.multiplier
+    };
+    with_game_time(s, |g| g.multiplier = multiplier);
+}
+
+/// `GameTime.instance` as GameTime.save writes it: with the mod data the Lua has.
+pub(super) fn game_time_to_save(s: &Rc<JavaStatics>) -> Result<GameTime, String> {
+    let Object::Userdata(u) = instance(s) else {
+        return Err("no GameTime".into());
+    };
+    let g = u
+        .as_any()
+        .downcast_ref::<GameTimeObject>()
+        .ok_or("no GameTime")?;
+    let mut time = g.0.borrow().clone();
+    if let Some(live) = &*g.1.borrow() {
+        time.table = Some(super::exposed_global_objects::saved_table(live, None));
+    }
+    Ok(time)
+}
+
 /// Runs `f` on `GameTime.instance`'s state.
 pub fn with_game_time(s: &Rc<JavaStatics>, f: impl FnOnce(&mut GameTime)) {
     if let Object::Userdata(u) = instance(s) {
@@ -311,16 +351,9 @@ pub fn global(name: &str) -> Option<Imp> {
         "setGameSpeed" => |s, _, cf, n| {
             want_args(n, false, 1)?;
             let speed = super::exposed_methods::int_arg(cf, 0)?;
-            let m = {
-                let mut ui = super::exposed_ui::ui_manager(s).borrow_mut();
-                if !ui.speed.exists {
-                    return Ok(0);
-                }
-                ui.speed.set_current_game_speed(speed);
-                ui.speed.multiplier
-            };
-            // GameTime.instance.setMultiplier
-            with_game_time(s, |g| g.multiplier = m);
+            if super::exposed_ui::ui_manager(s).borrow().speed.exists {
+                set_current_game_speed(s, speed);
+            }
             Ok(0)
         },
         _ => return None,

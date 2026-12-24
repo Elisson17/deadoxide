@@ -43,6 +43,19 @@ pub struct GameTime {
     pub per_object_multiplier: f32,
     pub view_dist_min: f32,
     pub view_dist_max: f32,
+    /// The clock of the update before the last one (`lastLastTimeOfDay`)
+    pub last_last_time_of_day: f32,
+    pub ambient: f32,
+    pub ambient_max: f32,
+    pub ambient_min: f32,
+    pub dusk: i32,
+    pub dawn: i32,
+    pub gun_fire_event_today: bool,
+    pub gun_fire_times: [f32; 5],
+    pub num_gun_fire_events: i32,
+    pub random_ambient_today: bool,
+    pub minutes_mod: i32,
+    pub previous_minute_stamp: i64,
 }
 
 impl Default for GameTime {
@@ -72,11 +85,258 @@ impl Default for GameTime {
             per_object_multiplier: 1.0,
             view_dist_min: 19.0,
             view_dist_max: 42.0,
+            last_last_time_of_day: 0.0,
+            ambient: 0.9,
+            ambient_max: 1.0,
+            ambient_min: 0.24,
+            dusk: 3,
+            dawn: 12,
+            gun_fire_event_today: false,
+            gun_fire_times: [0.0; 5],
+            num_gun_fire_events: 1,
+            random_ambient_today: true,
+            minutes_mod: -1,
+            previous_minute_stamp: 0,
         }
     }
 }
 
+/// What zombie.GameTime.update reads and calls in single player. `GameTime.instance` stays reachable for the Lua events
+/// it fires, so the update works on it through `time`.
+pub trait GameTimeHost {
+    fn time<R>(&mut self, f: impl FnOnce(&mut GameTime) -> R) -> R;
+    /// SandboxOptions.instance.metaEvent
+    fn meta_event(&mut self) -> i32;
+    /// SandboxOptions.instance.helicopter
+    fn helicopter_option(&mut self) -> i32;
+    /// Rand.Next(int)
+    fn rand_next(&mut self, max: i32) -> i32;
+    /// Rand.Next(int, int)
+    fn rand_next_range(&mut self, min: i32, max: i32) -> i32;
+    /// PerformanceSettings.getLockFPS
+    fn lock_fps(&mut self) -> i32;
+    /// GameTime.isGamePaused
+    fn is_game_paused(&mut self) -> bool;
+    /// `IsoPlayer.getInstance() != null && IsoPlayer.allPlayersAsleep()`
+    fn all_players_asleep(&mut self) -> bool;
+    /// AmbientStreamManager.instance.addRandomAmbient
+    fn add_random_ambient(&mut self);
+    /// AmbientStreamManager.instance.doGunEvent
+    fn do_gun_event(&mut self);
+    /// IsoWorld.instance.isHelicopterActive
+    fn is_helicopter_active(&mut self) -> bool;
+    /// IsoWorld.instance.helicopter.pickRandomTarget
+    fn helicopter_pick_random_target(&mut self);
+    /// The players' part of an unpaused step: hoursSurvived of those alive, then asleepTime (and SleepingEvent.update)
+    fn players_step(&mut self, time: f32);
+    /// `dirtyRecalcGridStackTime = 1.0F` of every player
+    fn dirty_recalc_grid_stack(&mut self);
+    /// ErosionMain.EveryTenMinutes
+    fn erosion_every_ten_minutes(&mut self);
+    /// ClimateManager.getInstance().updateEveryTenMins
+    fn climate_every_ten_mins(&mut self);
+    /// ZomboidRadio.getInstance().UpdateScripts(hour, minutes)
+    fn radio_update_scripts(&mut self, hour: i32, minutes: i32);
+    /// LuaEventManager.triggerEvent(name)
+    fn trigger_event(&mut self, name: &str);
+}
+
+/// zombie.GameTime.update(boolean) in single player (its parameter is never read). The calendar it keeps up to date is
+/// computed where it is read; DebugOptions.freezeTimeOfDay is off; setNightTint does nothing.
+pub fn update(h: &mut impl GameTimeHost) {
+    let mut meta_sandbox = 9000;
+    if h.meta_event() == 1 {
+        meta_sandbox = -1;
+    }
+    if h.meta_event() == 3 {
+        meta_sandbox = 6000;
+    }
+    if h.time(|t| t.random_ambient_today) && meta_sandbox != -1 {
+        // Rand.AdjustForFramerate
+        let chance = (meta_sandbox as f32 * (h.lock_fps() as f32 / 30.0)) as i32;
+        if h.rand_next(chance) == 0 && !h.is_game_paused() {
+            h.add_random_ambient();
+            let again = h.meta_event() == 3 && h.rand_next(3) == 0;
+            h.time(|t| t.random_ambient_today = again);
+        }
+    }
+
+    if h.time(|t| t.gun_fire_event_today) {
+        for n in 0..h.time(|t| t.num_gun_fire_events) as usize {
+            let now = h.time(|t| {
+                t.time_of_day > t.gun_fire_times[n] && t.last_last_time_of_day < t.gun_fire_times[n]
+            });
+            if now {
+                h.do_gun_event();
+            }
+        }
+    }
+
+    let in_window = h.time(|t| {
+        t.nights_survived == t.helicopter_day1
+            && t.time_of_day > t.helicopter_time1_start as f32
+            && t.time_of_day < t.helicopter_time1_end as f32
+    });
+    if in_window && !h.is_helicopter_active() {
+        let asleep = h.all_players_asleep();
+        let fps = h.lock_fps();
+        let chance = h.time(|t| (800.0f32 * (1.0 / t.live_multiplier(asleep, fps))) as i32);
+        if h.rand_next(chance) == 0 {
+            h.time(|t| {
+                t.helicopter_time1_start = (t.helicopter_time1_start as f32 + 0.5) as i32;
+            });
+            h.helicopter_pick_random_target();
+        }
+    }
+    let option = h.helicopter_option();
+    if h.time(|t| t.nights_survived > t.helicopter_day1) && (option == 3 || option == 4) {
+        let nights = h.time(|t| t.nights_survived);
+        let days = if option == 3 {
+            h.rand_next_range(10, 16)
+        } else {
+            h.rand_next_range(6, 10)
+        };
+        let start = h.rand_next_range(9, 19);
+        let end = start + h.rand_next(4) + 1;
+        h.time(|t| {
+            t.helicopter_day1 = nights + days;
+            t.helicopter_time1_start = start;
+            t.helicopter_time1_end = end;
+        });
+    }
+
+    let (previous_hour, last_time_of_day) = h.time(|t| (t.get_hour(), t.time_of_day));
+    if !h.is_game_paused() {
+        let asleep = h.all_players_asleep();
+        let fps = h.lock_fps();
+        let time = h.time(|t| {
+            let time = 1.0f32 / t.minutes_per_day / 60.0 * t.live_multiplier(asleep, fps) / 2.0;
+            t.time_of_day += time;
+            time
+        });
+        h.players_step(time);
+    }
+
+    if last_time_of_day <= 7.0 && h.time(|t| t.time_of_day) > 7.0 {
+        h.time(|t| t.nights_survived += 1);
+        do_meta_events(h);
+    }
+    if h.time(|t| t.time_of_day) >= 24.0 {
+        h.time(|t| {
+            t.time_of_day -= 24.0;
+            t.advance_one_day();
+        });
+        h.trigger_event("EveryDays");
+    }
+    // ThunderStorm.isModifyingNight() is always false
+    h.time(|t| {
+        t.ambient = t.time_lerp(t.ambient_min, t.ambient_max, t.dusk as f32, t.dawn as f32);
+    });
+
+    h.time(GameTime::set_minutes_stamp);
+    if h.time(|t| t.get_hour()) != previous_hour {
+        h.trigger_event("EveryHours");
+    }
+    let now = h.time(|t| t.get_minutes());
+    if now / 10 != h.time(|t| t.minutes_mod) {
+        h.dirty_recalc_grid_stack();
+        h.erosion_every_ten_minutes();
+        h.climate_every_ten_mins();
+        h.trigger_event("EveryTenMinutes");
+        h.time(|t| t.minutes_mod = now / 10);
+        let hour = h.time(|t| t.get_hour());
+        h.radio_update_scripts(hour, now);
+    }
+    if h.time(|t| t.previous_minute_stamp != t.minutes_stamp) {
+        h.trigger_event("EveryOneMinute");
+        h.time(|t| t.previous_minute_stamp = t.minutes_stamp);
+    }
+}
+
+/// zombie.GameTime.doMetaEvents
+fn do_meta_events(h: &mut impl GameTimeHost) {
+    let mut meta_sandbox = 3;
+    if h.meta_event() == 1 {
+        meta_sandbox = -1;
+    }
+    if h.meta_event() == 3 {
+        meta_sandbox = 2;
+    }
+    let today = meta_sandbox != -1 && h.rand_next(meta_sandbox) == 0;
+    h.time(|t| t.gun_fire_event_today = today);
+    if today {
+        h.time(|t| t.num_gun_fire_events = 1);
+        for n in 0..h.time(|t| t.num_gun_fire_events) as usize {
+            let at = h.rand_next(18000) as f32 / 1000.0 + 7.0;
+            h.time(|t| t.gun_fire_times[n] = at);
+        }
+    }
+    h.time(|t| t.random_ambient_today = true);
+}
+
 impl GameTime {
+    /// zombie.GameTime.getMultiplier in single player: while every player sleeps, 200 at 30 frames a second.
+    pub fn live_multiplier(&self, all_players_asleep: bool, lock_fps: i32) -> f32 {
+        if all_players_asleep {
+            return 200.0 * (30.0 / lock_fps as f32);
+        }
+        self.get_multiplier()
+    }
+
+    /// zombie.GameTime.Lerp
+    fn lerp(start: f32, end: f32, mut delta: f32) -> f32 {
+        if delta < 0.0 {
+            delta = 0.0;
+        }
+        if delta >= 1.0 {
+            delta = 1.0;
+        }
+        let amount = end - start;
+        let result = amount * delta;
+        start + result
+    }
+
+    /// zombie.GameTime.TimeLerp. The reversed branch swaps the two ends (class file: Vineflower drops the temporary and
+    /// prints `startTime = endTime; endTime = startTime`).
+    pub fn time_lerp(&self, start: f32, end: f32, mut start_time: f32, mut end_time: f32) -> f32 {
+        let mut time_of_day = self.time_of_day;
+        if end_time < start_time {
+            end_time += 24.0;
+        }
+        let mut reverse = false;
+        if (time_of_day > end_time && time_of_day > start_time)
+            || (time_of_day < end_time && time_of_day < start_time)
+        {
+            reverse = true;
+            start_time += 24.0;
+            std::mem::swap(&mut start_time, &mut end_time);
+            if time_of_day < start_time {
+                time_of_day += 24.0;
+            }
+        }
+        let dist = end_time - start_time;
+        let current = time_of_day - start_time;
+        let mut delta = 0.0f32;
+        if current > dist {
+            delta = 1.0;
+        }
+        if current < dist && current > 0.0 {
+            delta = current / dist;
+        }
+        if reverse {
+            delta = 1.0 - delta;
+        }
+        delta = (delta - 0.5) * 2.0;
+        let sign = if f64::from(delta) < 0.0 { -1.0f32 } else { 1.0 };
+        delta = delta.abs();
+        delta = 1.0 - delta;
+        delta = crate::java::math_pow(f64::from(delta), 8.0) as f32;
+        delta = 1.0 - delta;
+        delta *= sign;
+        delta = delta * 0.5 + 0.5;
+        Self::lerp(start, end, delta)
+    }
+
     /// zombie.GameTime.getWorldAgeHours: nights times 24 plus the hours since 7:00, in float.
     pub fn get_world_age_hours(&self) -> f64 {
         let mut elapsed_hours = self.nights_survived as f32 * 24.0;

@@ -13,6 +13,7 @@
 //! or an option set (false, 0, "") and named once in `Loading::not_ported` (`flag <member>` for a read). The player:
 //! `IsoPlayer.players[0]` is taken to exist when `LoadPlayerForInfo` read one (PLACEHOLDER: the port makes no
 //! IsoPlayer; `setInstance` and `setCameraCharacter` are not ported).
+use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
 use crate::se::krka::kahlua::vm::object::Object;
 use crate::zombie::game_states::game_state_machine::StateAction;
 use crate::zombie::game_states::ingame_state::{DebugSquare, IngameHost, IngameState, UiElement};
@@ -91,13 +92,34 @@ fn split_call(member: &str) -> (&str, Vec<&str>) {
 }
 
 impl MenuSession {
+    /// The window lost the keyboard or got it back (Display's focus listeners, which IngameState.enter adds)
+    pub fn display_focus(&mut self, gained: bool) -> Result<(), String> {
+        let Some(state) = self.ingame.take() else {
+            return Ok(());
+        };
+        let r = if gained {
+            state.on_display_focus_gained(self)
+        } else {
+            state.on_display_focus_lost(self)
+        };
+        self.ingame = Some(state);
+        r
+    }
+
+    fn hours_for_loot_respawn(&mut self) -> i32 {
+        super::exposed_methods::sandbox_options_instance(&self.lm.statics, &mut self.lm.thread)
+            .ok()
+            .and_then(|o| o.0.borrow().get_int("HoursForLootRespawn"))
+            .unwrap_or(0)
+    }
+
     fn num_players(&self) -> i32 {
         i32::from(self.world_load.player.is_some())
     }
 
     /// LuaEventManager.triggerEvent with the call's arguments (numbers as Lua numbers); a callback's failure goes to
     /// `ingame_errors` once.
-    fn ingame_event(&mut self, args: &[&str]) -> Result<(), String> {
+    pub(super) fn ingame_event(&mut self, args: &[&str]) -> Result<(), String> {
         let Some((name, rest)) = args.split_first() else {
             return Ok(());
         };
@@ -136,11 +158,88 @@ impl IngameHost for MenuSession {
             }
             "iso.IsoWorld.update" => {
                 self.update_character_actions()?;
+                self.update_overhead_text();
                 self.ingame_sound(name, &args);
+                self.climate_update()?;
+                return Ok(());
+            }
+            "iso.weather.ClimateManager.update" => return self.climate_update(),
+            "GameTime.update" => {
+                self.game_time_update();
+                return Ok(());
+            }
+            "GameTime.setLastTimeOfDay" => {
+                let v = args.first().and_then(|a| a.parse().ok()).unwrap_or(0.0);
+                super::exposed_game_time::with_game_time(&self.lm.statics, |g| {
+                    g.last_time_of_day = v;
+                });
+                return Ok(());
+            }
+            "ui.SpeedControls.SetCurrentGameSpeed" => {
+                let v = args.first().and_then(|a| a.parse().ok()).unwrap_or(0);
+                super::exposed_game_time::set_current_game_speed(&self.lm.statics, v);
+                return Ok(());
+            }
+            // LootRespawn.update: nothing without the sandbox option (its default); with it NOT PORTED
+            "LootRespawn.update" if self.hours_for_loot_respawn() <= 0 => return Ok(()),
+            // the mods' and the game's own Lua function of that name
+            "Lua.LuaManager.call" => {
+                let name = args.first().copied().unwrap_or_default();
+                let f = KahluaTableImpl::rawget(&self.lm.env, &Object::str(name))
+                    .map_err(|e| format!("{name}: {e:?}"))?;
+                if !matches!(f, Object::Nil) {
+                    super::exposed_ui::call_void(&mut self.lm.thread, &f, &[])
+                        .map_err(|e| format!("{name}: {e:?}"))?;
+                }
+                return Ok(());
+            }
+            "worldMap.WorldMapVisited.update" => return self.update_map_visited(),
+            "iso.SearchMode.update" => {
+                let time_delta = self.game_time().get_time_delta();
+                let sm = super::exposed_search_mode::instance(&self.lm.statics);
+                sm.sm.borrow_mut().update(time_delta);
+                return Ok(());
+            }
+            "radio.ZomboidRadio.update" => {
+                self.radio_update();
+                return Ok(());
             }
             "iso.IsoWorld.render" => {
                 let p = self.ingame_frame.player;
                 self.ingame_frame.world_render.push(p);
+                self.render_last_overhead();
+                return Ok(());
+            }
+            "ui.UIManager.setbFadeBeforeUI" => {
+                let m = super::exposed_ui::ui_manager(&self.lm.statics);
+                m.borrow_mut().fades.fade_before_ui = args.first() == Some(&"true");
+                return Ok(());
+            }
+            "ui.UIManager.FadeIn" => {
+                let v = args.first().and_then(|a| a.parse().ok()).unwrap_or(0.0);
+                let fps = self.frame_rate().0;
+                let m = super::exposed_ui::ui_manager(&self.lm.statics);
+                m.borrow_mut().fades.fade(v, false, fps);
+                return Ok(());
+            }
+            "ui.ActionProgressBar.update" => {
+                self.update_progress_bar();
+                return Ok(());
+            }
+            "ui.ActionProgressBar.render" => {
+                self.render_progress_bar();
+                return Ok(());
+            }
+            "ui.TextDrawObject.RenderBatch" => {
+                self.render_halo_batch();
+                return Ok(());
+            }
+            "chat.ChatElement.RenderBatch" => {
+                self.render_chat_batch();
+                return Ok(());
+            }
+            "characters.IsoPlayer.updateUsername" => {
+                self.update_username();
                 return Ok(());
             }
             "ui.UIManager.render" => {
@@ -204,6 +303,13 @@ impl IngameHost for MenuSession {
             _ if self.ingame_sound(name, &args) => return Ok(()),
             _ => {}
         }
+        if let Some(v) = member.strip_prefix("GameTime.lastLastTimeOfDay=") {
+            let v = v.parse().unwrap_or(0.0);
+            super::exposed_game_time::with_game_time(&self.lm.statics, |g| {
+                g.last_last_time_of_day = v;
+            });
+            return Ok(());
+        }
         // a static write `a.b=c` or a call with arguments: named without its value
         let key = member.split('=').next().unwrap_or(member);
         let key = if key.len() < member.len() {
@@ -224,6 +330,39 @@ impl IngameHost for MenuSession {
             "savefile.PlayerDB.isAllow" | "savefile.PlayerDB.isAvailable" => {
                 self.world_load.player_db_allow
             }
+            "characters.IsoPlayer.allPlayersAsleep"
+            | "characters.IsoPlayer.isAsleep"
+            | "players[0].isAsleep" => self.all_players_asleep(),
+            "characters.IsoPlayer.allPlayersDead" | "players[0].isDead" => self.all_players_dead(),
+            "ui.UIManager.getProgressBar(0)" => self
+                .lm
+                .statics
+                .state
+                .overhead
+                .borrow()
+                .progress_bar
+                .is_some(),
+            "ui.ActionProgressBar.isVisible" => self.progress_bar_visible(),
+            "input.GameKeyboard.isKeyDown(DISPLAY_FPS)" => {
+                super::exposed_input::binding_down(&self.lm.statics, "Display FPS")
+            }
+            "ui.UIManager.getSpeedControls" => {
+                super::exposed_ui::ui_manager(&self.lm.statics)
+                    .borrow()
+                    .speed
+                    .exists
+            }
+            "characters.IsoPlayer.hasInstance" => self.world_load.player.is_some(),
+            "GameWindow.isIngameState"
+            | "core.Core.getUseShaders"
+            | "core.Core.supportsFBO"
+            | "DebugOptions.offscreenBuffer.render" => true,
+            "core.Core.getOptionUIFBO" => self.core_option_bool("optionUiFbo"),
+            "core.Core.getOptionPauseOnFocusloss" => self.core_option_bool("optionFocusloss"),
+            "ui.SpeedControls.isReallyVisible" => {
+                let m = super::exposed_ui::ui_manager(&self.lm.statics).borrow();
+                m.speed.exists && m.visible_all_ui
+            }
             // single player, no server: answered as the original's statics are in a local game
             "network.GameServer.server"
             | "network.GameClient.client"
@@ -243,6 +382,12 @@ impl IngameHost for MenuSession {
             "iso.IsoChunkMap.chunkGridWidth" => {
                 self.world_load.grid.borrow().chunks.chunk_grid_width
             }
+            "ui.SpeedControls.getCurrentGameSpeed" => {
+                super::exposed_ui::ui_manager(&self.lm.statics)
+                    .borrow()
+                    .speed
+                    .current_speed
+            }
             _ => {
                 self.not_ported(&format!("int {member}"));
                 0
@@ -251,8 +396,15 @@ impl IngameHost for MenuSession {
     }
 
     fn float(&mut self, member: &str) -> f32 {
-        self.not_ported(&format!("float {member}"));
-        0.0
+        match member {
+            "GameTime.getMultiplier" => self.game_multiplier(),
+            "GameTime.getTimeOfDay" => self.game_time().time_of_day,
+            "GameTime.getLastTimeOfDay" => self.game_time().last_time_of_day,
+            _ => {
+                self.not_ported(&format!("float {member}"));
+                0.0
+            }
+        }
     }
 
     fn string(&mut self, member: &str) -> String {

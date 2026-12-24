@@ -1,9 +1,11 @@
 //! `zombie.chat`: the single player's chats and what the chat text turns into (`chat_manager`, `chat_utility`, literal).
 //! The data types below are outlines no code uses yet: NOT PORTED are their classes' methods, the channels of a server,
 //! and how a message is sent, shown and drawn.
+pub mod chat_element;
 pub mod chat_manager;
 pub mod chat_settings;
 pub mod chat_utility;
+pub mod nine_grid_texture;
 
 /// zombie.chat.ChatMode
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

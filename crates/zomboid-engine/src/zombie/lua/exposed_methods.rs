@@ -43,6 +43,9 @@ pub type MenuClothingAssets = (
     Option<crate::zombie::core::skinnedmodel::population::clothing_decals::ClothingDecals>,
 );
 
+/// The `vis` byte of a square by its x, y, z
+pub type SquareVis = Rc<dyn Fn(i32, i32, i32) -> u8>;
+
 /// The Java state behind the exposed classes (statics in the original).
 #[derive(Default)]
 pub struct State {
@@ -120,10 +123,16 @@ pub struct State {
     pub world_state: RefCell<super::world_state::WorldState>,
     /// zombie.characters.HaloTextHelper's statics
     pub halo_text: RefCell<super::new_game_player::HaloText>,
+    /// What is over the player's head (`overhead_text`)
+    pub overhead: RefCell<super::overhead_text::Overhead>,
     /// zombie.entity.components.fluids.Fluid's objects
     pub fluids: super::fluid_container::Fluids,
     /// ErosionMain.instance
     pub erosion: RefCell<Option<crate::zombie::erosion::erosion_main::ErosionMain>>,
+    /// WorldMapVisited.instance
+    pub map_visited: RefCell<super::exposed_map_visited::MapVisitedState>,
+    /// LightingJNI's `vis` byte (1 seen, 2 can see, 4 could see) of a square x, y, z: the world window gives it
+    pub square_vis: RefCell<Option<SquareVis>>,
     /// SearchMode.instance (made by getInstance, null again after reset)
     pub search_mode: RefCell<Option<Rc<super::exposed_search_mode::SearchModeObject>>>,
     /// The crafting recipes as Lua sees them, with what their lines take
@@ -1291,6 +1300,12 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::exposed_item_container::static_method(class, name) {
         return Some(f);
     }
+    if let Some(f) = super::exposed_moodles_ui::static_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_map_visited::static_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_search_mode::static_method(class, name) {
         return Some(f);
     }
@@ -1453,7 +1468,13 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::exposed_stats::instance_method(class, name) {
         return Some(f);
     }
+    if let Some(f) = super::exposed_map_visited::instance_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_search_mode::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::overhead_text::instance_method(class, name) {
         return Some(f);
     }
     if let Some(f) = super::exposed_player::instance_method(class, name) {

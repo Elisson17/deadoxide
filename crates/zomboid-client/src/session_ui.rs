@@ -4,6 +4,9 @@
 //! latest one over the scene's frame, stretched to the window as the menu draws its own frame.
 use std::sync::{Arc, Mutex};
 
+use zomboid_engine::zombie::iso::weather::thunder_storm::ThunderEvent;
+use zomboid_engine::zombie::lua::ingame_time::{MetaSoundRequest, WorldTime};
+
 /// The latest UI frame of the session: `serial` grows with each new frame.
 pub struct SessionUiFrame {
     pub serial: u64,
@@ -287,6 +290,8 @@ pub struct SessionInput {
     pub wheel: f64,
     /// LWJGL key codes down
     pub keys: std::collections::BTreeSet<usize>,
+    /// The window lost (false) or got (true) the keyboard since the UI's last frame
+    pub focus: Vec<bool>,
     /// `UIManager.visibleAllUi` is false: the in-game menu (MainScreen) has the input
     pub menu_open: bool,
     /// GameTime.isGamePaused (SpeedControls' current speed is 0)
@@ -295,8 +300,67 @@ pub struct SessionInput {
 
 static INPUT: Mutex<Option<SessionInput>> = Mutex::new(None);
 
+thread_local! {
+    /// The session's clock and climate after its last frame, and that frame's number: the world scene follows them.
+    static WORLD_TIME: std::cell::RefCell<Option<(u64, WorldTime)>> = const { std::cell::RefCell::new(None) };
+    static SQUARE_LIGHTS: std::cell::RefCell<Option<std::sync::Arc<zomboid_scene::cutaway_view::LightMap>>> =
+        const { std::cell::RefCell::new(None) };
+    /// What the session asked of the scene's AmbientStreamManager: distant sounds, thunder
+    static META_SOUNDS: std::cell::RefCell<(Vec<MetaSoundRequest>, Vec<ThunderEvent>)> =
+        const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
+}
+
+/// The session's frame ended with this clock (None: not in a game).
+pub fn set_world_time(time: Option<WorldTime>, sounds: Vec<MetaSoundRequest>) {
+    if let Some(t) = &time {
+        META_SOUNDS.with_borrow_mut(|m| {
+            m.0.extend(sounds);
+            m.1.extend(t.climate.thunder_storm.local_thunder_events.iter().cloned());
+        });
+    }
+    WORLD_TIME.with_borrow_mut(|w| {
+        let serial = w.as_ref().map_or(0, |w| w.0) + 1;
+        *w = time.map(|t| (serial, t));
+    });
+}
+
+/// The square lights the scene drew last, for `IsoGridSquare.isCanSee` and its kind.
+pub fn set_square_vis(map: Option<std::sync::Arc<zomboid_scene::cutaway_view::LightMap>>) {
+    SQUARE_LIGHTS.set(map);
+}
+
+/// Those lights as the session asks for them; None while there are none
+pub fn square_vis() -> Option<zomboid_engine::zombie::lua::exposed_methods::SquareVis> {
+    let map = SQUARE_LIGHTS.with_borrow(Clone::clone)?;
+    Some(std::rc::Rc::new(move |x, y, z| {
+        map.get(&(x, y, z)).map_or(0, |l| l.vis)
+    }))
+}
+
+/// None without a session in a game: the scene keeps its own clock (`--save` runs, headless traces).
+pub fn world_time() -> Option<(u64, WorldTime)> {
+    WORLD_TIME.with_borrow(Clone::clone)
+}
+
+pub fn take_meta_sounds() -> (Vec<MetaSoundRequest>, Vec<ThunderEvent>) {
+    META_SOUNDS.take()
+}
+
+/// How fast the scene goes: GameTime.getTrueMultiplier, 0 while the game is paused. PLACEHOLDER: the scene makes that
+/// many more steps of 1/30 s (at most a quarter of a second's worth a frame), where the original makes one longer step.
+pub fn time_scale() -> Option<f32> {
+    let (_, t) = world_time()?;
+    Some(if t.game_speed == 0 {
+        0.0
+    } else {
+        t.game_time.get_true_multiplier()
+    })
+}
+
 /// The game was left for the main menu: the next one starts with none of its player, input or status.
 pub fn reset() {
+    set_world_time(None, Vec::new());
+    take_meta_sounds();
     set_player(None);
     set_inventory(None);
     take_changes();

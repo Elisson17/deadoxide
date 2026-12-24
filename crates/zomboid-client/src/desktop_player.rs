@@ -1556,13 +1556,17 @@ impl DesktopPlayer {
         let damage_split = player_combat::shove_damage_split(ShoveDamageInput {
             rolled_damage,
             strength,
-            arms_pain: p
-                .body_damage
-                .body_parts
-                .iter()
-                .take(6)
-                .map(|b| b.get_pain(severity))
-                .sum(),
+            arms_pain: {
+                let pain = p
+                    .body_damage
+                    .body_parts
+                    .iter()
+                    .take(6)
+                    .map(|b| b.get_pain(severity))
+                    .sum::<f32>();
+                p.moodles.wiggle_for_hit(pain);
+                pain
+            },
             trait_damage_modifier,
             panic_level: moodle(MoodleType::Panic),
             stress_level: moodle(MoodleType::Stress),

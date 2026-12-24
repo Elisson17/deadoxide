@@ -1819,6 +1819,33 @@ fn luagame_matches_original() {
 }
 
 #[test]
+fn gametimeupdate_matches_original() {
+    // zombie.GameTime.update in a local game: 4000 frames of four days
+    let scratch = oracle_scratch("gametimeupdate");
+    let _ = std::fs::remove_dir_all(&scratch);
+    check("gametimeupdate", &[scratch.as_str(), "4000"]);
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
+#[test]
+fn overheadtext_matches_original() {
+    // TextDrawObject, ChatElement and ActionProgressBar: their clocks, sizes and queued TextureDraws
+    let scratch = oracle_scratch("overheadtext");
+    let _ = std::fs::remove_dir_all(&scratch);
+    check("overheadtext", &[scratch.as_str(), "shared", "client"]);
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
+#[test]
+fn moodlesui_matches_original() {
+    // MoodlesUI's update and render in four sizes: slots, shaking, colours, the text beside the moodle under the cursor
+    let scratch = oracle_scratch("moodlesui");
+    let _ = std::fs::remove_dir_all(&scratch);
+    check("moodlesui", &[scratch.as_str(), "shared", "client"]);
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
+#[test]
 fn clock_matches_original() {
     // zombie.ui.Clock.render at nine clock states (sizes, 12/24 h, digital, alarm, temperature): the queued TextureDraws
     let scratch = oracle_scratch("clock");

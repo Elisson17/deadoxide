@@ -57,21 +57,13 @@ pub fn set_correct_icon_states(s: &Rc<JavaStatics>, o: &SpeedControlsObject) {
 
 /// zombie.ui.SpeedControls.SetCurrentGameSpeed: the speed (`SpeedControlsState`), then SetCorrectIconStates.
 fn set_current_game_speed(s: &Rc<JavaStatics>, o: &SpeedControlsObject, new_speed: i32) {
-    super::exposed_ui::ui_manager(s)
-        .borrow_mut()
-        .speed
-        .set_current_game_speed(new_speed);
+    super::exposed_game_time::set_current_game_speed(s, new_speed);
     set_correct_icon_states(s, o);
 }
 
 /// zombie.ui.SpeedControls.ButtonClicked: GameTime's multiplier to 1, then the speed (and multiplier) of the button.
 fn button_clicked(s: &Rc<JavaStatics>, o: &SpeedControlsObject, name: &str) {
-    let set_multiplier = |m: f32| {
-        super::exposed_ui::ui_manager(s)
-            .borrow_mut()
-            .speed
-            .multiplier = m
-    };
+    let set_multiplier = |m: f32| super::exposed_game_time::set_multiplier(s, m);
     set_multiplier(1.0);
     let speed = super::exposed_ui::ui_manager(s)
         .borrow()

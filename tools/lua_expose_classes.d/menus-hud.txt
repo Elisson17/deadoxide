@@ -14,3 +14,4 @@ zombie.ui.VehicleGauge
 zombie.iso.areas.DesignationZoneAnimal
 zombie.core.SurvivalGuideEntry
 zombie.ui.SpeedControls
+zombie.ui.MoodlesUI

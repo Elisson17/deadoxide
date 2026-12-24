@@ -1,5 +1,5 @@
 //! zombie.GameWindow.save on the session: the files of the save whose state the session keeps. The files the world scene
-//! writes (`map_ver.bin`, `map_sand.bin`, `map_t.bin`, `map_meta.bin`, the chunks, `players.db`) stay its own.
+//! writes (`map_ver.bin`, `map_sand.bin`, `map_meta.bin`, the chunks, `players.db`) stay its own.
 use std::path::{Path, PathBuf};
 
 use super::client_boot::MenuSession;
@@ -64,6 +64,10 @@ impl MenuSession {
         w.put_int(height);
         w.put_int(32);
         self.write_to_save("map.bin", w.bytes());
+        match self.game_time_bytes() {
+            Ok(time) => self.write_to_save("map_t.bin", &time),
+            Err(e) => self.world_load.logged.push(e),
+        }
         self.save_zones()?;
         self.save_reanimated_players();
         self.not_ported("characters.animals.AnimalPopulationManager.save (native)");
@@ -90,7 +94,8 @@ impl MenuSession {
         self.world_load.systems.world_map_symbols.save(&mut w);
         self.write_to_save("map_symbols.bin", w.bytes());
         // WorldMapVisited.SaveAll
-        if let Some(data) = self.loading.world_map_visited.as_ref().map(|v| v.save()) {
+        let visited = self.lm.statics.state.map_visited.borrow().instance.clone();
+        if let Some(data) = visited.map(|v| v.0.borrow().save()) {
             self.write_to_save("map_visited.bin", &data);
         }
         let fish = self.world_load.systems.fish.save();
@@ -98,6 +103,14 @@ impl MenuSession {
         let entities = self.world_load.systems.entities.save();
         self.write_to_save("entity_data.bin", &entities);
         Ok(())
+    }
+
+    /// zombie.GameWindow.save as the game is left, for the window client: what fails is in the errors given back.
+    pub fn save_game(&mut self) -> Vec<String> {
+        self.world_load.logged.clear();
+        let mut errors: Vec<String> = self.game_window_save().err().into_iter().collect();
+        errors.append(&mut self.world_load.logged);
+        errors
     }
 
     /// zombie.iso.IsoMetaGrid.save's `map_zone.bin`, for a save without one: from then on the world scene keeps it, with
@@ -146,16 +159,21 @@ impl MenuSession {
             (text, r.media.save().or(kept))
         };
         if let Some(text) = text {
-            if let Err(e) = std::fs::create_dir_all(&dir) {
-                self.world_load
-                    .logged
-                    .push(format!("{}: {e}", dir.display()));
-            }
-            self.write_logged(&file, text.as_bytes());
+            self.write_radio_save(&dir, &text);
         }
         if let Some(data) = media {
             self.write_to_save("recorded_media.bin", &data);
         }
+    }
+
+    /// `radio/data/RADIO_SAVE.txt`
+    pub(super) fn write_radio_save(&mut self, dir: &Path, text: &str) {
+        if let Err(e) = std::fs::create_dir_all(dir) {
+            self.world_load
+                .logged
+                .push(format!("{}: {e}", dir.display()));
+        }
+        self.write_logged(&dir.join("RADIO_SAVE.txt"), text.as_bytes());
     }
 
     /// zombie.world.moddata.GlobalModData.save: written aside, then copied over the save's file.
@@ -172,7 +190,7 @@ impl MenuSession {
             .map_err(|e| format!("java.io.IOException: Error saving GlobalModData. {e}"))
     }
 
-    fn write_to_save(&mut self, name: &str, data: &[u8]) {
+    pub(super) fn write_to_save(&mut self, name: &str, data: &[u8]) {
         let path = GameLoadingHost::file_in_current_save(self, name);
         self.write_logged(&path, data);
     }

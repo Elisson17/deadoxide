@@ -96,6 +96,8 @@ pub struct MenuSession {
     pub world_start: Option<super::world_init_host::WorldStart>,
     /// The IngameState while it is current (ingame_host)
     pub ingame: Option<crate::zombie::game_states::ingame_state::IngameState>,
+    /// The sounds GameTime.update asked for, for the world scene to make
+    pub meta_sounds: Vec<super::ingame_time::MetaSoundRequest>,
     /// What the IngameState's last frame asked the window host to do (ingame_host)
     pub ingame_frame: super::ingame_host::IngameFrame,
     /// The Lua errors and logged exceptions of the IngameState's calls, each once (a per-tick event would repeat them)
@@ -272,6 +274,7 @@ impl MenuSession {
             ui_render_this_frame: true,
             world_start: None,
             ingame: None,
+            meta_sounds: Vec::new(),
             ingame_frame: Default::default(),
             ingame_errors: Default::default(),
             slept_ms: 0,
@@ -864,6 +867,14 @@ impl MenuSession {
     /// zombie.ui.UIManager.resize's SpeedControls part, after the host's Clock.resize: see `speed_controls_resize`.
     pub fn resize_speed_controls(&self, clock_visible: bool, clock_y: f64, clock_height: f64) {
         speed_controls_resize(&self.lm.statics, clock_visible, clock_y, clock_height, true);
+        // its MoodlesUI part
+        let (sw, _) = super::exposed_methods::core_size(&self.lm.statics);
+        let ui = super::exposed_ui::ui_manager(&self.lm.statics).borrow();
+        if let Some(m) = &ui.moodle_ui {
+            let mut e = m.element.0.borrow_mut();
+            e.x = f64::from(sw as f32 - (10.0 + e.width));
+            e.visible = ui.visible_all_ui;
+        }
     }
 
     /// UIManager.init makes the SpeedControls with the in-game UI: from here setGameSpeed and isGamePaused work.

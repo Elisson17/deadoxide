@@ -49,6 +49,10 @@ pub fn ui_element(u: &Rc<dyn Userdata>) -> Option<&UIElementObject> {
                     .map(|c| &c.element)
             })
             .or_else(|| {
+                any.downcast_ref::<super::moodles_ui::MoodlesUiObject>()
+                    .map(|m| &m.element)
+            })
+            .or_else(|| {
                 any.downcast_ref::<crate::zombie::lua::object_tooltip::ObjectTooltipObject>()
                     .map(|t| &t.element)
             })

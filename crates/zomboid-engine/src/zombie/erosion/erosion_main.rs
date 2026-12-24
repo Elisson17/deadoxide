@@ -223,15 +223,9 @@ impl ErosionMain {
         self.debug = self.cfg.debug.enabled;
     }
 
-    /// zombie.erosion.ErosionMain.mainTimer on a server (`EveryTenMinutes`): moves the erosion clock, starts a new
-    /// epoch when the date changed, brings every loaded chunk whose stamp is old up to date and writes `erosion.ini`.
-    pub fn main_timer(
-        &mut self,
-        game_time: &GameTime,
-        map: &mut ServerMap,
-        sm: &mut IsoSpriteManager,
-        alias: &TilePropertyAliasMap,
-    ) -> Result<(), String> {
+    /// The start of zombie.erosion.ErosionMain.mainTimer (all of it in single player, but for `main_timer_write`): moves
+    /// the erosion clock and starts a new epoch when the date changed.
+    pub fn main_timer_clock(&mut self, game_time: &GameTime) {
         let erosion_days = self.options.erosion_days;
         if self.debug {
             self.e_ticks = self.e_ticks.wrapping_add(1);
@@ -260,7 +254,28 @@ impl ErosionMain {
             self.season.set_day(self.day, self.month, self.year);
             // snowCheck(): empty in the original
         }
+    }
 
+    /// The end of zombie.erosion.ErosionMain.mainTimer: the clock into the config, and the text of `erosion.ini`.
+    pub fn main_timer_write(&mut self) -> String {
+        self.cfg.time.ticks = self.ticks;
+        self.cfg.time.eticks = self.e_ticks;
+        self.cfg.time.epoch = self.epoch;
+        let ini = self.cfg.write_file();
+        self.ini_file = Some(ini.clone());
+        ini
+    }
+
+    /// zombie.erosion.ErosionMain.mainTimer on a server (`EveryTenMinutes`): moves the erosion clock, starts a new
+    /// epoch when the date changed, brings every loaded chunk whose stamp is old up to date and writes `erosion.ini`.
+    pub fn main_timer(
+        &mut self,
+        game_time: &GameTime,
+        map: &mut ServerMap,
+        sm: &mut IsoSpriteManager,
+        alias: &TilePropertyAliasMap,
+    ) -> Result<(), String> {
+        self.main_timer_clock(game_time);
         // GameServer.server: every chunk of every loaded cell
         let cells: Vec<(i32, i32, bool)> = map
             .loaded_cells
@@ -300,10 +315,7 @@ impl ErosionMain {
             }
         }
 
-        self.cfg.time.ticks = self.ticks;
-        self.cfg.time.eticks = self.e_ticks;
-        self.cfg.time.epoch = self.epoch;
-        self.ini_file = Some(self.cfg.write_file());
+        self.main_timer_write();
         Ok(())
     }
 
