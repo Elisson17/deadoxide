@@ -4337,7 +4337,10 @@ it is a debug option, or the window client does it, with the file); only the oth
 - New in the game: the climate and the erosion follow that clock, and the clock and climate the world scene draws are the session's; the time
   is kept by the save; speech over the head, halo notes and the bar of a timed action; the mood icons at the right; the fades and the
   "game paused" text; the pause when the window loses the focus (option); the map's visited squares, in the save; the search mode's update;
-  `UIManager.getSpeedControls`, `getMoodleUI`, `MoodlesUI.wiggle`, `IsoPlayer.getUsername`, `IsoGridSquare.isCanSee` and `isCouldSee`.
+  `UIManager.getSpeedControls`, `getMoodleUI`, `MoodlesUI.wiggle`, `IsoPlayer.getUsername`, `IsoGridSquare.isCanSee`, `isCouldSee` and `HasTree`,
+  `RainManager.isRaining` (the rain barrels), `getOnlinePlayers`, `IsoObject.getAttachedAnimSprite` (a copy).
+- Played on a save copy (muted, isolated profile): entering at 09:03, playing, leaving and continuing starts at 09:10; the paused text, the mood icons'
+  object and the speech were seen or answered; the 118 lines of the log before are 34 now, all listed below or another session's.
 - The order of the mood icons is the registry's; the original's is that of a map keyed by identity hash, which changes from run to run.
 - No oracle, by test or reading only: the fades and the paused text (`screen_fades.rs`, 2 tests), the pause on focus loss, the squares' visibility
   given to Lua (it is the lighting library's own answer, the one the world is drawn with).
@@ -4354,6 +4357,9 @@ Still printed, or a gap without a line of its own:
   `WorldSoundManager.update`; `GameEntityManager.Update`; `ObjectIDManager` (its file is not read, a new game writes zeros);
   `WorldGenChunk.generateChunks`, `ZoneGenerator.genForaging`, `SpawnBasementInChunk`, `RDSTableStory.init`; `map_animals.bin` and `metagrid`
   are not written; the scripts a save's dictionary does not know (`WorldDictionary.init`); `FliesSound` and `CorpseFlies`.
+- Farming: every ten minutes `SFarmingSystem` now gets as far as writing a plant's data into its world object and stops there with an error
+  in the log (`IsoObject.hasModData`, `getModData` of a plain object): the plants of loaded squares do not grow, dry or die.
+- Losing strength and fitness by laziness: the timers run; at 20000 (about 14 days) `IsoGameCharacter.getPerkInfo` and `LoseLevel` are missing.
 - Vehicles and physics: `Bullet` (meshes and `WorldSimulation.create`), `VehiclesDB2.loadVehiclesInMeta`, `IsoCell.putInVehicle`: no driving.
 - Animals: `AnimalPopulationManager.init` and `save`.
 - Moods: the icons draw every mood, but only endurance, tiredness, hunger, thirst, load, food, bleeding, injury and pain change in the live player.

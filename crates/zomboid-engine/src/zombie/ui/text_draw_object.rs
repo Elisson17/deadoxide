@@ -543,7 +543,7 @@ impl TextDrawObject {
             let name = s(&color);
             let cols = java::split_char(&name, ',');
             if cols.len() == 3 {
-                let c = [0, 1, 2].map(|i| try_color_int(cols[i].as_ref()));
+                let c = [0, 1, 2].map(|i| try_color_int(cols[i]));
                 if !c.contains(&-1) {
                     self.add_new_element();
                     self.set_element_color(c);

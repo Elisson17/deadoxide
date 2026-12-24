@@ -38,6 +38,7 @@ impl FadeInfo {
     }
 
     /// zombie.ui.UIManager.FadeInfo.render up to its DrawTexture: the black's alpha, None when nothing is drawn
+    #[allow(clippy::manual_clamp)] // the original's two tests
     pub fn render(&mut self) -> Option<f32> {
         self.fade_alpha = self.fade_time as f32 / self.fade_time_max as f32;
         if self.fade_alpha > 1.0 {

@@ -284,6 +284,7 @@ impl GameTime {
     }
 
     /// zombie.GameTime.Lerp
+    #[allow(clippy::manual_clamp)] // the original's two tests
     fn lerp(start: f32, end: f32, mut delta: f32) -> f32 {
         if delta < 0.0 {
             delta = 0.0;

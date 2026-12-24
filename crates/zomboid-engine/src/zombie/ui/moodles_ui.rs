@@ -431,6 +431,7 @@ impl MoodlesUi {
             let white = [1.0, 1.0, 1.0, self.alpha];
             self.draw(sr, &set.border, x, y, white);
             // `scale` is the width: the offset is 0
+            #[allow(clippy::eq_op)]
             let offset = f64::from((self.width - self.width) / 2.0).ceil();
             let x = f64::from((f64::from(wiggle_offset) + offset) as i32);
             let y = f64::from((f64::from(d.slots_pos) + offset) as i32);
