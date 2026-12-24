@@ -496,9 +496,10 @@ impl IsoMetaGrid {
         let cell = |v: i32| pz_math::coorddivision(v, 256);
         for _yy in cell(y)..=cell(y + 300) {
             for _xx in cell(x)..=cell(x + 300) {
-                let Some(mut c) = self.take_cell(cell300_x, cell300_y) else {
+                let Some(mut taken) = self.take_cell(cell300_x, cell300_y) else {
                     continue;
                 };
+                let c = std::sync::Arc::make_mut(&mut taken);
                 let keep = |z: &mut Zone| !z.intersects(x, y, i32::MAX, 300, 300);
                 c.vehicle_zones
                     .retain(|r| keep(&mut self.vehicle_zones[r.0 as usize].zone));
@@ -507,7 +508,7 @@ impl IsoMetaGrid {
                 if let Some(zones) = &mut c.world_gen_zones {
                     zones.retain(|r| keep(&mut self.world_gen_zones[r.0 as usize].zone));
                 }
-                self.put_cell(c);
+                self.put_cell(taken);
             }
         }
         Ok(())

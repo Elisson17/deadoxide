@@ -5,6 +5,7 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
 };
 use zomboid_engine::{
     native::assimp,
@@ -227,8 +228,13 @@ pub struct EquipmentAssetLoader {
     root: PathBuf,
     body: String,
     female: bool,
-    models: HashMap<String, Vec<Block>>,
+    models: Arc<ModelScripts>,
 }
+
+/// The `model` blocks of `media/scripts` by full name.
+type ModelScripts = HashMap<String, Vec<Block>>;
+/// The last folder's, read once for every loader of the process (they are immutable game files).
+static MODEL_SCRIPTS: Mutex<Option<(PathBuf, Arc<ModelScripts>)>> = Mutex::new(None);
 
 fn script_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     for entry in std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
@@ -365,11 +371,15 @@ impl EquipmentAssetLoader {
         self.load_held(model, hand)
     }
 
-    pub fn new(root: &Path, female: bool) -> Result<Self, String> {
+    fn model_scripts(root: &Path) -> Result<Arc<ModelScripts>, String> {
+        let mut held = MODEL_SCRIPTS.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some((_, models)) = held.as_ref().filter(|(folder, _)| folder == root) {
+            return Ok(models.clone());
+        }
         let mut files = Vec::new();
         script_files(&root.join("media/scripts"), &mut files)?;
         files.sort();
-        let mut models: HashMap<String, Vec<Block>> = HashMap::new();
+        let mut models = ModelScripts::new();
         for path in files {
             let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
             let source = String::from_utf8_lossy(&bytes);
@@ -391,6 +401,12 @@ impl EquipmentAssetLoader {
                 }
             }
         }
+        let models = Arc::new(models);
+        *held = Some((root.to_owned(), models.clone()));
+        Ok(models)
+    }
+
+    pub fn new(root: &Path, female: bool) -> Result<Self, String> {
         let body = if female {
             "Base.FemaleBody"
         } else {
@@ -401,7 +417,7 @@ impl EquipmentAssetLoader {
             root: root.to_owned(),
             body,
             female,
-            models,
+            models: Self::model_scripts(root)?,
         };
         loader.model(&loader.body)?;
         Ok(loader)

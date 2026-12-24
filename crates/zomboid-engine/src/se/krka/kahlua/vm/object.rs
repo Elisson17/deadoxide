@@ -316,7 +316,7 @@ impl Object {
     pub(crate) fn key_eq(&self, other: &Object) -> bool {
         match (self, other) {
             (Object::Number(a), Object::Number(b)) => double_key_bits(*a) == double_key_bits(*b),
-            (Object::String(a), Object::String(b)) => a[..] == b[..],
+            (Object::String(a), Object::String(b)) => Rc::ptr_eq(a, b) || a[..] == b[..],
             (a, b) => a.same(b),
         }
     }

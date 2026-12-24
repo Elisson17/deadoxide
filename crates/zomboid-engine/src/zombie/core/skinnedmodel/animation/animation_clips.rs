@@ -492,6 +492,29 @@ impl AnimationClips {
         Ok((clips.with_keyframes(fs, mesh)?, duplicates))
     }
 
+    /// `load_with_keyframes`, or the clips something on this thread still holds for the same files: the original has
+    /// one set, the `Human` model's in ModelManager.
+    pub fn shared_with_keyframes(fs: &ZomboidFileSystem, mesh: &str) -> Result<Rc<Self>, String> {
+        let live = SHARED.with_borrow(|held| {
+            held.iter()
+                .find(|(files, name, _)| Arc::ptr_eq(files, fs.active_files()) && name == mesh)
+                .and_then(|(_, _, clips)| clips.upgrade())
+        });
+        if let Some(clips) = live {
+            return Ok(clips);
+        }
+        let clips = Rc::new(Self::load_with_keyframes(fs, mesh)?.0);
+        SHARED.with_borrow_mut(|held| {
+            held.retain(|(_, _, clips)| clips.strong_count() > 0);
+            held.push((
+                fs.active_files().clone(),
+                mesh.to_owned(),
+                Rc::downgrade(&clips),
+            ));
+        });
+        Ok(clips)
+    }
+
     /// The clips of `animationsMesh <mesh>`'s `animationDirectory` lines. Files are read in path order: the original
     /// loads them asynchronously, so which of two files with the same animation name wins is UNKNOWN (the game's
     /// files have none: `duplicates` lists them).
@@ -536,6 +559,16 @@ impl AnimationClips {
 type XMemo = HashMap<PathBuf, (FileStamp, Vec<XAnimation>)>;
 
 static PARSED: Mutex<Option<XMemo>> = Mutex::new(None);
+
+/// The clips `shared_with_keyframes` gave: the file map they came from, the mesh, the clips.
+type SharedClips = (
+    Arc<HashMap<String, String>>,
+    String,
+    std::rc::Weak<AnimationClips>,
+);
+thread_local! {
+    static SHARED: RefCell<Vec<SharedClips>> = const { RefCell::new(Vec::new()) };
+}
 
 /// A file's length and modification time (seconds, nanoseconds since the Unix epoch): what the caches check before
 /// reusing a parse.

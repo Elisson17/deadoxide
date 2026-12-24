@@ -825,7 +825,8 @@ impl CharacterRenderer {
 
     /// Render one transparent UI-sized Human image and synchronously read it back for ordered menu composition.
     /// This is used only when a UI3DModel appearance or view changes; callers cache unchanged results.
-    pub fn render_preview_rgba(
+    /// A figure of its own size, left on the GPU; `read_preview` brings its pixels back.
+    pub fn render_preview(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -833,7 +834,7 @@ impl CharacterRenderer {
         view: CharacterView,
         pose: &SkeletonPose,
         skinning: &SkinningData,
-    ) -> Result<Vec<u8>, String> {
+    ) -> Result<wgpu::Texture, String> {
         let (w, h) = view.viewport;
         if w == 0 || h == 0 {
             return Err("menu avatar: empty viewport".into());
@@ -849,7 +850,9 @@ impl CharacterRenderer {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
         let target_view = target.create_view(&Default::default());
@@ -882,6 +885,18 @@ impl CharacterRenderer {
             None,
             Some((pose, skinning)),
         )?;
+        queue.submit([encoder.finish()]);
+        Ok(target)
+    }
+
+    /// The pixels of a `render_preview` picture; waits for the GPU.
+    pub fn read_preview(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        target: &wgpu::Texture,
+    ) -> Result<Vec<u8>, String> {
+        let (w, h) = (target.width(), target.height());
+        let mut encoder = device.create_command_encoder(&Default::default());
         let stride = w.saturating_mul(4).div_ceil(256).saturating_mul(256);
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("menu Human preview readback"),

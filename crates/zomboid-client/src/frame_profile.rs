@@ -82,6 +82,13 @@ pub struct Frame {
     pub player_combat_ms: f64,
     pub world_lua_ms: f64,
     pub path: crate::desktop_zombie_paths::PathServiceMetrics,
+    /// the menu session's frame under the scene (its Lua ticks and UI), outside `cpu`
+    pub session: f64,
+}
+
+thread_local! {
+    /// The last session frame's time, set by the menu's flow just before the scene's frame
+    pub static SESSION_MS: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
 }
 
 pub fn ms(start: Instant) -> f64 {
@@ -99,7 +106,7 @@ pub struct Profiler {
 impl Profiler {
     pub fn new(path: &Path) -> std::io::Result<Self> {
         let mut out = BufWriter::with_capacity(256 * 1024, File::create(path)?);
-        writeln!(out,"frame,elapsed_ms,interval_ms,cpu_ms,simulation_ms,ticks,stream_ms,commits,color_upload_ms,depth_instances_ms,acquire_ms,draw_ms,ui_ms,present_ms,gpu_wait_ms,pending,color_patches,color_bytes,submitted,x,y,population_ms,population_ipc_ms,population_requests,zombie_prepare_ms,zombie_uploads,zombie_rendered,zombie_pending,sim_path_service_ms,sim_path_topology_scan_ms,sim_perception_ms,sim_zombie_update_ms,sim_contacts_ms,sim_active_actors,sim_los_queries,sim_los_hits,sim_shelter_queries,sim_shelter_hits,sim_player_combat_ms,sim_world_lua_ms,path_revision,path_queued,path_in_flight,path_submitted_total,path_completed_total,path_cancelled_total,path_stale_total,path_deferred_total,path_worker_last_ms,path_worker_max_ms,sim_combat_setup_ms,sim_combat_actor_admission_ms,sim_combat_marker_sync_ms,sim_combat_thump_ms,sim_player_preparation_ms,sim_player_controller_ms,sim_player_collision_ms,sim_player_attacks_ms")?;
+        writeln!(out,"frame,elapsed_ms,interval_ms,cpu_ms,simulation_ms,ticks,stream_ms,commits,color_upload_ms,depth_instances_ms,acquire_ms,draw_ms,ui_ms,present_ms,gpu_wait_ms,pending,color_patches,color_bytes,submitted,x,y,population_ms,population_ipc_ms,population_requests,zombie_prepare_ms,zombie_uploads,zombie_rendered,zombie_pending,sim_path_service_ms,sim_path_topology_scan_ms,sim_perception_ms,sim_zombie_update_ms,sim_contacts_ms,sim_active_actors,sim_los_queries,sim_los_hits,sim_shelter_queries,sim_shelter_hits,sim_player_combat_ms,sim_world_lua_ms,path_revision,path_queued,path_in_flight,path_submitted_total,path_completed_total,path_cancelled_total,path_stale_total,path_deferred_total,path_worker_last_ms,path_worker_max_ms,sim_combat_setup_ms,sim_combat_actor_admission_ms,sim_combat_marker_sync_ms,sim_combat_thump_ms,sim_player_preparation_ms,sim_player_controller_ms,sim_player_collision_ms,sim_player_attacks_ms,session_ms")?;
         Ok(Self {
             out,
             start: Instant::now(),
@@ -120,9 +127,9 @@ impl Profiler {
             self.frame,ms(self.start),f.interval,f.cpu,f.sim,f.ticks,f.stream,f.commits,f.color,f.depth,f.acquire,f.draw,f.ui,f.present,f.gpu_wait,f.pending,f.color_patches,f.color_bytes,u8::from(f.submitted),f.x,f.y,f.population,f.population_ipc,f.population_requests,f.zombie_prepare,f.zombie_uploads,f.zombie_rendered,f.zombie_pending)?;
         let m = f.simulation;
         let p = f.path;
-        writeln!(self.out,",{:.3},{:.3},{:.3},{:.3},{:.3},{},{},{},{},{},{:.3},{:.3},{},{},{},{},{},{},{},{},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3}",
+        writeln!(self.out,",{:.3},{:.3},{:.3},{:.3},{:.3},{},{},{},{},{},{:.3},{:.3},{},{},{},{},{},{},{},{},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3}",
             m.path_service_ms,m.topology_scan_ms,m.perception_ms,m.zombie_update_ms,m.contacts_ms,m.actors,m.los_queries,m.los_hits,m.shelter_queries,m.shelter_hits,f.player_combat_ms,f.world_lua_ms,p.topology_revision,p.queued,p.in_flight,p.submitted,p.completed,p.cancelled,p.stale_results,p.deferred,p.worker_last_ms,p.worker_max_ms,
-            m.combat_setup_ms,m.combat_actor_admission_ms,m.combat_marker_sync_ms,m.combat_thump_ms,m.player_preparation_ms,m.player_controller_ms,m.player_collision_ms,m.player_attacks_ms)
+            m.combat_setup_ms,m.combat_actor_admission_ms,m.combat_marker_sync_ms,m.combat_thump_ms,m.player_preparation_ms,m.player_controller_ms,m.player_collision_ms,m.player_attacks_ms,f.session)
     }
 }
 fn percentile(sorted: &[f64], p: f64) -> f64 {

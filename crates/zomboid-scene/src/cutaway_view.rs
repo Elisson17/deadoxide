@@ -23,7 +23,7 @@ use zomboid_engine::zombie::core::math::pz_math::fastfloor;
 use zomboid_engine::zombie::core::skinnedmodel::model::model_instance::ResultLight;
 use zomboid_engine::zombie::iso::fbo_render_chunk::fbo_render_cutaways::{
     ChunkLevelData as WallLevelData, Env, FboRenderCutaways, FrameState, NothingVisible,
-    PlayerState, Sq, Visibility,
+    OrphanStructures, PlayerState, Sq, Visibility,
 };
 use zomboid_engine::zombie::iso::fbo_render_chunk::fbo_render_levels::{x_to_screen, y_to_screen};
 use zomboid_engine::zombie::iso::iso_cell::IsoCell;
@@ -37,6 +37,7 @@ use zomboid_engine::zombie::iso::iso_grid_square_cutaway::{
     CutawayDoorWindow, CutawayFlags, CutawayGates, CutawayNeighbours, CutawayPass,
     CutawayWallObject,
 };
+use zomboid_engine::zombie::iso::iso_meta_grid::BuildingRef;
 use zomboid_engine::zombie::iso::iso_object::{IsoObject, ObjectKind};
 use zomboid_engine::zombie::iso::lighting_colour::colour_pass;
 use zomboid_engine::zombie::iso::lighting_jni::{
@@ -101,10 +102,10 @@ pub struct CutawayFrame {
     pub objects: BTreeMap<(i32, i32, i32, u32), CutObject>,
     /// squares above the player that are not drawn (`FBORenderCell.shouldRenderSquare` is false: the floors over the player
     /// of a building that hides them, the orphan structures over them); every other level is drawn
-    pub hidden: BTreeSet<Sq>,
+    pub hidden: Arc<BTreeSet<Sq>>,
     /// objects of drawn squares that are not drawn: the fascias of hidden squares (`shouldHideFascia`) and the raised
     /// floors of the player's level in such a building (`shouldHideElevatedFloor`)
-    pub hidden_objects: BTreeSet<(i32, i32, i32, u32)>,
+    pub hidden_objects: Arc<BTreeSet<(i32, i32, i32, u32)>>,
     /// the objects drawn translucent (`FBORenderCell.calculateObjectTargetAlpha` below 1; 0 is not drawn)
     pub alphas: ObjectAlphas,
 }
@@ -124,16 +125,16 @@ impl CutawayFrame {
                 out.push(chunk(k.0, k.1));
             }
         }
-        out.extend(
-            self.hidden
-                .symmetric_difference(&other.hidden)
-                .map(|k| chunk(k.0, k.1)),
-        );
-        out.extend(
-            self.hidden_objects
-                .symmetric_difference(&other.hidden_objects)
-                .map(|k| chunk(k.0, k.1)),
-        );
+        if !Arc::ptr_eq(&self.hidden, &other.hidden) {
+            let changed = self.hidden.symmetric_difference(&other.hidden);
+            out.extend(changed.map(|k| chunk(k.0, k.1)));
+        }
+        if !Arc::ptr_eq(&self.hidden_objects, &other.hidden_objects) {
+            let changed = self
+                .hidden_objects
+                .symmetric_difference(&other.hidden_objects);
+            out.extend(changed.map(|k| chunk(k.0, k.1)));
+        }
         for (a, b) in [(self, other), (other, self)] {
             let changed = a.alphas.iter().filter(|(k, v)| b.alphas.get(k) != Some(v));
             out.extend(changed.map(|(k, _)| chunk(k.0, k.1)));
@@ -207,6 +208,10 @@ fn square_light(o: &[i32; 43]) -> SquareLight {
 /// A square, its fascia objects and its number of objects.
 type SquareAbove = (Sq, Vec<usize>, usize);
 
+type HidingState = (i32, Vec<BuildingRef>, Vec<OrphanStructures>);
+type HiddenSquares = Arc<BTreeSet<Sq>>;
+type HiddenObjects = Arc<BTreeSet<(i32, i32, i32, u32)>>;
+
 struct Prepared {
     /// `checkLights` of these chunks, and the power it was made with (a switch turned changes its chunk's revision)
     feed: Option<(Option<LightPower>, LightFeed)>,
@@ -226,6 +231,8 @@ struct Prepared {
     handles: HashMap<(i32, i32), usize>,
     /// the squares from the player's level (the first field) up
     above: Option<(i32, Vec<SquareAbove>)>,
+    /// what the hidden squares and objects of the last frame were worked out from, and those
+    hiding: Option<(HidingState, HiddenSquares, HiddenObjects)>,
     /// `VisibilityPolygon2.ChunkLevelData` of the chunk levels asked so far, by (wx, wy, level)
     vispoly: HashMap<(i32, i32, i32), ChunkLevelData>,
     /// what `shadow` was computed for (`Drawer.isDirty`): position, level, cone and look angle bits
@@ -1149,24 +1156,40 @@ impl CutawayView {
                 }
                 p.above = Some((fz, above));
             }
-            for (s, fascias, objects) in p.above.iter().flat_map(|(_, above)| above) {
-                let (s, objects) = (*s, *objects);
-                if s.2 > fz && !p.cut.should_render_building_square(&e, 0, s) {
-                    next.hidden.insert(s);
-                    continue;
-                }
-                if s.2 == fz {
-                    for k in 0..objects {
-                        if p.cut.should_hide_elevated_floor(&e, 0, s, k) {
-                            next.hidden_objects.insert((s.0, s.1, s.2, k as u32));
+            let now = p.cut.hiding_state(0, fz);
+            let same = p.hiding.as_ref().filter(|h| h.0 == now);
+            if let Some((_, squares, objects)) = same {
+                next.hidden = Arc::clone(squares);
+                next.hidden_objects = Arc::clone(objects);
+            } else {
+                let (mut hidden, mut hidden_objects) = (BTreeSet::new(), BTreeSet::new());
+                for (s, fascias, objects) in p.above.iter().flat_map(|(_, above)| above) {
+                    let (s, objects) = (*s, *objects);
+                    if s.2 > fz && !p.cut.should_render_building_square(&e, 0, s) {
+                        hidden.insert(s);
+                        continue;
+                    }
+                    if s.2 == fz {
+                        for k in 0..objects {
+                            if p.cut.should_hide_elevated_floor(&e, 0, s, k) {
+                                hidden_objects.insert((s.0, s.1, s.2, k as u32));
+                            }
+                        }
+                    }
+                    for &k in fascias {
+                        if e.is_fascia(s, k) && p.cut.should_hide_fascia(&e, 0, s, k) {
+                            hidden_objects.insert((s.0, s.1, s.2, k as u32));
                         }
                     }
                 }
-                for &k in fascias {
-                    if e.is_fascia(s, k) && p.cut.should_hide_fascia(&e, 0, s, k) {
-                        next.hidden_objects.insert((s.0, s.1, s.2, k as u32));
-                    }
-                }
+                next.hidden = Arc::new(hidden);
+                next.hidden_objects = Arc::new(hidden_objects);
+                // (working them out brings stale orphan structures up to date: the state after it)
+                p.hiding = Some((
+                    p.cut.hiding_state(0, fz),
+                    Arc::clone(&next.hidden),
+                    Arc::clone(&next.hidden_objects),
+                ));
             }
         }
         for &i in &on_screen {
@@ -1377,9 +1400,14 @@ fn prepare(
         stamps,
         st,
         cell,
-        cut: FboRenderCutaways::new(),
+        // (a changed chunk makes a new `Prepared`)
+        cut: FboRenderCutaways {
+            buildings_in_front: Some(HashMap::new()),
+            ..FboRenderCutaways::new()
+        },
         handles,
         above: None,
+        hiding: None,
         vispoly: HashMap::new(),
         shadow_key: None,
         shadow: Arc::new(Vec::new()),

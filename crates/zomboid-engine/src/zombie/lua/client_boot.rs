@@ -87,6 +87,10 @@ pub struct MenuSession {
     /// GameLoadingThread waits at `assetLock2`. While set, that thread is parked there (GameLoadingState.loader_parked)
     /// and "click to start" does not show. False everywhere else (shots, oracles): the thread runs straight through.
     pub client_assets_loading: bool,
+    /// Core.uiRenderAccumulator and Core.uiRenderThisFrame in the game: false when the last frame did not draw the UI
+    /// (its sprite list is empty and the picture before it stays)
+    pub ui_render_accumulator: f32,
+    pub ui_render_this_frame: bool,
     /// The loading screen was clicked through after a load that read a player: where the window client's world scene
     /// starts (the IngameState is made then, see ingame_host)
     pub world_start: Option<super::world_init_host::WorldStart>,
@@ -264,6 +268,8 @@ impl MenuSession {
             world_load: Default::default(),
             world_streamer_busy: false,
             client_assets_loading: false,
+            ui_render_accumulator: 0.0,
+            ui_render_this_frame: true,
             world_start: None,
             ingame: None,
             ingame_frame: Default::default(),

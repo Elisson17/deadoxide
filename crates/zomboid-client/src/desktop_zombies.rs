@@ -911,7 +911,7 @@ mod tests {
     #[ignore = "requires installed Project Zomboid 42.21 (PZ_ROOT)"]
     fn real_live_zombie_pose_and_root_motion() -> Result<(), String> {
         let root = PathBuf::from(std::env::var_os("PZ_ROOT").ok_or("PZ_ROOT")?);
-        let fs = ZomboidFileSystem::init(&root)?;
+        let fs = ZomboidFileSystem::init_again(&root)?;
         let (clips, _) = AnimationClips::load_with_keyframes(&fs, "Human")?;
         let clips = Rc::new(clips);
         let (motion_scale, rotation_scale) = load_defaults(&fs)?;

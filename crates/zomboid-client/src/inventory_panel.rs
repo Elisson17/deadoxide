@@ -78,7 +78,7 @@ impl InventoryPanel {
         format: wgpu::TextureFormat,
         root: &Path,
     ) -> Result<Self, String> {
-        let fs = ZomboidFileSystem::init(root)?;
+        let fs = ZomboidFileSystem::init_again(root)?;
         // media/fonts/EN/fonts.txt: Medium uses this one-page, non-SDF font.
         let font = AngelCodeFont::new(&fs, "media/fonts/zomboidMedium.fnt", None)?;
         let [(0, page)] = font.page_textures.as_slice() else {

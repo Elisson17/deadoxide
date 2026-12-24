@@ -200,7 +200,7 @@ pub struct PlayerFiles {
 
 impl PlayerFiles {
     pub fn load(root: &Path) -> Result<Self, String> {
-        let fs = ZomboidFileSystem::init(root)?;
+        let fs = ZomboidFileSystem::init_again(root)?;
         let animation_set = PlayerLocomotionAssets::load_animation_set(&fs)?;
         Ok(Self { fs, animation_set })
     }

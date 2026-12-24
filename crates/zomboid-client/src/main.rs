@@ -89,6 +89,15 @@ pub(crate) fn start_phase(label: &str) {
 /// `--stream-radius`'s default: the chunk window's radius around the player.
 const DEFAULT_STREAM_RADIUS: i32 = 4;
 
+/// The chunk window's radius `args` ask for (`--stream-radius`).
+fn stream_radius(args: &[String]) -> anyhow::Result<i32> {
+    args.iter()
+        .position(|s| s == "--stream-radius")
+        .and_then(|i| args.get(i + 1))
+        .map_or(Ok(DEFAULT_STREAM_RADIUS), |s| s.parse())
+        .map_err(|e| anyhow::anyhow!("--stream-radius: {e}"))
+}
+
 /// The World Streamer worker the menu's loading screen started before the click (`prefetch_world`), with what
 /// `run_main_with_character` shares with it.
 struct PrefetchedStreamer {
@@ -142,11 +151,14 @@ fn prefetch_world(
     // the menu session keeps its world under the scene's: they share the map headers and the sprites
     world_metadata.offer_menu(menu_load);
     start_phase("prefetch: spawning World Streamer worker");
+    // (a value that is no number is reported by the scene itself)
+    let radius =
+        stream_radius(&std::env::args().collect::<Vec<_>>()).unwrap_or(DEFAULT_STREAM_RADIUS);
     match spawn_world_streamer(
         root,
         Some(&start.save_dir),
         player,
-        DEFAULT_STREAM_RADIUS,
+        radius,
         // `--persist-worldgen`, as the scene of a new game has it
         start.character.is_some(),
         Some(cache_dir),
@@ -158,7 +170,7 @@ fn prefetch_world(
                 root: root.to_path_buf(),
                 save_dir: start.save_dir.clone(),
                 player,
-                radius: DEFAULT_STREAM_RADIUS,
+                radius,
                 streamer,
                 decoded_pages,
                 world_metadata,
@@ -361,7 +373,7 @@ fn prepare_world_step(
                 use zomboid_engine::zombie::core::skinnedmodel::animation::animation_clips;
                 // an error comes again, and is reported, where the player is made
                 let fs =
-                    zomboid_engine::zombie::zomboid_file_system::ZomboidFileSystem::init(&fs_root)
+                    zomboid_engine::zombie::zomboid_file_system::ZomboidFileSystem::init_again(&fs_root)
                         .ok()?;
                 let job = animation_clips::preparse_x_files(&fs, "Human");
                 let set = zomboid_engine::zombie::characters::player_controller::PlayerLocomotionAssets::load_animation_set(&fs).ok();
@@ -425,7 +437,7 @@ fn prepare_world_step(
                 return Ok(false);
             }
             if let Some(animation_set) = w.x_preparse.take().and_then(|j| j.join().ok().flatten()) {
-                let fs = zomboid_engine::zombie::zomboid_file_system::ZomboidFileSystem::init(
+                let fs = zomboid_engine::zombie::zomboid_file_system::ZomboidFileSystem::init_again(
                     &pending.root,
                 );
                 pending.files = fs
@@ -510,7 +522,7 @@ fn prepare_world_step(
                 Ok(false)
             }
             Some(parts) if !parts.done() => {
-                if let Err(e) = app.live_parts_step(parts) {
+                if let Err(e) = app.live_parts_step(parts, true) {
                     return failed(&mut p, e);
                 }
                 Ok(false)
@@ -3418,16 +3430,17 @@ impl App {
 
     /// One more stage of `parts`: the Lua inventory preload (two), the zombie visuals, the HUD, the render warmup (a frame
     /// per step). The window answers the system only between two: a stage must stay well under the 5 s after which
-    /// Windows calls the program not responding, on slower machines too.
-    fn live_parts_step(&mut self, parts: &mut LiveParts) -> Result<(), String> {
+    /// Windows calls the program not responding, on slower machines too. `in_session`: the menu's session has the UI.
+    fn live_parts_step(&mut self, parts: &mut LiveParts, in_session: bool) -> Result<(), String> {
         let stage = parts.next;
         parts.next += 1;
         let (width, height) = parts.size;
         match stage {
             0 => {
                 // The original UI VM and its first visible resources are initialized
-                // during startup, not in the keyboard callback for opening inventory.
-                if self.real_player.is_some() && parts.lua_ui_renderer.is_some() {
+                // during startup, not in the keyboard callback for opening inventory. The menu's session has the
+                // game's own inventory window: no second VM with the same scripts then.
+                if !in_session && self.real_player.is_some() && parts.lua_ui_renderer.is_some() {
                     let scripts = self.scene.state.as_ref().map(|s| s.world.scripts.clone());
                     match lua_inventory::LuaInventoryStart::new(&self.root, parts.size, scripts) {
                         Ok(start) => parts.lua_start = Some(start),
@@ -3438,7 +3451,11 @@ impl App {
             }
             1 => {
                 let gfx = &parts.gfx;
-                if let (Some(p), Some(renderer), Some(vm)) = (
+                if let (Some(p), true) = (&mut self.real_player, in_session) {
+                    if let Err(e) = p.refresh_inventory(&self.scene, self.world.clock.as_ref()) {
+                        log::error!("inventory preload: {e}");
+                    }
+                } else if let (Some(p), Some(renderer), Some(vm)) = (
                     &mut self.real_player,
                     &mut parts.lua_ui_renderer,
                     parts.lua_start.take(),
@@ -3738,7 +3755,7 @@ impl ApplicationHandler for App {
             }
         };
         while !parts.done() {
-            if let Err(e) = self.live_parts_step(&mut parts) {
+            if let Err(e) = self.live_parts_step(&mut parts, self.session_ui.is_some()) {
                 log::error!("{e}");
                 el.exit();
                 return;
@@ -4100,7 +4117,7 @@ impl ApplicationHandler for App {
                                 }
                                 return;
                             }
-                            if k == KeyCode::KeyI && !event.repeat {
+                            if k == KeyCode::KeyI && !event.repeat && self.session_ui.is_none() {
                                 if p.window_action_busy() {
                                     return;
                                 }
@@ -4722,6 +4739,7 @@ impl ApplicationHandler for App {
                 self.profile_frame_id += 1;
                 let mut profile = frame_profile::Frame {
                     interval: f64::from(dt) * 1000.0,
+                    session: frame_profile::SESSION_MS.take(),
                     ..Default::default()
                 };
                 // WASD = screen directions; world axes are rotated 45 degrees in the isometric view
@@ -4931,7 +4949,7 @@ impl ApplicationHandler for App {
                                 log::info!("{message}");
                                 l.window.set_title(&format!("zomboid-rs | {message}"));
                             }
-                            if let Some(ui) = &mut l.lua_inventory {
+                            {
                                 let cancel = keys.iter().any(|v| *v)
                                     || run
                                     || sprint
@@ -4942,23 +4960,25 @@ impl ApplicationHandler for App {
                                     &mut self.scene,
                                     self.world.clock.as_ref(),
                                     self.async_stream.as_mut(),
-                                    ui,
+                                    l.lua_inventory.as_mut(),
                                     cancel,
                                 ) {
                                     Ok(true) => l.gfx.set_instances(&self.scene),
                                     Ok(false) => {}
                                     Err(e) => log::info!("context door/lock stopped: {e}"),
                                 }
-                                match player.advance_door_metal(
-                                    &mut self.scene,
-                                    self.world.clock.as_ref(),
-                                    self.async_stream.as_mut(),
-                                    ui,
-                                    cancel,
-                                ) {
-                                    Ok(true) => l.gfx.set_instances(&self.scene),
-                                    Ok(false) => {}
-                                    Err(e) => log::info!("context welding stopped: {e}"),
+                                if let Some(ui) = &mut l.lua_inventory {
+                                    match player.advance_door_metal(
+                                        &mut self.scene,
+                                        self.world.clock.as_ref(),
+                                        self.async_stream.as_mut(),
+                                        ui,
+                                        cancel,
+                                    ) {
+                                        Ok(true) => l.gfx.set_instances(&self.scene),
+                                        Ok(false) => {}
+                                        Err(e) => log::info!("context welding stopped: {e}"),
+                                    }
                                 }
                             }
                             self.world.prepare_zombie_steps();
@@ -5935,6 +5955,8 @@ fn run_main_with_character(
             ("--hold-keys", 1),
             ("--profile", 0),
             ("--profile-output", 1),
+            ("--memory-profile-output", 1),
+            ("--stream-radius", 1),
         ] {
             if let Some(i) = a.iter().position(|s| s == flag) {
                 forward.extend(a.iter().skip(i).take(n + 1).cloned());
@@ -6209,14 +6231,7 @@ fn run_main_with_character(
     // full-cell scene for screenshot oracles; --no-stream opts out for debugging.
     let streaming = !a.iter().any(|s| s == "--no-stream")
         && (!a.iter().any(|s| s == "--shot") || a.iter().any(|s| s == "--stream-shot"));
-    let stream_radius: i32 = a
-        .iter()
-        .position(|s| s == "--stream-radius")
-        .and_then(|i| a.get(i + 1))
-        .map(|s| s.parse())
-        .transpose()
-        .map_err(|e| anyhow::anyhow!("--stream-radius: {e}"))?
-        .unwrap_or(DEFAULT_STREAM_RADIUS);
+    let stream_radius = stream_radius(&a)?;
     let stream_player = a
         .iter()
         .position(|s| s == "--player")

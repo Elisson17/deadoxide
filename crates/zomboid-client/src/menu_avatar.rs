@@ -2,7 +2,7 @@
 //! The Lua UI remains authoritative for placement and draw ordering.
 use std::{collections::HashMap, path::Path, rc::Rc};
 
-use zomboid_scene::ui_raster::UiRasterOverlay;
+use crate::ui_gpu::{OverlayPixels, UiGpuOverlay};
 
 use zomboid_engine::zombie::{
     core::skinnedmodel::{
@@ -62,6 +62,12 @@ impl From<&MenuAvatar> for FrameKey {
     }
 }
 
+/// A drawn figure: on the GPU that also draws the UI, or its pixels (a screenshot's own device).
+enum Preview {
+    Gpu(wgpu::Texture),
+    Rgba(Vec<u8>),
+}
+
 struct BodyAsset {
     mesh: Rc<ImportedSkinnedMesh>,
     skin: Rc<SkinningData>,
@@ -84,7 +90,7 @@ struct OutfitKey {
 
 /// Long-lived renderer/assets plus pixel cache: unchanged Lua preview models do no import, skin upload or draw work.
 struct MenuAvatarPreviews {
-    clips: AnimationClips,
+    clips: Rc<AnimationClips>,
     bodies: HashMap<bool, BodyAsset>,
     renderers: HashMap<(bool, String), CharacterRenderer>,
     equipment_loaders: HashMap<bool, EquipmentAssetLoader>,
@@ -92,7 +98,7 @@ struct MenuAvatarPreviews {
     outfit_loader: Option<ZombieOutfitVisualLoader>,
     outfit_cache: HashMap<OutfitKey, Rc<ZombieOutfitVisual>>,
     body_outfit: HashMap<(bool, String), OutfitKey>,
-    images: HashMap<FrameKey, Vec<u8>>,
+    images: HashMap<FrameKey, Preview>,
     /// Seconds into the idle animation; None: the still pose of a screenshot
     idle_time: Option<f32>,
     root: std::path::PathBuf,
@@ -146,7 +152,7 @@ impl MenuAvatarSystem {
     pub fn render_headless<'a>(
         &'a mut self,
         session: &MenuSession,
-    ) -> Result<Vec<UiRasterOverlay<'a>>, String> {
+    ) -> Result<Vec<UiGpuOverlay<'a>>, String> {
         let avatars = session.menu_avatars();
         if avatars.is_empty() {
             return Ok(Vec::new());
@@ -162,7 +168,7 @@ impl MenuAvatarSystem {
         self.previews
             .as_mut()
             .ok_or("menu avatar preview initialization invariant")?
-            .render(&avatars, device, queue)
+            .render(&avatars, device, queue, true)
     }
 
     pub fn render_with_device<'a>(
@@ -170,7 +176,7 @@ impl MenuAvatarSystem {
         session: &MenuSession,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-    ) -> Result<Vec<UiRasterOverlay<'a>>, String> {
+    ) -> Result<Vec<UiGpuOverlay<'a>>, String> {
         let avatars = session.menu_avatars();
         if avatars.is_empty() {
             return Ok(Vec::new());
@@ -189,14 +195,14 @@ impl MenuAvatarSystem {
             previews.idle_time = Some(self.started.elapsed().as_secs_f32());
             self.drawn = Some(std::time::Instant::now());
         }
-        previews.render(&avatars, device, queue)
+        previews.render(&avatars, device, queue, false)
     }
 }
 
 impl MenuAvatarPreviews {
     pub fn new(root: &Path) -> Result<Self, String> {
-        let fs = ZomboidFileSystem::init(root)?;
-        let (clips, _) = AnimationClips::load_with_keyframes(&fs, "Human")?;
+        let fs = ZomboidFileSystem::init_again(root)?;
+        let clips = AnimationClips::shared_with_keyframes(&fs, "Human")?;
         Ok(Self {
             clips,
             bodies: HashMap::new(),
@@ -217,26 +223,35 @@ impl MenuAvatarPreviews {
         avatars: &[MenuAvatar],
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-    ) -> Result<Vec<UiRasterOverlay<'a>>, String> {
+        read_back: bool,
+    ) -> Result<Vec<UiGpuOverlay<'a>>, String> {
         let mut keys = Vec::with_capacity(avatars.len());
         for avatar in avatars {
             let key = FrameKey::from(avatar);
             if !self.images.contains_key(&key) {
-                let rgba = self.render_one(avatar, device, queue)?;
+                let picture = self.render_one(avatar, device, queue)?;
+                let picture = if read_back {
+                    Preview::Rgba(CharacterRenderer::read_preview(device, queue, &picture)?)
+                } else {
+                    Preview::Gpu(picture)
+                };
                 if self.images.len() >= 64 {
                     self.images.clear();
                 }
-                self.images.insert(key.clone(), rgba);
+                self.images.insert(key.clone(), picture);
             }
             keys.push((key, avatar.draw_index, avatar.rect));
         }
         Ok(keys
             .into_iter()
             .filter_map(|(key, index, rect)| {
-                self.images.get(&key).map(|rgba| UiRasterOverlay {
+                self.images.get(&key).map(|picture| UiGpuOverlay {
                     draw_index: index,
                     rect,
-                    rgba,
+                    pixels: match picture {
+                        Preview::Gpu(tex) => OverlayPixels::Gpu(tex),
+                        Preview::Rgba(rgba) => OverlayPixels::Rgba(rgba),
+                    },
                 })
             })
             .collect())
@@ -288,7 +303,7 @@ impl MenuAvatarPreviews {
         a: &MenuAvatar,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-    ) -> Result<Vec<u8>, String> {
+    ) -> Result<wgpu::Texture, String> {
         let key = (a.female, a.skin_texture.clone());
         if !self.renderers.contains_key(&key) {
             let (rgba, w, h) = load_body_texture(&self.root, &a.skin_texture)?;
@@ -472,13 +487,25 @@ impl MenuAvatarPreviews {
             .get_mut(&key)
             .ok_or("menu avatar renderer cache invariant")?;
         renderer.set_equipment(device, queue, wgpu::TextureFormat::Rgba8Unorm, &equipment)?;
-        renderer.render_preview_rgba(device, queue, &palette, view, &pose, source)
+        renderer.render_preview(device, queue, &palette, view, &pose, source)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl MenuAvatarPreviews {
+        fn pixels(
+            &mut self,
+            avatar: &MenuAvatar,
+            device: &wgpu::Device,
+            queue: &wgpu::Queue,
+        ) -> Result<Vec<u8>, String> {
+            let picture = self.render_one(avatar, device, queue)?;
+            CharacterRenderer::read_preview(device, queue, &picture)
+        }
+    }
 
     #[test]
     #[ignore = "requires installed Project Zomboid 42.21 and a WGPU adapter (PZ_ROOT)"]
@@ -508,8 +535,8 @@ mod tests {
             direction: Some("E"),
             draw_index: 0,
         };
-        let first = previews.render_one(&avatar("MaleBody01"), &device, &queue)?;
-        let fifth = previews.render_one(&avatar("MaleBody05"), &device, &queue)?;
+        let first = previews.pixels(&avatar("MaleBody01"), &device, &queue)?;
+        let fifth = previews.pixels(&avatar("MaleBody05"), &device, &queue)?;
         assert!(
             first.as_chunks::<4>().0.iter().any(|p| p[3] != 0),
             "MaleBody01 preview is fully transparent"
@@ -529,7 +556,7 @@ mod tests {
             zoom: -3.0,
             ..avatar("FemaleBody01")
         };
-        let body = previews.render_one(&female, &device, &queue)?;
+        let body = previews.pixels(&female, &device, &queue)?;
         assert!(
             body.as_chunks::<4>().0.iter().any(|p| p[3] != 0),
             "FemaleBody01 preview is fully transparent"
@@ -566,7 +593,7 @@ mod tests {
             direction: Some("E"),
             draw_index: 0,
         };
-        let body = previews.render_one(&base, &device, &queue)?;
+        let body = previews.pixels(&base, &device, &queue)?;
         let hair = MenuAvatar {
             hair: Some(MenuAvatarFeature {
                 model: "skinned/hair/m_hair_crewcut".into(),
@@ -575,7 +602,7 @@ mod tests {
             }),
             ..base.clone()
         };
-        let with_hair = previews.render_one(&hair, &device, &queue)?;
+        let with_hair = previews.pixels(&hair, &device, &queue)?;
         assert!(
             with_hair.as_chunks::<4>().0.iter().any(|p| p[3] != 0),
             "hair preview is fully transparent"
@@ -588,7 +615,7 @@ mod tests {
             }),
             ..base.clone()
         };
-        let with_tinted_hair = previews.render_one(&tinted_hair, &device, &queue)?;
+        let with_tinted_hair = previews.pixels(&tinted_hair, &device, &queue)?;
         assert_ne!(
             with_hair, with_tinted_hair,
             "hair tint did not change preview pixels"
@@ -602,7 +629,7 @@ mod tests {
             }),
             ..base.clone()
         };
-        let with_beard = previews.render_one(&beard, &device, &queue)?;
+        let with_beard = previews.pixels(&beard, &device, &queue)?;
         assert_ne!(
             body, with_beard,
             "adding a beard did not change preview pixels"
@@ -617,7 +644,7 @@ mod tests {
             }],
             ..base.clone()
         };
-        let with_apron = previews.render_one(&apron, &device, &queue)?;
+        let with_apron = previews.pixels(&apron, &device, &queue)?;
         assert_ne!(
             body, with_apron,
             "adding a garment did not change preview pixels"
@@ -629,7 +656,7 @@ mod tests {
             }],
             ..base
         };
-        let with_apron_variant = previews.render_one(&apron_variant, &device, &queue)?;
+        let with_apron_variant = previews.pixels(&apron_variant, &device, &queue)?;
         assert_ne!(
             with_apron, with_apron_variant,
             "garment texture choice did not change preview pixels"
@@ -684,7 +711,7 @@ mod tests {
             pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
                 .map_err(|e| e.to_string())?;
         let mut previews = MenuAvatarPreviews::new(&root)?;
-        let layers = previews.render(&avatars, &device, &queue)?;
+        let layers = previews.render(&avatars, &device, &queue, true)?;
         assert!(
             !layers.is_empty(),
             "live menu avatar snapshot produced no compositing layer"
@@ -692,7 +719,8 @@ mod tests {
         assert!(
             layers
                 .iter()
-                .any(|layer| layer.rgba.as_chunks::<4>().0.iter().any(|p| p[3] != 0)),
+                .any(|layer| matches!(layer.pixels, OverlayPixels::Rgba(rgba)
+                    if rgba.as_chunks::<4>().0.iter().any(|p| p[3] != 0))),
             "real initial outfit preview is fully transparent"
         );
         Ok(())

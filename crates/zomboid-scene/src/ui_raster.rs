@@ -111,9 +111,8 @@ impl ImageCache {
 
     fn get(&mut self, path: &str) -> Option<&Image> {
         let root = &self.root;
-        self.images
-            .entry(path.to_string())
-            .or_insert_with(|| {
+        if !self.images.contains_key(path) {
+            let load = || {
                 let bytes = Self::png_bytes(root, path)?;
                 let (px, w, h) = zomboid_content::atlas::decode_png(&bytes).ok()?;
                 let (w, h) = (w as usize, h as usize);
@@ -135,8 +134,11 @@ impl ImageCache {
                     hhw: h.max(1).next_power_of_two(),
                     version: 0,
                 })
-            })
-            .as_ref()
+            };
+            let image = load();
+            self.images.insert(path.to_string(), image);
+        }
+        self.images.get(path)?.as_ref()
     }
 }
 

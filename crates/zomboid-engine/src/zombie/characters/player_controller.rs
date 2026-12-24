@@ -91,7 +91,7 @@ impl PlayerLocomotionAssets {
         let mut groups = ActionGroups::default();
         let action_group = groups.get_action_group_rc(fs, "player");
         let animation_set = Rc::new(animation_set);
-        let (clips, _) = AnimationClips::load_with_keyframes(fs, "Human")?;
+        let clips = AnimationClips::shared_with_keyframes(fs, "Human")?;
         let (motion_scale, rotation_scale) = advanced_animator::load_defaults(fs)?;
         for name in [
             "idle",
@@ -152,7 +152,7 @@ impl PlayerLocomotionAssets {
         Ok(Self {
             action_group,
             animation_set,
-            clips: Rc::new(clips),
+            clips,
             motion_scale,
             rotation_scale,
             globals,

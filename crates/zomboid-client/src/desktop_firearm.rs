@@ -143,7 +143,7 @@ impl DesktopPlayer {
 
     fn ensure_ballistics(&mut self) -> Result<(), String> {
         if self.firearm.geometry.is_none() {
-            let fs = ZomboidFileSystem::init(&self.equipment_root)?;
+            let fs = ZomboidFileSystem::init_again(&self.equipment_root)?;
             self.firearm.geometry = Some(BallisticsGeometry::load(&fs, &self.assets.clips)?);
         }
         Ok(())

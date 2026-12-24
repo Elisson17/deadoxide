@@ -17,7 +17,9 @@ use std::{
 use zomboid_content::atlas::{PackPageCatalog, PackSprite, PageId, SourcePage};
 
 pub const DEFAULT_GPU_PAGE_BUDGET: usize = 1536 * 1024 * 1024;
-const IN_FLIGHT: usize = 2;
+const IN_FLIGHT: usize = 8;
+/// Threads that decode source pages; the depth maps they share are behind one lock.
+const DECODERS: usize = 4;
 const UPLOADS_PER_POLL: usize = 1;
 static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
 
@@ -127,7 +129,7 @@ struct Done {
 
 fn decode_job(
     catalog: &PackPageCatalog,
-    depth: &mut DepthAtlas,
+    depth: &std::sync::Mutex<DepthAtlas>,
     job: &Job,
 ) -> Result<Prepared, String> {
     let info = catalog.page(&job.page).ok_or("unknown source page")?;
@@ -136,6 +138,7 @@ fn decode_job(
     } else {
         None
     };
+    let mut depth = depth.lock().map_err(|_| "depth atlas lock poisoned")?;
     let mut rectangles = Vec::with_capacity(job.depth.len());
     for r in &job.depth {
         let s = catalog
@@ -452,18 +455,25 @@ impl GpuPages {
         shared: Option<zomboid_content::atlas::SharedDecodedPages>,
     ) -> Result<Self, String> {
         let catalog = Arc::new(PackPageCatalog::open_with_cache(root, shared)?);
-        let worker_catalog = catalog.clone();
-        let mut depth = DepthAtlas::new(root)?;
+        let depth = DepthAtlas::new(root)?;
         let depth_cache = Arc::new(std::sync::Mutex::new(depth.cache_stats()));
-        let worker_stats = depth_cache.clone();
+        let depth = Arc::new(std::sync::Mutex::new(depth));
         let (send, jobs) = mpsc::sync_channel::<Job>(IN_FLIGHT);
         let (results, receive) = mpsc::sync_channel::<Done>(IN_FLIGHT);
-        std::thread::Builder::new()
-            .name("source-page-decode".into())
-            .spawn(move || {
-                while let Ok(job) = jobs.recv() {
-                    let result = decode_job(&worker_catalog, &mut depth, &job);
-                    if let Ok(mut stats) = worker_stats.lock() {
+        let jobs = Arc::new(std::sync::Mutex::new(jobs));
+        for _ in 0..DECODERS {
+            let (catalog, depth, jobs) = (catalog.clone(), depth.clone(), jobs.clone());
+            let (worker_stats, results) = (depth_cache.clone(), results.clone());
+            std::thread::Builder::new()
+                .name("source-page-decode".into())
+                .spawn(move || loop {
+                    let job = match jobs.lock() {
+                        Ok(jobs) => jobs.recv(),
+                        Err(_) => return,
+                    };
+                    let Ok(job) = job else { return };
+                    let result = decode_job(&catalog, &depth, &job);
+                    if let (Ok(mut stats), Ok(depth)) = (worker_stats.lock(), depth.lock()) {
                         *stats = depth.cache_stats();
                     }
                     if results
@@ -478,9 +488,9 @@ impl GpuPages {
                     {
                         return;
                     }
-                }
-            })
-            .map_err(|e| format!("source page worker: {e}"))?;
+                })
+                .map_err(|e| format!("source page worker: {e}"))?;
+        }
         Ok(Self {
             catalog,
             send,
@@ -695,6 +705,11 @@ impl GpuPages {
             self.begin(requests, device)?;
         }
         self.prepare_pending(device, queue)
+    }
+
+    /// The pages of the staged request not on the GPU yet.
+    pub fn remaining(&self) -> usize {
+        self.stage.as_ref().map_or(0, |s| s.remaining)
     }
 
     /// Continue an already staged request without re-normalizing names.
@@ -1212,10 +1227,10 @@ mod tests {
             },
         ];
         let r = request(&catalog, "test_0", depths.clone());
-        let mut loader = DepthAtlas::new(root.path()).unwrap();
+        let loader = std::sync::Mutex::new(DepthAtlas::new(root.path()).unwrap());
         let result = decode_job(
             &catalog,
-            &mut loader,
+            &loader,
             &Job {
                 epoch: 1,
                 page: r.page.clone(),

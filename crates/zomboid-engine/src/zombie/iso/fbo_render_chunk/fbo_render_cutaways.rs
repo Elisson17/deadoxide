@@ -317,8 +317,7 @@ impl Env<'_> {
     fn fascia_attached_square(&self, square: Sq, object: usize) -> Option<Sq> {
         let sprite = self.sq_at(square)?.objects.get(object)?.sprite?;
         let sprite = self.sm.sprite(sprite);
-        let reversible =
-            sprite.properties.get(self.alias, "FasciaEdgeReversible") == Some("true");
+        let reversible = sprite.properties.get(self.alias, "FasciaEdgeReversible") == Some("true");
         let (dx, dy, reversible) = match sprite.fascia_edge? {
             FasciaEdge::North => (0, -1, reversible),
             FasciaEdge::South => (0, 1, false),
@@ -1280,6 +1279,9 @@ pub struct FrameResult {
     pub force: bool,
 }
 
+/// The buildings and the flag, by square and `right of the square`.
+type BuildingsInFront = HashMap<(Option<Sq>, bool), (Vec<usize>, bool)>;
+
 /// zombie.iso.fboRenderChunk.FBORenderCutaways
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FboRenderCutaways {
@@ -1287,6 +1289,10 @@ pub struct FboRenderCutaways {
     /// `IsoChunk.getCutawayData` and `getRenderLevels` of every chunk, by chunk handle
     pub chunks: HashMap<usize, ChunkCutawayState>,
     pub point_of_interest: Vec<PointOfInterest>,
+    /// What `Env::get_buildings_in_front_of_character` answered for a square and side, and the flag it left in the
+    /// cell. The original keeps the same answer per square (`IsoGridOcclusionData.LazyInitializeSoftOccluders`); set to
+    /// `Some` only by a caller whose chunks do not change while this value lives.
+    pub buildings_in_front: Option<BuildingsInFront>,
 }
 
 impl FboRenderCutaways {
@@ -1316,6 +1322,24 @@ impl FboRenderCutaways {
     /// The level data when it exists (a level that was never asked for has the all-zero data of a new one).
     pub fn level_data(&self, chunk: usize, level: i32) -> Option<&ChunkLevelData> {
         self.chunks.get(&chunk)?.level_data.get(&level)
+    }
+
+    /// What `should_render_building_square` and `should_hide_elevated_floor` read that a frame can change (the chunks
+    /// themselves apart): the player's level, the collapsed buildings and the orphan structures.
+    pub fn hiding_state(
+        &self,
+        player_index: usize,
+        level: i32,
+    ) -> (i32, Vec<BuildingRef>, Vec<OrphanStructures>) {
+        let mut orphans: Vec<OrphanStructures> = (self.chunks.values())
+            .flat_map(|c| c.level_data.values().map(|d| d.orphan_structures.clone()))
+            .collect();
+        orphans.sort_unstable_by_key(|o| (o.chunk, o.level));
+        (
+            level,
+            self.get_collapsed_buildings(player_index).to_vec(),
+            orphans,
+        )
     }
 
     /// zombie.iso.IsoChunk.getRenderLevels
@@ -1971,15 +1995,30 @@ impl FboRenderCutaways {
             .buildings_to_collapse
             .clear();
         let mut buildings: Vec<usize> = Vec::new();
+        let mut cache = self.buildings_in_front.take();
+        let mut in_front =
+            |env: &mut Env, out: &mut Vec<usize>, square: Option<Sq>, right: bool| {
+                let Some(cache) = cache.as_mut() else {
+                    env.get_buildings_in_front_of_character(out, square, right);
+                    return;
+                };
+                let (list, flag) = cache.entry((square, right)).or_insert_with(|| {
+                    let mut list = Vec::new();
+                    env.get_buildings_in_front_of_character(&mut list, square, right);
+                    (list, env.cell.occluded_by_orphan_structure_flag)
+                });
+                out.clone_from(list);
+                env.cell.occluded_by_orphan_structure_flag = *flag;
+            };
         let mut b_occluded_by_orphan_structure_flag = false;
         let mut collapse: Vec<BuildingRef> = Vec::new();
         for poi in &self.point_of_interest {
             if !poi.mouse_pointer {
                 let square = env.sq(poi.x, poi.y, poi.z).map(|s| (s.x, s.y, s.z));
-                env.get_buildings_in_front_of_character(&mut buildings, square, false);
+                in_front(env, &mut buildings, square, false);
                 b_occluded_by_orphan_structure_flag |= env.cell.occluded_by_orphan_structure_flag;
                 if buildings.is_empty() {
-                    env.get_buildings_in_front_of_character(&mut buildings, square, true);
+                    in_front(env, &mut buildings, square, true);
                     b_occluded_by_orphan_structure_flag |=
                         env.cell.occluded_by_orphan_structure_flag;
                 }
@@ -1991,6 +2030,7 @@ impl FboRenderCutaways {
                 }
             }
         }
+        self.buildings_in_front = cache;
         env.cell.occluded_by_orphan_structure_flag = b_occluded_by_orphan_structure_flag;
         let peeked_room_id = env.cell.player_window_peeking_room_id[player_index];
         if peeked_room_id != -1 {

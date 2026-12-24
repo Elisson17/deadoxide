@@ -350,7 +350,7 @@ impl DesktopPlayer {
         }
         let st = scene.state.as_ref().ok_or("no native combat scene")?;
         let root = &self.equipment_root;
-        let fs = ZomboidFileSystem::init(root)?;
+        let fs = ZomboidFileSystem::init_again(root)?;
         let mut tr = Translator::new(root);
         tr.languages.init(root);
         tr.load_files()

@@ -6,8 +6,8 @@ use crate::session_ui::IngameStatus;
 use std::cell::RefCell;
 use std::path::Path;
 use zomboid_engine::zombie::core::textures::texture::Textures;
-use zomboid_engine::zombie::zomboid_file_system::ZomboidFileSystem;
 use zomboid_engine::zombie::ui::clock::{Clock, ClockEnv, ClockState, ClockTextures};
+use zomboid_engine::zombie::zomboid_file_system::ZomboidFileSystem;
 use zomboid_scene::ui_raster::ImageCache;
 
 struct Overlay {
@@ -38,7 +38,7 @@ pub fn draw(
     OVERLAY.with(|cell| {
         let mut slot = cell.borrow_mut();
         if slot.is_none() {
-            let Ok(fs) = ZomboidFileSystem::init(root) else {
+            let Ok(fs) = ZomboidFileSystem::init_again(root) else {
                 return;
             };
             *slot = Some(Overlay {
@@ -86,7 +86,14 @@ pub fn draw(
             o.textures.finish_loading();
         }
         o.gpu.load_existing = true;
-        o.gpu
-            .render(device, queue, view, size, &o.sprites.populating.main, &mut o.cache, &[]);
+        o.gpu.render(
+            device,
+            queue,
+            view,
+            size,
+            &o.sprites.populating.main,
+            &mut o.cache,
+            &[],
+        );
     });
 }

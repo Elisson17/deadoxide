@@ -1131,7 +1131,7 @@ pub fn run_code_lock(root: &Path, fixture: &Path, output: &Path) -> Result<()> {
             .request_context_code(&scene, target, Some(item))
             .map_err(anyhow::Error::msg)?;
         ensure!(distant
-            .advance_context_door(&mut scene, None, None, &mut distant_ui, true)
+            .advance_context_door(&mut scene, None, None, Some(&mut distant_ui), true)
             .is_err());
         ensure!(distant.collision.square() == Some(start) && !distant.window_action_busy());
         distant
@@ -1139,7 +1139,7 @@ pub fn run_code_lock(root: &Path, fixture: &Path, output: &Path) -> Result<()> {
             .map_err(anyhow::Error::msg)?;
         for _ in 0..1800 {
             distant
-                .advance_context_door(&mut scene, None, None, &mut distant_ui, false)
+                .advance_context_door(&mut scene, None, None, Some(&mut distant_ui), false)
                 .map_err(anyhow::Error::msg)?;
             if distant_ui.code_dialog_open() {
                 break;
@@ -2629,7 +2629,7 @@ pub fn run_door_metal(root: &Path, fixture: &Path, output: &Path) -> Result<()> 
             .request_context_door(&scene, t)
             .map_err(anyhow::Error::msg)?;
         ensure!(actor
-            .advance_context_door(&mut scene, None, Some(&mut worker), &mut ui, true)
+            .advance_context_door(&mut scene, None, Some(&mut worker), Some(&mut ui), true)
             .is_err());
         ensure!(actor.collision.square() == Some(start) && !actor.window_action_busy());
         actor
@@ -2641,7 +2641,7 @@ pub fn run_door_metal(root: &Path, fixture: &Path, output: &Path) -> Result<()> 
                 break;
             }
             actor
-                .advance_context_door(&mut scene, None, Some(&mut worker), &mut ui, false)
+                .advance_context_door(&mut scene, None, Some(&mut worker), Some(&mut ui), false)
                 .map_err(anyhow::Error::msg)?;
             actor
                 .tick(&scene, [false; 4], false, false, None, |_, _| {})
@@ -2686,7 +2686,7 @@ pub fn run_door_metal(root: &Path, fixture: &Path, output: &Path) -> Result<()> 
                 break;
             }
             actor
-                .advance_context_door(&mut scene, None, Some(&mut worker), &mut ui, false)
+                .advance_context_door(&mut scene, None, Some(&mut worker), Some(&mut ui), false)
                 .map_err(anyhow::Error::msg)?;
             actor
                 .tick(&scene, [false; 4], false, false, None, |_, _| {})

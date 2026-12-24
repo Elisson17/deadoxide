@@ -31,7 +31,16 @@ fn shared<T: PartialEq>(held: &Mutex<Vec<Weak<T>>>, value: T) -> Arc<T> {
     value
 }
 
+/// What `init` read, by game folder, while an instance holds it (`init_again`).
+type ReadFolder = (
+    String,
+    Weak<HashMap<String, String>>,
+    Weak<HashSet<String>>,
+    Option<Weak<FileGuidTable>>,
+);
+static READ_FOLDERS: Mutex<Vec<ReadFolder>> = Mutex::new(Vec::new());
 static FILE_MAPS: Mutex<Vec<Weak<HashMap<String, String>>>> = Mutex::new(Vec::new());
+static GUID_TABLES: Mutex<Vec<Weak<FileGuidTable>>> = Mutex::new(Vec::new());
 static ABSOLUTE_PATHS: Mutex<Vec<Weak<HashSet<String>>>> = Mutex::new(Vec::new());
 
 /// zombie.ZomboidFileSystem as far as the ported loaders use it.
@@ -48,7 +57,7 @@ pub struct ZomboidFileSystem {
     /// `allAbsolutePaths`: every value put into `activeFileMap`.
     all_absolute_paths: Arc<HashSet<String>>,
     /// `fileGuidTable` (`getFileGuidTable` loads it on first use; here at `init`). `None` where it failed to load.
-    file_guid_table: Option<FileGuidTable>,
+    file_guid_table: Option<Arc<FileGuidTable>>,
     /// `cacheDir` (`setCacheDir`, the `-cachedir=` option). `None` until set: the original then picks
     /// `~/Zomboid`, which the port never does.
     cache_dir: Option<String>,
@@ -217,16 +226,55 @@ impl ZomboidFileSystem {
     /// system's order; that order only matters for two names differing in case only (one overwrites the other). The
     /// file guid table (`loadFileGuidTable`, the game's own `media/fileGuidTable.xml`) is loaded here too.
     pub fn init(game_root: &Path) -> Result<ZomboidFileSystem, String> {
+        Self::init_folder(game_root, false)
+    }
+
+    /// `init` for one more instance over a game folder this process already works from. The original has one
+    /// `ZomboidFileSystem.instance`, read once; here every Lua state and model loader has its own, so the listing of the
+    /// ~49000 files is taken from an instance that is still alive, if there is one.
+    pub fn init_again(game_root: &Path) -> Result<ZomboidFileSystem, String> {
+        Self::init_folder(game_root, true)
+    }
+
+    fn init_folder(game_root: &Path, again: bool) -> Result<ZomboidFileSystem, String> {
         let canonical = game_root
             .canonicalize()
             .map_err(|e| format!("{}: {e}", game_root.display()))?;
         let base = slashes(&canonical);
+        let read = || READ_FOLDERS.lock().unwrap_or_else(|p| p.into_inner());
+        let live = again.then(|| {
+            read().iter().filter(|r| r.0 == base).find_map(|r| {
+                let guid = match &r.3 {
+                    Some(g) => Some(g.upgrade()?),
+                    None => None,
+                };
+                Some((r.1.upgrade()?, r.2.upgrade()?, guid))
+            })
+        });
+        if let Some((active_file_map, all_absolute_paths, file_guid_table)) = live.flatten() {
+            return Ok(ZomboidFileSystem {
+                base_lower_uri: uri_path(&base.to_lowercase()),
+                base,
+                active_file_map,
+                all_absolute_paths,
+                file_guid_table,
+                cache_dir: None,
+                mod_id_to_dir: HashMap::new(),
+                mod_dir_to_mod: HashMap::new(),
+                mod_infos: Vec::new(),
+                mods: Vec::new(),
+                mod_folders: None,
+                mod_folders_order: None,
+            });
+        }
         let mut fs = ZomboidFileSystem {
             base_lower_uri: uri_path(&base.to_lowercase()),
             base,
             active_file_map: Default::default(),
             all_absolute_paths: Default::default(),
-            file_guid_table: FileGuidTable::load_game(&canonical).ok(),
+            file_guid_table: FileGuidTable::load_game(&canonical)
+                .ok()
+                .map(|t| shared(&GUID_TABLES, t)),
             cache_dir: None,
             mod_id_to_dir: HashMap::new(),
             mod_dir_to_mod: HashMap::new(),
@@ -255,6 +303,15 @@ impl ZomboidFileSystem {
         }
         fs.active_file_map = shared(&FILE_MAPS, active_file_map);
         fs.all_absolute_paths = shared(&ABSOLUTE_PATHS, all_absolute_paths);
+        let mut read = read();
+        read.retain(|r| r.0 != fs.base && r.1.strong_count() > 0);
+        read.push((
+            fs.base.clone(),
+            Arc::downgrade(&fs.active_file_map),
+            Arc::downgrade(&fs.all_absolute_paths),
+            fs.file_guid_table.as_ref().map(Arc::downgrade),
+        ));
+        drop(read);
         Ok(fs)
     }
 
@@ -297,6 +354,11 @@ impl ZomboidFileSystem {
     }
 
     /// `base.canonicalFile` as a path.
+    /// `activeFileMap` itself: instances over the same files share it, so its address tells them apart.
+    pub(crate) fn active_files(&self) -> &Arc<HashMap<String, String>> {
+        &self.active_file_map
+    }
+
     pub fn base(&self) -> &Path {
         Path::new(&self.base)
     }
