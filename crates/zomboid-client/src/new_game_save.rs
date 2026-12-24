@@ -176,6 +176,18 @@ fn copy_live_state(player: &mut IsoPlayer, live: &DesktopPlayer) {
     }
 }
 
+/// Whether a game that starts from this save writes its chunks: only with its player. `write_continued_player` leaves the
+/// player of another version as it is, and what the player took would then be in neither.
+pub fn writes_chunks(save_dir: &Path) -> bool {
+    let version = player_db::load_local_players(&save_dir.join("players.db"))
+        .map(|rows| rows.iter().find(|r| r.sql_id == 1).map(|r| r.world_version));
+    let writes = matches!(version, Ok(Some(WORLD_VERSION)));
+    if !writes {
+        log::warn!("the map of this save is not written: its player cannot be ({version:?})");
+    }
+    writes
+}
+
 /// The same save for a player loaded by Continue: position, character state and the inventory as the session's Lua left
 /// it (`MenuSession::changed_inventory`; the bytes it was loaded with before the session's first frame).
 pub fn write_continued_player(
@@ -275,4 +287,22 @@ pub fn save_meta_grid(save_dir: &Path, meta_grid: &IsoMetaGrid) -> Result<(), St
     };
     let data = meta_grid.save_keeping_world_lists(existing.as_deref());
     std::fs::write(file, data).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    /// The chunks of a save are written only where its player is: not with a player of version 249.
+    #[test]
+    fn the_map_is_written_with_its_player() {
+        let profile = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../profile");
+        let old = profile.join("Saves/Sandbox/2026-11-28_18-31-51");
+        let new = profile.join("Saves253/Sandbox/2026-11-28_18-31-51");
+        if !old.is_dir() || !new.is_dir() {
+            eprintln!("skipped: no saves");
+            return;
+        }
+        assert!(!super::writes_chunks(&old));
+        assert!(super::writes_chunks(&new));
+        assert!(!super::writes_chunks(&profile.join("no such save")));
+    }
 }

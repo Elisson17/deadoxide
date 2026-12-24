@@ -3651,15 +3651,29 @@ pub mod save_dump {
 }
 
 pub fn chunksave(root: &Path, save: &Path) -> Result<String, String> {
-    saved_chunks(root, save, false)
+    saved_chunks(root, save, SavedChunks::Print)
+}
+
+/// Every chunk of a save, loaded and written again unchanged by `IsoChunk::save_to_buffer` into `out/map/<wx>/<wy>.bin`,
+/// for the original to read (ChunkResaveProbe.java).
+pub fn chunkresave(root: &Path, save: &Path, out: &Path) -> Result<String, String> {
+    saved_chunks(root, save, SavedChunks::Resave(out))
 }
 
 /// `IsoObject.save` of new mannequins and a jukebox, then of every mannequin of a save (MannequinProbe.java).
 pub fn saved_mannequins(root: &Path, save: &Path) -> Result<String, String> {
-    saved_chunks(root, save, true)
+    saved_chunks(root, save, SavedChunks::Mannequins)
 }
 
-fn saved_chunks(root: &Path, save: &Path, mannequins: bool) -> Result<String, String> {
+#[derive(Clone, Copy, PartialEq)]
+enum SavedChunks<'a> {
+    Print,
+    Mannequins,
+    Resave(&'a Path),
+}
+
+fn saved_chunks(root: &Path, save: &Path, what: SavedChunks) -> Result<String, String> {
+    let mannequins = what == SavedChunks::Mannequins;
     use zomboid_engine::zombie::basements::Basements;
     use zomboid_engine::zombie::inventory::inventory_item_factory::InventoryItemFactory;
     use zomboid_engine::zombie::iso::chunk_save::SaveLoadContext;
@@ -3786,13 +3800,24 @@ fn saved_chunks(root: &Path, save: &Path, mannequins: bool) -> Result<String, St
                     }
                 }
             }
+            Ok(ch) if matches!(what, SavedChunks::Resave(_)) => {
+                let SavedChunks::Resave(out) = what else {
+                    continue;
+                };
+                match ch.writes_back(ctx.sprites, Some(&dictionary)) {
+                    Ok(bytes) => IsoChunk::rewrite_chunk(out, wx, wy, &bytes)?,
+                    Err(e) => {
+                        let _ = writeln!(sb, "{wx},{wy}\tFAIL\t{e}");
+                    }
+                }
+            }
             Ok(ch) => save_dump::chunk(&mut sb, ctx.sprites, &dictionary, &ch),
             Err(e) => {
                 let _ = writeln!(sb, "K\t{wx}\t{wy}\tFAIL\t{e}");
             }
         }
     }
-    if mannequins {
+    if what != SavedChunks::Print {
         return Ok(sb);
     }
     // zombie.vehicles.VehiclesDB2: every chunk that holds vehicles, its rows as SQLStore.loadChunk reads them.

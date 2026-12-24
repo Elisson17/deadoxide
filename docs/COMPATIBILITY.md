@@ -3453,7 +3453,7 @@ opened in a new world is open after a reload; nine chunks got 24 containers with
 
 Doors of map-generated objects: they were refused under `--persist-worldgen` because nothing wrote a chunk again after its
 first save. Now the chunks the session made accept changes and are written again when they leave the map and at exit
-(`IsoChunk::rewrite_own_chunk`). A chunk read from a save is still refused, and its file is never overwritten.
+(`IsoChunk::rewrite_chunk`). UPDATE 2026-12-24: so do the chunks read from a save (see "The chunks of a continued game").
 
 The desktop client's side (the inventory UI showing these containers, saving at exit) compiles and its tests pass on the
 merged code (86), with `--new-game-trace` and `--continue-trace`. No check looks into a container or opens a door in the
@@ -3471,8 +3471,7 @@ NOT PORTED:
   attachments on the live item, the dirt and blood of clothing, the channels of radio presets, stash maps.
 - A freezer stays unexplored and empty (the game fills it from the Lua UI).
 - `AddWorldInventoryItem` for corpses, generators, animals and fluid items: refused.
-- "Continue" does not fill chunks: the ones at the edge that were saved unfilled, or new ones, stay without loot.
-- What the player takes from or puts into a container is not written back to the chunk by this slice.
+- "Continue" fills the chunks it makes; the ones at the edge that an earlier session saved unfilled stay without loot.
 
 ## Differences seen against the original's screens (main, 2026-12-20, Windows)
 
@@ -4455,8 +4454,7 @@ Still printed, or a gap without a line of its own:
   `a_continued_game_gives_a_corpse_its_loot`. Not seen in the window: a zombie killed in play and then looted. NOT PORTED: grabbing and dragging a
   corpse, `OnCreate` of its items (the ID card has no name on it).
 - Items on the ground are in the world, the loot window and the save, but are NOT DRAWN (`IsoWorldInventoryObject` has no picture in the scene).
-- A continued game changes its chunks in memory only: what is built, taken apart or looted there is not in the save. In a new game's
-  session it is written.
+- A continued game changed its chunks in memory only; since `feat/chunk-save` they are written (see "The chunks of a continued game").
 
 Checks of the three merged branches and of this one: the 224 oracle cases ran on `b5f5c8e8`, 222 identical; `fdlibm` (a HotSpot
 difference) and `luagame` (the Java's last digit, line 11) are the known two (`luagame` was identical in the next run, on the merged code). Tests of engine, scene, client and content pass, clippy has no finding;
@@ -4487,7 +4485,8 @@ understand as it found it.
 | `important_area_data.bin` | server only | not applicable |
 | `thumb.png`, `InGameMap.ini` | the picture of the save, the map screen's options | not written, kept |
 | `mods.txt`, `z_outfits.bin`, `erosion.ini`, `isoregiondata/` | read and written | `mods.txt`, `z_outfits.bin` and `erosion.ini` read and written; `isoregiondata` read (its folder is made), not written |
-| `map_t.bin`, `map.bin`, `gos_*`, `radio`, `global_mod_data`, `map_symbols`, `map_visited`, `players.db`, chunks and the rest of `GameWindow.save` | every save | written (cases `gamesave`, `newgamesave`, `newworldstate` and the chunk cases) |
+| chunks (`map/<x>/<y>.bin`) | every chunk that leaves the map, and all on exit | the changed ones, but those the port cannot write back whole: kept (`chunkresave`, `continuedsave`) |
+| `map_t.bin`, `map.bin`, `gos_*`, `radio`, `global_mod_data`, `map_symbols`, `map_visited`, `players.db` and the rest of `GameWindow.save` | every save | written (cases `gamesave`, `newgamesave`, `newworldstate`) |
 
 - `map_meta.bin` (`IsoMetaGrid.savePart`, both parts). Case `mapmetasave` (35 lines identical): the whole file of an original save loaded and written back by both
   gives the same bytes, and so do made lists (safehouse, zones, factions, pens, treasure maps) read in versions 253, 223, 222 and 215.
@@ -4524,6 +4523,40 @@ understand as it found it.
   through the menu's window was not taken to the original.
 - Of the character the original had saved, the port drops modData `customName` of items with their script's own name (`InventoryItem::custom_name_entry`);
   the original makes it again at every load (`setCustomName`), so nothing is lost.
+
+## The chunks of a continued game (feat/chunk-save, 2026-12-24, 42.23, Windows)
+
+`Scene::save_changed_chunks` writes every chunk that changed, whether the session made it or read it from the save: what is built, taken apart,
+looted, dropped, moved, opened or killed there is in the save. The menu starts a continued game with `--persist-worldgen`, as a new one.
+
+- The rule for a chunk read from the save (`IsoChunk::writes_back`, at the load): it is written later only if its file is of version 249 or newer,
+  undamaged (length, CRC) and read to its last byte, and the port has a writer for all it holds. Any other chunk, also one the port cannot read (vehicles
+  inside the chunk file, debug saves, an unknown class, a newer version), keeps its file byte for byte, refuses changes, and the log says why
+  ("its file stays as it is"). Vehicles and animals of 42.23 are not in the chunk files (`vehicles.db`, `map_animals.bin`): untouched.
+- A whole save whose player the port does not write (`write_continued_player`: a version other than 253) keeps all its chunk files too, with a
+  warning: what the player took would be in neither place (`new_game_save::writes_chunks`). Such a game changes its map in memory only, as before.
+- Case `chunkresave`: the port reads every chunk of a save and writes it again unchanged; the original then makes the same bytes of the port's file
+  as of the save's own. 361 chunks alike on the save of 2026-11-28, and again on the
+  save `continued_world` went on with. The files are not equal byte for byte: the original changes them
+  as well when it loads and saves (light switches follow their room, an empty list of attached sprites goes), and the port keeps the bytes of an unchanged
+  item, where the original adds modData `customName` at each load. The case is about chunks of these saves; an object class none of them holds is
+  covered only by `writes_back`.
+- Case `continuedsave`: a copy of the original's save the port continued, with a container looted, the item dropped, two crates built (one on a
+  square that did not exist) and a sofa taken away, loaded by both:
+  122729 lines identical.
+- Tests (`zomboid-scene/tests/continued_world.rs`): the same changes are there after a reload, every other chunk file is unchanged; a chunk of an
+  older version, a damaged one and one of an unknown version keep their bytes and refuse changes while their neighbour is saved.
+- Fixed on the way: the writer refused radios and televisions of the map (`DeviceData.save` is now used); a chunk keeps its last 1000
+  floor blood splats, as `IsoChunk.Save` does.
+- Differences from the original: it writes every chunk that leaves the map, the port only the changed ones; its hot saves
+  (`ChunkSaveWorker.AddHotSave`) are NOT PORTED, so a crash loses what changed in the chunks still loaded, as it loses the player.
+- NOT PORTED: `isoregiondata` is not rewritten after building. A mannequin's container cannot be changed. The chunks a session makes at the edge of the
+  window are written without loot and no later session fills them.
+- Checks: `chunkload`, `chunksave`, `corpsesave`, `gamesave`, `newworldstate`, `newgamesave`, `mannequin` identical; the tests of scene, client and engine pass
+  but `luagame` and `msstartup`, whose hashes hold in the main checkout only (`msstartup` is identical to the original in the worktree;
+  `luagame` differed there in the last digit of a few lines, the known difference between runs). `corpsesave` on a save that has the original's chunks too
+  differs in one line: the id of a padlock saved with key id -1, which both draw anew at each load.
+- Not checked: a continued game in the window, and in the running original.
 
 ## Java functions the Lua calls: roles, item fields, the map's styles (2026-12-24, branch `feat/lua-api`)
 
