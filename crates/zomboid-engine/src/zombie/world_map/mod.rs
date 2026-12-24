@@ -6,6 +6,7 @@ pub mod streets;
 pub mod styles;
 pub mod symbols;
 pub mod ui_world_map;
+pub mod ui_world_map_draw;
 pub mod world_map_images;
 pub mod world_map_renderer;
 pub mod world_map_visited;

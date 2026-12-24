@@ -459,6 +459,8 @@ pub struct UIWorldMapObject {
     pub apis: [Rc<UIWorldMapApi>; 3],
     /// zombie.worldMap.UIWorldMap.style
     pub style: Rc<super::styles::WorldMapStyle>,
+    /// zombie.worldMap.UIWorldMap.symbols, symbolsLayoutData and the Drawer's symbol state
+    pub symbols: RefCell<super::symbols::symbols_state::SymbolsState>,
 }
 
 impl UIWorldMapObject {
@@ -476,6 +478,7 @@ impl UIWorldMapObject {
                 })
             }),
             style: Default::default(),
+            symbols: Default::default(),
         })
     }
 }
