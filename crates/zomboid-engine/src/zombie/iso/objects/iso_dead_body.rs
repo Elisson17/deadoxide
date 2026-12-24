@@ -7,6 +7,9 @@ use crate::zombie::inventory::inventory_item::ItemFactory;
 use crate::zombie::inventory::item_container::ItemContainer;
 use crate::zombie::iso::iso_moving_object::IsoMovingObject;
 
+/// A worn or attached item: its location and `InventoryItem.id`.
+pub type ItemPlace = (String, i32);
+
 /// zombie.iso.objects.IsoDeadBody, the saved fields.
 #[derive(Clone, Debug, PartialEq)]
 pub struct IsoDeadBody {
@@ -18,6 +21,8 @@ pub struct IsoDeadBody {
     pub object_id: (i16, i8),
     pub server: bool,
     pub persistent_outfit_id: i32,
+    /// `getHumanVisual().getOutfit().name`: no save keeps it, so None for a loaded corpse
+    pub outfit: Option<String>,
     pub desc: Option<SurvivorDesc>,
     pub human_visual: HumanVisual,
     pub container: Option<ItemContainer>,
@@ -43,6 +48,47 @@ pub struct IsoDeadBody {
 }
 
 impl IsoDeadBody {
+    /// What tells a corpse from the others: where it lies and how it is turned.
+    pub fn place(&self) -> [f32; 4] {
+        [self.moving.x, self.moving.y, self.moving.z, self.angle]
+    }
+
+    /// `worn_items` or `attached_items` by the items' ids. (An index counts the saved items, see `item_visuals`.)
+    pub fn places(&self, saved: &[(String, i16)]) -> Vec<ItemPlace> {
+        let items = self.container.as_ref().map_or(&[][..], |c| &c.items);
+        let id = |i: i16| Some(items.get(usize::try_from(i).ok()?)?.id);
+        saved
+            .iter()
+            .filter_map(|(at, i)| Some((at.clone(), id(*i)?)))
+            .collect()
+    }
+
+    /// The corpse with these items: `container` as `ItemContainer.save` writes it, and the worn and attached items that are
+    /// still in it (IsoDeadBody.checkClothing), as indexes of the saved items.
+    pub fn set_container(
+        &mut self,
+        container: &ItemContainer,
+        worn: &[ItemPlace],
+        attached: &[ItemPlace],
+        factory: &dyn ItemFactory,
+        not_written: &mut Vec<String>,
+    ) -> Result<(), String> {
+        let (raw, saved) = container.save_items(factory, not_written)?;
+        let indexes = |of: &[ItemPlace]| -> Vec<(String, i16)> {
+            let index = |id| saved.iter().position(|i| container.items[*i].id == id);
+            of.iter()
+                .filter_map(|(at, id)| Some((at.clone(), i16::try_from(index(*id)?).ok()?)))
+                .collect()
+        };
+        self.worn_items = indexes(worn);
+        self.attached_items = indexes(attached);
+        self.container = Some(ItemContainer {
+            id: container.id,
+            ..ItemContainer::from_saved_bytes(&raw, factory)?
+        });
+        Ok(())
+    }
+
     /// zombie.iso.objects.IsoDeadBody.save (with zombie.iso.IsoMovingObject.save first: `Serialize()`, the class id 11).
     /// The container is written as the bytes it holds (`ItemContainer::raw`).
     pub fn save(&self, w: &mut ByteBufferWriter) -> Result<(), String> {
@@ -231,6 +277,7 @@ impl IsoDeadBody {
             object_id,
             server,
             persistent_outfit_id,
+            outfit: None,
             desc,
             human_visual,
             container,

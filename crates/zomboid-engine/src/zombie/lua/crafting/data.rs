@@ -1707,6 +1707,17 @@ fn data_method(name: &str) -> Option<Imp> {
             list_arg(&cf.get(1))?.0.borrow_mut().extend(items);
             ret(cf, cf.get(1))
         },
+        // CraftRecipeData.getAllRecordedConsumedItems: InputScript.isRecordInput
+        "getAllRecordedConsumedItems" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let d = own::<RecipeData>(&cf.get(0))?;
+            let entity = match d.recipe() {
+                Some(r) => recipe_info(s, r)?.has_tag("EntityRecipe"),
+                None => false,
+            };
+            let items = d.applied(|i| !i.is_keep() && i.is_record_input(entity));
+            ret(cf, as_list(objects(&items)))
+        },
         "getAllKeepInputItems" => items_of!(InputInfo::is_keep),
         "getAllDestroyInputItems" => items_of!(InputInfo::is_destroy),
         "getAllNotKeepInputItems" => items_of!(|i| !i.is_keep()),

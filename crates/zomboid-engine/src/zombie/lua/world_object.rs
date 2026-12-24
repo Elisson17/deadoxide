@@ -1644,7 +1644,7 @@ fn grid_method(name: &str) -> Option<Imp> {
 }
 
 /// zombie.iso.sprite.IsoSpriteInstance of an attached sprite: its parent sprite. The rest is NOT PORTED.
-struct SpriteInstance(Object);
+pub(super) struct SpriteInstance(pub(super) Object);
 
 impl Userdata for SpriteInstance {
     fn class(&self) -> &'static JavaClass {
@@ -1855,8 +1855,8 @@ pub(super) fn square_method(name: &str) -> Option<Imp> {
         "getFloor" => {
             |s, _, cf, n| first(s, cf, n, |o, t| o.has_property(&t.sprites, F::solidfloor))
         }
-        // The tracks of an animal, and bodies on the ground, are not in the session's squares: NOT PORTED, none.
-        "getAnimalTrack" | "getDeadBody" => |_, _, cf, n| {
+        // The tracks of an animal are not in the session's squares: NOT PORTED, none.
+        "getAnimalTrack" => |_, _, cf, n| {
             want_args(n, true, 0)?;
             square_arg(cf, 0)?;
             ret(cf, Object::Nil)
@@ -2434,7 +2434,7 @@ fn soaps(
         if full == "Base.Soap2" {
             result.0.borrow_mut().push(me.clone());
         } else if liquid {
-            let fc = call(s, t, class, "getFluidContainer", &[me.clone()])?;
+            let fc = call(s, t, class, "getFluidContainer", std::slice::from_ref(&me))?;
             if !fc.is_nil() {
                 let cleaning = super::fluid_container::static_field(s, "CleaningLiquid");
                 let ratio = call(s, t, FLUIDS, "getRatioForFluid", &[fc.clone(), cleaning])?;
@@ -2446,7 +2446,7 @@ fn soaps(
             }
         }
         if class == "zombie.inventory.types.InventoryContainer"
-            && is_true(&call(s, t, class, "isEquipped", &[me.clone()])?)
+            && is_true(&call(s, t, class, "isEquipped", std::slice::from_ref(&me))?)
         {
             if let Object::Userdata(bag) = call(s, t, class, "getInventory", &[me])? {
                 soaps(s, t, &bag, liquid, result)?;
@@ -2517,14 +2517,6 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 .split_icon(&t.ok_or_else(npe)?.0);
             ret(cf, texture_object(s, &icon))
         }),
-        "zombie.iso.sprite.IsoSpriteInstance" if name == "getParentSprite" => {
-            Some(|_, _, cf, n| {
-                want_args(n, true, 0)?;
-                let u = this::<SpriteInstance>(cf)?;
-                let i = u.as_any().downcast_ref::<SpriteInstance>();
-                ret(cf, i.ok_or_else(npe)?.0.clone())
-            })
-        }
         // IsoDirections.Rot180
         "zombie.iso.IsoDirections" if name == "Rot180" => Some(|s, _, cf, n| {
             want_args(n, true, 0)?;

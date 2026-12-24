@@ -208,6 +208,12 @@ impl IngameHost for MenuSession {
             "iso.IsoWorld.render" => {
                 let p = self.ingame_frame.player;
                 self.ingame_frame.world_render.push(p);
+                // IsoCell.renderInternal: DoBuilding(0, true), after the frame's player update
+                super::building::update_button(&self.lm.statics);
+                let r = super::building::do_building(&self.lm.statics, &mut self.lm.thread, true);
+                if let Err(e) = r {
+                    self.ingame_errors.insert(format!("{e:?}"));
+                }
                 self.render_last_overhead();
                 return Ok(());
             }

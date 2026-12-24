@@ -141,6 +141,7 @@ fn test_action_progress_bar_update() {
 
 impl ActionProgressBar {
     /// zombie.ui.ActionProgressBar.updateScreenPos
+    #[allow(clippy::too_many_arguments)]
     pub fn update_screen_pos(
         &mut self,
         projected: Option<(f32, f32)>,

@@ -429,6 +429,17 @@ pub fn is_equipped(p: &IsoPlayerObject, cf: &FrameRef, i: i32) -> Result<bool, F
 }
 
 /// The registry id of a JavaObject argument of class `class`.
+/// zombie.inventory.InventoryItem.hasTag, `id` an ItemTag
+pub(super) fn item_has_tag(s: &Rc<JavaStatics>, i: &InventoryItem, id: &str) -> Result<bool, Fail> {
+    let client = s.state.client.borrow().clone();
+    let shared = client
+        .as_ref()
+        .and_then(|c| c.shared.get())
+        .ok_or_else(|| not_ported("ScriptManager"))?;
+    let script = script_of(&shared.scripts, i).map_err(|e| not_ported(&e))?;
+    Ok(has_tag(script, id))
+}
+
 pub(super) fn registry_arg(cf: &FrameRef, i: i32, class: &str) -> Result<&'static str, Fail> {
     match cf.get(i) {
         Object::Userdata(u) => u
@@ -1385,10 +1396,12 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
             int_arg(cf, 0)?;
             Ok(0)
         }),
-        // ItemPickerJava.fillContainer(ItemContainer, IsoPlayer), for a container not explored yet. PLACEHOLDER: nothing;
-        // the world scene rolls the loot of a chunk before it is saved, and session_world reads it from there
-        ("zombie.inventory.ItemPickerJava", "fillContainer") => Some(|_, _, _, n| {
+        // ItemPickerJava.fillContainer(ItemContainer, IsoPlayer), for a container not explored yet: a corpse's (see
+        // corpse_object). PLACEHOLDER: nothing for the others; the world scene rolls the loot of a chunk before it is
+        // saved, and session_world reads it from there
+        ("zombie.inventory.ItemPickerJava", "fillContainer") => Some(|s, _, cf, n| {
             want_args(n, false, 2)?;
+            super::corpse_object::fill_container(s, &cf.get(0))?;
             Ok(0)
         }),
         _ => None,
@@ -1623,15 +1636,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 return ret_bool(cf, false);
             }
             let id = registry_arg(cf, 1, "zombie.scripting.objects.ItemTag")?;
-            let client = s.state.client.borrow().clone();
-            let shared = client
-                .as_ref()
-                .and_then(|c| c.shared.get())
-                .ok_or_else(|| not_ported("ScriptManager"))?;
-            let has = with_item(cf, |i, _| {
-                let script = script_of(&shared.scripts, i).map_err(|e| not_ported(&e))?;
-                Ok(has_tag(script, id))
-            })?;
+            let has = with_item(cf, |i, _| item_has_tag(s, i, id))?;
             ret_bool(cf, has)
         },
         // InventoryItem.getAttachedSlot / getAttachedSlotType / getAttachedToModel and their setters: the fields

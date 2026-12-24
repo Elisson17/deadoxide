@@ -451,6 +451,8 @@ pub(super) fn method(class: &str, name: &str) -> Option<Imp> {
         "getR" => |s, _, cf, n| colour(s, cf, n, 0),
         "getG" => |s, _, cf, n| colour(s, cf, n, 1),
         "getB" => |s, _, cf, n| colour(s, cf, n, 2),
+        // synchWithVisual leaves an alpha of 1, which `col` has from the start
+        "getA" => get!(ret_float, |i: &InventoryItem| i.col[3]),
         "isActivated" => get!(ret_bool, |i: &InventoryItem| i.activated),
         // InventoryItem.canBeActivated (a weapon part's light on a HandWeapon is NOT PORTED)
         "canBeActivated" => {

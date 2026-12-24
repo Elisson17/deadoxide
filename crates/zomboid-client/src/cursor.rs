@@ -339,7 +339,7 @@ mod tests {
         };
         assert_eq!((w, h), (32, 32));
         assert_eq!(rgba.len(), 32 * 32 * 4);
-        assert!(rgba.chunks_exact(4).any(|p| p[3] > 0));
-        assert!(rgba.chunks_exact(4).any(|p| p[3] == 0));
+        assert!(rgba.as_chunks::<4>().0.iter().any(|p| p[3] > 0));
+        assert!(rgba.as_chunks::<4>().0.iter().any(|p| p[3] == 0));
     }
 }

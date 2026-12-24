@@ -140,11 +140,12 @@ impl WorldGrid {
             })
             .collect();
     }
-    /// IsoCell.getGridSquare, to change the square.
-    pub fn square_mut(
+    /// The loaded chunk that holds the square, to change it.
+    pub fn chunk_mut(
         &mut self,
-        (x, y, z): (i32, i32, i32),
-    ) -> Option<&mut crate::zombie::iso::iso_grid_square::IsoGridSquare> {
+        x: i32,
+        y: i32,
+    ) -> Option<&mut crate::zombie::iso::iso_chunk::IsoChunk> {
         let map = &self.cell.as_ref()?.chunk_map[0];
         let (min_x, min_y) = map.world_min_tiles(&self.chunks);
         let (sx, sy) = (x - min_x, y - min_y);
@@ -152,8 +153,15 @@ impl WorldGrid {
             return None;
         }
         let c = map.get_chunk(&self.chunks, sx / 8, sy / 8).ok()??;
-        let chunk = self.chunks.chunks.get_mut(c).filter(|c| c.loaded)?;
-        chunk.get_grid_square_mut(sx % 8, sy % 8, z)
+        self.chunks.chunks.get_mut(c).filter(|c| c.loaded)
+    }
+    /// IsoCell.getGridSquare, to change the square.
+    pub fn square_mut(
+        &mut self,
+        (x, y, z): (i32, i32, i32),
+    ) -> Option<&mut crate::zombie::iso::iso_grid_square::IsoGridSquare> {
+        self.chunk_mut(x, y)?
+            .get_grid_square_mut(x.rem_euclid(8), y.rem_euclid(8), z)
     }
 }
 

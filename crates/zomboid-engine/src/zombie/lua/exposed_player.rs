@@ -150,18 +150,35 @@ pub struct MapObjectObject {
     pub index: std::cell::Cell<usize>,
     class: &'static JavaClass,
     /// `container`, then `secondaryContainers`, as Lua values (made by the first getContainerByIndex)
-    containers: RefCell<Option<Vec<Rc<super::exposed_item_container::MapContainerObject>>>>,
+    pub(super) containers:
+        RefCell<Option<Vec<Rc<super::exposed_item_container::MapContainerObject>>>>,
     /// IsoWorldInventoryObject.item as a Lua value (made by the first getItem)
     pub(super) floor_item: RefCell<Option<Rc<dyn Userdata>>>,
     /// The FluidContainer component as a Lua value
     fluid: RefCell<Option<Weak<super::fluid_container::FluidContainerObject>>>,
+    /// An IsoDeadBody: none of the square's `objects`, `index` is past their end
+    pub(super) corpse: Option<super::corpse_object::CorpseFields>,
     /// IsoObject.table as Lua has it (made by the first getModData)
-    mod_data: RefCell<Option<crate::se::krka::kahlua::vm::object::TableRef>>,
+    pub(super) mod_data: RefCell<Option<crate::se::krka::kahlua::vm::object::TableRef>>,
+    /// The object itself while it is on no square
+    pub(super) loose: super::building::LooseObject,
     me: Weak<MapObjectObject>,
 }
 
 /// A zombie.iso.IsoChunk as a Lua value: that there is one (its members are NOT PORTED).
 struct ChunkObject(i32, i32);
+
+/// The IsoChunk of a square.
+pub(super) fn chunk_object(x: i32, y: i32) -> Object {
+    Object::Userdata(Rc::new(ChunkObject(x.div_euclid(8), y.div_euclid(8))))
+}
+
+/// The receiver chunk's wx and wy.
+pub(super) fn chunk_arg(cf: &FrameRef) -> Result<(i32, i32), Fail> {
+    let u = this::<ChunkObject>(cf)?;
+    let c = u.as_any().downcast_ref::<ChunkObject>().ok_or_else(npe)?;
+    Ok((c.0, c.1))
+}
 
 impl Userdata for ChunkObject {
     fn class(&self) -> &'static JavaClass {
@@ -177,7 +194,23 @@ impl Userdata for ChunkObject {
 
 impl MapObjectObject {
     fn new(at: (i32, i32, i32), index: usize, class: &'static JavaClass) -> Rc<MapObjectObject> {
+        MapObjectObject::with_corpse(at, index, class, None)
+    }
+    pub(super) fn corpse(
+        at: (i32, i32, i32),
+        fields: super::corpse_object::CorpseFields,
+    ) -> Rc<MapObjectObject> {
+        let class = class_named("zombie.iso.objects.IsoDeadBody");
+        MapObjectObject::with_corpse(at, usize::MAX, class, Some(fields))
+    }
+    fn with_corpse(
+        at: (i32, i32, i32),
+        index: usize,
+        class: &'static JavaClass,
+        corpse: Option<super::corpse_object::CorpseFields>,
+    ) -> Rc<MapObjectObject> {
         Rc::new_cyclic(|me| MapObjectObject {
+            corpse,
             at,
             index: std::cell::Cell::new(index),
             class,
@@ -185,7 +218,19 @@ impl MapObjectObject {
             floor_item: RefCell::new(None),
             fluid: RefCell::new(None),
             mod_data: RefCell::new(None),
+            loose: Default::default(),
             me: me.clone(),
+        })
+    }
+    /// An object made from Lua that is on no square yet (`building`).
+    pub(super) fn loose(at: (i32, i32, i32), class: &str) -> Rc<MapObjectObject> {
+        MapObjectObject::new(at, usize::MAX, class_named(class))
+    }
+    /// `getSprite().getName()`, or the texture it was made for
+    pub(super) fn sprite_name(&self, s: &JavaStatics) -> Result<Option<String>, Fail> {
+        self.with(s, |o, t| {
+            let sprite = o.sprite.map(|r| t.sprites.sprite(r));
+            Ok(sprite.and_then(|p| p.name.clone().or_else(|| p.texture_name.clone())))
         })
     }
     /// A ground object made from Lua, and its item (`setWorldItem`).
@@ -210,6 +255,12 @@ impl MapObjectObject {
         f: impl FnOnce(&IsoObject, &ChunkTables) -> Result<R, Fail>,
     ) -> Result<R, Fail> {
         with_tables(s, |g, t| {
+            if self.corpse.is_some() {
+                return f(&super::exposed_doors::no_sprite(), t);
+            }
+            if let Some(o) = self.loose.object.borrow().as_deref() {
+                return f(o, t);
+            }
             let sq = g
                 .get_grid_square(self.at.0, self.at.1, self.at.2)
                 .ok_or_else(npe)?;
@@ -269,13 +320,15 @@ impl MapObjectObject {
             return Ok(t.clone());
         }
         let t = self.with(s, |o, _| {
-            Ok(o.save
-                .as_ref()
-                .and_then(|v| v.mod_data.as_ref())
-                .map_or_else(
-                    crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl::new_ref,
-                    |t| t.to_live(),
-                ))
+            let saved = match &o.kind {
+                // its own `modData` hides IsoObject.table
+                crate::zombie::iso::iso_object::ObjectKind::IsoThumpable(t) => t.mod_data.as_ref(),
+                _ => o.save.as_ref().and_then(|v| v.mod_data.as_ref()),
+            };
+            Ok(saved.map_or_else(
+                crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl::new_ref,
+                |t| t.to_live(),
+            ))
         })?;
         *self.mod_data.borrow_mut() = Some(t.clone());
         Ok(t)
@@ -299,6 +352,9 @@ impl MapObjectObject {
             return Ok(c.clone());
         }
         let loaded = self.with(s, |o, _| {
+            if let Some(corpse) = &self.corpse {
+                return Ok(corpse.body().container.iter().cloned().collect());
+            }
             let mut v = o.save.as_ref().map_or(Vec::new(), |v| v.containers.clone());
             v.extend(o.containers.iter().map(|c| ItemContainer {
                 r#type: c.type_name.clone(),
@@ -1856,13 +1912,6 @@ fn square_method(name: &str) -> Option<Imp> {
             let l = super::exposed_methods::ArrayListObject(RefCell::new(v));
             ret(cf, Object::Userdata(Rc::new(l)))
         },
-        // IsoGridSquare.getStaticMovingObjects. PLACEHOLDER: an empty list, so a corpse's container is not listed
-        "getStaticMovingObjects" => |_, _, cf, n| {
-            want_args(n, true, 0)?;
-            square_at(cf)?;
-            let l = super::exposed_methods::ArrayListObject::default();
-            ret(cf, Object::Userdata(Rc::new(l)))
-        },
         // IsoGridSquare.getObjects: `objects`, one list per square (each object's Lua value of its own class)
         "getObjects" => |s, _, cf, n| {
             want_args(n, true, 0)?;
@@ -2059,11 +2108,10 @@ fn map_object_method(name: &str) -> Option<Imp> {
         "getChunk" => |_, _, cf, n| {
             want_args(n, true, 0)?;
             map_object!(cf, o);
-            if o.index.get() == usize::MAX {
+            if o.index.get() == usize::MAX && o.corpse.is_none() {
                 return ret(cf, Object::Nil);
             }
-            let (x, y) = (o.at.0.div_euclid(8), o.at.1.div_euclid(8));
-            ret(cf, Object::Userdata(Rc::new(ChunkObject(x, y))))
+            ret(cf, chunk_object(o.at.0, o.at.1))
         },
         // GameEntity.getFluidContainer: the component, null without one
         "getFluidContainer" => |s, _, cf, n| {

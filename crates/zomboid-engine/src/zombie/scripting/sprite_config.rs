@@ -30,6 +30,8 @@ pub struct FaceScript {
     pub total_width: usize,
     pub total_height: usize,
     pub layers: Vec<ZLayer>,
+    /// `lightsourceOffsetX`, `lightsourceOffsetY`, `lightsourceOffsetZ`
+    pub lightsource_offset: [i32; 3],
 }
 
 /// zombie.scripting.entity.components.spriteconfig.SpriteConfigScript: which tiles make up a buildable/world entity,
@@ -210,6 +212,17 @@ impl SpriteConfigScript {
         if !layer.is_empty() {
             face.layers.push(layer);
         } else {
+            for value in &block.values {
+                let (k, v) = (java::trim(value.get_key()), java::trim(value.get_value()));
+                for (i, name) in ["lightOffsetX", "lightOffsetY", "lightOffsetZ"]
+                    .iter()
+                    .enumerate()
+                {
+                    if java::equals_ignore_case(k, name) {
+                        face.lightsource_offset[i] = java::parse_int(v).unwrap_or(0);
+                    }
+                }
+            }
             for child in &block.children {
                 if java::equals_ignore_case(&child.r#type, "layer") {
                     face.layers.push(Self::load_layer(child));

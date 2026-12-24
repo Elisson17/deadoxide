@@ -1450,6 +1450,37 @@ fn changed_worldgen_stamps<'a>(
 }
 
 impl WorldStreamState {
+    /// Puts sprites no chunk had yet into the atlas; `pending` keeps them for the drawing side. True when it grew.
+    fn append_sprites(
+        &mut self,
+        atlas: &mut Atlas,
+        pending: &mut AtlasDelta,
+        missing: &HashSet<String>,
+    ) -> Result<bool> {
+        if missing.is_empty() {
+            return Ok(false);
+        }
+        if self.texture_catalog.is_none() {
+            self.texture_catalog = Some(
+                TextureCatalog::open(&self.root).map_err(|e| anyhow!("texture catalog: {e}"))?,
+            );
+        }
+        let delta = self
+            .texture_catalog
+            .as_mut()
+            .expect("texture catalog initialized")
+            .append_missing(atlas, missing)
+            .map_err(|e| anyhow!("append texture atlas: {e}"))?;
+        if delta.patches.is_empty() {
+            return Ok(false);
+        }
+        pending.patches.extend(delta.patches);
+        pending.sprites.extend(delta.sprites);
+        pending.layers = delta.layers;
+        pending.cursor = delta.cursor;
+        Ok(true)
+    }
+
     const CLEAN_CACHE_LIMIT: usize = 256;
 
     fn park(&mut self, chunk: IsoChunk) {
@@ -2989,28 +3020,11 @@ impl Scene {
                     }
                 }
             }
-            let mut atlas_changed = false;
-            if !missing_sprites.is_empty() {
-                if stream.texture_catalog.is_none() {
-                    stream.texture_catalog = Some(
-                        TextureCatalog::open(&stream.root)
-                            .map_err(|e| anyhow!("texture catalog: {e}"))?,
-                    );
-                }
-                let delta = stream
-                    .texture_catalog
-                    .as_mut()
-                    .expect("texture catalog initialized")
-                    .append_missing(&mut self.atlas, &missing_sprites)
-                    .map_err(|e| anyhow!("append texture atlas: {e}"))?;
-                atlas_changed = !delta.patches.is_empty();
-                if atlas_changed {
-                    self.pending_atlas_delta.patches.extend(delta.patches);
-                    self.pending_atlas_delta.sprites.extend(delta.sprites);
-                    self.pending_atlas_delta.layers = delta.layers;
-                    self.pending_atlas_delta.cursor = delta.cursor;
-                }
-            }
+            let atlas_changed = stream.append_sprites(
+                &mut self.atlas,
+                &mut self.pending_atlas_delta,
+                &missing_sprites,
+            )?;
             log::debug!("World Streamer phases: load {:.1}ms postprocess {:.1}ms atlas {:.1}ms total {:.1}ms new {}",
                 load_ms, postprocess_ms, atlas_started.elapsed().as_secs_f64() * 1000.0,
                 started.elapsed().as_secs_f64() * 1000.0, count);
@@ -5736,6 +5750,25 @@ impl Scene {
         if let R::AddFloorItem { at, .. } | R::RemoveFloorItem { at, .. } = r {
             return self.change_floor_item(*at, r);
         }
+        if let R::AddObject { at, .. } | R::SetObject { at, .. } | R::RemoveObject { at, .. } = r {
+            return self.change_built_object(*at, r);
+        }
+        if let R::HaveConstruction { at } = r {
+            let st = self.state.as_mut().ok_or("player world unavailable")?;
+            let save = st.stream.as_mut().and_then(|s| s.save.as_mut());
+            if let Some(save) = save.or(st.fixed_save.as_mut()) {
+                if let Some(zones) = save.construction_zones.as_mut().map_err(|e| e.clone())? {
+                    zones.mark(&st.world.meta_grid, *at)?;
+                }
+            }
+            return Ok(());
+        }
+        if let R::Corpse { at, body } = r {
+            return self.set_corpse(*at, body);
+        }
+        if let R::FillCorpse { at, place } = r {
+            return self.explore_corpse(*at, *place);
+        }
         if let R::Light { at, index, active } = r {
             return self.switch_light(*at, *index, *active);
         }
@@ -5900,6 +5933,105 @@ impl Scene {
         }
         self.stream_touched.insert(key);
         self.interaction_dirty.insert(key);
+        Ok(())
+    }
+
+    /// A square of the loaded world.
+    pub fn square(
+        &self,
+        (x, y, z): (i32, i32, i32),
+    ) -> Option<&zomboid_engine::zombie::iso::iso_grid_square::IsoGridSquare> {
+        self.state.as_ref()?.get_grid_square(x, y, z)
+    }
+
+    /// An object a script put on a square, changed or took away (`zombie::lua::building`). A square the session made
+    /// for it is made here too, as IsoCell.createNewGridSquare and EnsureSurroundNotNull do.
+    fn change_built_object(
+        &mut self,
+        at: (i32, i32, i32),
+        r: &zomboid_engine::zombie::lua::exposed_doors::WorldRequest,
+    ) -> Result<(), String> {
+        use zomboid_engine::zombie::iso::iso_grid_square::IsoGridSquare;
+        use zomboid_engine::zombie::lua::exposed_doors::WorldRequest as R;
+        let (x, y, z) = at;
+        let st = self.state.as_mut().ok_or("player world unavailable")?;
+        if !can_change_chunks(st, at, 0) {
+            return Err("a chunk that is not written back".into());
+        }
+        let ci = st.chunk(x, y).ok_or("chunk not resident")?;
+        let (cx, cy) = (x.rem_euclid(8), y.rem_euclid(8));
+        let mut touched = vec![(x.div_euclid(8), y.div_euclid(8))];
+        if st.chunks[ci].get_grid_square_mut(cx, cy, z).is_none() {
+            if !matches!(r, R::AddObject { .. }) {
+                return Err("square not resident".into());
+            }
+            let around = zomboid_engine::zombie::lua::building::around();
+            for (dx, dy) in std::iter::once((0, 0)).chain(around) {
+                let (nx, ny) = (x + dx, y + dy);
+                // a neighbour in a chunk that cannot change stays as it is
+                if !can_change_chunks(st, (nx, ny, z), 0) {
+                    continue;
+                }
+                let Some(ci) = st.chunk(nx, ny) else { continue };
+                let (cx, cy) = (nx.rem_euclid(8), ny.rem_euclid(8));
+                if st.chunks[ci].get_grid_square_mut(cx, cy, z).is_none() {
+                    let mut q = IsoGridSquare::new(nx, ny, z);
+                    q.chunk_loaded = true;
+                    st.chunks[ci].set_square(cx, cy, z, Some(q));
+                    let key = (nx.div_euclid(8), ny.div_euclid(8));
+                    if !touched.contains(&key) {
+                        touched.push(key);
+                    }
+                }
+            }
+        }
+        let sprites = &mut st.world.sprites;
+        let sq = st.chunks[ci]
+            .get_grid_square_mut(cx, cy, z)
+            .ok_or("square not resident")?;
+        match r {
+            R::AddObject { index, object, .. } => {
+                if *index > sq.objects.len() {
+                    return Err("square changed".into());
+                }
+                let object = object.resolve(sprites);
+                sq.insert_object(*index, object);
+            }
+            R::SetObject { index, object, .. } => {
+                let now = sq.objects.get_mut(*index).ok_or("object removed")?;
+                object.apply(sprites, now)?;
+            }
+            R::RemoveObject { index, .. } => {
+                if *index >= sq.objects.len() {
+                    return Err("object removed".into());
+                }
+                sq.remove_object(*index);
+            }
+            _ => return Err("not a change of a built object".into()),
+        }
+        sq.recalc_properties(sprites);
+        // its pictures: no chunk may have had this sprite yet
+        if let (R::AddObject { object, .. } | R::SetObject { object, .. }, Some(stream)) =
+            (r, st.stream.as_mut())
+        {
+            let names = [&object.sprite, &object.closed, &object.open];
+            let missing = names.into_iter().flatten();
+            let missing = missing
+                .filter(|n| !self.atlas.sprites.contains_key(*n))
+                .cloned()
+                .collect();
+            stream
+                .append_sprites(&mut self.atlas, &mut self.pending_atlas_delta, &missing)
+                .map_err(|e| e.to_string())?;
+        }
+        st.levels = (st.levels.0.min(z), st.levels.1.max(z));
+        for key in touched {
+            if let Some(stream) = st.stream.as_mut() {
+                stream.dirty.insert(key);
+            }
+            self.stream_touched.insert(key);
+            self.interaction_dirty.insert(key);
+        }
         Ok(())
     }
 

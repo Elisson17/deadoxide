@@ -610,6 +610,15 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             // IsoSpriteInstance.getParentSprite: `parentSprite`
             "getParentSprite" => |s, _, cf, n| {
                 want_args(n, true, 0)?;
+                // one of an object's child sprites
+                if let Object::Userdata(u) = cf.get(0) {
+                    let i = u
+                        .as_any()
+                        .downcast_ref::<super::world_object::SpriteInstance>();
+                    if let Some(i) = i {
+                        return ret(cf, i.0.clone());
+                    }
+                }
                 let r = receiver(cf)?;
                 ret(cf, sprite_object(s, r, SPRITE))
             },

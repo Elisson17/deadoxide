@@ -973,6 +973,10 @@ impl HandcraftLogic {
         t: &mut KahluaThread,
         doing: &RecipeData,
     ) -> Result<bool, Fail> {
+        // not in the original: nothing is used up for what this port cannot put in the world
+        if let Some(what) = super::build::not_buildable(s, doing.recipe())? {
+            return Err(crate::zombie::lua::item_place::not_ported(&what));
+        }
         if !self.containers_accessible()? {
             return Ok(false);
         }
@@ -1255,6 +1259,16 @@ pub(super) fn static_method(class: &str, name: &str) -> Option<Imp> {
                 None => false,
             };
             ret_bool(cf, v)
+        },
+        // BaseCraftingLogic.callLuaObject: what the function gives, null without one
+        (HANDCRAFT | BUILD | BASE, "callLuaObject") => |s, t, cf, n| {
+            want_args(n, false, 2)?;
+            let name = string_arg(cf, 0)?.unwrap_or_default();
+            let v = match crate::zombie::lua::container_items::function_object(s, &name)? {
+                Some(f) => crate::zombie::lua::building::call_object(t, &f, &[cf.get(1)])?,
+                None => Object::Nil,
+            };
+            ret(cf, v)
         },
         // BuildLogic(IsoGameCharacter, CraftBench, IsoObject)
         (BUILD, "new") => |s, t, cf, n| {

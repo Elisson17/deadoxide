@@ -34,6 +34,7 @@ pub(super) fn changed_containers(s: &JavaStatics) {
         q.changed_containers(&mut here);
         found.extend(here.into_iter().map(|c| (*at, c)));
     }
+    changed_corpses(s);
     for (at, (index, number, c)) in found {
         let mut not_written = Vec::new();
         let made = with_factory(s, |factory| {
@@ -46,18 +47,7 @@ pub(super) fn changed_containers(s: &JavaStatics) {
                 ..ItemContainer::from_saved_bytes(&raw, factory)?
             })
         });
-        for e in not_written {
-            // once: Lua looks into the same container each frame
-            if !s
-                .state
-                .unsaved_items
-                .borrow_mut()
-                .insert(format!("{at:?} {e}"))
-            {
-                continue;
-            }
-            eprintln!("an item of the container at {at:?} is saved without its last changes: {e}");
-        }
+        tell_not_written(s, at, not_written);
         match made {
             // a look inside (`setDrawDirty`, a list made) is no change
             Ok(now) if now.raw == c.c.borrow().raw => {}
@@ -74,6 +64,55 @@ pub(super) fn changed_containers(s: &JavaStatics) {
                     });
             }
             Err(e) => eprintln!("the container at {at:?} is not written: {e:?}"),
+        }
+    }
+}
+
+fn tell_not_written(s: &JavaStatics, at: (i32, i32, i32), not_written: Vec<String>) {
+    for e in not_written {
+        // once: Lua looks into the same container each frame
+        if !s
+            .state
+            .unsaved_items
+            .borrow_mut()
+            .insert(format!("{at:?} {e}"))
+        {
+            continue;
+        }
+        eprintln!("an item of the container at {at:?} is saved without its last changes: {e}");
+    }
+}
+
+/// The same of the corpses' containers.
+fn changed_corpses(s: &JavaStatics) {
+    let near: Vec<_> = (s.state.corpses.borrow().values().flatten().cloned()).collect();
+    for o in near {
+        let Some(corpse) = o.corpse.as_ref().filter(|c| !c.waits()) else {
+            continue;
+        };
+        let Some(c) = o.containers(s).ok().and_then(|c| c.first().cloned()) else {
+            continue;
+        };
+        if !c.changed.take() {
+            continue;
+        }
+        let mut not_written = Vec::new();
+        let made = corpse.request(s, o.at, &c, &mut not_written);
+        tell_not_written(s, o.at, not_written);
+        match made {
+            Ok(r) => {
+                let WorldRequest::Corpse { body, .. } = &r else {
+                    continue;
+                };
+                let raw = body.container.as_ref().map(|c| c.raw.clone());
+                // a look inside is no change
+                if raw.as_ref() == Some(&c.c.borrow().raw) {
+                    continue;
+                }
+                c.c.borrow_mut().raw = raw.unwrap_or_default();
+                s.state.world_requests.borrow_mut().push(r);
+            }
+            Err(e) => eprintln!("the corpse at {:?} is not written: {e:?}", o.at),
         }
     }
 }

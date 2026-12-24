@@ -300,12 +300,13 @@ impl BodyDamage {
     }
 
     /// zombie.characters.BodyDamage.BodyDamage.ReduceGeneralHealth, after its `forceAwake`
+    // NaN goes on, as in the original
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
     pub(super) fn reduce_health_of_all_parts(&mut self, val: f32) {
         if !(val <= 0.0) {
             let per_part = val / body_part_type::MAX as f32;
-            for i in 0..body_part_type::MAX {
-                self.body_parts[i]
-                    .reduce_health(per_part / body_part_type::get_damage_modifyer(i as i32));
+            for (i, part) in self.body_parts.iter_mut().enumerate() {
+                part.reduce_health(per_part / body_part_type::get_damage_modifyer(i as i32));
             }
         }
     }

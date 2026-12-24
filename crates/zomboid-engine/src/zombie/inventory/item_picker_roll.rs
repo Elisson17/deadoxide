@@ -533,6 +533,33 @@ impl<'a, R: JavaRandom> LootRoller<'a, R> {
         Ok(())
     }
 
+    /// ItemPickerJava.fillContainer of a corpse's container, which holds items already: `held`, their full types and ids.
+    /// Returns where each lies in `container` (None: one no LootItem can stand for, so its weight and its own loot are
+    /// left out). Their states are made with draws of their own, not the roller's.
+    pub fn fill_corpse(
+        &mut self,
+        container: &mut LootContainer,
+        held: &[(&str, i32)],
+    ) -> Result<Vec<Option<usize>>, String>
+    where
+        R: From<crate::java::Random>,
+    {
+        let own = LootRand::new(R::from(crate::java::Random::new(0)));
+        let draws = std::mem::replace(&mut self.rand, own);
+        let mut at = Vec::new();
+        for (full_type, id) in held {
+            let made = self.create_item(full_type).ok().flatten();
+            at.push(made.map(|mut item| {
+                item.id = *id;
+                container.items.push(item);
+                container.items.len() - 1
+            }));
+        }
+        self.rand = draws;
+        self.fill_container(container)?;
+        Ok(at)
+    }
+
     /// ItemPickerJava.fillContainerType
     pub fn fill_container_type(
         &mut self,

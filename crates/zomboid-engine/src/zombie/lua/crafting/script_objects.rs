@@ -260,6 +260,17 @@ impl RecipeInfo {
         }
         perks.iter().map(|k| perk_level(p, k)).fold(0, i32::max)
     }
+    /// CraftRecipe.getHighestRelevantSkill: of the skills it requires, the first of the highest level
+    pub fn highest_relevant_skill(&self, p: &IsoPlayerObject) -> Option<&'static str> {
+        let mut found = (-1, None);
+        for skill in self.skill_required.iter().flatten() {
+            let level = perk_level(p, skill.perk);
+            if level > found.0 {
+                found = (level, Some(skill.perk));
+            }
+        }
+        found.1
+    }
     /// CraftRecipe.getTime(IsoGameCharacter)
     pub fn time_for(&self, p: &IsoPlayerObject) -> i32 {
         let over =
@@ -582,6 +593,13 @@ impl InputInfo {
     }
     pub fn is_keep(&self) -> bool {
         self.item_apply_mode == ItemApplyMode::Keep
+    }
+    /// InputScript.isRecordInput; `entity`: the recipe has the EntityRecipe tag
+    pub fn is_record_input(&self, entity: bool) -> bool {
+        if self.has_flag(in_flag!("RecordInput")) {
+            return true;
+        }
+        !self.is_keep() && !self.has_flag(in_flag!("DontRecordInput")) && entity
     }
     pub fn is_tool(&self) -> bool {
         self.has_flag(in_flag!("ToolRight")) || self.has_flag(in_flag!("ToolLeft"))
@@ -1336,6 +1354,24 @@ fn recipe_method(name: &str) -> Option<Imp> {
         };
     }
     Some(match name {
+        "isAutoRotate" => tag!("AutoRotate"),
+        "getHighestRelevantSkill" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let r = recipe_info(s, recipe_arg(cf, 0)?.ok_or_else(npe)?)?;
+            let p = super::manager::player_of(&cf.get(1))?.ok_or_else(npe)?;
+            let perk = r.highest_relevant_skill(&p);
+            ret(cf, perk.map_or(Object::Nil, |k| s.field(PERKS, k)))
+        },
+        // (IsoGameCharacter), (IsoGameCharacter, boolean autoLearn)
+        "getHighestRelevantSkillLevel" => |s, _, cf, n| {
+            if n != 3 {
+                want_args(n, true, 1)?;
+            }
+            let r = recipe_info(s, recipe_arg(cf, 0)?.ok_or_else(npe)?)?;
+            let p = super::manager::player_of(&cf.get(1))?.ok_or_else(npe)?;
+            let learn = n != 3 || bool_arg(cf, 2)?;
+            ret_int(cf, r.highest_relevant_skill_level(&p, learn))
+        },
         "getName" => get!(ret_str, |s, r| r.name.as_deref()),
         "getTranslationName" => get!(ret_str, |s, r| r.translation_name.as_deref()),
         "getIconName" => get!(ret_str, |s, r| r.icon_name.as_deref()),

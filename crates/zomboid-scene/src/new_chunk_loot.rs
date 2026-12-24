@@ -13,17 +13,19 @@ use zomboid_engine::java;
 use zomboid_engine::zombie::core::random::rand_abstract::RandAbstract;
 use zomboid_engine::zombie::core::tile_property_alias_map::TilePropertyAliasMap;
 use zomboid_engine::zombie::game_time::GameTime;
+use zomboid_engine::zombie::inventory::inventory_item::ItemKind;
 use zomboid_engine::zombie::inventory::inventory_item_factory::InventoryItemFactory;
 use zomboid_engine::zombie::inventory::item_container::ItemContainer;
 use zomboid_engine::zombie::inventory::item_picker_roll::native::container_bytes;
 use zomboid_engine::zombie::inventory::item_picker_roll::tables::LootTables;
 use zomboid_engine::zombie::inventory::item_picker_roll::{
-    LootBuilding, LootRoller, LootWorld, StashInfo,
+    LootBuilding, LootContainer, LootRoller, LootSquare, LootWorld, StashInfo,
 };
 use zomboid_engine::zombie::inventory::runtime::world::{Scripts, World};
 use zomboid_engine::zombie::iso::do_load_gridsquare::{ChunkList, ChunkStories};
 use zomboid_engine::zombie::iso::iso_chunk::IsoChunk;
 use zomboid_engine::zombie::iso::iso_meta_grid::IsoMetaGrid;
+use zomboid_engine::zombie::iso::objects::iso_dead_body::IsoDeadBody;
 use zomboid_engine::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager;
 use zomboid_engine::zombie::iso::world_init::randomized_story_classes;
 use zomboid_engine::zombie::load_gridsquare_performance_workaround::LoadGridsquare;
@@ -166,6 +168,91 @@ impl NewChunkLoot {
             if ready.contains(&(ch.wx, ch.wy)) {
                 self.keep_bytes(ch, &mut live, b.factory)?;
             }
+        }
+        Ok(())
+    }
+
+    /// ItemPickerJava.fillContainer of a corpse's container: what the outfit and the zombie tables give is put after what
+    /// it wore, and the bags it wore are filled.
+    pub(crate) fn fill_corpse(
+        &mut self,
+        body: &mut IsoDeadBody,
+        (x, y, z): (i32, i32, i32),
+        scripts: &Scripts<'_>,
+        factory: &InventoryItemFactory<'_>,
+        clock: &GameTime,
+        rand: &mut RandAbstract<java::Random>,
+    ) -> Result<()> {
+        let Some(mut c) = body.container.clone() else {
+            return Ok(());
+        };
+        let square = LootSquare {
+            x,
+            y,
+            z,
+            room: None,
+        };
+        let mut rolled = LootContainer::new(&c.r#type, c.capacity, Some(square));
+        // `"Outfit_" + getOutfitName()`, null for a corpse nobody dressed
+        let outfit = body.outfit.clone();
+        rolled.dead_body = Some(outfit.unwrap_or_else(|| "null".into()));
+        let held: Vec<_> = c
+            .items
+            .iter()
+            .map(|i| (i.full_type.as_str(), i.id))
+            .collect();
+        let draws = std::mem::replace(rand, RandAbstract::new(java::Random::new(0)));
+        let mut roller = LootRoller::new(
+            &self.tables.startup,
+            &self.tables.picker,
+            &self.sandbox,
+            &self.stash,
+            draws,
+        );
+        roller.game_time = clock.clone();
+        roller.world = std::mem::take(&mut self.world);
+        roller.moveables_instanced = std::mem::take(&mut self.moveables_instanced);
+        let result = if body.was_skeleton {
+            Ok(vec![None; held.len()])
+        } else {
+            roller.fill_corpse(&mut rolled, &held)
+        };
+        self.world = std::mem::take(&mut roller.world);
+        self.moveables_instanced = std::mem::take(&mut roller.moveables_instanced);
+        *rand = roller.rand;
+        let places = result.map_err(|e| anyhow!("the loot of a corpse: {e}"))?;
+
+        let mut live = World::new(scripts, self.sandbox.clone(), 1.0, 0);
+        live.game_time = clock.clone();
+        let mut kept = |c: &LootContainer| -> Result<ItemContainer> {
+            let (raw, skipped) = container_bytes(&mut live, c).map_err(|e| anyhow!(e))?;
+            for (item, why) in skipped {
+                self.skipped.entry(item).or_insert((0, why)).0 += 1;
+            }
+            ItemContainer::from_saved_bytes(&raw, factory).map_err(|e| anyhow!(e))
+        };
+        let bags = places.iter().enumerate();
+        for (own, i) in bags.filter_map(|(own, i)| Some((own, (*i)?))) {
+            let inner = rolled.items[i].inner.as_ref();
+            if let (Some(inner), ItemKind::Container(bag)) = (
+                inner.filter(|b| !b.items.is_empty()),
+                &mut c.items[own].kind,
+            ) {
+                bag.container.items = kept(inner)?.items;
+            }
+        }
+        rolled.items.drain(..places.iter().flatten().count());
+        c.items.extend(kept(&rolled)?.items);
+        c.explored = true;
+        let (worn, attached) = (
+            body.places(&body.worn_items),
+            body.places(&body.attached_items),
+        );
+        let mut not_written = Vec::new();
+        body.set_container(&c, &worn, &attached, factory, &mut not_written)
+            .map_err(|e| anyhow!(e))?;
+        for e in not_written {
+            log::warn!("a corpse's item is kept as it was: {e}");
         }
         Ok(())
     }

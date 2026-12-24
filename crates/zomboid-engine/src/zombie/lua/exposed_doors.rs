@@ -23,6 +23,7 @@ use super::exposed_sprites::{key_arg, Key};
 use super::exposer::{class_named, Fail, Imp, JavaStatics};
 use super::item_place::not_ported;
 use super::world_init_host::{ChunkTables, SessionRoom};
+use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, Throwable, Userdata};
@@ -72,6 +73,29 @@ pub enum WorldRequest {
         index: usize,
         name: Option<String>,
     },
+    /// The corpse of that `place` on the square, with its container and what it wears as they are now.
+    Corpse {
+        at: At,
+        body: Box<crate::zombie::iso::objects::iso_dead_body::IsoDeadBody>,
+    },
+    /// ItemPickerJava.fillContainer of that corpse's container.
+    FillCorpse { at: At, place: [f32; 4] },
+    /// An object a script put in the square's `objects` at `index`.
+    AddObject {
+        at: At,
+        index: usize,
+        object: Box<super::building::PlacedObject>,
+    },
+    /// The object at `objects[index]`, changed by a script.
+    SetObject {
+        at: At,
+        index: usize,
+        object: Box<super::building::PlacedObject>,
+    },
+    /// Zone.setHaveConstruction(true) of the square's zone.
+    HaveConstruction { at: At },
+    /// The object at `objects[index]` is gone from the square.
+    RemoveObject { at: At, index: usize },
     /// An item put on the ground, last of the square's `objects`.
     AddFloorItem {
         at: At,
@@ -83,6 +107,8 @@ pub enum WorldRequest {
     Face(f32, f32),
     /// PathFindBehavior2.pathToLocation, or `None` for cancel(); the number names the walk.
     Walk(u32, Option<At>),
+    /// A walk to the nearest of these squares.
+    WalkNearest(u32, Vec<At>),
     /// Core.doZoomScroll
     Zoom(i32),
     /// IsoPlayer.nullifyAiming
@@ -175,6 +201,11 @@ pub(super) fn receiver(cf: &FrameRef) -> Result<Rc<dyn Userdata>, Fail> {
     this::<MapObjectObject>(cf)
 }
 
+/// What the loaded squares' `objects` do not hold, a corpse, is as an IsoObject: one without a sprite.
+pub(super) fn no_sprite() -> IsoObject {
+    IsoObject::new(ObjectKind::IsoObject, None)
+}
+
 pub(super) fn map_object(u: &Rc<dyn Userdata>) -> Result<&MapObjectObject, Fail> {
     u.as_any().downcast_ref::<MapObjectObject>().ok_or_else(npe)
 }
@@ -187,6 +218,12 @@ pub(super) fn on<R>(
 ) -> Result<R, Fail> {
     with_tables(s, |g, t| {
         let q = g.get_grid_square(o.at.0, o.at.1, o.at.2).ok_or_else(npe)?;
+        if o.corpse.is_some() {
+            return f(q, &no_sprite(), g, t);
+        }
+        if let Some(o) = o.loose.object.borrow().as_deref() {
+            return f(q, o, g, t);
+        }
         f(q, q.objects.get(o.index.get()).ok_or_else(npe)?, g, t)
     })
 }
@@ -1216,6 +1253,17 @@ fn face_object(s: &JavaStatics, cf: &FrameRef, alt: bool) -> super::exposer::Ret
         o => return Err(type_error("zombie.iso.IsoObject", &o)),
     };
     let o = map_object(&u)?;
+    if let Some(corpse) = &o.corpse {
+        let b = &corpse.body().moving;
+        let v = {
+            let m = &p.player.borrow().character.moving;
+            Vector2::new(b.x - m.x, b.y - m.y)
+        };
+        if v.get_length() > 0.0 {
+            set_forward(s, p, v.x, v.y)?;
+        }
+        return Ok(0);
+    }
     // BarricadeAble: a character on one of its two squares faces the edge itself
     let (north, to) = on(s, o, |q, o, _, t| {
         let barricade_able = !matches!(o.kind, ObjectKind::IsoCurtain(_));
@@ -1388,6 +1436,42 @@ fn path_method(name: &str) -> Option<Imp> {
             w.number.set(w.number.get().wrapping_add(1));
             w.result.set(BehaviorResult::Working);
             request(s, WorldRequest::Walk(w.number.get(), Some(to)));
+            Ok(0)
+        },
+        // PathFindBehavior2.pathToNearestTable. PLACEHOLDER: to the locations' squares, not to the points in them
+        "pathToNearestTable" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let bad = |why: &str| {
+                let why = format!("java.lang.IllegalArgumentException: {why}");
+                Fail::Lua(Throwable::runtime(why))
+            };
+            let Object::Table(t) = cf.get(1) else {
+                return Err(bad("locations table is null or empty"));
+            };
+            let mut all = Vec::new();
+            for i in 1.. {
+                match KahluaTableImpl::rawget(&t, &Object::Number(f64::from(i)))? {
+                    Object::Number(v) => all.push((v as f32).floor() as i32),
+                    Object::Nil => break,
+                    _ => return Err(bad("locations table should be multiples of x,y,z")),
+                }
+            }
+            if all.is_empty() {
+                return Err(bad("locations table is null or empty"));
+            }
+            if all.len() % 3 != 0 {
+                return Err(bad("locations table should be multiples of x,y,z"));
+            }
+            let all = all
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(|p| (p[0], p[1], p[2]))
+                .collect();
+            let w = &path_owner(cf)?.walk;
+            w.number.set(w.number.get().wrapping_add(1));
+            w.result.set(BehaviorResult::Working);
+            request(s, WorldRequest::WalkNearest(w.number.get(), all));
             Ok(0)
         },
         "cancel" => |s, _, cf, n| {

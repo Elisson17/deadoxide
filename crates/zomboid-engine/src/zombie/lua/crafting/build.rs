@@ -6,6 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::java;
+use crate::java_nio::{write_string, ByteBufferWriter};
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
 use crate::se::krka::kahlua::vm::object::{rstr, Object, TableRef};
 use crate::zombie::lua::exposed_inventory_item::try_get_texture;
@@ -212,6 +213,111 @@ pub(super) fn selected_build_object(s: &Js, recipe: Option<usize>) -> Result<Obj
         Some(e) if e.get().sprite_config.is_some() => object_info(s, &e.get().name),
         _ => Ok(Object::Nil),
     }
+}
+
+/// What this port cannot build yet of the recipe's entity: known before the materials are used up.
+pub(super) fn not_buildable(s: &Js, recipe: Option<usize>) -> Result<Option<String>, Fail> {
+    let Some(e) = entity_of(s, recipe)? else {
+        return Ok(None);
+    };
+    let e = e.get();
+    if e.sprite_config.as_ref().is_some_and(|c| c.is_prop) {
+        return Ok(Some(format!("building the prop {}", e.name)));
+    }
+    let known = |c: &&String| !COMPONENTS.iter().any(|(name, _)| name == c);
+    let missing = e.components.iter().find(known);
+    Ok(missing.map(|c| format!("building {}: its {c} component", e.name)))
+}
+
+/// The component types a built object can have here, with their ComponentType ids.
+const COMPONENTS: [(&str, i16); 6] = [
+    ("SpriteConfig", 3),
+    ("UiConfig", 11),
+    ("CraftBench", 19),
+    ("CraftRecipe", 20),
+    ("ContextMenuConfig", 23),
+    ("CraftBenchSounds", 25),
+];
+const SCRIPT_COMPONENT: i16 = 9;
+
+/// zombie.entity.GameEntityFactory.createEntity of an IsoObject with this sprite: the bytes Component.save writes, by
+/// component id. `instanceComponents` puts SpriteConfig first, then the script's others in its order, those only on
+/// the master tile (every ComponentScript but SpriteConfig is isoMasterOnly); EntityScriptInfo is last.
+pub(in crate::zombie::lua) fn entity_components(
+    s: &Js,
+    script: &Object,
+    sprite: Option<&str>,
+) -> Result<Vec<(i16, Vec<u8>)>, Fail> {
+    let o = own::<EntityObject>(script)?;
+    let e = o.0.get();
+    let full_type = format!("{}.{}", e.module, e.name);
+    let mut out = Vec::new();
+    let mut master = true;
+    if let Some(config) = &e.sprite_config {
+        let mut tiles = config.faces.iter().flatten().flat_map(|f| {
+            let f = FaceInfo::new(f);
+            f.tiles.into_iter().filter(|t| t.sprite.is_some())
+        });
+        let tile = tiles.find(|t| t.sprite.as_deref() == sprite);
+        master = tile.is_some_and(|t| t.master);
+        let mut w = ByteBufferWriter::new();
+        // ScriptsDictionary.spriteConfigs.saveScript
+        let info = crate::zombie::lua::exposed_sprites::with_sprites(s, |t| {
+            let registers = &t.dictionary.script_registers;
+            let all = registers.iter().find(|r| r.name == "SpriteConfigs");
+            let mut all = all.into_iter().flat_map(|r| r.by_id.values());
+            Ok(all.find(|i| i.name == full_type).cloned())
+        })?;
+        match info {
+            Some(info) => {
+                w.put(1);
+                w.put_short(info.registry_id);
+                w.put_long(info.version);
+                w.put(i8::from(master));
+            }
+            None => w.put(0),
+        }
+        out.push((3, w.bytes().to_vec()));
+    }
+    for name in e.components.iter().filter(|_| master) {
+        let mut w = ByteBufferWriter::new();
+        match name.as_str() {
+            "SpriteConfig" => continue,
+            "UiConfig" => {
+                let c = e.ui_config.as_ref().ok_or_else(npe)?;
+                for v in [&c.xui_skin_name, &c.entity_style] {
+                    w.put(i8::from(v.is_some()));
+                    if v.is_some() {
+                        write_string(&mut w, v.as_deref());
+                    }
+                }
+                w.put(i8::from(c.ui_enabled));
+            }
+            "CraftBench" => {
+                let c = e.craft_bench.as_ref().ok_or_else(npe)?;
+                write_string(&mut w, Some(&c.recipe_tag_query));
+                w.put_int(c.fluid_input_channels);
+                w.put_int(c.energy_input_channels);
+            }
+            _ => {}
+        }
+        let id = COMPONENTS
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, id)| *id);
+        let id = id.ok_or_else(|| {
+            crate::zombie::lua::item_place::not_ported(&format!(
+                "the {name} component of {full_type}"
+            ))
+        })?;
+        out.push((id, w.bytes().to_vec()));
+    }
+    let mut w = ByteBufferWriter::new();
+    w.put(0);
+    w.put(1);
+    write_string(&mut w, Some(&full_type));
+    out.push((SCRIPT_COMPONENT, w.bytes().to_vec()));
+    Ok(out)
 }
 
 /// BuildLogic.getWallCoveringParams
@@ -549,6 +655,9 @@ fn face_script_method(name: &str) -> Option<Imp> {
         "getTotalWidth" => get!(ret_int, |f| f.total_width as i32),
         "getTotalHeight" => get!(ret_int, |f| f.total_height as i32),
         "getZLayers" => get!(ret_int, |f| f.layers.len() as i32),
+        "getLightsourceOffsetX" => get!(ret_int, |f| f.lightsource_offset[0]),
+        "getLightsourceOffsetY" => get!(ret_int, |f| f.lightsource_offset[1]),
+        "getLightsourceOffsetZ" => get!(ret_int, |f| f.lightsource_offset[2]),
         _ => return None,
     })
 }

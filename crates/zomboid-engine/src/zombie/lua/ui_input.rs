@@ -1080,6 +1080,18 @@ pub fn ui_manager_update(
             fire(thread, "OnRightMouseDown", &[fx.clone(), fy.clone()])?;
             fire_picked(thread, "OnObjectRightMouseButtonDown")?;
         }
+        // then `onMouseRightClick` of the picked object, which only a moving object has (NOT PORTED: setDragObject)
+        let free = match &s.state.iso_players.borrow()[0] {
+            Some(Object::Userdata(u)) => (u
+                .as_any()
+                .downcast_ref::<super::exposed_player::IsoPlayerObject>())
+            .is_some_and(|p| !p.is_aiming.get() && !p.player.borrow().character.asleep),
+            _ => false,
+        };
+        let paused = ui_manager(s).borrow().speed.is_game_paused();
+        if free && !paused && super::object_picker::picked(s)?.is_some() {
+            super::exposed_speed_controls::normal_speed(s)?;
+        }
     } else if mouse.is_button_released(1) {
         if !consumed_right {
             fire(thread, "OnRightMouseUp", &[fx.clone(), fy.clone()])?;
@@ -1095,6 +1107,9 @@ pub fn ui_manager_update(
     if !consumed_click {
         if mouse.is_button_pressed(0) {
             fire_picked(thread, "OnObjectLeftMouseButtonDown")?;
+            if super::object_picker::picked(s)?.is_some() {
+                super::building::do_building(s, thread, false)?;
+            }
         } else if mouse.is_button_released(0) {
             fire_picked(thread, "OnObjectLeftMouseButtonUp")?;
         }
@@ -1164,6 +1179,7 @@ pub fn ui_manager_update(
         s.state.pick.borrow_mut().picked = picked;
         // mxw, myw: Mouse.getX / getY, `(int) (x * getZoom(0))`
         let zoom = s.state.offscreen_buffer.borrow().zoom();
+        super::building::pick_tile(s, mx as f32 * zoom, my as f32 * zoom);
         let [wx, wy] = [mx, my].map(|v| Object::Number(f64::from((v as f32 * zoom) as i32)));
         fire(thread, "OnMouseMove", &[fx.clone(), fy.clone(), wx, wy])?;
     }

@@ -4435,3 +4435,32 @@ Still printed, or a gap without a line of its own:
   `FBORenderObjectHighlight`; the FPS graph; elements that follow the world in the UI list; blinking moods (the tutorial).
 - Paths: `PathfindNative`: the client has its own path finder (`desktop_zombie_paths.rs`).
 - Another session's: `ModelManager.update`, `execRuntimeAnimationScripts`, `AdvancedAnimator.checkModifiedFiles`.
+
+## The right-click menu, building on the ground and looting corpses (feat/world-actions, 2026-12-24, 42.23, Windows)
+
+- By oracle: `luamenu` (2280), the game's own `ISWorldObjectContextMenu` on every square around the player of a saved game: the options, submenus,
+  their targets and tooltips, 1421 lines equal to the answer captured in the original's window. One save, one place, ground floor.
+- Menu in the window: it opens 0.1 s after the click; an option and a submenu's option were clicked. A right click sets the speed back to 1
+  (`UIManager.updateMouseButtons`). NOT PORTED: `setDragObject` of a moving object under the pointer.
+- Building: `lua/building.rs` runs the game's `ISBuildIsoEntity` cursor, action and recipe. A wooden crate was built in the window: the ghost and its
+  square, the hammering, 4 planks used, the crate drawn, with its container; then taken apart with the menu's Disassemble, its materials on the
+  ground. By test: `build_a_crate` (mouse and Lua, both ways) and `a_built_object_is_saved`. No oracle compares the built object with the original's.
+- NOT PORTED in building: props (`isProp`) and entities with components other than those `not_buildable` lets through are refused before the
+  materials are used; an object on several squares is not taken apart (`IsoObjectUtils`); the ghost is drawn over the world, never behind a wall, and
+  without a 3D model; the noise for zombies (`addSound`); `RecalcAllWithNeighbours` does the own square only; sheet ropes; regions (a closed
+  player-built room is no room); breaking what was built; moving and rotating furniture. The build button is the left mouse button only.
+- Corpses: they are in the loot window, their loot is rolled at the first look with the game's tables, and items were dragged from one to the
+  inventory in the window (a corpse put there for the check). A continued game gave them nothing until now: its worker had no tables; it makes them at
+  the first corpse (4 s in a slow build, on the worker's thread). By test: `loot_a_corpse`, `a_looted_corpse_is_saved`,
+  `a_continued_game_gives_a_corpse_its_loot`. Not seen in the window: a zombie killed in play and then looted. NOT PORTED: grabbing and dragging a
+  corpse, `OnCreate` of its items (the ID card has no name on it).
+- Items on the ground are in the world, the loot window and the save, but are NOT DRAWN (`IsoWorldInventoryObject` has no picture in the scene).
+- A continued game changes its chunks in memory only: what is built, taken apart or looted there is not in the save. In a new game's
+  session it is written.
+
+Checks of the three merged branches and of this one: the 224 oracle cases ran on `b5f5c8e8`, 222 identical; `fdlibm` (a HotSpot
+difference) and `luagame` (the Java's last digit, line 11) are the known two. Tests of engine, scene, client and content pass, clippy has no finding;
+`zomboid-lua` has its 2 known failures (42.21 text). The ignored tests, run by hand: engine 40 passed and 6 failed, client 28 and 17, scene 24 and
+8, content 1 and 3. Most failures lack a fixture or an environment variable; UNKNOWN for `actual_detachable_semiauto_families_and_native_roundtrip`,
+`actual_pistol_rounds_and_magazine_conservation`, `real_window_material_factory` and `real_reported_door_interactions` (written for 42.21, the cause was
+not looked for).

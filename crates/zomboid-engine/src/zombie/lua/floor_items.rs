@@ -238,10 +238,17 @@ fn remove_floor_object(
     let Some(index) = found else {
         return Ok(-1);
     };
-    if obj.class().name != WORLD_OBJECT {
-        return Err(not_ported(
-            "IsoGridSquare.RemoveTileObject of an object that is not a ground item",
-        ));
+    let ground = obj.class().name == WORLD_OBJECT;
+    if !ground
+        && !matches!(
+            obj.class().name,
+            "zombie.iso.IsoObject" | "zombie.iso.objects.IsoThumpable"
+        )
+    {
+        return Err(not_ported(&format!(
+            "IsoGridSquare.RemoveTileObject of a {}",
+            obj.class().name
+        )));
     }
     let at = (q.x, q.y, q.z);
     let (id, fluid) = {
@@ -251,16 +258,27 @@ fn remove_floor_object(
         sq.objects.get(index).ok_or_else(npe)?;
         let gone = sq.remove_object(index);
         let mut components = gone.save.as_ref().map(|v| v.components.clone());
-        (gone.floor_item_id(), take_fluid(&mut components))
-    };
-    list.0.borrow_mut().remove(index);
-    for (i, o) in list.0.borrow().iter().enumerate().skip(index) {
-        if let Object::Userdata(u) = o {
-            if let Some(m) = u.as_any().downcast_ref::<MapObjectObject>() {
-                m.index.set(i);
+        let what = (gone.floor_item_id(), take_fluid(&mut components));
+        if let Some(m) = obj.as_any().downcast_ref::<MapObjectObject>() {
+            if !ground {
+                *m.loose.object.borrow_mut() = Some(Box::new(gone));
             }
         }
+        what
+    };
+    if !ground {
+        super::exposed_doors::request(s, WorldRequest::RemoveObject { at, index });
+        super::exposed_sprites::with_sprites(s, |t| {
+            let grid = s.state.world_grid.borrow().clone().ok_or_else(npe)?;
+            let mut grid = grid.borrow_mut();
+            grid.square_mut(at)
+                .ok_or_else(npe)?
+                .recalc_properties(&t.sprites);
+            Ok(())
+        })?;
     }
+    list.0.borrow_mut().remove(index);
+    super::building::renumber(&list, index);
     if let Some(m) = obj.as_any().downcast_ref::<MapObjectObject>() {
         m.index.set(usize::MAX);
         if let Some(item) = m.floor_item.borrow().as_ref() {
@@ -301,6 +319,26 @@ fn transmit_remove_from(
     s.events
         .trigger_event("OnObjectAboutToBeRemoved", &env, t, &args)?;
     remove_floor_object(s, q, obj)
+}
+
+/// zombie.iso.IsoGridSquare.RemoveTileObject(obj). NOT PORTED: an object of more than one square
+/// (IsoObjectUtils.safelyRemoveTileObjectFromSquare) is refused, and what is on a removed table keeps its height
+pub(super) fn remove_tile_object(
+    s: &Rc<JavaStatics>,
+    t: &mut KahluaThread,
+    q: &GridSquareObject,
+    obj: &Rc<dyn Userdata>,
+) -> Result<i32, Fail> {
+    if super::building::is_multi_square(s, obj)? {
+        return Err(not_ported(
+            "IsoGridSquare.RemoveTileObject of an object on several squares",
+        ));
+    }
+    let index = transmit_remove_from(s, t, q, obj)?;
+    let env = s.env()?;
+    let args = [Object::Userdata(obj.clone())];
+    s.events.trigger_event("OnTileRemoved", &env, t, &args)?;
+    Ok(index)
 }
 
 /// `worldObj.getSquare().transmitRemoveItemFromSquare(worldObj)`
@@ -369,6 +407,15 @@ pub(super) fn square_method(name: &str) -> Option<Imp> {
             let u = square(cf)?;
             let q = grid_square(&u)?;
             let index = transmit_remove_from(s, t, q, &obj)?;
+            ret_int(cf, index)
+        },
+        "RemoveTileObject" => |s, t, cf, n| {
+            want_args(n, true, 1)?;
+            let Object::Userdata(obj) = cf.get(1) else {
+                return Err(npe());
+            };
+            let u = square(cf)?;
+            let index = remove_tile_object(s, t, grid_square(&u)?, &obj)?;
             ret_int(cf, index)
         },
         // IsoGridSquare.removeWorldObject: removeFromWorld, removeFromSquare

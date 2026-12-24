@@ -1073,6 +1073,7 @@ impl DesktopPlayer {
             // the original gives a corpse without an ID (-1, of the type DeadBody) one when it loads it
             body.object_id = (-1, 4);
             body.persistent_outfit_id = outfit.map_or(0, |o| o.persistent_id);
+            body.outfit = outfit.map(|o| o.name.clone());
             let m = &body.moving;
             let at = corpse.square.unwrap_or((
                 m.x.floor() as i32,

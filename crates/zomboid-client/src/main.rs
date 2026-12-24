@@ -182,7 +182,7 @@ fn prefetch_world(
 }
 
 /// The World Streamer worker of a scene: the one that makes, fills and writes the chunks of a new world with
-/// `persist_worldgen`, else one that only reads.
+/// `persist_worldgen`, else one that only reads (and fills the corpses of a saved game).
 #[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
 fn spawn_world_streamer(
     root: &std::path::Path,
@@ -198,13 +198,14 @@ fn spawn_world_streamer(
     menu: Option<scene::MenuWorld>,
 ) -> Result<AsyncWorldStreamer, String> {
     let root = root.to_path_buf();
-    if !persist_worldgen {
-        let save = save.map(std::path::Path::to_path_buf);
+    let Some(save) = save.map(std::path::Path::to_path_buf) else {
+        if persist_worldgen {
+            return Err("missing --save directory".into());
+        }
         return AsyncWorldStreamer::spawn_with_menu(
-            root, save, player, radius, false, pages, metadata, menu,
+            root, None, player, radius, false, pages, metadata, menu,
         );
-    }
-    let save = save.ok_or("missing --save directory")?.to_path_buf();
+    };
     let mut sandbox = zomboid_engine::zombie::sandbox_options::SandboxOptions::new();
     if let Ok(bytes) = std::fs::read(save.join("map_sand.bin")) {
         sandbox.load(&bytes)?;
@@ -220,7 +221,15 @@ fn spawn_world_streamer(
         cache_dir: cache_dir.map_or_else(|| save.to_string_lossy().into_owned(), str::to_owned),
     };
     AsyncWorldStreamer::spawn_new_world(
-        root, save, player, radius, pages, metadata, menu, new_world,
+        root,
+        save,
+        player,
+        radius,
+        persist_worldgen,
+        pages,
+        metadata,
+        menu,
+        new_world,
     )
 }
 
@@ -2934,6 +2943,7 @@ struct App {
     adopt_window: Option<Arc<Window>>,
     /// The menu session's UI frames (`--menu`: IngameState's UIManager.render over the world)
     session_ui: Option<session_ui::SessionUiSlot>,
+    told_corpses: session_ui::ToldCorpses,
     /// `--capture-frames <dir> <first> <count>`: presented frames `first..first+count` written as PNGs (a diagnostic)
     capture: Option<(std::path::PathBuf, u64, u64)>,
     /// Frames presented so far
@@ -5701,6 +5711,14 @@ impl ApplicationHandler for App {
                         let pressed_movement = ["Forward", "Backward", "Left", "Right"]
                             .iter()
                             .any(|n| self.held.contains_key(n));
+                        if let Some(p) = &self.real_player {
+                            let at = p.position();
+                            session_ui::push_corpses(
+                                &self.scene,
+                                (at.x, at.y),
+                                &mut self.told_corpses,
+                            );
+                        }
                         session_ui::set_player(self.real_player.as_ref().map(|p| {
                             zomboid_engine::zombie::lua::session_player::SimulatedPlayerState {
                                 pressed_movement,
@@ -9377,6 +9395,7 @@ fn run_main_with_character(
         submitted_frames: 0,
         adopt_window: None,
         session_ui: None,
+        told_corpses: Default::default(),
         capture: a
             .iter()
             .position(|s| s == "--capture-frames")

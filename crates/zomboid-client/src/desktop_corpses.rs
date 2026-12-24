@@ -82,13 +82,14 @@ impl Corpses {
             };
             let mut now = Vec::new();
             for body in scene.corpses(chunk) {
-                let known = before.iter().find(|c| c.is(body)).cloned().or_else(|| {
+                let look = VisualKey::of_body(body, body.item_visuals());
+                // clothes taken from it show at once
+                let same = |c: &&Rc<Corpse>| c.is(body) && c.visual.same_look(&look);
+                let known = before.iter().find(same).cloned().or_else(|| {
                     let i = self.flying.iter().position(|c| c.is(body))?;
                     Some(self.flying.swap_remove(i))
                 });
-                now.push(known.unwrap_or_else(|| {
-                    self.make(body, VisualKey::of_body(body, body.item_visuals()))
-                }));
+                now.push(known.unwrap_or_else(|| self.make(body, look)));
             }
             self.chunks.insert(chunk, (revision, now));
         }

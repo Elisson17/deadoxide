@@ -351,6 +351,8 @@ impl App {
         }
         *self.session.lm.statics.state.square_vis.borrow_mut() = crate::session_ui::square_vis();
         self.session.follow_doors(&crate::session_ui::take_doors());
+        self.session
+            .follow_corpses(crate::session_ui::take_corpses());
         if let Some((under, seen)) = crate::session_ui::take_pick() {
             self.session.follow_pick(under, seen);
         }

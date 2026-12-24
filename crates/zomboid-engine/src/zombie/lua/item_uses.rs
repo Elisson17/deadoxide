@@ -67,6 +67,11 @@ fn update_weight(s: &Rc<JavaStatics>, item: &Rc<dyn Userdata>) -> Result<(), Fai
     Ok(())
 }
 
+/// InventoryItem.getUseDelta: the script's
+pub(super) fn use_delta(s: &Rc<JavaStatics>, item: &Rc<dyn Userdata>) -> Result<f32, Fail> {
+    with_script_and_all(s, item, |_, script, _| script_float(script, "useDelta"))
+}
+
 /// zombie.inventory.types.DrainableComboItem.updateWeight: the custom weight it sets, None where it sets none.
 fn drainable_weight(s: &Rc<JavaStatics>, item: &Rc<dyn Userdata>) -> Result<Option<f32>, Fail> {
     with_script_and_all(s, item, |i, script, scripts| {

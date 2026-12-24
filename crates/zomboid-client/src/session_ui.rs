@@ -368,6 +368,7 @@ pub fn reset() {
         *g = None;
     }
     take_pick();
+    take_corpses();
     with_input(|i| *i = SessionInput::default());
     if let Ok(mut status) = STATUS.lock() {
         status.valid = false;
@@ -475,6 +476,48 @@ type ChangedDoor = (
 );
 /// The other way: doors the world scene changed by itself, for the scripts' world.
 static DOORS: Mutex<Vec<ChangedDoor>> = Mutex::new(Vec::new());
+
+type ChunkBodies = (
+    (i32, i32),
+    Vec<zomboid_engine::zombie::iso::objects::iso_dead_body::IsoDeadBody>,
+);
+/// The corpses of the chunks near the player that changed, for the scripts' world.
+static CORPSES: Mutex<Vec<ChunkBodies>> = Mutex::new(Vec::new());
+
+/// The revision each chunk was read at, and its corpses then.
+pub type ToldCorpses = std::collections::HashMap<(i32, i32), (u64, ChunkBodies)>;
+
+/// Gives the session the corpses of the 3x3 chunks around the player, each chunk when they changed. `told` is what it was
+/// given last.
+pub fn push_corpses(
+    scene: &zomboid_scene::scene::Scene,
+    (x, y): (f32, f32),
+    told: &mut ToldCorpses,
+) {
+    let (cx, cy) = ((x / 8.0).floor() as i32, (y / 8.0).floor() as i32);
+    told.retain(|(wx, wy), _| (wx - cx).abs() <= 1 && (wy - cy).abs() <= 1);
+    for chunk in (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (cx + dx, cy + dy))) {
+        let revision = scene.fbo_chunk_revision(chunk.0, chunk.1);
+        if told.get(&chunk).is_some_and(|(r, _)| *r == revision) {
+            continue;
+        }
+        let bodies: Vec<_> = scene.corpses(chunk).cloned().collect();
+        let known = told.get(&chunk).is_some_and(|(_, (_, b))| *b == bodies);
+        if !known {
+            if let Ok(mut g) = CORPSES.lock() {
+                g.push((chunk, bodies.clone()));
+            }
+        }
+        told.insert(chunk, (revision, (chunk, bodies)));
+    }
+}
+
+pub fn take_corpses() -> Vec<ChunkBodies> {
+    CORPSES
+        .lock()
+        .map(|mut g| std::mem::take(&mut *g))
+        .unwrap_or_default()
+}
 
 /// What is under the cursor in the frame just drawn, and the squares seen, for the session's IsoObjectPicker.
 type Pick = (

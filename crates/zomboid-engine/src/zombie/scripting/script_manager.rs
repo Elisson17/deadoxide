@@ -45,15 +45,39 @@ pub struct GameEntityScript {
     pub wall_covering: Option<WallCoveringConfigScript>,
     /// CraftRecipeComponentScript.craftRecipe: its index for `ScriptManager::recipe`
     pub craft_recipe: Option<usize>,
+    /// `componentScripts`: the names of the component types, in the order they were first loaded
+    pub components: Vec<String>,
+    pub craft_bench: Option<CraftBenchScript>,
     /// The last `component CraftRecipe` block: each load makes the recipe anew
     recipe_block: Option<Block>,
 }
 
-/// zombie.scripting.entity.components.ui.UiConfigScript
+/// zombie.scripting.entity.components.crafting.CraftBenchScript
 #[derive(Clone, Debug, PartialEq, Default)]
+pub struct CraftBenchScript {
+    /// `recipeTagQuery` as OnScriptsLoaded leaves it
+    pub recipe_tag_query: String,
+    /// The EnumBitStores of ResourceChannel
+    pub fluid_input_channels: i32,
+    pub energy_input_channels: i32,
+}
+
+/// zombie.scripting.entity.components.ui.UiConfigScript
+#[derive(Clone, Debug, PartialEq)]
 pub struct UiConfigScript {
     pub xui_skin_name: Option<String>,
     pub entity_style: Option<String>,
+    pub ui_enabled: bool,
+}
+
+impl Default for UiConfigScript {
+    fn default() -> Self {
+        UiConfigScript {
+            xui_skin_name: None,
+            entity_style: None,
+            ui_enabled: true,
+        }
+    }
 }
 
 /// zombie.scripting.entity.components.crafting.WallCoveringConfigScript
@@ -1225,7 +1249,16 @@ impl GameEntityScript {
     /// (SpriteConfig, SpriteOverlayConfig, UiConfig, WallCoveringConfig and CraftRecipe).
     fn load_component_block(&mut self, block: &Block) {
         if java::equals_ignore_case(&block.r#type, "component") {
+            if let Some(id) = &block.id {
+                if !self.components.contains(id) {
+                    self.components.push(id.clone());
+                }
+            }
             match block.id.as_deref() {
+                Some("CraftBench") => self
+                    .craft_bench
+                    .get_or_insert_with(CraftBenchScript::default)
+                    .load(block),
                 Some("SpriteConfig") => self
                     .sprite_config
                     .get_or_insert_with(SpriteConfigScript::default)
@@ -1249,6 +1282,65 @@ impl GameEntityScript {
     }
 }
 
+impl CraftBenchScript {
+    /// zombie.scripting.entity.components.crafting.CraftBenchScript.load, then the query of OnScriptsLoaded
+    fn load(&mut self, block: &Block) {
+        const CHANNELS: [&str; 8] = [
+            "Channel_Red",
+            "Channel_Yellow",
+            "Channel_Blue",
+            "Channel_Orange",
+            "Channel_Green",
+            "Channel_Purple",
+            "Channel_Cyan",
+            "Channel_Magenta",
+        ];
+        // ResourceChannel.getBits; NO_CHANNEL has none
+        let bits = |val: &str| {
+            let of = |c: &str| CHANNELS.iter().position(|n| *n == c);
+            let channels = java::split_char(val, ';').into_iter().filter_map(of);
+            channels.fold(0, |bits, i| bits | 1 << i)
+        };
+        for value in &block.values {
+            let (key, val) = (java::trim(value.get_key()), java::trim(value.get_value()));
+            if key.is_empty() || val.is_empty() {
+                continue;
+            }
+            if java::equals_ignore_case(key, "recipes") {
+                self.recipe_tag_query = format_query_string(val);
+            } else if java::equals_ignore_case(key, "fluidInputChannels") {
+                self.fluid_input_channels |= bits(val);
+            } else if java::equals_ignore_case(key, "energyInputChannels") {
+                self.energy_input_channels |= bits(val);
+            }
+        }
+    }
+}
+
+/// zombie.util.TaggedObjectManager.formatQueryString: the tags wanted, then `-` and the tags refused, each part
+/// trimmed, in lower case and sorted.
+fn format_query_string(query: &str) -> String {
+    let tags = |part: &str| {
+        let mut tags: Vec<String> = java::split_char(part, ';')
+            .into_iter()
+            .map(|t| java::trim(t).to_lowercase())
+            .collect();
+        tags.sort();
+        tags.join(";")
+    };
+    match query.split_once('-') {
+        Some((wanted, refused)) => {
+            let wanted = if wanted.is_empty() {
+                String::new()
+            } else {
+                tags(wanted)
+            };
+            format!("{wanted}-{}", tags(refused))
+        }
+        None => tags(query),
+    }
+}
+
 impl UiConfigScript {
     /// zombie.scripting.entity.components.ui.UiConfigScript.load
     fn load(&mut self, block: &Block) {
@@ -1261,6 +1353,8 @@ impl UiConfigScript {
                 self.xui_skin_name = Some(val.to_string());
             } else if java::equals_ignore_case(key, "entityStyle") {
                 self.entity_style = Some(val.to_string());
+            } else if java::equals_ignore_case(key, "uiEnabled") {
+                self.ui_enabled = java::equals_ignore_case(val, "true");
             }
         }
     }
