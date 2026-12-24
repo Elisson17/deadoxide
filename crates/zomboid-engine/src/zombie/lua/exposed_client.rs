@@ -527,6 +527,16 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 ret(cf, s.field("zombie.ui.UIFont", font.name()))
             })
         },
+        ("zombie.ui.TextManager", "isUsingNonEnglishFonts") => |s, _, cf, n| {
+            want_self_args(n, 0)?;
+            let client = s.state.client.borrow().clone();
+            let client = client.ok_or_else(super::exposed_methods::npe)?;
+            let lang = client.translator.borrow_mut().get_language().name.clone();
+            let v = crate::zombie::ui::text_manager::TextManager::is_using_non_english_fonts(
+                &client.fs, &lang,
+            );
+            ret_bool(cf, v)
+        },
         // ---- Core options ----
         ("zombie.core.Core", "getOptionFontSizeReal") => |_, _, cf, n| {
             want_self_args(n, 0)?;

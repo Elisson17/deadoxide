@@ -503,7 +503,8 @@ pub(crate) fn hash<T>(t: &T) -> usize {
 }
 
 /// Classes whose registry constants print as their ResourceLocation (`Registries.X.getLocation(this).toString()`).
-const LOCATION_REGISTRIES: [&str; 4] = [
+const LOCATION_REGISTRIES: [&str; 5] = [
+    "zombie.scripting.objects.AmmoType",
     "zombie.scripting.objects.CharacterTrait",
     "zombie.scripting.objects.CharacterProfession",
     "zombie.scripting.objects.ItemBodyLocation",
@@ -521,6 +522,7 @@ pub fn object_to_string(o: &JavaObject) -> Option<String> {
         // GameMode.toString: its id
         "zombie.input.KeybindId"
         | "zombie.characters.skills.PerkFactory$Perk"
+        | "zombie.scripting.objects.ModelKey"
         | "zombie.core.GameMode" => Some(o.id.to_string()),
         "zombie.scripting.objects.ItemKey" => Some(format!("Base.{}", o.id)),
         _ => None,
@@ -880,6 +882,9 @@ pub fn global(name: &str) -> Option<Imp> {
     if let Some(f) = super::timed_action::global(name) {
         return Some(f);
     }
+    if let Some(f) = super::exposed_role::global(name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_client::global(name) {
         return Some(f);
     }
@@ -1188,6 +1193,7 @@ pub fn method(class: &str, name: &str, has_self: bool) -> Option<Imp> {
 fn common_instance_method(class: &str, name: &str) -> Option<Imp> {
     let registry = LOCATION_REGISTRIES.contains(&class)
         || class == "zombie.input.KeybindId"
+        || class == "zombie.scripting.objects.ModelKey"
         || class == "zombie.scripting.objects.ItemKey";
     Some(match name {
         // a plain class with a `name()` of its own, not an enum (zombie.core.Language)
@@ -1255,6 +1261,12 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
         return Some(f);
     }
     if let Some(f) = super::crafting::static_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_role::static_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::item_fields::static_method(class, name) {
         return Some(f);
     }
     if let Some(f) = super::exposed_global_objects::static_method(class, name) {
@@ -1545,7 +1557,9 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::exposed_speed_controls::instance_method(class, name) {
         return Some(f);
     }
-    if let Some(f) = super::exposed_world_map::instance_method(class, name) {
+    if let Some(f) = super::exposed_world_map::instance_method(class, name)
+        .or_else(|| super::exposed_map_style::instance_method(class, name))
+    {
         return Some(f);
     }
     if let Some(f) = super::exposed_savefile::instance_method(class, name) {
@@ -1564,6 +1578,12 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         return Some(f);
     }
     if let Some(f) = super::exposed_server_settings::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_role::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::item_fields::instance_method(class, name) {
         return Some(f);
     }
     if let Some(f) = super::exposed_global_objects::instance_method(class, name) {

@@ -27,6 +27,9 @@ pub struct WorldMapVisited {
     /// `byte[] visited`: two bits per unit, `getSpan()` bytes per row.
     pub visited: Vec<u8>,
     pub main_menu: bool,
+    /// `color` and `gridColor`, what the unvisited part is drawn with
+    pub color: [f32; 4],
+    pub grid_color: [f32; 4],
     /// `updateMinX`, `updateMinY`, `updateMaxX`, `updateMaxY` of each player
     update_box: [[i32; 4]; 4],
 }
@@ -111,6 +114,13 @@ impl WorldMapVisited {
             max_y: 0,
             visited: Vec::new(),
             main_menu: false,
+            color: [0.858_823_54, 0.843_137_26, 0.752_941_2, 1.0],
+            grid_color: [
+                0.858_823_54 * 0.85,
+                0.843_137_26 * 0.85,
+                0.752_941_2 * 0.85,
+                1.0,
+            ],
             update_box: [[-1; 4]; 4],
         };
         v.set_bounds(grid.min_x, grid.min_y, grid.max_x, grid.max_y);

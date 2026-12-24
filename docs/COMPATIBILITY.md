@@ -4214,7 +4214,7 @@ A Lua session without audio attached is the original's `-nosound` client (the du
   `HouseAlarm`, `Thunder` (strike and rumble), `ElectricityShutdown`, after which alarm, fridges and light bulbs stop.
 - Ported, not seen in any run: distant gunshots and animals in the client, an alarm set off by really opening a window or walking in,
   the sounds of Lua timed actions (eating, drinking, equipping, crafting: the `--food-trace`, `--drink-trace`
-  and `--equipment-trace` runs stop at `IsoPlayer.getRole`, not ported, on main too), doors opened with the E key (`--door-trace` stops at an
+  and `--equipment-trace` runs stopped at `IsoPlayer.getRole`, ported 2026-12-24; not run again since), doors opened with the E key (`--door-trace` stops at an
   "unexpected E target" before the end, on main too), pain, breathing, heavy falls, zombies thumping and eating, trees, taps, fridges.
 - Event sample data is loaded at an event's first use, not all at start as the original does: less memory, and a first sound can come late.
 - `not ported` lines that are gone: `playUISound`, `StopMusic`, `setMusicState`, `fix3DListenerPosition`, `AmbientStreamManager.init`,
@@ -4524,3 +4524,31 @@ understand as it found it.
   through the menu's window was not taken to the original.
 - Of the character the original had saved, the port drops modData `customName` of items with their script's own name (`InventoryItem::custom_name_entry`);
   the original makes it again at every load (`setCustomName`), so nothing is lost.
+
+## Java functions the Lua calls: roles, item fields, the map's styles (2026-12-24, branch `feat/lua-api`)
+
+- `luarole` (116 lines): `zombie.characters.Role` made and changed by Lua, and a singleplayer player's role. `IsoPlayer.getRole` is nil there
+  in the original too (only a server fills `Roles`), so a call on its result fails in both.
+- `luaitemfields` (4371 lines): what one item of each kind answers and takes: condition, sharpness, ammunition (`AmmoType.getItemKey`), models
+  (`getStaticModel`, `getWorldStaticModel`, food burnt, rotten or cooked), weapon, book and food fields, `setBreakSound`.
+- `luamapstyle` (1115 lines): `UIWorldMap.getAPIv1` and `getAPIv2` beside `getAPIv3`, the bounds in cells and squares, the view after
+  `addImages`, and `WorldMapStyleV1`/`V2` with their five kinds of layer, by hand and as the game's `MapUtils` makes them.
+- All three on one saved player, Windows only. They have no test in `oracle_hashes.rs`, as the other cases over a save.
+- `luabreak` (1641 lines): one item of each of the 100 `OnBreak` scripts the items name, broken in the hands, in a bag and on the ground: the
+  pieces it leaves (type, id, condition, blood, sharpness, head), where they are, the hands, the draws. The save's copy of a piece on the ground
+  follows what the script changes after the fall (`refresh_added`; a test in `menu_session.rs`).
+- Found on the way: the sound of an item that breaks in a bag did not play (`InventoryItem.getPlayer` looks through the bags, `getOwner` does not).
+- PLACEHOLDER: `IsoPlayer.isAttacking` is always false: the swing lives in the client's controller, which does not tell the session. So a weapon
+  broken by a hit drops its pieces at the player's feet, not at the zombie's, and none stays in the zombie (`getLastHitCharacter` is not ported).
+  The client's own fight breaks weapons on another path (`desktop_firearm.rs`, `player_inventory.rs`), which still runs no `OnBreak`.
+- NOT PORTED there: `Food.setAutoAge` of a type put on the ground, `getBloodLevel`/`setBloodLevel` of a bag.
+- The texture of a map style's stop is not compared (the probe has no renderer), nor `moveLayer`.
+- NOT PORTED. Items: a weapon's active light, `spentRoundChambered`, `checkJam`, `setAmmoPerShoot`, `getColor`/`setColor`, `setID`,
+  `getWeight`/`setWeight`, `getLootType`, the origin (`getOrigin*`), `setCondition(int, true)` of clothing, the drop sound of an animal's
+  body, `Radio.getPlayer`, `addPage` out of order. Map: what the layers draw (the map still draws image pyramids only), symbols, markers and
+  streets, `worldOriginX/Y`, `setBoundsFromWorld`/`FromData`, `getDataFileByIndex`, the renderer's options as objects.
+- PLACEHOLDER: `getExtraItems` and `getModData` give Lua a copy; the break sound and the description stay on the Lua value and are not saved.
+- Not looked at: `ItemVisual.getInventoryItem` (most calls of that name are on vehicle parts), `KeyRing` (the game never makes one),
+  `ClimateFloat` (administrator and debug panels) and `DeviceData` (radios and televisions).
+- `node tools/measure_lua_api.mjs`, before and after (functions the Lua calls, 4649): answered in some class 2113 -> 2292, in all 1394 -> 1490;
+  call sites 45852 -> 47151 of 56259. "Answered" counts names, not proven behaviour.

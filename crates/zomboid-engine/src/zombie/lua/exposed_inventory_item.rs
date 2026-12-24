@@ -130,6 +130,9 @@ pub struct LoadedItemObject {
     /// `jobType` and `jobDelta`: what a timed action shows on the item (not saved)
     pub job_type: RefCell<Option<String>>,
     pub job_delta: std::cell::Cell<f32>,
+    /// `breakSound` once setBreakSound set it, and `description` (not saved)
+    pub break_sound: RefCell<Option<Option<String>>>,
+    pub description: RefCell<Option<String>>,
 }
 
 impl LoadedItemObject {
@@ -149,6 +152,8 @@ impl LoadedItemObject {
             no_container: std::cell::Cell::new(false),
             job_type: RefCell::new(None),
             job_delta: std::cell::Cell::new(0.0),
+            break_sound: RefCell::new(None),
+            description: RefCell::new(None),
         })
     }
     pub(super) fn place(&self) -> Place {
@@ -1424,7 +1429,8 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         .or_else(|| super::item_tooltip::method(name))
         .or_else(|| super::transfer::item_method(name))
         .or_else(|| super::floor_items::item_method(name))
-        .or_else(|| super::crafting::item_method(name));
+        .or_else(|| super::crafting::item_method(name))
+        .or_else(|| super::item_fields::item_method(class, name));
     if new.is_some() {
         return new;
     }

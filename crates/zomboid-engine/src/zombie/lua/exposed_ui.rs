@@ -2246,7 +2246,7 @@ fn world_map_render(
         set_stencil_rect(s, u, [x1 - abs_x, y1 - abs_y, x2 - x1, y2 - y1])?;
     }
     // UIWorldMap.color
-    let color = [0.858_823_54f32, 0.843_137_26, 0.752_941_2, 1.0];
+    let color = m.map.borrow().color;
     draw_texture_scaled_col(s, u, None, [0.0, 0.0, w, h], color.map(f64::from))?;
     let ms = ui_manager(s).borrow().ui_render_interval_ms as f64;
     let now = s.platform.current_time_millis.get();

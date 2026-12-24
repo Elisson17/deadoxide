@@ -555,7 +555,7 @@ impl ScriptManager {
     /// zombie.scripting.objects.ScriptModule.getModelScript -> ScriptBucket.get: the module's own model, else one
     /// from its imports (each import searched the same way; `seen` stops an import cycle, where the original would
     /// overflow its stack).
-    fn module_model_script(
+    pub(crate) fn module_model_script(
         &self,
         module: usize,
         name: &str,

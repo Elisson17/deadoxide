@@ -1,17 +1,18 @@
-//! zombie.worldMap.UIWorldMap and its UIWorldMapV3 API object as Lua values (zombie::world_map::ui_world_map): the
+//! zombie.worldMap.UIWorldMap and its UIWorldMapV1, V2 and V3 API objects as Lua values (zombie::world_map::ui_world_map): the
 //! constructor, UIWorldMap's own methods the menu calls and the API's renderer options. UIElement's methods on a
 //! UIWorldMap are `exposed_ui`'s. Same conventions as `exposed_methods`.
 use std::rc::Rc;
 
 use super::exposed_methods::{
-    bool_arg, float_arg, int_arg, ret, ret_bool, ret_float, ret_int, string_arg, ud, want_args,
-    with_this,
+    bool_arg, float_arg, int_arg, ret, ret_bool, ret_float, ret_int, string_arg, type_error, ud,
+    want_args, with_this,
 };
-use super::exposer::{Fail, Imp, JavaStatics};
+use super::exposer::{Fail, Imp, JavaStatics, Ret};
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::object::{Object, Throwable};
 use crate::zombie::util::string_utils;
-use crate::zombie::world_map::ui_world_map::{UIWorldMapObject, UIWorldMapV3Object, UiRect};
+use crate::zombie::world_map::ui_world_map::{UIWorldMapApi, UIWorldMapObject, UiRect};
+use crate::zombie::world_map::world_map_renderer::WorldMapBounds;
 
 const UI_WORLD_MAP: &str = "zombie.worldMap.UIWorldMap";
 const UI_WORLD_MAP_V3: &str = "zombie.worldMap.UIWorldMapV3";
@@ -40,7 +41,7 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
 fn api_ui(cf: &FrameRef) -> Result<Rc<UIWorldMapObject>, Fail> {
     with_this!(
         cf,
-        UIWorldMapV3Object,
+        UIWorldMapApi,
         a,
         a.ui.upgrade().ok_or_else(super::exposed_methods::npe)
     )
@@ -71,15 +72,132 @@ fn world_map_file(s: &Rc<JavaStatics>, name: &str) -> (String, bool) {
     (abs, exists)
 }
 
-/// The instance methods this module owns.
+/// zombie.worldMap.UIWorldMap's API object of that version
+fn api(cf: &FrameRef, n: i32, version: usize) -> Ret {
+    want_args(n, true, 0)?;
+    let api = with_this!(cf, UIWorldMapObject, m, m.apis[version - 1].clone());
+    ret(cf, ud(api))
+}
+
+/// One of the map's bounds
+fn bound(cf: &FrameRef, n: i32, f: fn(&WorldMapBounds) -> i32) -> Ret {
+    want_args(n, true, 0)?;
+    let v = f(&api_ui(cf)?.map.borrow().bounds);
+    ret_int(cf, v)
+}
+
+/// A double parameter
+fn double_arg(cf: &FrameRef, i: i32) -> Result<f64, Fail> {
+    match cf.get(i) {
+        Object::Number(d) => Ok(d),
+        o => Err(type_error("double", &o)),
+    }
+}
+
+fn rgba_args(cf: &FrameRef, n: i32) -> Result<[f32; 4], Fail> {
+    want_args(n, true, 4)?;
+    Ok([
+        float_arg(cf, 1)?,
+        float_arg(cf, 2)?,
+        float_arg(cf, 3)?,
+        float_arg(cf, 4)?,
+    ])
+}
+
+/// The instance methods this module owns. V1 and V2 answer with V3's: what V3 adds is not in their tables.
 pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
+    let class = match class {
+        "zombie.worldMap.UIWorldMapV1" | "zombie.worldMap.UIWorldMapV2" => UI_WORLD_MAP_V3,
+        c => c,
+    };
     Some(match (class, name) {
-        // zombie.worldMap.UIWorldMap.getAPI / getAPIv3: the `apiV3` field
-        (UI_WORLD_MAP, "getAPI" | "getAPIv3") => |_, _, cf, n| {
-            want_args(n, true, 0)?;
-            let api = with_this!(cf, UIWorldMapObject, m, m.api_v3.clone());
-            ret(cf, ud(api))
+        (UI_WORLD_MAP_V3, "getStyleAPI") => {
+            |_, _, cf, n| super::exposed_map_style::style_api(cf, n)
+        }
+        // zombie.worldMap.UIWorldMapV1.setBackgroundRGBA / setDropShadowWidth
+        (UI_WORLD_MAP_V3, "setBackgroundRGBA") => |_, _, cf, n| {
+            let c = rgba_args(cf, n)?;
+            api_ui(cf)?.map.borrow_mut().color = c;
+            Ok(0)
         },
+        (UI_WORLD_MAP_V3, "setDropShadowWidth") => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let w = int_arg(cf, 1)?;
+            let ui = api_ui(cf)?;
+            ui.map.borrow_mut().renderer.view.drop_shadow_width = w;
+            Ok(0)
+        },
+        // zombie.worldMap.UIWorldMapV1.setUnvisitedRGBA / setUnvisitedGridRGBA: WorldMapVisited.getInstance()'s
+        (UI_WORLD_MAP_V3, "setUnvisitedRGBA") => |s, t, cf, n| {
+            let c = rgba_args(cf, n)?;
+            let v = super::exposed_map_visited::get_instance(s, t)?;
+            v.0.borrow_mut().color = c;
+            Ok(0)
+        },
+        (UI_WORLD_MAP_V3, "setUnvisitedGridRGBA") => |s, t, cf, n| {
+            let c = rgba_args(cf, n)?;
+            let v = super::exposed_map_visited::get_instance(s, t)?;
+            v.0.borrow_mut().grid_color = c;
+            Ok(0)
+        },
+        // zombie.worldMap.UIWorldMapV1.setDouble / getDouble: WorldMapRenderer makes no double option, so the name is
+        // never one
+        (UI_WORLD_MAP_V3, "setDouble") => |_, _, cf, n| {
+            want_args(n, true, 2)?;
+            string_arg(cf, 1)?;
+            double_arg(cf, 2)?;
+            Ok(0)
+        },
+        (UI_WORLD_MAP_V3, "getDouble") => |_, _, cf, n| {
+            want_args(n, true, 2)?;
+            string_arg(cf, 1)?;
+            let v = double_arg(cf, 2)?;
+            ret(cf, Object::Number(v))
+        },
+        // zombie.worldMap.UIWorldMapV1's bounds
+        (UI_WORLD_MAP_V3, "setBoundsInCells") => |_, _, cf, n| {
+            want_args(n, true, 4)?;
+            let (x1, y1) = (int_arg(cf, 1)?, int_arg(cf, 2)?);
+            let (x2, y2) = (int_arg(cf, 3)?, int_arg(cf, 4)?);
+            let ui = api_ui(cf)?;
+            ui.map.borrow_mut().api_set_bounds_in_cells(x1, y1, x2, y2);
+            Ok(0)
+        },
+        (UI_WORLD_MAP_V3, "getMinXInCells") => |_, _, cf, n| bound(cf, n, |b| b.min_x / 256),
+        (UI_WORLD_MAP_V3, "getMinYInCells") => |_, _, cf, n| bound(cf, n, |b| b.min_y / 256),
+        (UI_WORLD_MAP_V3, "getMaxXInCells") => |_, _, cf, n| bound(cf, n, |b| b.max_x / 256),
+        (UI_WORLD_MAP_V3, "getMaxYInCells") => |_, _, cf, n| bound(cf, n, |b| b.max_y / 256),
+        (UI_WORLD_MAP_V3, "getWidthInCells") => {
+            |_, _, cf, n| bound(cf, n, |b| b.max_x / 256 - b.min_x / 256 + 1)
+        }
+        (UI_WORLD_MAP_V3, "getHeightInCells") => {
+            |_, _, cf, n| bound(cf, n, |b| b.max_y / 256 - b.min_y / 256 + 1)
+        }
+        (UI_WORLD_MAP_V3, "getMinXInSquares") => |_, _, cf, n| bound(cf, n, |b| b.min_x),
+        (UI_WORLD_MAP_V3, "getMinYInSquares") => |_, _, cf, n| bound(cf, n, |b| b.min_y),
+        (UI_WORLD_MAP_V3, "getMaxXInSquares") => |_, _, cf, n| bound(cf, n, |b| b.max_x),
+        (UI_WORLD_MAP_V3, "getMaxYInSquares") => |_, _, cf, n| bound(cf, n, |b| b.max_y),
+        (UI_WORLD_MAP_V3, "getWidthInSquares") => {
+            |_, _, cf, n| bound(cf, n, |b| b.max_x.wrapping_sub(b.min_x).wrapping_add(1))
+        }
+        (UI_WORLD_MAP_V3, "getHeightInSquares") => {
+            |_, _, cf, n| bound(cf, n, |b| b.max_y.wrapping_sub(b.min_y).wrapping_add(1))
+        }
+        // zombie.worldMap.UIWorldMapV2.isDimUnsharedSymbols
+        (UI_WORLD_MAP_V3, "isDimUnsharedSymbols") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let ui = api_ui(cf)?;
+            let v = ui
+                .map
+                .borrow_mut()
+                .renderer
+                .get_boolean("DimUnsharedSymbols");
+            ret_bool(cf, v)
+        },
+        // zombie.worldMap.UIWorldMap.getAPI / getAPIv3: the `apiV3` field; getAPIv1 and getAPIv2: theirs
+        (UI_WORLD_MAP, "getAPI" | "getAPIv3") => |_, _, cf, n| api(cf, n, 3),
+        (UI_WORLD_MAP, "getAPIv1") => |_, _, cf, n| api(cf, n, 1),
+        (UI_WORLD_MAP, "getAPIv2") => |_, _, cf, n| api(cf, n, 2),
         // zombie.worldMap.UIWorldMap.isMapEditor / setMapEditor
         (UI_WORLD_MAP, "isMapEditor") => |_, _, cf, n| {
             want_args(n, true, 0)?;
@@ -167,7 +285,12 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         (UI_WORLD_MAP_V3, "setZoom") => |_, _, cf, n| {
             want_args(n, true, 1)?;
             let z = float_arg(cf, 1)?;
-            api_ui(cf)?.map.borrow_mut().api_set_zoom(z);
+            let ui = api_ui(cf)?;
+            // WorldMapRenderer.getBaseZoom reads `worldMap`, null before setMap
+            if !ui.map.borrow().renderer.view.has_map {
+                return Err(super::exposed_methods::npe());
+            }
+            ui.map.borrow_mut().api_set_zoom(z);
             Ok(0)
         },
         (UI_WORLD_MAP_V3, "setMaxZoom") => |_, _, cf, n| {
@@ -197,7 +320,11 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         },
         (UI_WORLD_MAP_V3, "getBaseZoom") => |_, _, cf, n| {
             want_args(n, true, 0)?;
-            let v = api_ui(cf)?.map.borrow().api_get_base_zoom();
+            let ui = api_ui(cf)?;
+            if !ui.map.borrow().renderer.view.has_map {
+                return Err(super::exposed_methods::npe());
+            }
+            let v = ui.map.borrow().api_get_base_zoom();
             ret_float(cf, v)
         },
         (UI_WORLD_MAP_V3, "getCenterWorldX") => |_, _, cf, n| {
@@ -258,7 +385,12 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             want_args(n, true, 1)?;
             if let Some(name) = string_arg(cf, 1)? {
                 let (abs, exists) = world_map_file(s, &name);
-                api_ui(cf)?.map.borrow_mut().add_data(&abs, exists);
+                let ui = api_ui(cf)?;
+                let rect = ui_rect(&ui);
+                let mut map = ui.map.borrow_mut();
+                let had = !map.data.is_empty();
+                map.add_data(&abs, exists);
+                map.api_first_added(had, rect);
             }
             Ok(0)
         },
@@ -269,6 +401,8 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             if let Some(dir) = string_arg(cf, 1)? {
                 if !string_utils::is_null_or_whitespace(Some(&dir)) {
                     let ui = api_ui(cf)?;
+                    let rect = ui_rect(&ui);
+                    let had = !ui.map.borrow().images.is_empty();
                     for zip in ["/pyramid.zip", "/forest.pyramid.zip"] {
                         let (abs, exists) = world_map_file(s, &format!("{dir}{zip}"));
                         let made = s
@@ -279,6 +413,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                             .is_some();
                         ui.map.borrow_mut().add_images_file(&abs, made);
                     }
+                    ui.map.borrow_mut().api_first_added(had, rect);
                 }
             }
             Ok(0)

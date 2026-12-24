@@ -123,6 +123,8 @@ pub struct UIWorldMap {
     pub renderer: WorldMapRenderer,
     pub map_editor: bool,
     pub do_stencil: bool,
+    /// zombie.worldMap.UIWorldMap.color, what is drawn behind the map
+    pub color: [f32; 4],
     /// zombie.worldMap.WorldMap.data: the absolute file name of each WorldMapData added, in order (the data itself is
     /// not parsed: PLACEHOLDER, the renderer is not ported).
     pub data: Vec<String>,
@@ -188,6 +190,7 @@ impl UIWorldMap {
                 renderer: WorldMapRenderer::default(),
                 map_editor: false,
                 do_stencil: true,
+                color: [0.858_823_54, 0.843_137_26, 0.752_941_2, 1.0],
                 data: Vec::new(),
                 last_data_in_directory: Vec::new(),
                 images: Vec::new(),
@@ -245,6 +248,33 @@ impl UIWorldMap {
             self.set_map_from(ui);
         }
         if changed && (self.has_data() || self.has_images()) {
+            self.api_reset_view();
+        }
+    }
+
+    /// zombie.worldMap.UIWorldMapV1.setBoundsInCells; its test of `maxY` adds 256 where the bounds multiply by it
+    pub fn api_set_bounds_in_cells(&mut self, min_x: i32, min_y: i32, max_x: i32, max_y: i32) {
+        let b = &self.bounds;
+        let changed = min_x.wrapping_mul(256) != b.min_x
+            || min_y.wrapping_mul(256) != b.min_y
+            || max_x.wrapping_mul(256).wrapping_add(255) != b.max_x
+            || max_y.wrapping_add(256 + 255) != b.max_y;
+        self.bounds = super::world_map_renderer::WorldMapBounds {
+            min_x: min_x.wrapping_mul(256),
+            min_y: min_y.wrapping_mul(256),
+            max_x: max_x.wrapping_mul(256).wrapping_add(255),
+            max_y: max_y.wrapping_mul(256).wrapping_add(255),
+        };
+        if changed && self.has_data() {
+            self.api_reset_view();
+        }
+    }
+
+    /// The end of zombie.worldMap.UIWorldMapV1.addData and addImages: the first data, or the first images, of a map
+    /// with a size give the renderer its map (even when nothing was added) and reset the view.
+    pub fn api_first_added(&mut self, had: bool, ui: UiRect) {
+        if !had && ui.width > 0.0 && ui.height > 0.0 {
+            self.set_map_from(ui);
             self.api_reset_view();
         }
     }
@@ -421,22 +451,31 @@ impl UIWorldMap {
     }
 }
 
-/// A UIWorldMap as a Lua value: its UIElement part, its own fields and the UIWorldMapV3 object its `apiV3` field
-/// holds (one per map: getAPI and getAPIv3 return it).
+/// A UIWorldMap as a Lua value: its UIElement part, its own fields and its three API objects (one of each per map).
 pub struct UIWorldMapObject {
     pub element: UIElementObject,
     pub map: RefCell<UIWorldMap>,
-    pub api_v3: Rc<UIWorldMapV3Object>,
+    /// `apiV1`, `apiV2` and `apiV3`
+    pub apis: [Rc<UIWorldMapApi>; 3],
+    /// zombie.worldMap.UIWorldMap.style
+    pub style: Rc<super::styles::WorldMapStyle>,
 }
 
 impl UIWorldMapObject {
-    /// `new UIWorldMap(table)` with its `apiV3 = new UIWorldMapV3(this)`.
+    /// `new UIWorldMap(table)` with its `apiV1`, `apiV2` and `apiV3` over itself
     pub fn new(table: Option<TableRef>) -> Rc<UIWorldMapObject> {
         let (element, map) = UIWorldMap::new(table);
         Rc::new_cyclic(|me| UIWorldMapObject {
             element: UIElementObject(RefCell::new(element)),
             map: RefCell::new(map),
-            api_v3: Rc::new(UIWorldMapV3Object { ui: me.clone() }),
+            apis: [1, 2, 3].map(|version| {
+                Rc::new(UIWorldMapApi {
+                    ui: me.clone(),
+                    version,
+                    style: Default::default(),
+                })
+            }),
+            style: Default::default(),
         })
     }
 }
@@ -457,19 +496,34 @@ impl Userdata for UIWorldMapObject {
     }
 }
 
-/// zombie.worldMap.UIWorldMapV3 (with UIWorldMapV2 and UIWorldMapV1 above it): the API object over a UIWorldMap
-/// (`ui`; its `renderer` is the map's).
-pub struct UIWorldMapV3Object {
+/// zombie.worldMap.UIWorldMapV1, UIWorldMapV2 or UIWorldMapV3 (each extends the one before): the API object over a
+/// UIWorldMap (`ui`; its `renderer` is the map's).
+pub struct UIWorldMapApi {
     pub ui: Weak<UIWorldMapObject>,
+    /// 1, 2 or 3
+    pub version: u8,
+    /// `styleV1` of V1 and V2, `styleV2` of V3: made by the first getStyleAPI
+    pub style: std::cell::OnceCell<Rc<crate::zombie::lua::exposed_map_style::StyleObject>>,
 }
 
-impl Userdata for UIWorldMapV3Object {
+impl UIWorldMapApi {
+    fn class_name(&self) -> &'static str {
+        match self.version {
+            1 => "zombie.worldMap.UIWorldMapV1",
+            2 => "zombie.worldMap.UIWorldMapV2",
+            _ => "zombie.worldMap.UIWorldMapV3",
+        }
+    }
+}
+
+impl Userdata for UIWorldMapApi {
     fn class(&self) -> &'static JavaClass {
-        class_named("zombie.worldMap.UIWorldMapV3")
+        class_named(self.class_name())
     }
     fn java_to_string(&self) -> String {
         format!(
-            "zombie.worldMap.UIWorldMapV3@{:x}",
+            "{}@{:x}",
+            self.class_name(),
             crate::zombie::lua::exposed_methods::hash(self)
         )
     }

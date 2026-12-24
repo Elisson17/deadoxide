@@ -49,8 +49,8 @@ pub(super) fn next_bool(s: &Js, inv_probability: i32) -> Result<bool, Fail> {
         .next_bool(inv_probability))
 }
 
-/// `getContainer().getParent()` as the character whose inventory holds the item (InventoryItem.getOwner, getPlayer).
-pub(super) fn owner(u: &Value) -> Result<Option<Rc<IsoPlayerObject>>, Fail> {
+/// `getContainer().getParent()` as the character whose inventory holds the item (InventoryItem.getOwner).
+pub(in crate::zombie::lua) fn owner(u: &Value) -> Result<Option<Rc<IsoPlayerObject>>, Fail> {
     let c = container_of(item_of(u)?)?;
     Ok(c.and_then(|c| {
         c.as_any()
@@ -71,7 +71,7 @@ pub(in crate::zombie::lua) fn script<R>(
 // ---- sharpness and head condition (the AttributeContainer component) ----
 
 /// InventoryItem.hasSharpness
-pub(super) fn has_sharpness(u: &Value) -> Result<bool, Fail> {
+pub(in crate::zombie::lua) fn has_sharpness(u: &Value) -> Result<bool, Fail> {
     Ok(attributes(u)?.sharpness.is_some())
 }
 
@@ -81,7 +81,7 @@ pub(super) fn has_head_condition(u: &Value) -> Result<bool, Fail> {
 }
 
 /// InventoryItem.getMaxSharpness
-pub(super) fn max_sharpness(u: &Value) -> Result<f32, Fail> {
+pub(in crate::zombie::lua) fn max_sharpness(u: &Value) -> Result<f32, Fail> {
     read_item(u, |i| {
         let a = Attributes::of(i);
         Ok(match (a.sharpness, a.head_condition) {
@@ -93,7 +93,7 @@ pub(super) fn max_sharpness(u: &Value) -> Result<f32, Fail> {
 }
 
 /// InventoryItem.getSharpness: one above the maximum is lowered to it for good.
-pub(super) fn sharpness(u: &Value) -> Result<f32, Fail> {
+pub(in crate::zombie::lua) fn sharpness(u: &Value) -> Result<f32, Fail> {
     let Some(v) = attributes(u)?.sharpness else {
         return Ok(0.0);
     };
@@ -125,7 +125,7 @@ pub(super) fn set_sharpness(u: &Value, mut value: f32) -> Result<(), Fail> {
 }
 
 /// InventoryItem.setSharpnessFrom
-pub(super) fn set_sharpness_from(u: &Value, other: &Value) -> Result<(), Fail> {
+pub(in crate::zombie::lua) fn set_sharpness_from(u: &Value, other: &Value) -> Result<(), Fail> {
     if has_sharpness(u)? && has_sharpness(other)? {
         set_sharpness(u, sharpness(other)?)?;
     }
@@ -179,7 +179,7 @@ pub(super) fn set_head_condition_from_condition(
 }
 
 /// InventoryItem.setConditionFromHeadCondition
-pub(super) fn set_condition_from_head_condition(
+pub(in crate::zombie::lua) fn set_condition_from_head_condition(
     s: &Js,
     t: &mut KahluaThread,
     u: &Value,
@@ -223,13 +223,13 @@ pub(super) fn set_times_head_repaired(u: &Value, v: i32) -> Result<(), Fail> {
 // ---- condition ----
 
 /// (getCondition, getConditionMax)
-pub(super) fn conditions(u: &Value) -> Result<(i32, i32), Fail> {
+pub(in crate::zombie::lua) fn conditions(u: &Value) -> Result<(i32, i32), Fail> {
     read_item(u, |i| Ok((i.condition, i.condition_max)))
 }
 
 /// InventoryItem.setCondition(int, boolean) with doBreakSound, doDamagedSound and onBreak; Clothing.setCondition(int)
 /// (the one with sound) also takes a broken garment off.
-pub(super) fn set_condition(
+pub(in crate::zombie::lua) fn set_condition(
     s: &Js,
     t: &mut KahluaThread,
     u: &Value,
@@ -247,7 +247,7 @@ pub(super) fn set_condition(
     };
     if do_sound && old > 0 && condition < old {
         let broken = if condition <= 0 {
-            sound("breakSound")?
+            crate::zombie::lua::item_fields::break_sound(s, u)?.filter(|v| !v.trim().is_empty())
         } else {
             None
         };
@@ -255,7 +255,8 @@ pub(super) fn set_condition(
             Some(v) => Some(v),
             None => sound("damagedSound")?,
         };
-        if let (Some(file), Some(p)) = (file, owner(u)?) {
+        let player = crate::zombie::lua::item_fields::player(u)?;
+        if let (Some(file), Some(p)) = (file, player) {
             crate::zombie::lua::timed_action::play_sound(s, &p, file)?;
         }
     }
@@ -282,7 +283,11 @@ pub(super) fn set_condition(
 }
 
 /// InventoryItem.onBreak: the script's OnBreak function with the item and the character that holds it
-fn on_break(s: &Js, t: &mut KahluaThread, u: &Value) -> Result<(), Fail> {
+pub(in crate::zombie::lua) fn on_break(
+    s: &Js,
+    t: &mut KahluaThread,
+    u: &Value,
+) -> Result<(), Fail> {
     let Some(name) = script(s, u, |_, i| script_str(i, "onBreak").map(str::to_string))? else {
         return Ok(());
     };
@@ -290,13 +295,15 @@ fn on_break(s: &Js, t: &mut KahluaThread, u: &Value) -> Result<(), Fail> {
         let user = owner(u)?.map_or(Object::Nil, |p| {
             crate::zombie::lua::exposed_player::object(&p)
         });
+        let asked = s.state.world_requests.borrow().len();
         call_void(t, &f, &[Object::Userdata(u.clone()), user])?;
+        crate::zombie::lua::floor_items::refresh_added(s, asked)?;
     }
     Ok(())
 }
 
 /// InventoryItem.setConditionFrom
-pub(super) fn set_condition_from(
+pub(in crate::zombie::lua) fn set_condition_from(
     s: &Js,
     t: &mut KahluaThread,
     u: &Value,
@@ -347,7 +354,7 @@ fn reduce_sharpness(s: &Js, t: &mut KahluaThread, u: &Value) -> Result<(), Fail>
 }
 
 /// InventoryItem.getConditionLowerChance
-pub(super) fn condition_lower_chance(s: &Js, u: &Value) -> Result<i32, Fail> {
+pub(in crate::zombie::lua) fn condition_lower_chance(s: &Js, u: &Value) -> Result<i32, Fail> {
     script(s, u, |_, i| script_int(i, "conditionLowerChance"))
 }
 
@@ -414,7 +421,7 @@ pub(super) fn maintenance_mod_of(s: &Js, u: &Value, p: &Rc<IsoPlayerObject>) -> 
 }
 
 /// InventoryItem.sharpnessCheck(int, float, boolean, boolean)
-pub(super) fn sharpness_check(
+pub(in crate::zombie::lua) fn sharpness_check(
     s: &Js,
     t: &mut KahluaThread,
     u: &Value,
@@ -467,7 +474,7 @@ fn head_condition_check(
 }
 
 /// InventoryItem.damageCheck(int, float, boolean, boolean)
-pub(super) fn damage_check(
+pub(in crate::zombie::lua) fn damage_check(
     s: &Js,
     t: &mut KahluaThread,
     u: &Value,
@@ -906,7 +913,11 @@ fn user_add_item(s: &Js, t: &mut KahluaThread, existing: &Value, new: &Value) ->
 }
 
 /// zombie.inventory.ItemUser.RemoveItem: off the floor, or off the body and out of its container
-pub(super) fn user_remove_item(s: &Js, t: &mut KahluaThread, u: &Value) -> Result<(), Fail> {
+pub(in crate::zombie::lua) fn user_remove_item(
+    s: &Js,
+    t: &mut KahluaThread,
+    u: &Value,
+) -> Result<(), Fail> {
     let container = container_of(item_of(u)?)?;
     if let Some(w) = lies_on(u)? {
         crate::zombie::lua::floor_items::transmit_remove(s, t, &w)?;

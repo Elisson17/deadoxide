@@ -205,8 +205,8 @@ public final class LuaItemsProbe {
         PlayerInitProbe.seed(1L);
         player.load(ByteBuffer.wrap(data), IsoWorld.getWorldVersion());
 
-        if (args[2].contains("luatreatment") || args[2].contains("luacraft")) {
-            // in the world (isExistInTheWorld), or no treatment gives experience
+        if (args[2].contains("luatreatment") || args[2].contains("luacraft") || args[2].contains("luabreak")) {
+            // in the world (isExistInTheWorld), or no treatment gives experience; a broken item's pieces fall on the square
             player.square = zombie.iso.IsoGridSquare.getNew(IsoCell.getInstance(), null, (int) player.getX(), (int) player.getY(), (int) player.getZ());
             player.square.getMovingObjects().add(player);
         }

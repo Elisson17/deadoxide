@@ -10,19 +10,20 @@ use std::rc::Rc;
 use super::exposed_doors::WorldRequest;
 use super::exposed_inventory_item::write_item;
 use super::exposed_methods::{
-    bool_arg, float_arg, npe, ret, ret_bool, ret_float, ret_int, this, want_args,
+    bool_arg, float_arg, npe, object_to_string, ret, ret_bool, ret_float, ret_int, string_arg,
+    this, want_args,
 };
 use super::exposed_player::{
     player_receiver, square_arg, square_xyz, with_tables, GridSquareObject, IsoPlayerObject,
     MapObjectObject,
 };
-use super::exposer::{Fail, Imp, JavaStatics};
+use super::exposer::{Fail, Imp, JavaObject, JavaStatics};
 use super::item_place::{add_item, do_remove_item, item_of, not_ported, read_item};
 use super::world_init_host::ChunkTables;
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
 use crate::se::krka::kahlua::vm::object::{Object, Userdata};
-use crate::zombie::inventory::inventory_item::InventoryItem;
+use crate::zombie::inventory::inventory_item::{InventoryItem, ItemKind};
 use crate::zombie::inventory::inventory_item_factory::InventoryItemFactory;
 use crate::zombie::iso::chunk_save::{ClassSave, ObjectSave, WorldInventorySave};
 use crate::zombie::iso::iso_grid_square::GetSquare;
@@ -377,10 +378,101 @@ fn grid_square(u: &Rc<dyn Userdata>) -> Result<&GridSquareObject, Fail> {
     u.as_any().downcast_ref().ok_or_else(npe)
 }
 
+/// IsoGridSquare.AddWorldInventoryItem(String, float, float, float, boolean, boolean). Without a render square's
+/// chunk to invalidate; `transmitCompleteItemToClients` and SynchSpawn send nothing in singleplayer.
+fn add_type(
+    s: &Rc<JavaStatics>,
+    t: &mut KahluaThread,
+    cf: &FrameRef,
+    n: i32,
+    item_type: &str,
+) -> super::exposer::Ret {
+    let auto_age = match n {
+        5 => true,
+        6 => bool_arg(cf, 5)?,
+        _ => {
+            want_args(n, true, 6)?;
+            bool_arg(cf, 6)?;
+            bool_arg(cf, 5)?
+        }
+    };
+    let offset = (float_arg(cf, 2)?, float_arg(cf, 3)?, float_arg(cf, 4)?);
+    let u = square(cf)?;
+    let Some(item) = super::new_game_player::create_item(s, t, item_type)? else {
+        return ret(cf, Object::Nil);
+    };
+    if auto_age && matches!(item.kind, ItemKind::Food(..)) {
+        return Err(not_ported("Food.setAutoAge"));
+    }
+    let item = super::item_place::loose_item(item)?;
+    add_world_inventory_item(s, grid_square(&u)?, &item, offset)?;
+    ret(cf, Object::Userdata(item))
+}
+
+/// The ground items asked for since `from` as they are now: a script goes on changing the item it put down (in the
+/// original the world holds the same object).
+pub(super) fn refresh_added(s: &Rc<JavaStatics>, from: usize) -> Result<(), Fail> {
+    let mut requests = s.state.world_requests.borrow_mut();
+    for r in requests.iter_mut().skip(from) {
+        let WorldRequest::AddFloorItem { at, save } = r else {
+            continue;
+        };
+        let (x, y, z) = *at;
+        let ClassSave::WorldInventory(w) = &mut save.class else {
+            continue;
+        };
+        let Some(id) = w.item.as_ref().map(|i| i.id) else {
+            continue;
+        };
+        let list = super::exposed_player::square_object(&s.state, x, y, z).objects(s)?;
+        for o in list.0.borrow().iter() {
+            let Object::Userdata(u) = o else { continue };
+            let Some(o) = u.as_any().downcast_ref::<MapObjectObject>() else {
+                continue;
+            };
+            let Some(item) = o.floor_item.borrow().clone() else {
+                continue;
+            };
+            let now = read_item(&item, |i| Ok(i.clone()))?;
+            if now.id != id {
+                continue;
+            }
+            w.raw_item = with_factory(s, |factory| now.save_changed(factory))?;
+            w.item = Some(now);
+            // the session's own square, which the next object read from it comes from
+            let grid = s.state.world_grid.borrow().clone().ok_or_else(npe)?;
+            let mut grid = grid.borrow_mut();
+            let q = grid.square_mut((x, y, z)).ok_or_else(npe)?;
+            let mine = q.objects.get_mut(o.index.get()).ok_or_else(npe)?;
+            if let Some(v) = mine.save.as_mut() {
+                if let ClassSave::WorldInventory(v) = &mut v.class {
+                    v.item.clone_from(&w.item);
+                    v.raw_item.clone_from(&w.raw_item);
+                }
+            }
+            break;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn square_method(name: &str) -> Option<Imp> {
     Some(match name {
-        // IsoGridSquare.AddWorldInventoryItem (InventoryItem, x, y, height[, transmit]): the item. NOT PORTED: a type
+        // IsoGridSquare.AddWorldInventoryItem (InventoryItem, x, y, height[, transmit]): the item; (type or ItemKey, x,
+        // y, height[, autoAge[, synchSpawn]]): a new item, or null
         "AddWorldInventoryItem" => |s, t, cf, n| {
+            let item_type = match cf.get(1) {
+                Object::String(_) => string_arg(cf, 1)?,
+                Object::Userdata(u) => u
+                    .as_any()
+                    .downcast_ref::<JavaObject>()
+                    .filter(|o| o.class.name == "zombie.scripting.objects.ItemKey")
+                    .and_then(object_to_string),
+                _ => None,
+            };
+            if let Some(item_type) = item_type {
+                return add_type(s, t, cf, n, &item_type);
+            }
             if n != 5 {
                 want_args(n, true, 5)?;
                 bool_arg(cf, 5)?;
@@ -389,7 +481,7 @@ pub(super) fn square_method(name: &str) -> Option<Imp> {
             let item = match cf.get(1) {
                 Object::Userdata(u) => u,
                 Object::Nil => return Err(npe()),
-                _ => return Err(not_ported("IsoGridSquare.AddWorldInventoryItem of a type")),
+                _ => return Err(npe()),
             };
             let offset = (float_arg(cf, 2)?, float_arg(cf, 3)?, float_arg(cf, 4)?);
             if let Err(e) = add_world_inventory_item(s, grid_square(&u)?, &item, offset) {
@@ -448,6 +540,29 @@ pub(super) fn player_method(name: &str) -> Option<Imp> {
             want_args(n, true, 0)?;
             player_receiver(cf)?;
             ret_bool(cf, false)
+        },
+        // IsoPlayer.isAttacking: `attackType` is not NONE. PLACEHOLDER: always false here, the swing lives in the
+        // client's controller (`player_controller.rs`), which does not tell the session
+        "isAttacking" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player_receiver(cf)?;
+            ret_bool(cf, false)
+        },
+        // IsoGameCharacter.playDropItemSound
+        "playDropItemSound" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let p = super::timed_action::character_arg(cf, 0)?;
+            let Object::Userdata(_) = cf.get(1) else {
+                return ret_int(cf, 0);
+            };
+            let item = super::exposed_inventory_item::item_arg(cf, 1)?;
+            let bag = read_item(&item, |i| Ok(matches!(i.kind, ItemKind::Container(_))))?;
+            let sound = super::item_fields::drop_sound(s, &item)?;
+            let id = match sound.or_else(|| bag.then(|| "DropBag".into())) {
+                Some(v) => super::timed_action::play_sound(s, &p, v)?,
+                None => 0,
+            };
+            ret(cf, Object::Number(id as f64))
         },
         _ => return None,
     })

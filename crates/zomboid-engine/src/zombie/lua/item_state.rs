@@ -150,7 +150,12 @@ fn list_or_nil(v: Option<Vec<String>>) -> Object {
 }
 
 /// Item.getSoundByID and InventoryItem.playSoundOnPlayer, of a carried item. A HandWeapon's is its light part's.
-fn activation_sound(s: &Rc<JavaStatics>, cf: &FrameRef, n: i32, id: &str) -> super::exposer::Ret {
+pub(super) fn activation_sound(
+    s: &Rc<JavaStatics>,
+    cf: &FrameRef,
+    n: i32,
+    id: &str,
+) -> super::exposer::Ret {
     want_args(n, true, 0)?;
     let u = item_arg(cf, 0)?;
     let sound = with_script_and_all(s, &u, |i, script, _| {
