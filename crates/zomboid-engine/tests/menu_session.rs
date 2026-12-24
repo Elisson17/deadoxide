@@ -1793,6 +1793,22 @@ fn inventory_windows_draw_and_the_pause_menu_dims_the_world() {
     )
     .expect("the icon of a paper");
     s.take_world_requests();
+    // the blade of a broken machete is saved on the ground with the condition the script gives it after the fall
+    s.run_lua(
+        "local machete = getPlayer():getInventory():AddItem('Base.Machete')
+         machete:setCondition(0) assert(machete:getContainer() == nil)",
+    )
+    .expect("a machete broken");
+    let broken = s.take_world_requests();
+    let [WorldRequest::AddFloorItem { save, .. }] = &broken[..] else {
+        panic!("{broken:?}");
+    };
+    let ClassSave::WorldInventory(w) = &save.class else {
+        panic!("{save:?}");
+    };
+    let blade = w.item.as_ref().expect("the blade");
+    assert_eq!(blade.full_type, "Base.MacheteBlade_NoTang");
+    assert_eq!((blade.condition, blade.condition_max), (0, 13));
     // the search mode's manager was made for the player, which looks its traits up by name
     s.run_lua(
         "assert(CharacterTrait.get(ResourceLocation.of('base:slowreader')) == CharacterTrait.SLOW_READER)

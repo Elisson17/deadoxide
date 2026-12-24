@@ -34,6 +34,34 @@ use crate::zombie::scripting::item::Item as ScriptItem;
 use crate::zombie::scripting::objects::resource_location::ResourceLocation;
 use crate::zombie::scripting::script_manager::ScriptManager;
 
+/// InventoryItem.getDropSound
+pub(super) fn drop_sound(s: &Rc<JavaStatics>, u: &Value) -> Result<Option<String>, Fail> {
+    let ty = read_item(u, |i| Ok(i.full_type.clone()))?;
+    let short = ty.rsplit('.').next().unwrap_or("");
+    if short.eq_ignore_ascii_case("CorpseAnimal") {
+        return Err(not_ported("getDropSound of an animal's corpse"));
+    }
+    script_text(s, u, "dropSound")
+}
+
+/// setBloodLevel: HandWeapon's within 0..1, Clothing's within 0..100, nothing for the others. NOT PORTED: a bag's
+fn set_blood_level(u: &Value, level: f32) -> Ret {
+    let bag = ops::write(u, |i| {
+        match &mut i.kind {
+            // Math.max(0.0F, Math.min(1.0F, level))
+            ItemKind::Weapon(w) => w.blood_level = level.clamp(0.0, 1.0),
+            ItemKind::Clothing(c, _) => c.blood_level = Some(level.clamp(0.0, 100.0)),
+            ItemKind::Container(_) => return true,
+            _ => {}
+        }
+        false
+    })?;
+    if bag {
+        return Err(not_ported("InventoryContainer.setBloodLevel"));
+    }
+    Ok(0)
+}
+
 const AMMO_TYPE: &str = "zombie.scripting.objects.AmmoType";
 const MODEL_KEY: &str = "zombie.scripting.objects.ModelKey";
 const RELOAD_TYPE: &str = "zombie.scripting.objects.WeaponReloadType";
@@ -240,7 +268,9 @@ fn set_model(cf: &FrameRef, n: i32, key: &str) -> Ret {
 }
 
 /// InventoryItem.getPlayer: the character of the outermost container, else getOwner
-fn player(u: &Value) -> Result<Option<Rc<super::exposed_player::IsoPlayerObject>>, Fail> {
+pub(super) fn player(
+    u: &Value,
+) -> Result<Option<Rc<super::exposed_player::IsoPlayerObject>>, Fail> {
     if let Some(c) = outermost_container(u)? {
         if let Some(p) = character_of(&c)? {
             return Ok(Some(p));
@@ -520,18 +550,30 @@ fn base_method(class: &str, name: &str) -> Option<Imp> {
         // InventoryItem.getDropSound: an animal corpse's own sound is NOT PORTED
         "getDropSound" => |s, _, cf, n| {
             want_args(n, true, 0)?;
-            let u = item_arg(cf, 0)?;
-            let ty = read_item(&u, |i| Ok(i.full_type.clone()))?;
-            if ty
-                .rsplit('.')
-                .next()
-                .unwrap_or("")
-                .eq_ignore_ascii_case("CorpseAnimal")
-            {
-                return Err(not_ported("getDropSound of an animal's corpse"));
-            }
-            let v = script_text(s, &u, "dropSound")?;
+            let v = drop_sound(s, &item_arg(cf, 0)?)?;
             ret_str(cf, v.as_deref())
+        },
+        // InventoryItem.copyBloodLevelFrom: setBloodLevel(item.getBloodLevel())
+        "copyBloodLevelFrom" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let level = read_item(&item_arg(cf, 1)?, super::transfer::blood_level)?;
+            set_blood_level(&item_arg(cf, 0)?, level)
+        },
+        "setBloodLevel" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            set_blood_level(&item_arg(cf, 0)?, float_arg(cf, 1)?)
+        },
+        // InventoryItem.SynchSpawn: both of its messages are a server's
+        "SynchSpawn" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            item_arg(cf, 0)?;
+            Ok(0)
+        },
+        // InventoryItem.Remove: ItemUser.RemoveItem
+        "Remove" => |s, t, cf, n| {
+            want_args(n, true, 0)?;
+            ops::user_remove_item(s, t, &item_arg(cf, 0)?)?;
+            Ok(0)
         },
         "getPlaceOneSound" => text!("placeOneSound"),
         "getPlaceMultipleSound" => text!("placeMultipleSound"),

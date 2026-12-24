@@ -49,7 +49,7 @@ pub(super) fn next_bool(s: &Js, inv_probability: i32) -> Result<bool, Fail> {
         .next_bool(inv_probability))
 }
 
-/// `getContainer().getParent()` as the character whose inventory holds the item (InventoryItem.getOwner, getPlayer).
+/// `getContainer().getParent()` as the character whose inventory holds the item (InventoryItem.getOwner).
 pub(in crate::zombie::lua) fn owner(u: &Value) -> Result<Option<Rc<IsoPlayerObject>>, Fail> {
     let c = container_of(item_of(u)?)?;
     Ok(c.and_then(|c| {
@@ -255,7 +255,8 @@ pub(in crate::zombie::lua) fn set_condition(
             Some(v) => Some(v),
             None => sound("damagedSound")?,
         };
-        if let (Some(file), Some(p)) = (file, owner(u)?) {
+        let player = crate::zombie::lua::item_fields::player(u)?;
+        if let (Some(file), Some(p)) = (file, player) {
             crate::zombie::lua::timed_action::play_sound(s, &p, file)?;
         }
     }
@@ -294,7 +295,9 @@ pub(in crate::zombie::lua) fn on_break(
         let user = owner(u)?.map_or(Object::Nil, |p| {
             crate::zombie::lua::exposed_player::object(&p)
         });
+        let asked = s.state.world_requests.borrow().len();
         call_void(t, &f, &[Object::Userdata(u.clone()), user])?;
+        crate::zombie::lua::floor_items::refresh_added(s, asked)?;
     }
     Ok(())
 }
@@ -899,7 +902,11 @@ fn user_add_item(s: &Js, t: &mut KahluaThread, existing: &Value, new: &Value) ->
 }
 
 /// zombie.inventory.ItemUser.RemoveItem: off the floor, or off the body and out of its container
-pub(super) fn user_remove_item(s: &Js, t: &mut KahluaThread, u: &Value) -> Result<(), Fail> {
+pub(in crate::zombie::lua) fn user_remove_item(
+    s: &Js,
+    t: &mut KahluaThread,
+    u: &Value,
+) -> Result<(), Fail> {
     let container = container_of(item_of(u)?)?;
     if let Some(w) = lies_on(u)? {
         crate::zombie::lua::floor_items::transmit_remove(s, t, &w)?;
