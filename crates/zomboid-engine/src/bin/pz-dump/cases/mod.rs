@@ -84,6 +84,7 @@ cases! {
     luasupers,
     luavm,
     mannequin,
+    mapclipper,
     mapmeta,
     mapmetasave,
     mapver,
