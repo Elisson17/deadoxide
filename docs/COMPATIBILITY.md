@@ -4459,7 +4459,7 @@ Still printed, or a gap without a line of its own:
   session it is written.
 
 Checks of the three merged branches and of this one: the 224 oracle cases ran on `b5f5c8e8`, 222 identical; `fdlibm` (a HotSpot
-difference) and `luagame` (the Java's last digit, line 11) are the known two. Tests of engine, scene, client and content pass, clippy has no finding;
+difference) and `luagame` (the Java's last digit, line 11) are the known two (`luagame` was identical in the next run, on the merged code). Tests of engine, scene, client and content pass, clippy has no finding;
 `zomboid-lua` has its 2 known failures (42.21 text). The ignored tests, run by hand: engine 40 passed and 6 failed, client 28 and 17, scene 24 and
 8, content 1 and 3. Most failures lack a fixture or an environment variable; UNKNOWN for `actual_detachable_semiauto_families_and_native_roundtrip`,
 `actual_pistol_rounds_and_magazine_conservation`, `real_window_material_factory` and `real_reported_door_interactions` (written for 42.21, the cause was

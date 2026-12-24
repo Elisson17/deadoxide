@@ -15,11 +15,11 @@
     "weightsPreservedFromPreviousPanel": true
   },
   "engine": {
-    "classesTouched": 2720,
+    "classesTouched": 2726,
     "classes": 3322,
-    "methodsCited": 5318,
+    "methodsCited": 5416,
     "methods": 44634,
-    "methodPercent": 11.91,
+    "methodPercent": 12.13,
     "oracleCases": [
       "actioncontext.linux",
       "actioncontext.windows",
@@ -153,6 +153,7 @@
       "luaitems.windows",
       "luaload.linux",
       "luaload.windows",
+      "luamenu.windows",
       "luaos.linux",
       "luaos.windows",
       "luaserver.linux",
