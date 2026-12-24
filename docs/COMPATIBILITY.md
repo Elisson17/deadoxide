@@ -4569,7 +4569,10 @@ looted, dropped, moved, opened or killed there is in the save. The menu starts a
   original adds loot to it.
 - Test (`persist_worldgen.rs`, `a_continued_game_fills_the_edge_of_the_last_one`): a world is made and left, continued two chunks further east, and the
   containers of the old edge have loot; those filled before, one emptied by the player among them, keep their bytes; a third load finds the same.
-- Checks: the tests of scene and client pass. `chunksave` and `chunkresave` were not repeated yet with this change (the engine is untouched).
+- Checks: the tests of scene and client pass (run 2026-12-24).
+- NÃO RODADO with this change: `sh tools/oracle.sh chunksave` and `sh tools/oracle.sh chunkresave` (the engine is untouched), and whether the original
+  reads a save whose edge the port filled: `PZ_EDGE_OUT=<new folder> cargo test --release -p zomboid-scene --test persist_worldgen edge_of`, then
+  `PZ_RESAVE_SAVE=<that folder> sh tools/oracle.sh chunkresave`.
 
 ## Java functions the Lua calls: roles, item fields, the map's styles (2026-12-24, branch `feat/lua-api`)
 
