@@ -349,6 +349,7 @@ impl App {
         if let Some((zoom, camera)) = crate::view_options::take_view() {
             self.session.follow_view(zoom, camera);
         }
+        *self.session.lm.statics.state.square_vis.borrow_mut() = crate::session_ui::square_vis();
         self.session.follow_doors(&crate::session_ui::take_doors());
         if let Some((under, seen)) = crate::session_ui::take_pick() {
             self.session.follow_pick(under, seen);

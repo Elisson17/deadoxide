@@ -321,6 +321,12 @@ pub fn global(name: &str) -> Option<Imp> {
             want_args(n, false, 0)?;
             ret(cf, instance(s))
         },
+        // LuaManager.GlobalObject.getOnlinePlayers: a new empty ArrayList in single player
+        "getOnlinePlayers" => |_, _, cf, n| {
+            want_args(n, false, 0)?;
+            let list = super::exposed_methods::ArrayListObject(RefCell::new(Vec::new()));
+            ret(cf, super::exposed_methods::ud(Rc::new(list)))
+        },
         // LuaManager.GlobalObject.getClimateManager: `ClimateManager.getInstance()`
         "getClimateManager" => |s, _, cf, n| {
             want_args(n, false, 0)?;
@@ -363,6 +369,12 @@ pub fn global(name: &str) -> Option<Imp> {
 /// The static methods this module owns.
 pub fn static_method(class: &str, name: &str) -> Option<Imp> {
     Some(match (class, name) {
+        // zombie.iso.objects.RainManager.isRaining: `ClimateManager.getInstance().isRaining()`
+        ("zombie.iso.objects.RainManager", "isRaining") => |s, _, cf, n| {
+            want_args(n, false, 0)?;
+            let raining = with_climate(s, |c| c.is_raining()).map_err(super::exposed_ui::box_fail)?;
+            ret_bool(cf, raining)
+        },
         // zombie.GameTime.getInstance: `instance`
         (GAME_TIME, "getInstance") => |s, _, cf, n| {
             want_args(n, false, 0)?;

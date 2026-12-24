@@ -1906,6 +1906,7 @@ impl Gfx {
                 },
                 time_ms,
             );
+            session_ui::set_square_vis(self.cutaway.light_map());
             if let Some(d) = self.world_depth.as_mut() {
                 d.apply_cutaway(&self.cutaway, &changed);
                 d.apply_lighting(

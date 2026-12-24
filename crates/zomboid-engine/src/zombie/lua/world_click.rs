@@ -475,8 +475,8 @@ pub(super) fn square_method(name: &str) -> Option<Imp> {
             let b = super::exposed_doors::between(s, cf, |a, b, g| a.is_something_to(b, g))?;
             ret_bool(cf, b)
         },
-        // IsoGridSquare.isSeen(playerIndex): what the world scene's lighting has marked seen
-        "isSeen" => |s, _, cf, n| {
+        // IsoGridSquare.isSeen and getSeen(playerIndex): what the world scene's lighting has marked seen
+        "isSeen" | "getSeen" => |s, _, cf, n| {
             want_args(n, true, 1)?;
             int_arg(cf, 1)?;
             let at = square_xyz(cf)?;
