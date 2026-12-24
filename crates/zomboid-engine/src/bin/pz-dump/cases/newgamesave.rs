@@ -152,10 +152,15 @@ fn newgamesave(scratch: &Path, source: &Path, source_db: &Path) -> Result<String
         let _ = write!(out, "{byte:02x}");
     }
     out.push('\n');
+    // the probe never calls StashSystem.init: allStashes is null
+    let no_stashes = MapMeta {
+        stash_system: None,
+        ..MapMeta::default()
+    };
     let mut grid = IsoMetaGrid::default();
     grid.create_step1(Path::new("."), &[], (0, 0, 1, 1))?;
     let mut buffer = ByteBufferWriter::new();
-    grid.save_single_player(&MapMeta::default(), &mut buffer)?;
+    grid.save_single_player(&no_stashes, &mut buffer);
     let bytes = buffer.bytes();
     let meta_dir = scratch.join("rust-mapmeta-empty");
     std::fs::create_dir_all(&meta_dir).map_err(|e| e.to_string())?;
@@ -196,7 +201,7 @@ fn newgamesave(scratch: &Path, source: &Path, source_db: &Path) -> Result<String
     cell.buildings.push(BuildingRef(1));
     grid.set_cell(0, cell);
     let mut buffer = ByteBufferWriter::new();
-    grid.save_single_player(&MapMeta::default(), &mut buffer)?;
+    grid.save_single_player(&no_stashes, &mut buffer);
     let bytes = buffer.bytes();
     let meta_dir = scratch.join("rust-mapmeta-populated");
     std::fs::create_dir_all(&meta_dir).map_err(|e| e.to_string())?;

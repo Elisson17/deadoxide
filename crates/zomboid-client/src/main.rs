@@ -3326,7 +3326,9 @@ impl App {
                 dir,
                 &state.world.scripts,
                 player,
-            ) {
+            )
+            .and_then(|()| new_game_save::save_meta_grid(dir, &state.world.meta_grid))
+            {
                 Ok(()) => log::info!("saved the player"),
                 Err(e) => {
                     log::error!("the player was not saved: {e}");

@@ -1,10 +1,10 @@
-//! zombie.world.WorldDictionary: initialization and save of a new world's registry.
+//! zombie.world.WorldDictionary: a world's registry, made or read, over the loaded scripts.
 
 use std::path::Path;
 
-use super::dictionary_data::DictionaryData;
+use super::dictionary_data::{DictionaryData, LoadInfo};
 use super::version_hash::VersionHash;
-use super::world_dictionary_logger;
+use super::world_dictionary_logger::{self, Info, WorldDictionaryLogger};
 use crate::zombie::erosion::erosion_regions::ErosionRegions;
 use crate::zombie::erosion::season::erosion_ice_queen::ErosionIceQueen;
 use crate::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager;
@@ -30,45 +30,6 @@ pub fn collect_erosion_object_names() -> Vec<String> {
     names
 }
 
-/// zombie.world.WorldDictionary.init up to `data.parseObjectNameLoadList`: parse the vanilla item and entity load lists
-/// gathered by ScriptManager.Load, then ErosionRegions' object names.
-fn register_items_entities_objects(scripts: &ScriptManager) -> Result<DictionaryData, String> {
-    let mut data = DictionaryData::new_empty();
-    register_items_entities_objects_in(&mut data, scripts)?;
-    Ok(data)
-}
-
-fn register_items_entities_objects_in(
-    data: &mut DictionaryData,
-    scripts: &ScriptManager,
-) -> Result<(), String> {
-    register_vanilla_items(data, scripts)?;
-    data.register_entity_load_list(&scripts.entity_parse_order)?;
-    data.register_object_name_load_list(&collect_erosion_object_names());
-    Ok(())
-}
-
-/// StringDictionary.parseRegisters, then ScriptsDictionary.parseRegisters
-fn parse_registers(data: &mut DictionaryData, scripts: &ScriptManager) -> Result<(), String> {
-    data.register_string_load_list("Generic", &[])?;
-    let (sprite_configs, overlay_configs) = script_register_lists(scripts);
-    data.register_script_load_list("SpriteConfigs", &sprite_configs)?;
-    data.register_script_load_list("SpriteOverlayConfigs", &overlay_configs)
-}
-
-/// zombie.world.WorldDictionary.init over a save that has its `WorldDictionary.bin`: loaded, then every list parsed
-/// again. The loaded scripts registering nothing new leaves the files as they are (the original writes the same bytes,
-/// and logs nothing: `Log.Info` and the comments do not count as changes). `false` when the scripts differ from the
-/// dictionary's: writing it back, with its log of new and obsolete entries, is NOT PORTED.
-pub fn init_saved(saved: &[u8], scripts: &ScriptManager) -> Result<(DictionaryData, bool), String> {
-    let mut data = DictionaryData::load_from_byte_buffer(saved)?;
-    let before = data.save_to_byte_buffer()?;
-    register_items_entities_objects_in(&mut data, scripts)?;
-    parse_registers(&mut data, scripts)?;
-    let same = data.save_to_byte_buffer()? == before;
-    Ok((data, same))
-}
-
 fn write_bin(save_dir: &Path, data: &DictionaryData) -> Result<(), String> {
     std::fs::create_dir_all(save_dir).map_err(|e| e.to_string())?;
     let temp = save_dir.join("WorldDictionary.tmp");
@@ -79,12 +40,15 @@ fn write_bin(save_dir: &Path, data: &DictionaryData) -> Result<(), String> {
 
 /// zombie.world.WorldDictionary.init without the StringDictionary and ScriptsDictionary registers: the item and entity
 /// load lists and ErosionRegions' object names, saved as `WorldDictionary.bin`. The dictionaryscripts oracle's
-/// partial (115,385-byte) measurement; `init_new_game` is the whole init.
+/// partial (115,385-byte) measurement; `init` is the whole one.
 pub fn init_new_game_scripts(
     save_dir: &Path,
     scripts: &ScriptManager,
 ) -> Result<DictionaryData, String> {
-    let data = register_items_entities_objects(scripts)?;
+    let mut data = DictionaryData::new_empty();
+    register_vanilla_items(&mut data, scripts)?;
+    data.register_entity_load_list(&scripts.entity_parse_order)?;
+    data.register_object_name_load_list(&collect_erosion_object_names());
     write_bin(save_dir, &data)?;
     Ok(data)
 }
@@ -114,40 +78,125 @@ fn script_register_lists(scripts: &ScriptManager) -> (ScriptVersions, ScriptVers
     (sprite_configs, overlay_configs)
 }
 
-/// zombie.world.WorldDictionary.init for a new world: the item and entity load lists, ErosionRegions' object names,
-/// `StringDictionary.parseRegisters` and `ScriptsDictionary.parseRegisters`, then `data.saveAsText`
-/// (`WorldDictionaryReadable.lua`), `data.save` (`WorldDictionary.bin`) and `WorldDictionaryLogger.saveLog`
-/// (`WorldDictionaryLog.lua`, appended). `save_world` is `Core.gameSaveWorld` and `time` the `yyyy/MM/dd HH:mm:ss` the
-/// original reads from the wall clock (a parameter: the simulation core has no clock).
+/// The world WorldDictionary.init runs for, and the clock it reads (parameters: the simulation core has none).
+pub struct InitWorld<'a> {
+    pub save_dir: &'a Path,
+    /// Core.gameSaveWorld
+    pub save_world: &'a str,
+    /// `yyyy/MM/dd HH:mm:ss`
+    pub time: &'a str,
+    /// Instant.now().getEpochSecond(), the name of a backup
+    pub epoch_second: i64,
+}
+
+/// zombie.world.WorldDictionary.init: the save's `WorldDictionary.bin`, or a blank one, over the loaded scripts: what they
+/// have and it has not gets the next ids, what it has and they have not is marked removed and keeps its id. The result
+/// is written back (`WorldDictionaryReadable.lua`, `WorldDictionary.bin`) and what changed appended to
+/// `WorldDictionaryLog.lua`. While it works the save has a copy of the file it came with; an error leaves that and the
+/// other files in `WD_ERROR_<time>` and the world does not load.
+/// NOT PORTED: the original refuses a loaded world without the file; here it gets a new one.
 /// PLACEHOLDER: the `Generic` string register is filled by XuiManager.GetAllLayouts and FluidFilterScript, neither of
 /// which is ported; the original's own full init, run over the installed scripts, leaves it empty (measured by the
 /// dictionaryscripts oracle). The `ContextMenuConfigs` register is empty there too, as no script registers into it.
-pub fn init_new_game(
-    save_dir: &Path,
-    scripts: &ScriptManager,
-    save_world: &str,
-    time: &str,
-) -> Result<DictionaryData, String> {
-    // the world's load made it already (IsoWorld.init) and the save's first write asks for it again
-    if let Ok(saved) = std::fs::read(save_dir.join("WorldDictionary.bin")) {
-        if let (data, true) = init_saved(&saved, scripts)? {
-            return Ok(data);
+pub fn init(world: &InitWorld, scripts: &ScriptManager) -> Result<DictionaryData, String> {
+    let save_dir = world.save_dir;
+    std::fs::create_dir_all(save_dir).map_err(|e| e.to_string())?;
+    let object_names = collect_erosion_object_names();
+    let mut log = WorldDictionaryLogger::default();
+    let mut backup = None;
+    let mut info = None;
+    let mut run = || -> Result<DictionaryData, String> {
+        let file = save_dir.join("WorldDictionary.bin");
+        // backupCurrentDataSet
+        if file.exists() {
+            let path = save_dir.join(format!("WorldDictionary_{}.bak", world.epoch_second));
+            std::fs::copy(&file, &path).map_err(|e| e.to_string())?;
+            backup = Some(path);
+        }
+        // load
+        let mut data = if file.exists() {
+            let bytes = std::fs::read(&file).map_err(|e| e.to_string())?;
+            DictionaryData::load_from_byte_buffer(&bytes)
+                .map_err(|e| format!("Error loading WorldDictionary. {e}"))?
+        } else {
+            DictionaryData::new_empty()
+        };
+        let info = info.insert(Info {
+            time_stamp: world.time,
+            save_world: world.save_world,
+            world_version: 253,
+            has_errored: false,
+            mods: Vec::new(),
+        });
+        data.parse_info_load_list(true, &load_list(&scripts.item_parse_order), &mut log)?;
+        data.parse_info_load_list(false, &load_list(&scripts.entity_parse_order), &mut log)?;
+        let (items, entities) = (scripts.item_index(), scripts.entity_index());
+        let find_script = |item: bool, full_type: &str| {
+            let index = if item { &items } else { &entities };
+            scripts.specific_script(index, full_type)
+        };
+        data.parse_current_info_set(&find_script, &mut log)?;
+        data.parse_object_name_load_list(&object_names, &mut log);
+        // StringDictionary.parseRegisters, ScriptsDictionary.parseRegisters
+        data.parse_string_load_list("Generic", &[], &mut log)?;
+        let (sprite_configs, overlay_configs) = script_register_lists(scripts);
+        data.parse_script_load_list("SpriteConfigs", &sprite_configs, &mut log)?;
+        data.parse_script_load_list("SpriteOverlayConfigs", &overlay_configs, &mut log)?;
+        data.parse_script_load_list("ContextMenuConfigs", &[], &mut log)?;
+        info.mods = data.get_dictionary_mods();
+        std::fs::write(
+            save_dir.join("WorldDictionaryReadable.lua"),
+            data.save_as_text(),
+        )
+        .map_err(|e| format!("Error saving WorldDictionary as text. {e}"))?;
+        write_bin(save_dir, &data).map_err(|e| format!("Error saving WorldDictionary. {e}"))?;
+        Ok(data)
+    };
+    let result = run();
+    match (&result, &backup) {
+        // deleteBackupCurrentDataSet: File.delete, whose failure is not looked at
+        (Ok(_), Some(path)) => drop(std::fs::remove_file(path)),
+        (Ok(_), None) => {}
+        (Err(_), _) => {
+            if let Some(info) = &mut info {
+                info.has_errored = true;
+            }
+            create_error_backups(world, backup.as_deref());
         }
     }
-    let mut data = register_items_entities_objects(scripts)?;
-    parse_registers(&mut data, scripts)?;
-    std::fs::create_dir_all(save_dir).map_err(|e| e.to_string())?;
-    std::fs::write(
-        save_dir.join("WorldDictionaryReadable.lua"),
-        data.save_as_text(),
-    )
-    .map_err(|e| e.to_string())?;
-    write_bin(save_dir, &data)?;
-    world_dictionary_logger::append_log(
-        &save_dir.join("WorldDictionaryLog.lua"),
-        &world_dictionary_logger::new_world_log_text(time, save_world, &data),
-    )?;
-    Ok(data)
+    let text = log.text(world.time, info.as_ref());
+    if let Some(text) = text {
+        let file = save_dir.join("WorldDictionaryLog.lua");
+        // the original prints this one's exception and goes on
+        if let Err(e) = world_dictionary_logger::append_log(&file, &text) {
+            eprintln!("WorldDictionaryLogger.saveLog: {e}");
+        }
+    }
+    result.map_err(|e| {
+        format!("WorldDictionary: Cannot load world due to WorldDictionary error. {e}")
+    })
+}
+
+/// zombie.world.DictionaryData.createErrorBackups: `WD_ERROR_<time>` with the copy made before the init and the three
+/// files as the error left them. A copy that fails ends it, as the original's exception does.
+fn create_error_backups(world: &InitWorld, backup: Option<&Path>) {
+    let folder = world
+        .save_dir
+        .join(format!("WD_ERROR_{}", world.epoch_second));
+    if !folder.exists() && std::fs::create_dir(&folder).is_err() {
+        return;
+    }
+    let file = |name: &str| (world.save_dir.join(name), folder.join(name));
+    let mut copies = Vec::new();
+    copies.extend(backup.map(|b| (b.to_path_buf(), folder.join("WorldDictionary_backup.bin"))));
+    copies.push(file("WorldDictionaryLog.lua"));
+    copies.push(file("WorldDictionaryReadable.lua"));
+    copies.push(file("WorldDictionary.bin"));
+    for (from, to) in copies {
+        if from.exists() && std::fs::copy(from, to).is_err() {
+            return;
+        }
+    }
 }
 
 /// zombie.world.WorldDictionary.init: initialize a new dictionary with empty script, object-name and XUI load lists,
@@ -212,18 +261,16 @@ fn empty_readable_text() -> String {
     .join(eol)
 }
 
-/// zombie.world.WorldDictionary.init: reconcile vanilla scripts with the saved registry before loading chunks.
+/// The items' half of WorldDictionary.init, unlogged: ScriptManager.Load's item load list over `data`.
 pub fn register_vanilla_items(
     data: &mut DictionaryData,
     scripts: &ScriptManager,
 ) -> Result<(), String> {
-    let item_by_name: std::collections::HashSet<_> =
-        scripts.items.iter().map(|item| item.full_name()).collect();
-    let entries: Vec<_> = scripts
-        .item_parse_order
-        .iter()
-        .filter(|name| item_by_name.contains(*name))
-        .map(|name| (name.as_str(), "pz-vanilla", false))
-        .collect();
-    data.register_item_load_list(&entries)
+    let entries = load_list(&scripts.item_parse_order);
+    data.parse_info_load_list(true, &entries, &mut Default::default())
+}
+
+/// WorldDictionary's load list after ScriptManager.Load, of the scripts in `names`.
+fn load_list(names: &[String]) -> Vec<LoadInfo<'_>> {
+    names.iter().map(|name| LoadInfo::vanilla(name)).collect()
 }

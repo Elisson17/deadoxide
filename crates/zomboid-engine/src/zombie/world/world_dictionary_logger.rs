@@ -1,80 +1,161 @@
-//! zombie.world.logger.WorldDictionaryLogger and zombie.world.logger.Log: the `WorldDictionaryLog.lua` a world's first
-//! `WorldDictionary.init` appends to its save folder.
+//! zombie.world.logger.WorldDictionaryLogger and zombie.world.logger.Log: what `WorldDictionary.init` does to a world's
+//! dictionary, appended to the save folder's `WorldDictionaryLog.lua`.
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::Path;
 
-use super::dictionary_data::DictionaryData;
+use super::dictionary_data::{DictionaryInfo, DictionaryScriptInfo};
 
 /// WorldDictionary.init's separator comment, the first log line.
 const SEPARATOR: &str = "-------------------------------------------------------";
 
-/// zombie.world.logger.WorldDictionaryLogger.saveLog for a new world: `log = log or {}; table.insert(log, { ... })`
-/// with the entries `WorldDictionary.init` logs while it registers a fresh dictionary, in the order it logs them:
-/// the separator and time comments, the Info record (`worldVersion` 253 as the original passes), then
-/// `Log.RegisterItem` for every item and then every entity (ids ascend in registration order: the load lists are
-/// parsed in iteration order and ids are handed out sequentially), `Log.RegisterObject`, `Log.RegisterString` and
-/// `Log.RegisterScript`. `time` is `yyyy/MM/dd HH:mm:ss`; `save_world` is `Core.gameSaveWorld`.
-/// Only a fresh dictionary is covered: a loaded one also logs reinstated, obsolete, removed and changed entries.
-pub fn new_world_log_text(time: &str, save_world: &str, data: &DictionaryData) -> String {
-    let eol = crate::java::line_separator();
-    let mut out = String::new();
-    let _ = write!(out, "log = log or {{}};{eol}table.insert(log, {{{eol}");
-    let _ = write!(out, "\t-- {SEPARATOR}{eol}\t-- Time: {time}{eol}");
-    let mut mods: Vec<&str> = Vec::new();
-    for info in data.items.values().chain(data.entities.values()) {
-        if !mods.contains(&info.mod_id.as_str()) {
-            mods.push(&info.mod_id);
-        }
+/// `WorldDictionaryLogger._logItems`, each as the text it will be saved as. `Log.Info` is not among them: its mods are
+/// known only when the log is saved, and it is always the third (`text`).
+#[derive(Default)]
+pub struct WorldDictionaryLogger {
+    entries: Vec<String>,
+    /// An entry that is not `ignoreSaveCheck` (the comments and `Log.Info` are).
+    changes: bool,
+}
+
+/// zombie.world.logger.Log.Info
+pub struct Info<'a> {
+    pub time_stamp: &'a str,
+    pub save_world: &'a str,
+    pub world_version: i32,
+    pub has_errored: bool,
+    pub mods: Vec<String>,
+}
+
+impl WorldDictionaryLogger {
+    fn log(&mut self, entry: String) {
+        self.entries.push(entry);
+        self.changes = true;
     }
-    let _ = write!(out, "\t{{{eol}\t\ttype = \"info\",{eol}");
-    let _ = write!(
-        out,
-        "\t\ttimeStamp = \"{time}\",{eol}\t\tsaveWorld = \"{save_world}\",{eol}"
-    );
-    let _ = write!(
-        out,
-        "\t\tworldVersion = 253,{eol}\t\thasErrored = false,{eol}\t\titemMods = {{{eol}"
-    );
-    for m in &mods {
-        let _ = write!(out, "\t\t\t\"{m}\",{eol}");
+
+    /// WorldDictionaryLogger.log(String), a Log.Comment.
+    pub fn comment(&mut self, msg: &str) {
+        self.entries.push(format!("-- {msg}"));
     }
-    let _ = write!(out, "\t\t}},{eol}\t}},{eol}");
-    for (tag, map) in [("item", &data.items), ("entity", &data.entities)] {
-        for info in map.values() {
-            let _ = write!(
-                out,
-                "\t{{ type = \"reg_{tag}\", fulltype = \"{}\", registeryID = {}, existsVanilla = {}, isModded = {}, modID = \"{}\", obsolete = {}, removed = {}, isLoaded = true }}{eol}",
-                info.full_type, info.registry_id, info.exists_as_vanilla, info.is_modded, info.mod_id, info.obsolete, info.removed
-            );
-        }
+
+    /// Log.BaseItemLog's line: `kind` with the type tag, what comes before the item's own text, the text.
+    fn item(&mut self, kind: &str, more: &str, info: &DictionaryInfo, item: bool) {
+        let tag = if item { "item" } else { "entity" };
+        self.log(format!(
+            "{{ type = \"{kind}_{tag}\", {more}fulltype = \"{}\", registeryID = {}, existsVanilla = {}, isModded = {}, modID = \"{}\", obsolete = {}, removed = {}, isLoaded = {} }}",
+            info.full_type,
+            info.registry_id,
+            info.exists_as_vanilla,
+            info.is_modded,
+            info.mod_id,
+            info.obsolete,
+            info.removed,
+            info.is_loaded
+        ));
     }
-    for (id, name) in &data.object_names {
-        let _ = write!(
-            out,
-            "\t{{ type = \"reg_obj\", id = {id}, obj = \"{name}\" }}{eol}"
+
+    /// zombie.world.logger.Log.RegisterItem
+    pub fn register_item(&mut self, info: &DictionaryInfo, item: bool) {
+        self.item("reg", "", info, item);
+    }
+
+    /// zombie.world.logger.Log.ReinstateItem
+    pub fn reinstate_item(&mut self, info: &DictionaryInfo, item: bool) {
+        self.item("reinstate", "", info, item);
+    }
+
+    /// zombie.world.logger.Log.ModIDChangedItem
+    pub fn mod_id_changed_item(&mut self, info: &DictionaryInfo, item: bool, old_mod_id: &str) {
+        self.item(
+            "modchange",
+            &format!("oldModID = \"{old_mod_id}\", "),
+            info,
+            item,
         );
     }
-    for r in &data.string_registers {
-        for info in r.by_id.values() {
-            let _ = write!(
-                out,
-                "\t{{ type = \"reg_str\", register = {}, id = {}, value = \"{}\" }}{eol}",
-                r.name, info.registry_id, info.string
-            );
-        }
+
+    /// zombie.world.logger.Log.ObsoleteItem
+    pub fn obsolete_item(&mut self, info: &DictionaryInfo, item: bool) {
+        self.item("obsolete", "", info, item);
     }
-    for r in &data.script_registers {
-        for info in r.by_id.values() {
-            let _ = write!(
-                out,
-                "\t{{ type = \"reg_script\", name = \"{}\", registeryID = {}, version = {}, isLoaded = {} }}{eol}",
-                info.name, info.registry_id, info.version, info.is_loaded
-            );
-        }
+
+    /// zombie.world.logger.Log.RemovedItem
+    pub fn removed_item(&mut self, info: &DictionaryInfo, item: bool, script_missing: bool) {
+        self.item(
+            "removed",
+            &format!("scriptMissing = {script_missing}, "),
+            info,
+            item,
+        );
     }
-    let _ = write!(out, "}};{eol}");
-    out
+
+    /// zombie.world.logger.Log.RegisterObject
+    pub fn register_object(&mut self, object_name: &str, id: i8) {
+        self.log(format!(
+            "{{ type = \"reg_obj\", id = {id}, obj = \"{object_name}\" }}"
+        ));
+    }
+
+    /// zombie.world.logger.Log.RegisterString
+    pub fn register_string(&mut self, register: &str, string: &str, id: i16) {
+        self.log(format!(
+            "{{ type = \"reg_str\", register = {register}, id = {id}, value = \"{string}\" }}"
+        ));
+    }
+
+    /// zombie.world.logger.Log.RegisterScript
+    pub fn register_script(&mut self, info: &DictionaryScriptInfo) {
+        self.log(format!(
+            "{{ type = \"reg_script\", {} }}",
+            script_string(info)
+        ));
+    }
+
+    /// zombie.world.logger.Log.VersionChangedScript
+    pub fn version_changed_script(&mut self, info: &DictionaryScriptInfo, old_version: i64) {
+        self.log(format!(
+            "{{ type = \"script_version\", old_version = {old_version},{} }}",
+            script_string(info)
+        ));
+    }
+
+    /// What WorldDictionaryLogger.saveLog writes: `log = log or {}; table.insert(log, { ... })` with the two comments
+    /// WorldDictionary.init starts with, the Info record (None: the init failed before it), then the entries. None:
+    /// nothing changed, nothing is written.
+    pub fn text(&self, time: &str, info: Option<&Info>) -> Option<String> {
+        if !self.changes {
+            return None;
+        }
+        let eol = crate::java::line_separator();
+        let mut out = String::new();
+        let _ = write!(out, "log = log or {{}};{eol}table.insert(log, {{{eol}");
+        let _ = write!(out, "\t-- {SEPARATOR}{eol}\t-- Time: {time}{eol}");
+        if let Some(info) = info {
+            let _ = write!(out, "\t{{{eol}\t\ttype = \"info\",{eol}");
+            let _ = write!(out, "\t\ttimeStamp = \"{}\",{eol}", info.time_stamp);
+            let _ = write!(out, "\t\tsaveWorld = \"{}\",{eol}", info.save_world);
+            let _ = write!(out, "\t\tworldVersion = {},{eol}", info.world_version);
+            let _ = write!(out, "\t\thasErrored = {},{eol}", info.has_errored);
+            let _ = write!(out, "\t\titemMods = {{{eol}");
+            for m in &info.mods {
+                let _ = write!(out, "\t\t\t\"{m}\",{eol}");
+            }
+            let _ = write!(out, "\t\t}},{eol}\t}},{eol}");
+        }
+        for entry in &self.entries {
+            let _ = write!(out, "\t{entry}{eol}");
+        }
+        let _ = write!(out, "}};{eol}");
+        Some(out)
+    }
+}
+
+/// Log.BaseScriptLog.getScriptString
+fn script_string(info: &DictionaryScriptInfo) -> String {
+    format!(
+        "name = \"{}\", registeryID = {}, version = {}, isLoaded = {}",
+        info.name, info.registry_id, info.version, info.is_loaded
+    )
 }
 
 /// zombie.world.logger.WorldDictionaryLogger.saveLog: `new FileWriter(f, true)`, so the text is appended.

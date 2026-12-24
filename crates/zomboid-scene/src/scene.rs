@@ -1841,6 +1841,31 @@ pub struct IsoTables {
     iso_building_by_id: HashMap<i64, usize>,
 }
 
+impl IsoTables {
+    /// The tables of the worker's grid replace this one's, but what play changed (rooms explored and spawned, lights,
+    /// alarms, visits) happened here: the worker's copy never sees it.
+    fn keep_live_state(
+        &mut self,
+        rooms: &[zomboid_engine::zombie::iso::room_def::RoomDef],
+        buildings: &[zomboid_engine::zombie::iso::building_def::BuildingDef],
+    ) {
+        for (new, live) in self.room_defs.iter_mut().zip(rooms) {
+            if new.meta_id == live.meta_id {
+                new.explored |= live.explored;
+                new.done_spawn |= live.done_spawn;
+                new.lights_active = live.lights_active;
+            }
+        }
+        for (new, live) in self.building_defs.iter_mut().zip(buildings) {
+            if new.meta_id == live.meta_id {
+                new.alarmed &= live.alarmed;
+                new.seen |= live.seen;
+                new.has_been_visited |= live.has_been_visited;
+            }
+        }
+    }
+}
+
 /// Keep a per-worker copy of last published objects. Unchanged chunks never
 /// cross the completion channel; adjacent collision/vision data is refreshed
 /// when a neighbour enters or leaves the window.
@@ -2317,8 +2342,9 @@ impl Scene {
                 .merge_offsets(&snapshot.construction_flags)
                 .map_err(|e| anyhow!(e))?;
         }
-        if let Some(t) = snapshot.iso_tables.take() {
+        if let Some(mut t) = snapshot.iso_tables.take() {
             let g = &mut state.world.meta_grid;
+            t.keep_live_state(&g.room_defs, &g.building_defs);
             let old = IsoTables {
                 room_defs: std::mem::replace(&mut g.room_defs, t.room_defs),
                 building_defs: std::mem::replace(&mut g.building_defs, t.building_defs),
@@ -9560,6 +9586,37 @@ mod collision_oracle_tests {
             attached_floor: true,
             ..Default::default()
         }));
+    }
+
+    #[test]
+    fn a_worker_snapshot_keeps_what_play_changed_in_the_rooms() {
+        use zomboid_engine::zombie::iso::building_def::BuildingDef;
+        use zomboid_engine::zombie::iso::room_def::RoomDef;
+        let rooms = vec![RoomDef::new(1, "a".into()), RoomDef::new(2, "b".into())];
+        let buildings = vec![BuildingDef {
+            alarmed: true,
+            ..Default::default()
+        }];
+        let mut worker = IsoTables {
+            room_defs: rooms.clone(),
+            building_defs: buildings.clone(),
+            buildings: Vec::new(),
+            iso_rooms: Vec::new(),
+            iso_buildings: Vec::new(),
+            iso_room_by_id: HashMap::new(),
+            iso_building_by_id: HashMap::new(),
+        };
+        // a room the worker found meanwhile
+        worker.room_defs.push(RoomDef::new(3, "new".into()));
+        let (mut live_rooms, mut live_buildings) = (rooms, buildings);
+        live_rooms[0].explored = true;
+        live_rooms[1].done_spawn = true;
+        live_buildings[0].alarmed = false;
+        live_buildings[0].has_been_visited = true;
+        worker.keep_live_state(&live_rooms, &live_buildings);
+        assert_eq!(worker.room_defs[..2], live_rooms);
+        assert_eq!(worker.room_defs.len(), 3);
+        assert_eq!(worker.building_defs, live_buildings);
     }
 
     #[test]

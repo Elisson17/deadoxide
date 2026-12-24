@@ -2,8 +2,10 @@
 //! the world lists stored after them (safehouses, non-PvP zones, factions, designation zones, stashes, unique
 //! randomized-building stories).
 use super::iso_meta_grid::IsoMetaGrid;
+use crate::java::JavaRandom;
 use crate::java_nio::{read_string, write_string, ByteBuffer, ByteBufferWriter};
 use crate::zombie::characters::faction::Faction;
+use crate::zombie::core::random::rand_abstract::RandAbstract;
 use crate::zombie::core::stash::stash_system::StashSystem;
 use crate::zombie::iso::areas::designation_zone::DesignationZone;
 use crate::zombie::iso::areas::non_pvp_zone::NonPvpZone;
@@ -19,7 +21,7 @@ pub enum MetaSide {
 }
 
 /// What `IsoMetaGrid.load` reads besides the room and building state it writes into the grid.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct MapMeta {
     pub world_version: i32,
     pub total_buildings: i32,
@@ -30,6 +32,7 @@ pub struct MapMeta {
     pub non_pvp_zones: Vec<NonPvpZone>,
     /// zombie.characters.Faction.factions
     pub factions: Vec<Faction>,
+    /// zombie.iso.areas.DesignationZoneAnimal.designationAnimalZoneList (`DesignationZone.allZones`: see `in_all_zones`)
     pub designation_zones: Vec<DesignationZone>,
     /// `None` on a client, which skips the stash block.
     pub stash_system: Option<StashSystem>,
@@ -39,27 +42,116 @@ pub struct MapMeta {
     pub log: Vec<String>,
 }
 
-impl IsoMetaGrid {
-    /// zombie.iso.IsoMetaGrid.save(ByteBuffer)/savePart: write the room and building state in
-    /// column-major cell order, followed by the single-player world lists. The global lists
-    /// are explicit because the original obtains them from static singletons.
-    pub fn save_single_player(
-        &self,
-        meta: &MapMeta,
-        output: &mut ByteBufferWriter,
-    ) -> Result<(), String> {
-        if !meta.safehouses.is_empty()
-            || !meta.non_pvp_zones.is_empty()
-            || !meta.factions.is_empty()
-            || !meta.designation_zones.is_empty()
-            || meta.stash_system.as_ref().is_some_and(|s| {
-                !s.possible_stashes.is_empty()
-                    || !s.buildings_to_do.is_empty()
-                    || !s.already_read_map.is_empty()
-            })
-        {
-            return Err("map_meta world-list writers are not ported".into());
+/// A world without a `map_meta.bin`: every list empty, the stash system initialised.
+impl Default for MapMeta {
+    fn default() -> Self {
+        MapMeta {
+            world_version: 0,
+            total_buildings: 0,
+            total_alarmed: 0,
+            safehouses: Vec::new(),
+            non_pvp_zones: Vec::new(),
+            factions: Vec::new(),
+            designation_zones: Vec::new(),
+            stash_system: Some(StashSystem::default()),
+            unique_rds_spawned: Vec::new(),
+            log: Vec::new(),
         }
+    }
+}
+
+/// The world version whose `map_meta.bin` lists are laid out as today's (SafeHouse got its last fields there).
+const WORLD_LISTS_VERSION: i32 = 223;
+
+/// Where the world lists of a `map_meta.bin` start (the end of `savePart` 0), and the file's world version.
+pub fn world_lists_start(data: &[u8]) -> Result<(i32, usize), String> {
+    let mut b = ByteBuffer::wrap(data);
+    if b.get_bytes(4)? != b"META" {
+        return Err("invalid map_meta magic".into());
+    }
+    let version = b.get_int()?;
+    let (x1, y1, x2, y2) = (b.get_int()?, b.get_int()?, b.get_int()?, b.get_int()?);
+    let mut skip = |size: usize| -> Result<(), String> {
+        let count = usize::try_from(b.get_int()?).map_err(|e| e.to_string())?;
+        if count > b.remaining() / size {
+            return Err("invalid map_meta count".into());
+        }
+        b.set_position(b.position() + count * size)
+    };
+    // metaID, alarmed, keyId, seen, visited, lootRespawnHour, alarmDecay (201)
+    let building = if version >= 201 { 23 } else { 19 };
+    for _ in x1..=x2 {
+        for _ in y1..=y2 {
+            skip(10)?;
+            skip(building)?;
+        }
+    }
+    Ok((version, b.position()))
+}
+
+/// Whether the file is one this port wrote before 2026-12-24: every list empty and no stash block between them.
+pub fn is_missing_stash_block(data: &[u8]) -> bool {
+    world_lists_start(data).is_ok_and(|(_, start)| data[start..] == [0; 20])
+}
+
+impl MapMeta {
+    /// zombie.iso.IsoMetaGrid.savePart, part 1, in single player. `stash_system` None is StashSystem.allStashes null:
+    /// StashSystem.save then writes nothing.
+    pub fn save_world_lists(&self, output: &mut ByteBufferWriter) {
+        output.put_int(self.safehouses.len() as i32);
+        for safehouse in &self.safehouses {
+            safehouse.save(output);
+        }
+        output.put_int(self.non_pvp_zones.len() as i32);
+        for zone in &self.non_pvp_zones {
+            zone.save(output);
+        }
+        output.put_int(self.factions.len() as i32);
+        for faction in &self.factions {
+            faction.save(output);
+        }
+        let all_zones = || self.designation_zones.iter().filter(|z| z.in_all_zones);
+        output.put_int(all_zones().count() as i32);
+        for zone in all_zones() {
+            zone.save(output);
+        }
+        if let Some(stash_system) = &self.stash_system {
+            stash_system.save(output);
+        }
+        output.put_int(self.unique_rds_spawned.len() as i32);
+        for name in &self.unique_rds_spawned {
+            write_string(output, Some(name));
+        }
+    }
+}
+
+impl IsoMetaGrid {
+    /// zombie.iso.IsoMetaGrid.save(ByteBuffer) in single player: savePart 0, then 1.
+    pub fn save_single_player(&self, meta: &MapMeta, output: &mut ByteBufferWriter) {
+        self.save_rooms_and_buildings(output);
+        meta.save_world_lists(output);
+    }
+
+    /// The whole `map_meta.bin` with this grid's rooms and buildings and the world lists of `existing`, the save's file
+    /// as it is, byte for byte (NOT the original, which has both in one process: here the world scene holds the live
+    /// grid and the menu session the lists). Without a file, or with lists of a format before `WORLD_LISTS_VERSION`,
+    /// the lists are `MapMeta::default()`'s.
+    pub fn save_keeping_world_lists(&self, existing: Option<&[u8]>) -> Vec<u8> {
+        let mut output = ByteBufferWriter::new();
+        self.save_rooms_and_buildings(&mut output);
+        let kept = existing.and_then(|data| {
+            let (version, start) = world_lists_start(data).ok()?;
+            (version >= WORLD_LISTS_VERSION).then(|| &data[start..])
+        });
+        match kept {
+            Some(lists) => output.put_bytes(lists),
+            None => MapMeta::default().save_world_lists(&mut output),
+        }
+        output.bytes().to_vec()
+    }
+
+    /// zombie.iso.IsoMetaGrid.savePart, part 0: the room and building state in column-major cell order.
+    pub fn save_rooms_and_buildings(&self, output: &mut ByteBufferWriter) {
         output.put_bytes(b"META");
         output.put_int(253);
         output.put_int(self.min_x);
@@ -104,19 +196,6 @@ impl IsoMetaGrid {
                 }
             }
         }
-        for _ in 0..4 {
-            output.put_int(0);
-        }
-        if meta.stash_system.is_some() {
-            for _ in 0..3 {
-                output.put_int(0);
-            }
-        }
-        output.put_int(meta.unique_rds_spawned.len() as i32);
-        for name in &meta.unique_rds_spawned {
-            write_string(output, Some(name));
-        }
-        Ok(())
     }
 
     /// Read only original building key identities for the scene. Do not
@@ -182,7 +261,13 @@ impl IsoMetaGrid {
     /// buildings (meta id, alarmed, key id, seen, visited, loot respawn hour, alarm decay from world version 201),
     /// applied to the room or building with that meta id in a loaded cell; then the safehouses, non-PvP zones,
     /// factions, designation zones, the stash system and `RBBasic.uniqueRDSSpawned`.
-    pub fn load(&mut self, b: &mut ByteBuffer, side: MetaSide) -> Result<MapMeta, String> {
+    /// `rand` is `Rand`: a faction without a tag and a new designation zone draw from it.
+    pub fn load<R: JavaRandom>(
+        &mut self,
+        b: &mut ByteBuffer,
+        side: MetaSide,
+        rand: &mut RandAbstract<R>,
+    ) -> Result<MapMeta, String> {
         let _magic = b.get_bytes(4)?;
         let world_version = b.get_int()?;
         let (x1, y1, x2, y2) = (b.get_int()?, b.get_int()?, b.get_int()?, b.get_int()?);
@@ -276,12 +361,10 @@ impl IsoMetaGrid {
             m.non_pvp_zones.push(NonPvpZone::load(b, world_version)?);
         }
         for _ in 0..b.get_int()? {
-            m.factions.push(Faction::load(b, world_version)?);
+            m.factions.push(Faction::load(b, world_version, rand)?);
         }
         for _ in 0..b.get_int()? {
-            if let Some(z) = DesignationZone::load(b, world_version)? {
-                m.designation_zones.push(z);
-            }
+            DesignationZone::load(b, world_version, &mut m.designation_zones, rand)?;
         }
         match side {
             MetaSide::Server => {
@@ -291,6 +374,7 @@ impl IsoMetaGrid {
             MetaSide::Client => {
                 let position = b.get_int()?;
                 b.set_position(usize::try_from(position).map_err(|e| e.to_string())?)?;
+                m.stash_system = None;
             }
             MetaSide::SinglePlayer => m.stash_system = Some(StashSystem::load(b, world_version)?),
         }
@@ -415,7 +499,11 @@ mod tests {
             d.key_id = -1;
         }
         let mut full = ByteBuffer::wrap(&data);
-        let parsed = grid.load(&mut full, MetaSide::Server)?;
+        let parsed = grid.load(
+            &mut full,
+            MetaSide::Server,
+            &mut RandAbstract::new(crate::java::Random::new(0)),
+        )?;
         assert_eq!(parsed.world_version, 249);
         assert_eq!(parsed.total_buildings, 9978);
         assert_eq!(full.remaining(), 0);
