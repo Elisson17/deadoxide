@@ -4214,7 +4214,7 @@ A Lua session without audio attached is the original's `-nosound` client (the du
   `HouseAlarm`, `Thunder` (strike and rumble), `ElectricityShutdown`, after which alarm, fridges and light bulbs stop.
 - Ported, not seen in any run: distant gunshots and animals in the client, an alarm set off by really opening a window or walking in,
   the sounds of Lua timed actions (eating, drinking, equipping, crafting: the `--food-trace`, `--drink-trace`
-  and `--equipment-trace` runs stop at `IsoPlayer.getRole`, not ported, on main too), doors opened with the E key (`--door-trace` stops at an
+  and `--equipment-trace` runs stopped at `IsoPlayer.getRole`, ported 2026-12-24; not run again since), doors opened with the E key (`--door-trace` stops at an
   "unexpected E target" before the end, on main too), pain, breathing, heavy falls, zombies thumping and eating, trees, taps, fridges.
 - Event sample data is loaded at an event's first use, not all at start as the original does: less memory, and a first sound can come late.
 - `not ported` lines that are gone: `playUISound`, `StopMusic`, `setMusicState`, `fix3DListenerPosition`, `AmbientStreamManager.init`,
@@ -4435,3 +4435,26 @@ Still printed, or a gap without a line of its own:
   `FBORenderObjectHighlight`; the FPS graph; elements that follow the world in the UI list; blinking moods (the tutorial).
 - Paths: `PathfindNative`: the client has its own path finder (`desktop_zombie_paths.rs`).
 - Another session's: `ModelManager.update`, `execRuntimeAnimationScripts`, `AdvancedAnimator.checkModifiedFiles`.
+
+## Java functions the Lua calls: roles, item fields, the map's styles (2026-12-24, branch `feat/lua-api`)
+
+- `luarole` (116 lines): `zombie.characters.Role` made and changed by Lua, and a singleplayer player's role. `IsoPlayer.getRole` is nil there
+  in the original too (only a server fills `Roles`), so a call on its result fails in both.
+- `luaitemfields` (4371 lines): what one item of each kind answers and takes: condition, sharpness, ammunition (`AmmoType.getItemKey`), models
+  (`getStaticModel`, `getWorldStaticModel`, food burnt, rotten or cooked), weapon, book and food fields, `setBreakSound`.
+- `luamapstyle` (1115 lines): `UIWorldMap.getAPIv1` and `getAPIv2` beside `getAPIv3`, the bounds in cells and squares, the view after
+  `addImages`, and `WorldMapStyleV1`/`V2` with their five kinds of layer, by hand and as the game's `MapUtils` makes them.
+- All three on one saved player, Windows only. They have no test in `oracle_hashes.rs`, as the other cases over a save.
+- Breaking an item is compared only for items without an `OnBreak` script (pistol, leather jacket, torch). The others (axes, knives, bats...)
+  DIFFER: the script asks `IsoPlayer.isAttacking` (the attack lives in the client's controller), so in the port it stops there: no handle, head
+  or splinters appear and the broken item stays. Next on that path: `getLastHitCharacter`, `playDropItemSound`, `copyBloodLevelFrom`, `SynchSpawn`.
+- The texture of a map style's stop is not compared (the probe has no renderer), nor `moveLayer`.
+- NOT PORTED. Items: a weapon's active light, `spentRoundChambered`, `checkJam`, `setAmmoPerShoot`, `getColor`/`setColor`, `setID`,
+  `getWeight`/`setWeight`, `getLootType`, the origin (`getOrigin*`), `setCondition(int, true)` of clothing, the drop sound of an animal's
+  body, `Radio.getPlayer`, `addPage` out of order. Map: what the layers draw (the map still draws image pyramids only), symbols, markers and
+  streets, `worldOriginX/Y`, `setBoundsFromWorld`/`FromData`, `getDataFileByIndex`, the renderer's options as objects.
+- PLACEHOLDER: `getExtraItems` and `getModData` give Lua a copy; the break sound and the description stay on the Lua value and are not saved.
+- Not looked at: `ItemVisual.getInventoryItem` (most calls of that name are on vehicle parts), `KeyRing` (the game never makes one),
+  `ClimateFloat` (administrator and debug panels) and `DeviceData` (radios and televisions).
+- `node tools/measure_lua_api.mjs`, before and after (functions the Lua calls, 4649): answered in some class 2113 -> 2287, in all 1394 -> 1490;
+  call sites 45852 -> 47135 of 56259. "Answered" counts names, not proven behaviour.
