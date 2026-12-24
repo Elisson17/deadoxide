@@ -3,3 +3,5 @@ zombie.iso.weather.ClimateColorInfo
 zombie.iso.weather.WeatherPeriod
 # EveryTenMinutes (SRainBarrelSystem.lua): RainManager.isRaining
 zombie.iso.objects.RainManager
+# EveryTenMinutes (SFarmingSystem.lua): what IsoObject.getAttachedAnimSprite lists
+zombie.iso.sprite.IsoSpriteInstance

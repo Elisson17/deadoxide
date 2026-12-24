@@ -58,6 +58,7 @@
 //! HAND-SPLICED (2026-12-23): the classes of tools/lua_expose_classes.d/exercises.txt from the same measurement.
 //! HAND-SPLICED (2026-12-23): the classes of tools/lua_expose_classes.d/mouse.txt from the same measurement.
 //! HAND-SPLICED (2026-12-24): zombie.worldMap.WorldMapVisited (map-visited.txt) and zombie.ui.MoodlesUI (menus-hud.txt), then zombie.iso.objects.RainManager
+//! and zombie.iso.sprite.IsoSpriteInstance
 //! (climate-init.txt),
 //! from the same measurement.
 //! HAND-SPLICED (2026-12-23): the classes of tools/lua_expose_classes.d/craft.txt (341 on) from the same measurement.
@@ -72,7 +73,7 @@ use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 411] = [
+pub static JAVA_CLASSES: [JavaClass; 413] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -486,10 +487,12 @@ pub static JAVA_CLASSES: [JavaClass; 411] = [
     JavaClass { name: "zombie.ui.MoodlesUI", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.iso.objects.RainManager", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "[Lzombie.iso.IsoGridSquare;", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.iso.sprite.IsoSpriteInstance", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.popman.ObjectPool", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 371] = [
+pub static CLASSES: [Exposed; 372] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -3086,6 +3089,13 @@ pub static CLASSES: [Exposed; 371] = [
         has_metatable: true,
         statics: &[("class", S::Class), ("reset", S::Method(1)), ("RemoveAllOn", S::Method(1)), ("RemoveRainSplash", S::Method(1)), ("AddRainSplash", S::Method(1)), ("AddRaindrop", S::Method(1)), ("AddSplashes", S::Method(1)), ("StartRaindrop", S::Method(1)), ("RemoveRaindrop", S::Method(1)), ("isRaining", S::Method(1)), ("Update", S::Method(1)), ("inBounds", S::Method(1)), ("SetPlayerLocation", S::Method(1)), ("getRainIntensity", S::Method(1)), ("setRandRainMax", S::Method(1)), ("setRandRainMin", S::Method(1)), ("stopRaining", S::Method(1)), ("numActiveRainSplashes", S::Object(124, "")), ("numActiveRaindrops", S::Object(124, "")), ("maxRainSplashObjects", S::Object(124, "")), ("maxRaindropObjects", S::Object(124, "")), ("rainSplashAnimDelay", S::Object(126, "")), ("addNewSplashesDelay", S::Object(124, "")), ("addNewSplashesTimer", S::Object(124, "")), ("raindropGravity", S::Object(126, "")), ("gravModMin", S::Object(126, "")), ("gravModMax", S::Object(126, "")), ("raindropStartDistance", S::Object(126, "")), ("playerLocation", S::Object(410, "")), ("playerOldLocation", S::Object(410, "")), ("playerMoved", S::Bool(true)), ("rainRadius", S::Object(124, "")), ("rainSplashTintMod", S::Object(29, "")), ("raindropTintMod", S::Object(29, "")), ("darkRaindropTintMod", S::Object(29, "")), ("rainSplashStack", S::Object(3, "")), ("raindropStack", S::Object(3, "")), ("rainSplashReuseStack", S::Object(185, "")), ("raindropReuseStack", S::Object(185, "")), ("rainIntensity", S::Object(126, "")), ("rainDesiredIntensity", S::Object(126, "")), ("randRainMin", S::Object(124, "")), ("randRainMax", S::Object(124, "")), ("new", S::Method(1))],
         methods: &[("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 411,
+        global: Some("IsoSpriteInstance"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("add", S::Method(1)), ("get", S::Method(1)), ("pool", S::Object(412, "")), ("new", S::Method(2))],
+        methods: &[("update", 1), ("getName", 1), ("getID", 1), ("setScale", 1), ("getFrame", 1), ("RenderGhostTileColor", 1), ("isCopyTargetAlpha", 1), ("isMultiplyObjectAlpha", 1), ("SetAlpha", 1), ("getAlpha", 1), ("render", 3), ("isFinished", 1), ("getTintG", 1), ("getTintR", 1), ("getTintB", 1), ("setFrameSpeedPerFrame", 1), ("getScaleX", 1), ("getTargetAlpha", 1), ("SetTargetAlpha", 1), ("getParentSprite", 1), ("scaleAspect", 1), ("getScaleY", 1), ("Dispose", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
     },
 ];
 

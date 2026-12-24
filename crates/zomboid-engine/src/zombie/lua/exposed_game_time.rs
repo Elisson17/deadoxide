@@ -321,6 +321,16 @@ pub fn global(name: &str) -> Option<Imp> {
             want_args(n, false, 0)?;
             ret(cf, instance(s))
         },
+        // LuaManager.GlobalObject.getLoosingXpTick: 10 (30000 only with the debug mode's FastLooseXp)
+        "getLoosingXpTick" => |_, _, cf, n| {
+            want_args(n, false, 1)?;
+            super::exposed_methods::ret_int(cf, 10)
+        },
+        // LuaManager.GlobalObject.getLoosingXpValue: -1 (-100 only with that same debug cheat)
+        "getLoosingXpValue" => |_, _, cf, n| {
+            want_args(n, false, 0)?;
+            super::exposed_methods::ret_int(cf, -1)
+        },
         // LuaManager.GlobalObject.getOnlinePlayers: a new empty ArrayList in single player
         "getOnlinePlayers" => |_, _, cf, n| {
             want_args(n, false, 0)?;

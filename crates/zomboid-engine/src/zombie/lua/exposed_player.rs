@@ -1976,7 +1976,6 @@ fn map_object_method(name: &str) -> Option<Imp> {
             })?;
             ret(cf, name.map_or(Object::Nil, |v| Object::str(&v)))
         },
-        // IsoObject.getSprite: `sprite`
         // IsoObject.getOverlaySprite: `overlaySprite`
         "getOverlaySprite" => |s, _, cf, n| {
             want_args(n, true, 0)?;
@@ -1985,6 +1984,26 @@ fn map_object_method(name: &str) -> Option<Imp> {
             use super::exposed_sprites::{sprite_object, SPRITE};
             ret(cf, r.map_or(Object::Nil, |r| sprite_object(s, r, SPRITE)))
         },
+        // IsoObject.getAttachedAnimSprite: `attachedAnimSprite`, null or a list; here a copy, so what Lua adds to it is lost
+        "getAttachedAnimSprite" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            map_object!(cf, o);
+            let attached = o.with(s, |o, _| Ok(o.attached_anim_sprite.clone()))?;
+            use super::exposed_sprites::{sprite_object, SPRITE_INSTANCE};
+            let list = attached.map(|l| {
+                l.into_iter()
+                    .map(|r| sprite_object(s, r, SPRITE_INSTANCE))
+                    .collect()
+            });
+            ret(
+                cf,
+                list.map_or(Object::Nil, |l| {
+                    let l = super::exposed_methods::ArrayListObject(RefCell::new(l));
+                    Object::Userdata(Rc::new(l))
+                }),
+            )
+        },
+        // IsoObject.getSprite: `sprite`
         "getSprite" => |s, _, cf, n| {
             want_args(n, true, 0)?;
             map_object!(cf, o);

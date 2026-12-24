@@ -23,6 +23,8 @@ use crate::zombie::iso::sprite::iso_sprite_manager::SpriteRef;
 use crate::zombie::iso::sprite_details::iso_flag_type::{IsoFlagType, VALUES as FLAGS};
 
 pub(super) const SPRITE: &str = "zombie.iso.sprite.IsoSprite";
+/// An attached sprite of an object: the port keeps no IsoSpriteInstance, so all of one sprite are one Lua value
+pub(super) const SPRITE_INSTANCE: &str = "zombie.iso.sprite.IsoSpriteInstance";
 pub(super) const PROPERTIES: &str = "zombie.core.properties.PropertyContainer";
 const MANAGER: &str = "zombie.iso.sprite.IsoSpriteManager";
 const FLAG: &str = "zombie.iso.SpriteDetails.IsoFlagType";
@@ -589,6 +591,15 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         MANAGER => manager_method(name),
         SPRITE => sprite_method(name),
         PROPERTIES => properties_method(name),
+        SPRITE_INSTANCE => Some(match name {
+            // IsoSpriteInstance.getParentSprite: `parentSprite`
+            "getParentSprite" => |s, _, cf, n| {
+                want_args(n, true, 0)?;
+                let r = receiver(cf)?;
+                ret(cf, sprite_object(s, r, SPRITE))
+            },
+            _ => return None,
+        }),
         EROSION => main_method(name),
         SEASON => season_method(name),
         CONFIG => Some(match name {
