@@ -43,20 +43,23 @@ ITEM_LIST='1|logo screens (TISLogoState)|tislogo|J:zombie/gameStates/TISLogoStat
 17|fonts and text drawing|fonts|J:zombie/ui/TextManager.java J:zombie/core/fonts
 18|translations|translator|J:zombie/core/Translator.java
 19|XUI scripts (skins, styles, layouts) and UI texture packs|xui texturepacks|J:zombie/scripting/ui J:zombie/core/textures/TexturePackPage.java
-20|in-game HUD (moodles, clock, equipped items, speed controls, action progress)|-|J:zombie/ui/MoodlesUI.java J:zombie/ui/Clock.java J:zombie/ui/SpeedControls.java J:zombie/ui/ActionProgressBar.java L:client/ISUI/ISEquippedItem.lua L:client/ISUI/SpeedControlsHandler.lua L:client/ISUI/ISProgressBar.lua
+20|in-game HUD: equipped items, speed controls, progress bar|-|J:zombie/ui/SpeedControls.java L:client/ISUI/ISEquippedItem.lua L:client/ISUI/SpeedControlsHandler.lua L:client/ISUI/ISProgressBar.lua
 21|inventory and loot windows|-|L:client/ISUI/ISInventoryPage.lua L:client/ISUI/ISInventoryPane.lua L:client/ISUI/InventoryWindow L:client/ISUI/LootWindow
-22|context menus (world, inventory, moveables)|-|L:client/ISUI/ISContextMenu.lua L:client/ISUI/ISWorldObjectContextMenu.lua L:client/ISUI/ISInventoryPaneContextMenu.lua L:client/ISUI/ISMoveableContextMenu.lua L:client/Context
+22|context menus: inventory, moveables and the menu itself|-|L:client/ISUI/ISContextMenu.lua L:client/ISUI/ISInventoryPaneContextMenu.lua L:client/ISUI/ISMoveableContextMenu.lua L:client/Context
 23|health panel|-|L:client/XpSystem/ISUI/ISHealthPanel.lua L:client/ISUI/BodyParts J:zombie/ui/NewHealthPanel.java J:zombie/ui/UI_BodyPart.java
 24|character info, skills and protection panels|-|L:client/XpSystem/ISUI/ISCharacterInfo.lua L:client/XpSystem/ISUI/ISCharacterInfoWindow.lua L:client/XpSystem/ISUI/ISCharacterScreen.lua L:client/XpSystem/ISUI/ISCharacterProtection.lua L:client/XpSystem/ISUI/ISClothingInsPanel.lua L:client/XpSystem/ISUI/ISSkillProgressBar.lua
 25|building and workbench windows, the older crafting window|-|L:client/ISUI/Crafting L:client/ISUI/ISCraftingUI.lua L:client/ISUI/Building L:client/Entity/ISEntityUI.lua L:client/Entity/ISEntityUtilUI.lua L:client/Entity/ISUI/BuildRecipe L:client/Entity/ISUI/Components L:client/Entity/ISUI/Controls L:client/Entity/ISUI/Windows L:client/Entity/ISUI/ISBaseEntityWindow.lua L:client/Entity/ISUI/ISEntityBuildMenu.lua
 26|world map and mini map|-|L:client/ISUI/Maps J:zombie/worldMap
-27|tooltips|-|L:client/ISUI/ISToolTip.lua L:client/ISUI/ISToolTipInv.lua J:zombie/ui/ObjectTooltip.java
+27|tooltip windows|-|L:client/ISUI/ISToolTip.lua L:client/ISUI/ISToolTipInv.lua
 28|in-game menus: pause, death screen, sleep, dialogs|-|L:client/ISUI/ISPostDeathUI.lua L:client/ISUI/ISSleepDialog.lua L:client/ISUI/ISModalDialog.lua L:client/ISUI/ISModalRichText.lua J:zombie/ui/ModalDialog.java
 29|radial menus and gamepad UI|-|L:client/ISUI/ISRadialMenu.lua L:client/ISUI/ISFirearmRadialMenu.lua L:client/ISUI/ISEmoteRadialMenu.lua L:client/ISUI/Gamepad L:client/JoyPad J:zombie/ui/RadialMenu.java
 30|load game screen (the Lua list and its buttons)|menuload|L:client/OptionScreens/LoadGameScreen.lua
 31|mods screen (ModSelector, mod info, nag panel)|menuscreens|L:client/OptionScreens/ModSelector L:client/OptionScreens/ModMoreInfo.lua L:client/OptionScreens/ISModsNagPanel.lua
 32|XUI skin and builder on the Lua side|-|L:client/ISUI/ISXuiSkin.lua L:client/ISUI/ISXuiBuilder.lua L:client/ISUI/ISXuiTableLayout.lua
-33|crafting window: recipes, their inputs and outputs, crafting by hand|luacraft|L:client/Entity/ISUI/CraftRecipe'
+33|crafting window: recipes, their inputs and outputs, crafting by hand|luacraft|L:client/Entity/ISUI/CraftRecipe
+34|in-game HUD: mood icons, clock, action progress bar|moodlesui clock overheadtext|J:zombie/ui/MoodlesUI.java J:zombie/ui/Clock.java J:zombie/ui/ActionProgressBar.java
+35|right-click menu of the world|luamenu|L:client/ISUI/ISWorldObjectContextMenu.lua
+36|layout of an item tooltip|itemtooltip|J:zombie/ui/ObjectTooltip.java'
 
 [ "$AREA" = audio ] && ITEM_LIST='1|sound scripts and the GameSounds registry|sounds|J:zombie/GameSounds.java!saveINI!loadNonBankSounds!OnReloadSound J:zombie/audio/GameSound.java J:zombie/audio/GameSoundClip.java J:zombie/scripting/objects/GameSoundScript.java
 2|sound banks and events (FMOD)|fmodbanks fmodstrings fmodevents fmodsamples soundemitter|J:fmod/fmod/FMODManager.java!updateReverbPreset!initVCA!loadBank!playTest!loadTest J:fmod/fmod/FMODSoundBank.java
