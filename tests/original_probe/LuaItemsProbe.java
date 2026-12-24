@@ -96,6 +96,22 @@ public final class LuaItemsProbe {
         inv.AddItem("Base.Thread").setCurrentUses(1);
     }
 
+    /** luameal: pills, drinks and the foods that leave something behind. */
+    static void meals(ItemContainer inv) {
+        for (int i = 0; i < 3; i++)
+            fill(inv, "Base.PillsBeta", "Base.PillsAntiDep", "Base.PillsSleepingTablets", "Base.Pills", "Base.PillsVitamins",
+                "Base.RatPoison", "Base.CorrectionFluid", "Base.WaterBottle", "Base.PopBottle", "Base.Whiskey", "Base.BeerBottle",
+                "Base.Wine", "Base.Bleach", "Base.Milk", "Base.JuiceBox", "Base.Mugl", "Base.CannedCornOpen", "Base.OpenBeans",
+                "Base.Pop");
+        inv.AddItem("Base.PillsVitamins").setCurrentUses(1);
+        var tainted = inv.AddItem("Base.WaterBottle").getFluidContainer();
+        tainted.Empty();
+        tainted.addFluid(zombie.entity.components.fluids.FluidType.TaintedWater, 0.6F);
+        var mixed = inv.AddItem("Base.WaterBottle").getFluidContainer();
+        mixed.adjustAmount(0.5F);
+        mixed.addFluid(zombie.entity.components.fluids.FluidType.TaintedWater, 0.3F);
+    }
+
     /** luacraft: tools and materials of the hand recipes, some of them in the bag, in the states a recipe tests. */
     static void materials(ItemContainer inv, ItemContainer bag) {
         fill(inv, "Base.Plank", "Base.Plank", "Base.Plank", "Base.Plank", "Base.Log", "Base.Saw", "Base.Scissors", "Base.Sheet",
@@ -182,6 +198,7 @@ public final class LuaItemsProbe {
         if (args[2].contains("luabody")) hurt(player);
         if (args[2].contains("luatreatment")) medicine(inv, school);
         if (args[2].contains("luacraft")) materials(inv, school);
+        if (args[2].contains("luameal")) meals(inv);
 
         ByteBuffer bytes = ByteBuffer.allocate(1 << 20);
         player.save(bytes);
@@ -199,6 +216,8 @@ public final class LuaItemsProbe {
         Files.copy(Path.of(args[1]).resolve("map_t.bin"), db.resolveSibling("map_t.bin"),
             java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         zombie.GameTime.getInstance().load();
+        // GameTime.update keeps the calendar; the sleeping pills note their time by it
+        if (args[2].contains("luameal")) zombie.GameTime.getInstance().getCalender();
         player = new IsoPlayer(IsoCell.getInstance());
         IsoPlayer.setInstance(player);
         IsoPlayer.players[0] = player;

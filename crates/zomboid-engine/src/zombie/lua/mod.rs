@@ -52,6 +52,7 @@ mod game_save;
 pub mod exposed_table;
 pub mod character_spawn;
 pub mod client_boot;
+mod drink;
 mod eat;
 pub mod exposed_savefile;
 pub mod exposed_spawn_select;
