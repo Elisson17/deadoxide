@@ -4304,6 +4304,10 @@ world's own `zpop/` and `chunkdata/`.
   the zombies are random). The ORIGINAL loads a save whose chunks the port wrote after 24 killed zombies, and its state is the port's, 20273 lines:
   corpses, descriptors, visuals, clothes, worn order, and the bytes of `IsoDeadBody.save` without the container. It found that the port wrote
   corpses without a profession, which made the original refuse the whole chunk.
+- After the merge with the mouse and performance work (2026-12-23), `corpsesave` on a fresh save with 24 killed zombies: every corpse line identical; 4 lines
+  differ, all shop mannequins (`HumanVisual.skinTexture`: the original draws it at random when it loads one, the port keeps -1).
+- UNKNOWN: a client opened straight on a save (`--save --player 11900 6900`, not by the menu) showed the characters over a black world; not compared
+  with a build from before the merge. The same build entered by the menu's Continue draws the world (a kitchen of another save).
 - In the window (West Point 11900,6900; 1280x720, Radeon RX 9070 XT, a build without LTO): a fresh world took 56 native records and 55 actors; closed and
   continued, 55 and 55. A zombie walked to the player and bit. The window closes in about 1 s and leaves no `java.exe`, which takes 240 MB of
   private memory while it runs. Frame rates: PERFORMANCE.md.
