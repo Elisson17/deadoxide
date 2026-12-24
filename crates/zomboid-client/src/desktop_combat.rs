@@ -1260,6 +1260,33 @@ impl DesktopPlayer {
         }
     }
 
+    /// The standing zombies on the two squares of the window the player climbs through.
+    pub(super) fn climb_zombies(
+        &self,
+    ) -> Vec<zomboid_engine::zombie::characters::player_controller::ClimbZombie> {
+        let Some((start, end)) = self.controller.climb_window_squares() else {
+            return Vec::new();
+        };
+        let mut found = Vec::new();
+        for a in self.combat.actors.iter().flatten() {
+            let m = &a.character.moving;
+            let square = (m.x.floor() as i32, m.y.floor() as i32, m.z.floor() as i32);
+            if (square == start || square == end)
+                && !a.on_floor
+                && !a.sp.sit_against_wall
+                && !a.is_dead()
+            {
+                found.push(
+                    zomboid_engine::zombie::characters::player_controller::ClimbZombie {
+                        square,
+                        attack_success: a.sp.attack_outcome == "success",
+                    },
+                );
+            }
+        }
+        found
+    }
+
     fn surrounding_attackers(&self, include_crawlers: bool) -> i32 {
         let p = self.collision.position();
         self.combat

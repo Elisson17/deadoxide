@@ -2034,6 +2034,7 @@ fn the_mouse_opens_doors_and_drags_items() {
     let mut requests = Vec::new();
     // the animation variables of the timed actions, as the simulated player is told them
     let told = std::cell::RefCell::new(std::collections::BTreeMap::new());
+    let hands = std::cell::RefCell::new(None);
     // `n` frames with the mouse at MX, MY of the script
     let mut frames = |s: &mut MenuSession, n: i32, down: bool| {
         let at =
@@ -2048,6 +2049,9 @@ fn the_mouse_opens_doors_and_drags_items() {
             s.make_speed_controls();
             let asked = s.take_exercise().unwrap_or_default();
             told.borrow_mut().extend(asked.others);
+            if let Some(h) = asked.hands {
+                *hands.borrow_mut() = h;
+            }
             if asked.start {
                 state = "fitness".into();
             }
@@ -2234,9 +2238,12 @@ fn the_mouse_opens_doors_and_drags_items() {
         text("performingaction").as_deref(),
         Some("String(Some(\"Eat\"))")
     );
+    let apple = Some([None, Some("Base.Apple_Ground".to_string())]);
+    assert_eq!(*hands.borrow(), apple, "the apple is in the hand");
     s.run_lua("ISTimedActionQueue.clear(p)")
         .expect("stop eating");
     frames(&mut s, 6, false);
     assert_eq!(text("isperforminganaction").as_deref(), Some("Bool(false)"));
+    assert_eq!(*hands.borrow(), None, "the hands are the player's again");
     let _ = std::fs::remove_dir_all(&cache);
 }

@@ -553,6 +553,8 @@ struct WindowAction {
     aux_duration: f32,
     aux_sound_started: bool,
     climb_end: bool,
+    /// `ClimbWindowOutcome` back, fallback or fallfront: the climb went wrong
+    climb_failed: Option<&'static str>,
     // ISOpenCloseWindow duration is one timed-action unit; climb is zero.
     action_started: bool,
     action_progress: f32,
@@ -584,6 +586,7 @@ impl WindowAction {
             aux_duration: 0.0,
             aux_sound_started: false,
             climb_end: false,
+            climb_failed: None,
             action_started: false,
             action_progress: 0.0,
         }
@@ -595,13 +598,77 @@ impl WindowAction {
             WindowAttempt::Fail | WindowAttempt::BreakLock => Some("fail"),
         }
     }
+    /// The variable `ClimbWindowOutcome` ("fall", a window without a floor behind it: NOT PORTED, the scene refuses it).
+    fn climb_outcome(self) -> &'static str {
+        if let Some(failed) = self.climb_failed {
+            failed
+        } else if self.span.to_rope {
+            "rope"
+        } else if self.counter_landing.is_some() {
+            if self.counter_end {
+                "obstacleEnd"
+            } else {
+                "obstacle"
+            }
+        } else {
+            "success"
+        }
+    }
+
+    /// ClimbThroughWindowState.execute, the outcomes: a zombie on the other side pushes the player back, one that
+    /// bites from either side or a drunk's bad luck makes them fall.
+    fn check_climb_outcome(
+        &mut self,
+        player: &LocalPlayer,
+        zombies: &[ClimbZombie],
+        before: &'static str,
+        rand: &mut RandAbstract<Random>,
+    ) {
+        if self.climb_end || matches!(before, "fallfront" | "back" | "fallback") {
+            return;
+        }
+        let opposite = self.span.end;
+        // checkForFallingBack
+        for z in zombies.iter().filter(|z| z.square == opposite) {
+            self.climb_failed =
+                if !z.attack_success && rand.next(5 + player.perk_level("Fitness")) != 0 {
+                    Some("back")
+                } else {
+                    Some("fallback")
+                };
+        }
+        // checkForFallingFront; without a floor on the other side the outcome is the rope's
+        let own = player.current_square;
+        if own != Some(opposite)
+            && !self.span.to_rope
+            && zombies
+                .iter()
+                .any(|z| Some(z.square) == own && z.attack_success)
+        {
+            self.climb_failed = Some("fallfront");
+        }
+        if player.moodles.get_moodle_level(MoodleType::Drunk) > 1
+            && self.climb_outcome() == before
+            && (rand.next(2000) as f32) < player.stats.get(CharacterStat::Intoxication)
+        {
+            self.climb_failed = Some(if rand.next_bool(2) {
+                "fallback"
+            } else {
+                "fallfront"
+            });
+        }
+    }
+
     /// ClimbThroughWindowState.execute: center on the opening before
     /// Started; after Started slide along the traversal axis if necessary.
     fn execute_climb(
         &mut self,
         player: &mut LocalPlayer,
         multiplier: f32,
+        zombies: &[ClimbZombie],
+        rand: Option<&mut RandAbstract<Random>>,
     ) -> Result<([f32; 2], [f32; 2]), String> {
+        let before = self.climb_outcome();
         let f = self.span;
         player.base.set_forward_iso_direction(f.dir)?;
         let mut current = [player.base.moving.x, player.base.moving.y];
@@ -616,7 +683,7 @@ impl WindowAction {
         let step = 0.05 * multiplier;
         let axis_target = if !f.started {
             Some((across, start[across] + 0.5))
-        } else if self.counter_landing.is_some() {
+        } else if self.counter_landing.is_some() || matches!(before, "back" | "fallback") {
             None
         } else {
             let target = start[along]
@@ -645,6 +712,9 @@ impl WindowAction {
             if dx * dx + dy * dy < 0.5625 {
                 self.counter_end = true;
             }
+        }
+        if let Some(rand) = rand {
+            self.check_climb_outcome(player, zombies, before, rand);
         }
         Ok((current, next))
     }
@@ -686,6 +756,15 @@ struct ShoveAttack {
     critical: bool,
     anim: bool,
     slowing: bool,
+}
+
+/// A standing zombie on one of the two squares of a window, for ClimbThroughWindowState.checkForFallingBack and
+/// checkForFallingFront.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClimbZombie {
+    pub square: Square,
+    /// Its variable `AttackOutcome` is `success`
+    pub attack_success: bool,
 }
 
 /// A validated ordinary standing blunt attack from the world/inventory owner.
@@ -892,6 +971,10 @@ struct AnimState {
     /// Slots written by animation events that have no field of their own (KnifeCritStarted,
     /// hideEquippedHandL...), by lower-case name
     variables: std::collections::BTreeMap<String, SlotValue>,
+    /// the zombies at the window the player climbs through
+    climb_zombies: Vec<ClimbZombie>,
+    /// the models a timed action puts in the hands
+    hand_models: super::exercise::HandModels,
     /// the variables the session's Lua and timed actions set (`ExerciseRequest::others`)
     session_variables: std::collections::BTreeMap<String, SlotValue>,
     ai: AiState,
@@ -993,6 +1076,8 @@ impl Default for AnimState {
             exercise: Default::default(),
             exercise_events: Vec::new(),
             variables: Default::default(),
+            climb_zombies: Vec::new(),
+            hand_models: None,
             session_variables: Default::default(),
             ai: AiState::Idle,
             state_run: false,
@@ -1132,6 +1217,13 @@ impl AnimState {
             self.wall_ready_to_run = false;
         }
         if self.ai.is_window() {
+            // ClimbThroughWindowState.exit: setHitReaction("") after a fall
+            if self
+                .window
+                .is_some_and(|w| matches!(w.climb_failed, Some("fallback" | "fallfront")))
+            {
+                self.hit_reaction = None;
+            }
             self.window = None;
             if !ai.is_rope() {
                 self.rope = None;
@@ -1569,20 +1661,7 @@ impl AnimState {
                 (SlotValue::Bool(self.window?.span.finished), false)
             }
             "climbwindowoutcome" if self.ai == AiState::ClimbWindow => (
-                SlotValue::String(Some(
-                    if self.window?.span.to_rope {
-                        "rope"
-                    } else if self.window?.counter_landing.is_some() {
-                        if self.window?.counter_end {
-                            "obstacleEnd"
-                        } else {
-                            "obstacle"
-                        }
-                    } else {
-                        "success"
-                    }
-                    .into(),
-                )),
+                SlotValue::String(Some(self.window?.climb_outcome().into())),
                 false,
             ),
             "playervoicesound" if self.ai == AiState::ClimbWindow => {
@@ -3853,7 +3932,7 @@ impl PlayerController {
                     rates.rope_here,
                     floor.min_floor_z,
                     factor,
-                    rand.ok_or("rope requires original RNG")?,
+                    rand.as_deref_mut().ok_or("rope requires original RNG")?,
                 )?;
             if let RopeStep::FinishedUp(exit) = step {
                 let (start, end) = self.state.rope_exit.ok_or("missing validated rope exit")?;
@@ -3922,7 +4001,12 @@ impl PlayerController {
                     .window
                     .as_mut()
                     .ok_or("missing climb window params")?
-                    .execute_climb(&mut self.player, time.thirty_fps_multiplier)?,
+                    .execute_climb(
+                        &mut self.player,
+                        time.thirty_fps_multiplier,
+                        &self.state.climb_zombies,
+                        rand,
+                    )?,
             );
         }
         self.input_prepared = true;
@@ -4501,6 +4585,11 @@ impl PlayerController {
                                 self.globals.field("runningEnduranceReduce"),
                             );
                     }
+                    // ClimbThroughWindowState.enter: the get up of an earlier fall
+                    AiState::ClimbWindow => {
+                        self.state.variables.remove("climbwindowgetupback");
+                        self.state.variables.remove("climbwindowgetupfront");
+                    }
                     AiState::ClimbFence => {
                         self.state
                             .fence
@@ -4741,9 +4830,17 @@ impl PlayerController {
     pub fn request_exercise(&mut self, request: super::exercise::ExerciseRequest) {
         self.state.exercise.take(request.set);
         self.state.session_variables.extend(request.others);
+        if let Some(hands) = request.hands {
+            self.state.hand_models = hands;
+        }
         if request.start {
             self.player.action_context.report_event("EventFitness");
         }
+    }
+
+    /// The models the timed action in progress puts in the hands, in place of what they hold.
+    pub fn hand_models(&self) -> &super::exercise::HandModels {
+        &self.state.hand_models
     }
 
     /// What the fitness state and its animation did since the last call.
@@ -4969,9 +5066,6 @@ impl PlayerController {
                 return Err("unsupported rope descent entry".into());
             }
             if exit == RopeExit::OpenWindow {
-                if self.player.stats.get(CharacterStat::Intoxication) > 0.0 {
-                    return Err(not_ported("intoxicated rope window traversal"));
-                }
                 let mut w = WindowAction::new(start, top, AiState::ClimbWindow)?;
                 w.span.to_rope = true;
                 self.state.window = Some(w);
@@ -5028,17 +5122,6 @@ impl PlayerController {
             || !contact.valid(self.player.base.forward_iso_direction())
         {
             return Ok(false);
-        }
-        if self.state.ai.is_collision_reaction()
-            || self.state.ai.is_window()
-            || self.state.fence.is_some()
-            || self.state.wall_climb.is_some()
-            || self.state.window.is_some()
-            || self.state.rope.is_some()
-        {
-            return Err(not_ported(
-                "sprint wall impact concurrent with active reaction/traversal",
-            ));
         }
         self.state.collide_wall = true;
         self.state.last_collide_time = 70.0;
@@ -5143,15 +5226,6 @@ impl PlayerController {
         self.state.trip_tree = true;
         if self.frame_time.is_none() {
             return Err("tree trip outside movement frame".into());
-        }
-        if self.state.ai.is_collision_reaction()
-            || self.state.ai.is_window()
-            || self.state.window.is_some()
-            || self.state.fence.is_some()
-        {
-            return Err(not_ported(
-                "tree trip concurrent with active reaction/traversal",
-            ));
         }
         self.player.force_sprint = false;
         if self.state.bump_side.is_none() {
@@ -5362,10 +5436,6 @@ impl PlayerController {
         if self.state.window_mutation.is_some() || self.state.floor_glass_pickup.is_some() {
             return Err("previous adjacent action mutation not consumed".into());
         }
-        if kind == AiState::ClimbWindow && self.player.stats.get(CharacterStat::Intoxication) > 0.0
-        {
-            return Err(not_ported("intoxicated window traversal"));
-        }
         // Same stationary admission as the bounded fence path, without
         // installing a fence or changing its state machine.
         self.request_low_fence_climb(start, end)?;
@@ -5376,6 +5446,15 @@ impl PlayerController {
     /// The animation variable ClimbFenceStarted or ClimbWindowStarted: the climb owns the player.
     pub fn climbing_fence_or_window(&self) -> bool {
         matches!(self.state.ai, AiState::ClimbFence | AiState::ClimbWindow)
+    }
+    /// The two squares of the window the player is climbing through.
+    pub fn climb_window_squares(&self) -> Option<(Square, Square)> {
+        let w = self.state.window?;
+        (self.state.ai == AiState::ClimbWindow).then_some((w.span.start, w.span.end))
+    }
+    /// The zombies standing on those squares, in the order of the world's list.
+    pub fn set_climb_zombies(&mut self, zombies: Vec<ClimbZombie>) {
+        self.state.climb_zombies = zombies;
     }
     pub fn window_action_pending_or_active(&self) -> bool {
         self.state.window.is_some()
@@ -6258,11 +6337,11 @@ mod tests {
         p.set_resolved_position(10.8, 20.4, 0.0, Some(w.span.start));
         p.next_x = 10.9;
         p.next_y = 20.3;
-        let (current, next) = w.execute_climb(&mut p, 1.0).unwrap();
+        let (current, next) = w.execute_climb(&mut p, 1.0, &[], None).unwrap();
         assert!((current[0] - 10.75).abs() < 0.00001);
         assert_eq!(next, [current[0], 20.3]);
         w.span.started = true;
-        let (current, next) = w.execute_climb(&mut p, 1.0).unwrap();
+        let (current, next) = w.execute_climb(&mut p, 1.0, &[], None).unwrap();
         assert!((current[1] - 20.35).abs() < 0.00001);
         assert_eq!(current, next);
     }
@@ -6637,7 +6716,7 @@ mod tests {
                     let _ = match dice.next(5) {
                         0 => c.request_low_fence_climb(at, to),
                         1 => c.request_window_toggle(at, to, dice.next(2) == 0),
-                        2 => c.request_open_window_climb(at, to),
+                        2 | 4 => c.request_open_window_climb(at, to),
                         3 => c.request_window_smash(at, to),
                         _ => Ok(()),
                     };
@@ -6693,7 +6772,34 @@ mod tests {
                         recent_bump: dice.next(2) == 0,
                     }
                 });
-                let rates = MovementRateInputs::default();
+                if dice.next(400) == 0 {
+                    let drunk = dice.next(2) as f32 * 90.0;
+                    c.player.stats.set(CharacterStat::Intoxication, drunk);
+                }
+                c.set_climb_zombies(
+                    c.climb_window_squares()
+                        .filter(|_| dice.next(30) == 0)
+                        .map(|(a, b)| ClimbZombie {
+                            square: [a, b][dice.next(2) as usize],
+                            attack_success: dice.next(2) == 0,
+                        })
+                        .into_iter()
+                        .collect(),
+                );
+                let tree = dice.next(30) == 0;
+                let wall = (dice.next(15) == 0).then(|| WallContact {
+                    north: true,
+                    south: true,
+                    east: true,
+                    west: true,
+                    wall_type: 15,
+                    ..Default::default()
+                });
+                let rates = MovementRateInputs {
+                    in_trees: tree,
+                    in_trees_no_bush: tree,
+                    ..Default::default()
+                };
                 let ticked = c
                     .begin_tick_with_contacts(
                         input.clone(),
@@ -6709,6 +6815,7 @@ mod tests {
                         {
                             c.request_auto_vault(at, (at.0, at.1 - 1, at.2))?;
                         }
+                        c.apply_wall_contact(wall.unwrap_or_default())?;
                         let m = &c.player.base.moving;
                         let (x, y) = (m.x + d.x, m.y + d.y);
                         c.player.set_resolved_position(
@@ -6741,6 +6848,110 @@ mod tests {
             "{} kinds of error stop the player",
             errors.len()
         );
+    }
+
+    /// Climbing through a window: with nobody there the player lands on the other side; a zombie there pushes them back,
+    /// one that bites makes them fall, and a drunk can fall alone. The clips are those of AnimSets/player/climbwindow.
+    #[test]
+    #[ignore = "requires original game assets (PZ_ROOT)"]
+    fn real_player_asset_window_climb_outcomes() {
+        let root = std::env::var_os("PZ_ROOT").expect("PZ_ROOT");
+        let fs = ZomboidFileSystem::init(std::path::Path::new(&root)).unwrap();
+        let assets = PlayerLocomotionAssets::load(&fs).unwrap();
+        let time = PlayerFrameTime {
+            multiplier: 1.6,
+            thirty_fps_multiplier: 1.0,
+            real_seconds: 1.0 / 30.0,
+            animation_delta: 1.0 / 30.0,
+            delta_minutes_per_day: 1.0,
+            world_seconds: 0.0,
+        };
+        let (start, end) = ((10, 20, 0), (10, 19, 0));
+        let mut seen = std::collections::BTreeMap::<&str, usize>::new();
+        // (zombie: its square and whether it bites; drunk; the outcomes that can come of it)
+        for (zombie, drunk, outcomes) in [
+            (None, false, &["success"][..]),
+            (Some((end, false)), false, &["back", "fallback"][..]),
+            (Some((end, true)), false, &["fallback"][..]),
+            (Some((start, true)), false, &["fallfront"][..]),
+            (None, true, &["success", "fallback", "fallfront"][..]),
+        ] {
+            for seed in 0..20 {
+                let mut rand = RandAbstract::new(Random::new(seed));
+                let mut p = test_player(&mut rand);
+                p.set_resolved_position(10.5, 20.3, 0.0, Some(start));
+                if drunk {
+                    p.stats.set(CharacterStat::Intoxication, 100.0);
+                }
+                let mut c = PlayerController::new(p, &assets).unwrap();
+                let (mut outcome, mut clips, mut climbed) = ("", Vec::new(), false);
+                for tick in 0..400 {
+                    if tick == 5 {
+                        c.request_open_window_climb(start, end).unwrap();
+                    }
+                    c.set_climb_zombies(
+                        zombie
+                            .iter()
+                            .map(|&(square, attack_success)| ClimbZombie {
+                                square,
+                                attack_success,
+                            })
+                            .collect(),
+                    );
+                    let (d, _) = c
+                        .begin_tick_with_contacts(
+                            LocalPlayerInput::default(),
+                            &MovementRateInputs::default(),
+                            time,
+                            &mut rand,
+                            |_| Ok(()),
+                            |_, root| Ok((root, Vec::new())),
+                        )
+                        .unwrap();
+                    let (mut x, mut y) = (
+                        c.player.base.moving.x + d.x,
+                        c.player.base.moving.y + d.y,
+                    );
+                    if let Some((_, next)) = c.climb_movement_correction() {
+                        (x, y) = (next[0], next[1]);
+                    }
+                    let at = Some((x.floor() as i32, y.floor() as i32, 0));
+                    c.player.set_resolved_position(x, y, 0.0, at);
+                    c.finish_tick(time, false, &mut rand).unwrap();
+                    if c.action_state() == "climbwindow" {
+                        climbed = true;
+                        if let Some(w) = c.state.window {
+                            outcome = w.climb_outcome();
+                        }
+                        for track in c.animator.tracks() {
+                            if !clips.contains(&track.name) {
+                                clips.push(track.name.clone());
+                            }
+                        }
+                    }
+                }
+                assert!(climbed && outcomes.contains(&outcome), "{outcome}");
+                *seen.entry(outcome).or_default() += 1;
+                assert_eq!(c.action_state(), "idle", "{outcome} never ends");
+                let clip = |name: &str| clips.iter().any(|c| c.eq_ignore_ascii_case(name));
+                for (name, of) in [
+                    ("Bob_ClimbWindowEnd", "success"),
+                    ("Bob_ClimbWindowBack", "back"),
+                    ("Bob_ClimbWindowBackFall", "fallback"),
+                    ("Bob_ClimbWindowBackFall_GetUp", "fallback"),
+                    ("Bob_ClimbWindowEnd_Fall", "fallfront"),
+                    ("Bob_GetUp_Front", "fallfront"),
+                ] {
+                    assert_eq!(clip(name), of == outcome, "{name} in {outcome}: {clips:?}");
+                }
+                let other_side = matches!(outcome, "success" | "fallfront");
+                // the window is the edge y = 20; a fall back can roll further than the start square
+                let y = c.player.base.moving.y;
+                assert_eq!(y < 20.0, other_side, "{outcome} ends at {y}");
+            }
+        }
+        println!("{seen:?}");
+        assert_eq!(seen.len(), 4, "{seen:?}");
     }
 
     /// The torso twist left after aiming to a side and letting the aim key go, standing still. The expected numbers were

@@ -356,18 +356,27 @@ impl EquipmentAssetLoader {
             .get(item.script)
             .ok_or("held item script missing")?;
         let name = held_model_name(script, item.model_index)?;
-        let module = scripts
-            .get_module(&script.module)
-            .ok_or("weapon module missing")?;
+        self.load_named_held(scripts, &script.module, name, hand)
+    }
+
+    /// The model script `name` as `module` sees it, in a hand.
+    pub fn load_named_held(
+        &self,
+        scripts: &ScriptManager,
+        module: &str,
+        name: &str,
+        hand: Hand,
+    ) -> Result<EquipmentVisual, String> {
+        let at = scripts.get_module(module).ok_or("weapon module missing")?;
         let full = scripts
-            .resolve_model_script(module, Some(name))
-            .ok_or_else(|| format!("{}: weapon model {name} unresolved", script.full_name()))?;
+            .resolve_model_script(at, Some(name))
+            .ok_or_else(|| format!("{module}: held model {name} unresolved"))?;
         let model = scripts
             .models
             .iter()
             .flatten()
             .find(|m| m.get_full_type() == full)
-            .ok_or_else(|| format!("{}: model script {full} unavailable", script.full_name()))?;
+            .ok_or_else(|| format!("{module}: model script {full} unavailable"))?;
         self.load_held(model, hand)
     }
 
@@ -839,6 +848,38 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The food, books and tools the timed actions put in the hands: how many of the game's items with a static model
+    /// can be drawn.
+    #[test]
+    #[ignore = "requires installed original game assets"]
+    fn actual_static_models_in_the_hand() {
+        let root = PathBuf::from(std::env::var("PZ_ROOT").expect("game root"));
+        let loader = EquipmentAssetLoader::new(&root, false).unwrap();
+        let manager = ScriptManager::load(&root).unwrap();
+        let mut names = std::collections::BTreeSet::new();
+        for script in &manager.items {
+            if let Some(Value::Str(Some(name))) = script.get("staticModel") {
+                names.insert(name.clone());
+            }
+        }
+        for name in ["PaintBrush", "MapInHand", "GunMagazine", "BleachBottle"] {
+            names.insert(name.to_string());
+        }
+        let mut bad = std::collections::BTreeMap::<String, Vec<String>>::new();
+        for name in &names {
+            if let Err(e) = loader.load_named_held(&manager, "Base", name, Hand::Secondary) {
+                let short = e.split([':', '/']).next().unwrap_or("").replace(name, "*");
+                bad.entry(short).or_default().push(format!("{name}: {e}"));
+            }
+        }
+        for (why, list) in &bad {
+            println!("{} x {why}: {:?}", list.len(), &list[..list.len().min(4)]);
+        }
+        let failed: usize = bad.values().map(Vec::len).sum();
+        println!("{} models, {failed} not drawn", names.len());
+        assert!(names.len() > 500 && failed * 50 < names.len(), "{failed}");
     }
 
     #[test]

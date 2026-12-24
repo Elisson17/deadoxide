@@ -19,6 +19,10 @@ pub const VARIABLES: [&str; 7] = [
 /// Variables set (`Some`) or cleared (`None`).
 pub type VariableChanges = Vec<(&'static str, Option<SlotValue>)>;
 
+/// `overrideHandModels` of the first timed action: the model scripts in the primary and secondary hand; `None` when the
+/// hands show what they hold.
+pub type HandModels = Option<[Option<String>; 2]>;
+
 /// What the session's Lua did in a frame.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ExerciseRequest {
@@ -28,6 +32,8 @@ pub struct ExerciseRequest {
     /// The other variables Lua and the timed actions changed (`PerformingAction`, `IsPerformingAnAction`,
     /// `LootPosition`...), by their lower-case name: the animation of eating, reading, searching.
     pub others: Vec<(String, SlotValue)>,
+    /// The models in the hands, when they changed: the food, the book, the dumbbell
+    pub hands: Option<HandModels>,
 }
 
 /// What the simulated player's animation did in a frame.

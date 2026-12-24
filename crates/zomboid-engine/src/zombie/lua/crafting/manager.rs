@@ -883,7 +883,7 @@ pub(super) fn set_custom_name(item: &Value, name: String) -> Result<(), Fail> {
 }
 
 /// InventoryItem.getStaticModel, and HandWeapon's own
-pub(super) fn static_model(s: &Js, item: &Value) -> Result<Option<String>, Fail> {
+pub(in crate::zombie::lua) fn static_model(s: &Js, item: &Value) -> Result<Option<String>, Fail> {
     ops::script(s, item, |i, script| {
         if let ItemKind::Weapon(w) = &i.kind {
             if let Some(list) = script_complex(script, "weaponspritesbyindex") {

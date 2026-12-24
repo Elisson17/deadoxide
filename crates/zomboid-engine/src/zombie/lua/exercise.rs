@@ -308,7 +308,11 @@ impl MenuSession {
     /// What this frame's Lua did to the exercise's variables; None when nothing.
     pub fn take_exercise(&self) -> Option<ExerciseRequest> {
         let p = self.world_load.player0.as_ref()?;
-        let r = p.actions.take_exercise();
+        let mut r = p.actions.take_exercise();
+        match super::timed_action::hand_models(&self.lm.statics, p) {
+            Ok(hands) => r.hands = p.actions.changed_hands(hands),
+            Err(e) => eprintln!("the models of the action in hand: {e:?}"),
+        }
         (r != ExerciseRequest::default()).then_some(r)
     }
 

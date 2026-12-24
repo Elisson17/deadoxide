@@ -22,7 +22,7 @@ use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, TableRef, Userdata};
 use crate::zombie::characters::exercise::{
-    ExerciseRequest, ExerciseVariables, VariableChanges, VARIABLES,
+    ExerciseRequest, ExerciseVariables, HandModels, VariableChanges, VARIABLES,
 };
 use crate::zombie::core::skinnedmodel::advancedanimation::animation_variable_source::{
     AnimationVariableHandlePool, AnimationVariableSource, SlotValue,
@@ -50,6 +50,7 @@ pub struct ActionFields {
     exercise_start: Cell<bool>,
     /// The same of every other variable (`ExerciseRequest::others`)
     told: RefCell<std::collections::BTreeMap<String, SlotValue>>,
+    told_hands: RefCell<HandModels>,
     pub(super) sounds: RefCell<std::collections::HashMap<i64, String>>,
     /// IsoGameCharacter.effectiveEdibleBuffTimer and depressDelta
     pub(super) edible_buff_timer: Cell<f32>,
@@ -90,7 +91,17 @@ impl ActionFields {
             set: mine.give(),
             start: self.exercise_start.take(),
             others,
+            hands: None,
         }
+    }
+
+    /// `hands` when the simulated player has not been told of them.
+    pub(super) fn changed_hands(&self, hands: HandModels) -> Option<HandModels> {
+        let mut told = self.told_hands.borrow_mut();
+        (*told != hands).then(|| {
+            told.clone_from(&hands);
+            hands
+        })
     }
 
     /// What the simulated player's state and animation set.
@@ -485,6 +496,75 @@ pub(super) fn force_stop_first(p: &IsoPlayerObject) -> Result<(), Fail> {
         action(&u)?.a.borrow_mut().force_stop = true;
     }
     Ok(())
+}
+
+/// InventoryItem.getWorldStaticItem, but for a flat pack
+fn world_static_item(s: &Rc<JavaStatics>, item: &Rc<dyn Userdata>) -> Result<Option<String>, Fail> {
+    use crate::zombie::inventory::item_picker_roll::{script_complex, script_str};
+    super::container_items::with_script_and_all(s, item, |i, script, _| {
+        if let Some(v) = super::item_tooltip::mod_text_of(i, "worldStaticModel") {
+            return Some(v.to_string());
+        }
+        // tryGetWorldStaticModelByIndex
+        let by_index = usize::try_from(i.model_index).ok().and_then(|at| {
+            let list = script_complex(script, "worldstaticmodelsbyindex")?;
+            let of = crate::java::split_char(list, ';');
+            of.get(at).map(|v| crate::java::trim(v).to_string())
+        });
+        by_index.or_else(|| script_str(script, "worldStaticModel").map(str::to_string))
+    })
+}
+
+/// zombie.core.skinnedmodel.ModelManager.DoCharacterModelEquipped, the action's part: the models `overrideHandModels` puts
+/// in the hands, an item's by addEquippedModelInstance (the `_Fluid` model of a vessel over half full). NOT PORTED: an
+/// ItemReplacement's mask (its item shows its static model), the smart textures (a dish's colour, dirt).
+pub(super) fn hand_models(s: &Rc<JavaStatics>, p: &IsoPlayerObject) -> Result<HandModels, Fail> {
+    let Some(u) = first(p) else {
+        return Ok(None);
+    };
+    let (primary, secondary) = {
+        let a = action(&u)?.a.borrow();
+        if !a.override_hand_models {
+            return Ok(None);
+        }
+        (a.primary_hand.clone(), a.secondary_hand.clone())
+    };
+    let model = |o: &Object| -> Result<Option<String>, Fail> {
+        let item = match o {
+            Object::Userdata(u) => u,
+            Object::String(_) => return Ok(Some(o.java_to_string())),
+            _ => return Ok(None),
+        };
+        let own = super::crafting::manager::static_model(s, item)?;
+        let Some(own) = own.filter(|m| !crate::java::trim(m).is_empty()) else {
+            return Ok(None);
+        };
+        let filled = super::item_place::read_item(item, |i| {
+            Ok(super::fluid_container::fluid_of(i).map_or(0.0, |f| f.filled_ratio()))
+        })?;
+        if filled > 0.5 {
+            let world = world_static_item(s, item)?;
+            let fluid = format!("{}_Fluid", world.as_deref().unwrap_or("null"));
+            let has = super::container_items::with_script_and_all(s, item, |_, _, scripts| {
+                let base = scripts.get_module("Base")?;
+                let full = scripts.resolve_model_script(base, Some(&fluid))?;
+                let mut models = scripts.models.iter().flatten();
+                models.find(|m| m.get_full_type() == full).map(|_| ())
+            })?;
+            if has.is_some() {
+                return Ok(Some(fluid));
+            }
+        }
+        Ok(Some(own))
+    };
+    let primary_model = model(&primary)?;
+    // the same item in both hands is drawn once
+    let both = match (&primary, &secondary) {
+        (Object::Userdata(a), Object::Userdata(b)) => Rc::ptr_eq(a, b),
+        _ => false,
+    };
+    let secondary_model = if both { None } else { model(&secondary)? };
+    Ok(Some([primary_model, secondary_model]))
 }
 
 /// What makes the character drop the action in hand.

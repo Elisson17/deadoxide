@@ -364,6 +364,7 @@ pub fn ask_exercise(r: zomboid_engine::zombie::characters::exercise::ExerciseReq
         asked.set.extend(r.set);
         asked.start |= r.start;
         asked.others.extend(r.others);
+        asked.hands = r.hands.or(asked.hands.take());
     }
 }
 

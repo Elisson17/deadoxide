@@ -104,7 +104,13 @@ pub enum WindowMenuAction {
     RemoveMetal,
 }
 /// The equipment state the uploaded equipment visuals were built from.
-type EquipmentKey = (Option<usize>, Option<usize>, Vec<usize>, bool);
+type EquipmentKey = (
+    Option<usize>,
+    Option<usize>,
+    Vec<usize>,
+    bool,
+    zomboid_engine::zombie::characters::exercise::HandModels,
+);
 
 #[derive(Clone, Debug, Default)]
 struct WindowMaterials {
@@ -695,10 +701,11 @@ impl DesktopPlayer {
             if welding { None } else { e.secondary() },
             e.worn().iter().map(|w| w.item).collect::<Vec<_>>(),
             hide,
+            self.controller.hand_models().clone(),
         );
         if self.equipment_key.borrow().as_ref() != Some(&key) {
             let mut visuals = self.appearance_visuals.clone();
-            if key.0.is_some() || key.1.is_some() || !key.2.is_empty() {
+            if key.0.is_some() || key.1.is_some() || !key.2.is_empty() || key.4.is_some() {
                 let mut loader = self.equipment_loader.borrow_mut();
                 if loader.is_none() {
                     *loader = Some(EquipmentAssetLoader::new(
@@ -713,7 +720,16 @@ impl DesktopPlayer {
                     .ok_or("missing engine world")?
                     .world
                     .scripts;
-                if !hide {
+                if let Some(models) = &key.4 {
+                    for (name, hand) in models.iter().zip([Hand::Primary, Hand::Secondary]) {
+                        let Some(name) = name else { continue };
+                        // a model that cannot be drawn leaves the hand empty, as the original's "Model not found"
+                        match loader.load_named_held(scripts, "Base", name, hand) {
+                            Ok(v) => visuals.push(v),
+                            Err(e) => log::warn!("the item in the hand: {e}"),
+                        }
+                    }
+                } else if !hide {
                     for (id, hand) in [
                         (key.0, Hand::Primary),
                         (key.1.filter(|i| Some(*i) != key.0), Hand::Secondary),
@@ -1883,6 +1899,7 @@ impl DesktopPlayer {
         let recent_bump = self
             .last_bump_tick
             .is_some_and(|t| (self.collision_tick - t) * 1000 < 1500 * TICK_HZ as u64);
+        self.controller.set_climb_zombies(self.climb_zombies());
         self.combat.sim_profile.player_preparation_ms = elapsed(preparation_start);
         let controller_start = timer();
         let (root, bumps) = self.controller.begin_tick_with_contacts(

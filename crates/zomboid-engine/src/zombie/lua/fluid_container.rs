@@ -364,6 +364,16 @@ pub fn fluid_of(item: &InventoryItem) -> Option<LoadedFluid> {
 }
 
 impl LoadedFluid {
+    /// FluidContainer.getFilledRatio of the saved amounts
+    pub(super) fn filled_ratio(&self) -> f32 {
+        let amount: f32 = self.fluids.iter().map(|f| f.1).sum();
+        if amount == 0.0 || self.capacity == 0.0 {
+            0.0
+        } else {
+            (amount / self.capacity).min(1.0)
+        }
+    }
+
     fn load(b: &mut ByteBuffer) -> Result<LoadedFluid, String> {
         let header = BitHeaderRead::alloc_read(HeaderSize::Short, b)?;
         let capacity = if header.has_flags(1)? {
