@@ -35,6 +35,8 @@ pub struct IsoChunk {
     /// zombie.iso.IsoChunk.adjacentChunkLoadedCounter: how many neighbouring chunks have finished loading
     /// (`checkAdjacentChunks`); the cutaway data of the chunk is rebuilt when it changes.
     pub adjacent_chunk_loaded_counter: i32,
+    /// zombie.iso.IsoChunk.vehicles as AddVehicles made them (the live ones are the main thread's)
+    pub vehicles: Vec<crate::zombie::vehicles::spawned_vehicle::SpawnedVehicle>,
 }
 
 /// zombie.iso.IsoChunk.JobType

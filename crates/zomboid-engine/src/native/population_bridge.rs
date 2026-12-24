@@ -197,10 +197,10 @@ fn write_record(w: &mut impl Write, r: &SpawnRecord, path: bool) -> io::Result<(
     int(w, r.persistent_id)
 }
 
-struct PrivateCache(PathBuf);
+pub(super) struct PrivateCache(pub(super) PathBuf);
 
 impl PrivateCache {
-    fn create() -> io::Result<Self> {
+    pub(super) fn create() -> io::Result<Self> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         for _ in 0..1024 {
             let path = std::env::temp_dir().join(format!(
@@ -233,7 +233,7 @@ impl Drop for PrivateCache {
     }
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -247,14 +247,14 @@ fn timeout_error() -> io::Error {
 }
 
 /// `canonicalize` gives Windows' `\\?\C:\...`, which the JVM's class path does not read.
-fn plain(path: PathBuf) -> PathBuf {
+pub(super) fn plain(path: PathBuf) -> PathBuf {
     match path.to_str().and_then(|p| p.strip_prefix(r"\\?\")) {
         Some(p) if p.as_bytes().get(1) == Some(&b':') => PathBuf::from(p),
         _ => path,
     }
 }
 
-fn kill_and_reap(child: &mut Child) {
+pub(super) fn kill_and_reap(child: &mut Child) {
     if !matches!(child.try_wait(), Ok(Some(_))) {
         let _ = child.kill();
         let _ = child.wait();
@@ -271,13 +271,13 @@ struct DeadlineState {
     stopped: bool,
 }
 
-struct Watchdog {
+pub(super) struct Watchdog {
     state: Arc<(Mutex<DeadlineState>, Condvar)>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl Watchdog {
-    fn start(child: Arc<Mutex<Child>>) -> io::Result<Self> {
+    pub(super) fn start(child: Arc<Mutex<Child>>) -> io::Result<Self> {
         let state = Arc::new((Mutex::new(DeadlineState::default()), Condvar::new()));
         let worker_state = Arc::clone(&state);
         let thread = thread::Builder::new()
@@ -318,7 +318,7 @@ impl Watchdog {
         })
     }
 
-    fn arm(&self, timeout: Duration) -> io::Result<()> {
+    pub(super) fn arm(&self, timeout: Duration) -> io::Result<()> {
         let (mutex, wake) = &*self.state;
         let mut state = lock(mutex);
         if state.expired {
@@ -332,7 +332,7 @@ impl Watchdog {
         Ok(())
     }
 
-    fn disarm(&self) -> bool {
+    pub(super) fn disarm(&self) -> bool {
         let (mutex, wake) = &*self.state;
         let mut state = lock(mutex);
         if state

@@ -21,6 +21,7 @@ pub mod logger;
 pub mod math;
 pub mod opengl;
 pub mod performance_settings;
+pub mod physics;
 pub mod properties;
 pub mod raknet;
 pub mod random;

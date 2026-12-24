@@ -1,14 +1,15 @@
 //! The parts of zombie.iso.IsoChunk.doLoadGridsquare that are ported, in its order, for a chunk that joined the loaded
-//! world: the stories of AddVehicles' tail, AddZombieZoneStory and randomizeBuildingsEtc (only their selection: what a
+//! world: AddVehicles (`iso_chunk_add_vehicles`) with the stories of its tail, AddZombieZoneStory and randomizeBuildingsEtc (only their selection: what a
 //! story places is NOT PORTED), then loadGridSquareIfNeeded (the containers' loot) on every square.
 //!
 //! The loot is proven by the `chunkloot` oracle and the selection by `storyselect`, each on its own. UNKNOWN (not
 //! compared): the answers `StoryView` reads from real squares, and the draws of the whole method in one go.
 //!
-//! NOT PORTED here: the vehicles, AddRanchAnimals, CheckGrassRegrowth, the survivors, corpses and blood, the objects'
+//! NOT PORTED here: AddRanchAnimals, CheckGrassRegrowth, the survivors, corpses and blood, the objects'
 //! `addToWorld`, the erosion and map object hooks, StashSystem.doBuildingStash, the indoor zombies and the Lua events.
 use super::building_def::BuildingDef;
 use super::iso_chunk::IsoChunk;
+use super::iso_chunk_add_vehicles::VehicleSpawner;
 use super::iso_grid_square::IsoGridSquare;
 use super::iso_meta_grid::{BuildingRef, IsoMetaGrid};
 use super::sprite::iso_sprite_manager::IsoSpriteManager;
@@ -28,6 +29,8 @@ use crate::zombie::randomized_world::vehicle_story::{
 use crate::zombie::randomized_world::zone_story::ZoneStoryWorld;
 use crate::zombie::randomized_world::{RandomizedStory, RandomizedWorldRegistry};
 use crate::zombie::sandbox_options::{SandboxOptions, Value};
+use crate::zombie::scripting::objects::vehicle_script::VehicleScript;
+use crate::zombie::vehicles::spawned_vehicle::SpawnedVehicle;
 use std::collections::{HashMap, HashSet};
 
 /// `IsoCell.getChunk` beside `IsoCell.getGridSquare`.
@@ -52,6 +55,12 @@ impl<'a> ChunkList<'a> {
         let index = chunks.iter().enumerate();
         let index = index.map(|(i, c)| ((c.wx, c.wy), i)).collect();
         ChunkList { chunks, index }
+    }
+    /// `IsoChunk.vehicles` of a chunk of the list.
+    pub fn set_vehicles(&mut self, at: (i32, i32), vehicles: Vec<SpawnedVehicle>) {
+        if let Some(i) = self.index.get(&at) {
+            self.chunks[*i].vehicles = vehicles;
+        }
     }
 }
 
@@ -86,6 +95,10 @@ pub struct ChunkStories {
     pub shops: HashSet<String>,
     /// `IsoChunk.setRandomVehicleStoryToSpawnLater` by chunk: nothing spawns them yet.
     pub vehicle_stories: HashMap<(i32, i32), VehicleStorySpawnData>,
+    /// AddVehicles, once its types are known (`VehicleTypes.init` over the server Lua); None: no vehicle spawns.
+    pub vehicle_spawner: Option<VehicleSpawner>,
+    /// The vehicles `chunk_joined` made for its chunk (`IsoChunk.vehicles`), for the caller to put there.
+    pub spawned_vehicles: Vec<SpawnedVehicle>,
     /// The story bodies that would have run: `<class> <x> <y>`.
     pub not_run: Vec<String>,
 }
@@ -296,11 +309,17 @@ impl ChunkStories {
         meta: &mut IsoMetaGrid,
         sandbox: &SandboxOptions,
         days: f64,
+        vehicle_scripts: &[VehicleScript],
         rand: &mut RandAbstract<R>,
     ) -> Result<(), String> {
+        self.spawned_vehicles.clear();
         let Some(chunk) = world.chunk(at.0, at.1) else {
             return Ok(());
         };
+        if let Some(s) = self.vehicle_spawner.as_mut().filter(|_| chunk.population_new) {
+            self.spawned_vehicles =
+                s.add_vehicles(world, chunk, meta, vehicle_scripts, sandbox, rand);
+        }
         let refs = meta
             .get_chunk_data(at.0, at.1)
             .map_or_else(Vec::new, |c| c.zones().to_vec());
@@ -326,7 +345,7 @@ impl ChunkStories {
             let story_chunk = StoryChunk {
                 wx: at.0,
                 wy: at.1,
-                has_vehicles: false,
+                has_vehicles: !self.spawned_vehicles.is_empty(),
                 has_water_square: view.has_water_square(chunk),
             };
             let spawn = add_vehicles_random_car_crashes(

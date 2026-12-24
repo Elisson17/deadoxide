@@ -24,6 +24,7 @@ use zomboid_engine::zombie::inventory::item_picker_roll::{
 use zomboid_engine::zombie::inventory::runtime::world::{Scripts, World};
 use zomboid_engine::zombie::iso::do_load_gridsquare::{ChunkList, ChunkStories};
 use zomboid_engine::zombie::iso::iso_chunk::IsoChunk;
+use zomboid_engine::zombie::iso::iso_chunk_add_vehicles::VehicleSpawner;
 use zomboid_engine::zombie::iso::iso_meta_grid::IsoMetaGrid;
 use zomboid_engine::zombie::iso::objects::iso_dead_body::IsoDeadBody;
 use zomboid_engine::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager;
@@ -79,6 +80,10 @@ impl NewChunkLoot {
             .filter(|(_, r)| r.is_shop)
             .map(|(name, _)| name.clone())
             .collect();
+        stories.vehicle_spawner = Some(VehicleSpawner {
+            types: std::mem::take(&mut tables.vehicle_types),
+            ..VehicleSpawner::default()
+        });
         Ok(NewChunkLoot {
             // a stash item needs the loaded map definitions: no stash can be picked
             stash: StashInfo {
@@ -135,11 +140,13 @@ impl NewChunkLoot {
                 b.meta_grid,
                 &self.sandbox,
                 days,
+                &b.scripts.manager.vehicles,
                 &mut roller.rand,
             );
             if result.is_err() {
                 break;
             }
+            world.set_vehicles(*at, std::mem::take(&mut self.stories.spawned_vehicles));
             let levels = world_levels(&world, *at);
             let mut notes = Vec::new();
             LoadGridsquare {

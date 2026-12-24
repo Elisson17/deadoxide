@@ -4560,3 +4560,28 @@ their neighbours is identical to the original, with two notes. `luabuild` differ
 answer is the recorded one. `luagame` differed in the last digit of 9 lines in one run and was identical in the next. Tests of engine, scene and
 client pass, except the recorded hashes of `luagame` and `msstartup`, which hold a path of the main checkout; clippy ended without error. NOT RUN: the whole
 oracle suite, the ignored tests, the client's window, Linux.
+
+## Vehicles in the game (feat/vehicles, 2026-12-24, 42.23, Windows)
+
+Decision: the physics is the game's own `PZBullet64.dll`, not a port of Bullet. `native/bullet_bridge.rs` runs it in the game's own
+`jre64/bin/java.exe`, as `population_bridge.rs` runs `PZPopMan64.dll`: `tools/bullet_bridge` declares the native methods (our own source, no game
+code) and is built ahead. Why: the library is a changed Bullet (its own vehicle controller, chunk shapes, constraints) with no source, so a port could
+not be compared step by step. Everything the Java side does (forces, masses, wheels, speeds) is ported.
+
+- Measured with a probe of the bridge on this machine, before the Rust side existed: a car settles, drives to about 101 km/h and steers; 140 to 210 us a
+  frame. That is an experiment, not a comparison with the played game.
+- Known difference: `onVehicleConstraintImpulse` arrives after the frame's last sub-step, where the original breaks a tow inside the step.
+- A new chunk decides its cars as `IsoChunk.AddVehicles` does: zone, `VehicleType`, place, turn, script, skin, colour, key id. Until they are drawn
+  this changes nothing on the screen, but it takes the draws of the original from the chunk's generator.
+- `VehicleSpawner.checked` lists the cars of the chunks this run loaded, where the original keeps the ones of the loaded cell.
+
+NOT RUN, everything below:
+
+```sh
+cargo test --release -p zomboid-engine --lib bullet_bridge
+cargo test --release -p zomboid-engine --lib vehicle_type
+cargo test --release -p zomboid-engine --lib quadrangles_intersection
+cargo test --release -p zomboid-engine --lib spawned_vehicle
+cargo test --release -p zomboid-engine --lib core::physics
+sh tools/oracle.sh vehicles; sh tools/oracle.sh vehload; sh tools/oracle.sh chunkloot
+```

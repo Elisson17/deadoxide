@@ -14,6 +14,7 @@ pub mod fish_school_manager;
 pub mod instance_tracker;
 pub mod iso_cell;
 pub mod iso_chunk;
+pub mod iso_chunk_add_vehicles;
 pub mod iso_chunk_load;
 pub mod iso_chunk_map;
 pub mod iso_directions;

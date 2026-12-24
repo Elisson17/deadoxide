@@ -32,6 +32,8 @@ pub struct LootTables {
     pub media: LootMedia,
     /// `SurvivorFactory`'s female forenames, male forenames and surnames, counted.
     pub survivor_names: Option<[i32; 3]>,
+    /// `VehicleType.vehicles` and `specialVehicles` after `VehicleType.init`.
+    pub vehicle_types: crate::zombie::vehicles::vehicle_type::VehicleTypes,
 }
 
 impl LootTables {
@@ -128,6 +130,14 @@ impl LootTables {
                 .map_err(|e| format!("MainCreationMethods.lua: {e}"))?;
         let f = SurvivorFactory::from_main_creation_methods(&lua, &mut |k| Ok(k.to_string()))?;
         let names = [&f.female_forenames, &f.male_forenames, &f.surnames].map(|l| l.len() as i32);
+        let vehicle_types = {
+            use crate::zombie::vehicles::vehicle_type::VehicleTypes;
+            let shared = startup.shared.get().ok_or("no scripts loaded")?;
+            let vehicles = &shared.scripts.vehicles;
+            let known =
+                |name: &str| crate::zombie::vehicles::vehicle_script_of(vehicles, name).is_some();
+            VehicleTypes::init(&lm.env, &known).map_err(|e| format!("VehicleType.init: {e:?}"))?
+        };
         lm.release();
         Ok(LootTables {
             startup,
@@ -136,6 +146,7 @@ impl LootTables {
             stash,
             media,
             survivor_names: Some(names),
+            vehicle_types,
         })
     }
 }
