@@ -4458,7 +4458,7 @@ Still printed, or a gap without a line of its own:
 - A continued game changes its chunks in memory only: what is built, taken apart or looted there is not in the save. In a new game's
   session it is written.
 
-Checks of the three merged branches and of this one: the 224 oracle cases ran on `b5f5c8e8`, 222 identical; `fdlibm` (a HotSpot
+Checks of the three merged branches and of this one: the 224 oracle cases ran on `b5f5c8e8`, 218 identical (`metasounds` did not run then, and 3 compare nothing; corrected later); `fdlibm` (a HotSpot
 difference) and `luagame` (the Java's last digit, line 11) are the known two (`luagame` was identical in the next run, on the merged code). Tests of engine, scene, client and content pass, clippy has no finding;
 `zomboid-lua` has its 2 known failures (42.21 text). The ignored tests, run by hand: engine 40 passed and 6 failed, client 28 and 17, scene 24 and
 8, content 1 and 3. Most failures lack a fixture or an environment variable; UNKNOWN for `actual_detachable_semiauto_families_and_native_roundtrip`,
@@ -4561,7 +4561,8 @@ answer is the recorded one. `luagame` differed in the last digit of 9 lines in o
 client pass, except the recorded hashes of `luagame` and `msstartup`, which hold a path of the main checkout; clippy ended without error. NOT RUN: the
 ignored tests, Linux.
 
-Afterwards, in the main checkout on `15d8bbe3`: the whole oracle suite, 231 cases, all identical but `fdlibm` (the known HotSpot difference);
+Afterwards, in the main checkout on `15d8bbe3`: the whole oracle suite, 231 cases: 227 identical, `fdlibm` differs (the known HotSpot difference), and 3 compare nothing
+in a normal run (`luaexpose` measures, `menucharacter` is a diagnostic, `corpsesave` needs `PZ_CORPSE_SAVE`);
 `luagame` differed in the last digit while another session ran the same case, and was identical alone. The Lua warnings are those of the real client (22 kinds). In the window, on
 copies of saves: a crate built and taken apart from the menu; an axe that breaks leaves its handle in the hand, its head and splinters on the ground; leaving
 and continuing (a save of version 253) brings back the player, the items, the broken axe and the hour. What was on the ground is lost, as said
