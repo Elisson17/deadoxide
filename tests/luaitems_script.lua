@@ -426,7 +426,7 @@ for _, k in ipairs({ "ENDURANCE", "TIRED", "HUNGRY", "PANIC", "FOOD_EATEN", "PAI
 end
 for i = 0, inv:getItems():size() - 1 do
     local it = inv:getItems():get(i)
-    for _, k in ipairs({ "canBeActivated", "isActivated", "getSwingAnim", "getClothingItemExtra",
+    for _, k in ipairs({ "canBeActivated", "isActivated", "getSwingAnim", "getClothingItemExtra", "getClothingItemExtraOption",
         "getRequireInHandOrInventory", "getUseDelta", "isForceDropHeavyItem", "getAttachedToModel", "getCustomEatSound" }) do
         try(it:getType() .. " " .. k, function() return it[k](it) end)
     end

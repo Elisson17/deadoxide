@@ -1982,20 +1982,9 @@ fn map_object_method(name: &str) -> Option<Imp> {
                 .any(|c| matches!(c.c.borrow().r#type.as_str(), "fridge" | "freezer"));
             ret_bool(cf, b)
         },
-        // IsoObject.isUnplugged: `isUnplugged`. PLACEHOLDER: false (the saved flag is not loaded)
-        // IsoThumpable.isLockedToCharacter / isLockedByPadlock. PLACEHOLDER: false (the padlock is not read)
-        "isUnplugged" => |_, _, cf, n| {
-            want_args(n, true, 0)?;
-            map_object!(cf, _o);
-            ret_bool(cf, false)
-        },
+        // IsoThumpable.isLockedToCharacter. PLACEHOLDER: false (the padlock is not read)
         "isLockedToCharacter" => |_, _, cf, n| {
             want_args(n, true, 1)?;
-            map_object!(cf, _o);
-            ret_bool(cf, false)
-        },
-        "isLockedByPadlock" => |_, _, cf, n| {
-            want_args(n, true, 0)?;
             map_object!(cf, _o);
             ret_bool(cf, false)
         },

@@ -820,7 +820,7 @@ pub(super) fn display_name(item: &InventoryItem, script: &Item) -> String {
 }
 
 /// BloodClothingType.getCoveredParts of the script's BloodLocation; None without one.
-fn blood_parts(script: &Item) -> Result<Option<Vec<usize>>, Fail> {
+pub(super) fn blood_parts(script: &Item) -> Result<Option<Vec<usize>>, Fail> {
     use crate::zombie::inventory::runtime::clothing::{covered_parts, parse_blood_location};
     script_complex(script, "bloodlocation")
         .map(|v| covered_parts(&parse_blood_location(v)).map_err(|e| not_ported(&e)))

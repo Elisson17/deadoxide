@@ -470,6 +470,28 @@ fn check_key_id(s: &JavaStatics, o: &MapObjectObject) -> Result<i32, Fail> {
     Ok(key_id)
 }
 
+/// zombie.iso.objects.IsoDoor.canBeOpenFromInside: from a room on either side
+pub(super) fn can_be_open_from_inside(
+    s: &JavaStatics,
+    o: &MapObjectObject,
+    p: &IsoPlayerObject,
+) -> Result<bool, Fail> {
+    let current = p.current.borrow().as_ref().map(|q| (q.x, q.y, q.z));
+    on(s, o, |q, o, g, t| {
+        let c = current.ok_or_else(npe)?;
+        let c = g.get_grid_square(c.0, c.1, c.2).ok_or_else(npe)?;
+        if c.has(F::exterior) || o.has_property_str(&t.sprites, &t.alias, "forceLocked") {
+            return Ok(false);
+        }
+        if room_index(c) == room_index(q) {
+            return Ok(true);
+        }
+        let b = beyond((q.x, q.y, q.z), north_of(o).ok_or_else(npe)?);
+        let other = g.get_grid_square(b.0, b.1, b.2).ok_or_else(npe)?;
+        Ok(room_index(c) == room_index(other))
+    })
+}
+
 /// zombie.iso.objects.IsoDoor.setLockedByKey: the lock follows it.
 fn set_locked_by_key(s: &JavaStatics, o: &MapObjectObject, v: bool) -> Result<(), Fail> {
     set_door(s, o, |d| {
@@ -479,12 +501,12 @@ fn set_locked_by_key(s: &JavaStatics, o: &MapObjectObject, v: bool) -> Result<()
 }
 
 /// zombie.iso.objects.IsoDoor.isDoorObstructed without the vehicles.
-fn is_obstructed(q: &IsoGridSquare) -> bool {
+pub(super) fn is_obstructed(q: &IsoGridSquare) -> bool {
     q.has(F::solid) || q.has(F::solidtrans) || q.has_type(T::tree)
 }
 
 /// A barricade on either side of the object's edge (isBarricaded of a door and a window).
-fn is_barricaded(q: &IsoGridSquare, o: &IsoObject, g: &CellSquares) -> bool {
+pub(super) fn is_barricaded(q: &IsoGridSquare, o: &IsoObject, g: &CellSquares) -> bool {
     north_of(o).is_some_and(|north| q.has_barricade_at_edge(north, g))
 }
 
@@ -532,22 +554,7 @@ fn toggle_door(
             d.locked_by_key = true;
         }
     })?;
-    // canBeOpenFromInside
-    let current = p.current.borrow().as_ref().map(|q| (q.x, q.y, q.z));
-    let from_inside = on(s, o, |q, o, g, t| {
-        let c = current.ok_or_else(npe)?;
-        let c = g.get_grid_square(c.0, c.1, c.2).ok_or_else(npe)?;
-        if c.has(F::exterior) || o.has_property_str(&t.sprites, &t.alias, "forceLocked") {
-            return Ok(false);
-        }
-        if room_index(c) == room_index(q) {
-            return Ok(true);
-        }
-        let b = beyond((q.x, q.y, q.z), north_of(o).ok_or_else(npe)?);
-        let other = g.get_grid_square(b.0, b.1, b.2).ok_or_else(npe)?;
-        Ok(room_index(c) == room_index(other))
-    })?;
-    if from_inside {
+    if can_be_open_from_inside(s, o, p)? {
         set_locked_by_key(s, o, false)?;
     }
     let read = |s: &JavaStatics| {
@@ -835,6 +842,39 @@ fn window_method(name: &str) -> Option<Imp> {
     })
 }
 
+fn stove_method(name: &str) -> Option<Imp> {
+    Some(match name {
+        // IsoStove.Activated. NOT PORTED: Toggle, the timer, the temperature and the cooking
+        "Activated" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let u = receiver(cf)?;
+            let b = on(s, map_object(&u)?, |_, o, _, _| {
+                Ok(matches!(
+                    o.save.as_ref().map(|v| &v.class),
+                    Some(ClassSave::Stove {
+                        activated: true,
+                        ..
+                    })
+                ))
+            })?;
+            ret_bool(cf, b)
+        },
+        // IsoStove.isMicrowave: `getContainer() != null && getContainer().isMicrowave()`
+        "isMicrowave" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let u = receiver(cf)?;
+            let b = on(s, map_object(&u)?, |_, o, _, _| {
+                Ok(match &o.save {
+                    Some(v) => v.containers.first().map(|c| c.r#type.as_str()),
+                    None => o.containers.first().map(|c| c.type_name.as_str()),
+                } == Some("microwave"))
+            })?;
+            ret_bool(cf, b)
+        },
+        _ => return None,
+    })
+}
+
 fn curtain_method(name: &str) -> Option<Imp> {
     Some(match name {
         "ToggleDoor" => |s, _, cf, n| {
@@ -1091,7 +1131,10 @@ fn square_method(name: &str) -> Option<Imp> {
             first_special(s, cf, |k| matches!(k, ObjectKind::IsoDoor(_)))
         },
         "getWindow" => |s, _, cf, n| {
-            // NOT PORTED: the overloads with an edge
+            // NOT PORTED: the overload with a GridSquareEdge
+            if n == 2 {
+                return super::world_object::window_of_edge(s, cf);
+            }
             want_args(n, true, 0)?;
             first_special(s, cf, |k| matches!(k, ObjectKind::IsoWindow(_)))
         },
@@ -1550,6 +1593,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 Some("IsoWindow") => window_method(name),
                 Some("IsoCurtain") => curtain_method(name),
                 Some("IsoLightSwitch") => light_switch_method(name),
+                Some("IsoStove") => stove_method(name),
                 None if class != "zombie.iso.IsoObject" => return None,
                 _ => None,
             };

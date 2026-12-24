@@ -1089,6 +1089,25 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 ret_str(cf, Some(script_complex(i, "icon").unwrap_or("None")))
             })
         },
+        ("zombie.scripting.objects.Item", "getClothingItem" | "getSpriteName") => {
+            if name == "getSpriteName" {
+                |s, _, cf, n| {
+                    want_args(n, true, 0)?;
+                    with_item(s, cf, |i| ret_str(cf, crate::zombie::inventory::item_picker_roll::script_str(i, "spriteName")))
+                }
+            } else {
+                |s, _, cf, n| {
+                    want_args(n, true, 0)?;
+                    with_item(s, cf, |i| ret_str(cf, crate::zombie::inventory::item_picker_roll::script_str(i, "clothingItem")))
+                }
+            }
+        }
+        ("zombie.scripting.objects.Item", "isHidden") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_item(s, cf, |i| {
+                ret_bool(cf, matches!(i.get("hidden"), Some(Value::Bool(true))))
+            })
+        },
         // Item.getR, getG, getB: colorRed, colorGreen, colorBlue / 255.0F
         ("zombie.scripting.objects.Item", "getR") => {
             |s, _, cf, n| script_color(s, cf, n, "colorRed")

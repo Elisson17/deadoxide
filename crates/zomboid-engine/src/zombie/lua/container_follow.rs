@@ -47,6 +47,15 @@ pub(super) fn changed_containers(s: &JavaStatics) {
             })
         });
         for e in not_written {
+            // once: Lua looks into the same container each frame
+            if !s
+                .state
+                .unsaved_items
+                .borrow_mut()
+                .insert(format!("{at:?} {e}"))
+            {
+                continue;
+            }
             eprintln!("an item of the container at {at:?} is saved without its last changes: {e}");
         }
         match made {

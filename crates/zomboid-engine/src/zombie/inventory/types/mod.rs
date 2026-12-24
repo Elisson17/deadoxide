@@ -7,7 +7,7 @@ pub mod hand_weapon;
 pub mod literature;
 pub mod moveable;
 
-use crate::java_nio::{read_string, ByteBuffer};
+use crate::java_nio::{read_string, write_string, ByteBuffer, ByteBufferWriter};
 use crate::zombie::inventory::inventory_item::ItemFactory;
 use crate::zombie::inventory::item_container::ItemContainer;
 use crate::zombie::radio::devices::device_data::DeviceData;
@@ -23,6 +23,12 @@ pub struct KeySave {
 }
 
 impl KeySave {
+    /// zombie.inventory.types.Key.save after `super.save`
+    pub fn save(&self, w: &mut ByteBufferWriter) {
+        w.put_int(self.key_id.unwrap_or(-1));
+        w.put(self.number_of_key);
+    }
+
     /// zombie.inventory.types.Key.load after `super.load`.
     pub fn load(b: &mut ByteBuffer) -> Result<Self, String> {
         let key_id = b.get_int()?;
@@ -70,6 +76,14 @@ pub struct RadioSave {
 }
 
 impl RadioSave {
+    /// zombie.inventory.types.Radio.save after `super.save` (Moveable.save)
+    pub fn save(&self, w: &mut ByteBufferWriter) {
+        w.put(i8::from(self.device_data.is_some()));
+        if let Some(d) = &self.device_data {
+            d.save(w);
+        }
+    }
+
     /// zombie.inventory.types.Radio.load after `super.load` (Moveable.load).
     pub fn load(b: &mut ByteBuffer) -> Result<Self, String> {
         let device_data = if b.get()? != 0 {
@@ -89,6 +103,12 @@ pub struct MapItemSave {
 }
 
 impl MapItemSave {
+    /// zombie.inventory.types.MapItem.save after `super.save`: saveData
+    pub fn save(&self, w: &mut ByteBufferWriter) {
+        write_string(w, Some(&self.map_id));
+        self.symbols.save(w);
+    }
+
     /// zombie.inventory.types.MapItem.load after `super.load`.
     pub fn load(b: &mut ByteBuffer) -> Result<Self, String> {
         Ok(MapItemSave {

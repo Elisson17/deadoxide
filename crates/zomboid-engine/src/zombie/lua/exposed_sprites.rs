@@ -187,6 +187,9 @@ fn value(s: &JavaStatics, cf: &FrameRef) -> Ret {
     let Key::Name(name) = key_arg(cf, 1)? else {
         return Err(type_error("IsoPropertyType", &cf.get(1)));
     };
+    if let Some(v) = super::world_object::properties_get(s, cf, &name)? {
+        return ret_str(cf, v.as_deref());
+    }
     let v = on_sprite(s, cf, |o, a| o.properties.get(a, &name).map(str::to_string))?;
     ret_str(cf, v.as_deref())
 }
@@ -265,6 +268,9 @@ fn properties_method(name: &str) -> Option<Imp> {
         "has" => |s, _, cf, n| {
             want_args(n, true, 1)?;
             let k = key_arg(cf, 1)?;
+            if let Some(b) = super::world_object::properties_has(s, cf, &k)? {
+                return ret_bool(cf, b);
+            }
             let b = on_sprite(s, cf, |o, a| has(&o.properties, a, &k))?;
             ret_bool(cf, b)
         },

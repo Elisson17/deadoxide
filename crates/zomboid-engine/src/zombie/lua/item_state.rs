@@ -486,6 +486,14 @@ pub(super) fn method(class: &str, name: &str) -> Option<Imp> {
             })?;
             ret(cf, list_or_nil(v))
         },
+        // InventoryItem.getClothingItemExtraOption
+        "getClothingItemExtraOption" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_script_and_all(s, &item_arg(cf, 0)?, |_, script, _| {
+                script_complex(script, "clothingitemextraoption").map(|v| split(v, ';'))
+            })?;
+            ret(cf, list_or_nil(v))
+        },
         // InventoryItem.getRequireInHandOrInventory: the script's list, its types resolved from the item's module
         "getRequireInHandOrInventory" => |s, _, cf, n| {
             want_args(n, true, 0)?;

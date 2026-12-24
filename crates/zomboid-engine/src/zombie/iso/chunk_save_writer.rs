@@ -415,6 +415,9 @@ fn write_object(
         extra.add_flags(8192);
         write_string(w, Some(name));
     }
+    if s.unplugged {
+        extra.add_flags(16384);
+    }
     if !extra.equals(0) {
         header.add_flags(64);
         extra.write(w)?;

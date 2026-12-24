@@ -112,8 +112,13 @@ pub struct State {
     >,
     /// The Lua value of each room (exposed_doors)
     pub rooms: RefCell<HashMap<usize, Rc<super::exposed_doors::RoomObject>>>,
+    /// The Lua value of each building and of its definition
+    pub buildings:
+        RefCell<HashMap<(usize, &'static str), Rc<super::world_object::BuildingObject>>>,
     /// What Lua changed in the world, until the host gives it to the world scene
     pub world_requests: RefCell<Vec<super::exposed_doors::WorldRequest>>,
+    /// The items whose changes could not be written, each told once (`container_follow`)
+    pub unsaved_items: RefCell<std::collections::BTreeSet<String>>,
     /// What the `OnLoadMapZones` handlers register into
     pub map_zones: RefCell<super::exposed_map_zones::MapZones>,
     /// GlobalModData.instance, and the statics of TemplateText and StashSystem
@@ -128,6 +133,8 @@ pub struct State {
     pub search_mode: RefCell<Option<Rc<super::exposed_search_mode::SearchModeObject>>>,
     /// The crafting recipes as Lua sees them, with what their lines take
     pub crafting: super::crafting::CraftingState,
+    /// The static methods of ISWorldObjectContextMenuLogic, once loaded (`context_menu_logic`)
+    pub context_menu_logic: RefCell<Option<TableRef>>,
     /// SandboxOptions.instance, made when the exposer reads the field.
     pub sandbox_options: RefCell<Option<Rc<SandboxOptionsObject>>>,
     /// Core.getInstance()
@@ -1261,6 +1268,12 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::world_click::static_method(class, name) {
         return Some(f);
     }
+    if let Some(f) = super::world_object::static_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::context_menu_logic::static_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::exercise::static_method(class, name) {
         return Some(f);
     }
@@ -1439,6 +1452,9 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         return Some(f);
     }
     if let Some(f) = super::exposed_doors::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::world_object::instance_method(class, name) {
         return Some(f);
     }
     if let Some(f) = super::object_picker::instance_method(class, name) {

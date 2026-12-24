@@ -330,6 +330,8 @@ pub struct ObjectSave {
     /// GameEntity components: (component id, raw bytes after the id).
     pub components: Vec<(i16, Vec<u8>)>,
     pub sprite_model_name: Option<String>,
+    /// IsoObject.isUnplugged
+    pub unplugged: bool,
     pub class: ClassSave,
 }
 
@@ -354,6 +356,7 @@ impl Default for ObjectSave {
             moved_thumpable: false,
             components: Vec::new(),
             sprite_model_name: None,
+            unplugged: false,
             class: ClassSave::None,
         }
     }
@@ -750,6 +753,7 @@ impl IsoObject {
         if bits.has_flags(8192)? {
             s.sprite_model_name = Some(read_string(b)?);
         }
+        s.unplugged = bits.has_flags(16384)?;
         Ok(())
     }
 

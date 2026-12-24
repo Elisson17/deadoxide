@@ -957,6 +957,42 @@ fn store(s: &Rc<JavaStatics>, live: &Live, item: &Rc<dyn Userdata>) -> Result<()
     })
 }
 
+/// FluidContainer.CanTransfer(source, target). The full inventory of the player who holds the target is not looked at:
+/// NOT PORTED.
+pub(super) fn can_transfer(
+    s: &Rc<JavaStatics>,
+    source: &Object,
+    target: &Object,
+) -> Result<bool, Fail> {
+    let of = |o: &Object| match o {
+        Object::Userdata(u) => u
+            .as_any()
+            .downcast_ref::<FluidContainerObject>()
+            .map(|f| f.item.clone()),
+        _ => None,
+    };
+    let (Some(a), Some(b)) = (of(source), of(target)) else {
+        return Ok(false);
+    };
+    if Rc::ptr_eq(&a, &b) {
+        return Ok(false);
+    }
+    let (Some(a), Some(b)) = (live_of(s, &a)?, live_of(s, &b)?) else {
+        return Ok(false);
+    };
+    if a.is_empty() || b.is_full() || b.c.input_locked {
+        return Ok(false);
+    }
+    let mut equal = 0;
+    for ((name, _), def) in a.c.fluids.iter().zip(&a.defs) {
+        if !b.can_add(name, def) {
+            return Ok(false);
+        }
+        equal += usize::from(b.contains(name));
+    }
+    Ok(a.c.fluids.len() + b.c.fluids.len() - equal <= MAX_FLUIDS)
+}
+
 /// The FluidContainer of an item; None without one
 fn live_of(s: &Rc<JavaStatics>, item: &Rc<dyn Userdata>) -> Result<Option<Live>, Fail> {
     let c = saved_fluid(s, item)?;

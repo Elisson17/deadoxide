@@ -132,6 +132,26 @@ pub fn session(root: &Path, scratch: &str, save: &Path) -> Result<MenuSession, S
     Ok(s)
 }
 
+/// The click on "click to start": the world's own UI (UIManager.init, OnGameStart) and a frame of it.
+fn enter_world(s: &mut MenuSession) -> Result<(), String> {
+    for _ in 0..2100 {
+        if s.loading.game.showed_click_to_skip {
+            break;
+        }
+        s.frame(false)?;
+    }
+    let mut buttons = [false; 8];
+    for down in [true, false] {
+        buttons[0] = down;
+        s.mouse(0, 0, buttons, 100);
+        s.frame(false)?;
+    }
+    if s.ingame.is_none() {
+        return Err("the world did not start".into());
+    }
+    s.run_lua("setGameSpeed(1)")
+}
+
 fn luaitems(
     case: &str,
     root: &Path,
@@ -148,6 +168,9 @@ fn luaitems(
     if matches!(case, "luatreatment" | "luacraft" | "luabuild") {
         let f = Object::Function(Rc::new(Global("reseed", s.lm.statics.clone())));
         KahluaTableImpl::rawset(&s.lm.env, Object::str("reseed"), f);
+    }
+    if case == "luamenu" {
+        enter_world(&mut s)?;
     }
     if case == "itemtooltip" {
         s.lm.statics
@@ -194,6 +217,7 @@ pub fn route(a: &[String]) -> Option<Result<String, String>> {
                 "luaitems"
                     | "luasprites"
                     | "luadoors"
+                    | "luamenu"
                     | "luabody"
                     | "luatreatment"
                     | "luacraft"

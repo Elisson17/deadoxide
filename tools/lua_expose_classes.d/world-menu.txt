@@ -1,0 +1,5 @@
+# the right-click menu of the world
+zombie.iso.ISWorldObjectContextMenuLogic
+zombie.iso.areas.SafeHouse
+zombie.characterTextures.BloodBodyPartType
+zombie.inventory.types.WeaponType

@@ -607,6 +607,18 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             })?;
             ret_float(cf, v as f32)
         },
+        // ItemContainer.isPowered: `parent != null && parent.getObjectIndex() != -1 && parent.checkObjectPowered()`
+        "isPowered" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let Object::Userdata(u) = cf.get(0) else {
+                return Err(npe());
+            };
+            let b = match parent_object(&u) {
+                Some(p) => super::object_power::check_object_powered(s, &p)?,
+                None => false,
+            };
+            ret_bool(cf, b)
+        },
         _ => return None,
     })
 }

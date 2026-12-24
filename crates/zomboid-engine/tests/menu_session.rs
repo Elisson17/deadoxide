@@ -474,6 +474,7 @@ fn continue_reads_a_save_the_game_wrote() {
     let mut compared = 0;
     let mut unread = Vec::new();
     let mut objects = 0;
+    let mut kinds = std::collections::BTreeMap::<String, usize>::new();
     let (mut written, mut refused) = (0, std::collections::BTreeSet::new());
     for slot in map0.chunks_swap_a.iter().flatten() {
         let c = &g.chunks.chunks[*slot];
@@ -546,6 +547,19 @@ fn continue_reads_a_save_the_game_wrote() {
                             same.drain(at..at + 4);
                         }
                         assert_eq!(same, own);
+                        // what each class writes, against the end of the bytes the game wrote
+                        let mut end = zomboid_engine::java_nio::ByteBufferWriter::new();
+                        item.kind
+                            .save(&mut end, &factory, &mut Vec::new())
+                            .expect("a writer");
+                        assert!(
+                            item.raw.ends_with(end.bytes()),
+                            "{}: {:?}",
+                            item.full_type,
+                            item.kind
+                        );
+                        let kind = format!("{:?}", item.item_type);
+                        *kinds.entry(kind).or_insert(0) += 1;
                         let mut turned = item.clone();
                         (turned.favorite, turned.world_z_rotation) = (true, 90.0);
                         match turned.save_changed(&factory) {
@@ -573,6 +587,7 @@ fn continue_reads_a_save_the_game_wrote() {
         }
         compared += 1;
     }
+    eprintln!("written by class: {kinds:?}");
     eprintln!("items written after a change: {written}, refused types: {refused:?}");
     assert!(written > 0);
     unread.sort();

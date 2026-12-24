@@ -54,6 +54,7 @@
 //! HAND-SPLICED (2026-12-22): the classes of tools/lua_expose_classes.d/treatment.txt (312 to 318) from the same measurement.
 //! HAND-SPLICED (2026-12-23): the classes of tools/lua_expose_classes.d/sound.txt from a new Windows luaexpose
 //! measurement (the client with sound).
+//! HAND-SPLICED (2026-12-24): the classes of tools/lua_expose_classes.d/world-menu.txt from the same measurement.
 //! HAND-SPLICED (2026-12-23): the classes of tools/lua_expose_classes.d/building.txt from the same measurement.
 //! HAND-SPLICED (2026-12-23): the classes of tools/lua_expose_classes.d/exercises.txt from the same measurement.
 //! HAND-SPLICED (2026-12-23): the classes of tools/lua_expose_classes.d/mouse.txt from the same measurement.
@@ -69,7 +70,7 @@ use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 407] = [
+pub static JAVA_CLASSES: [JavaClass; 411] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -479,10 +480,14 @@ pub static JAVA_CLASSES: [JavaClass; 407] = [
     JavaClass { name: "zombie.scripting.entity.components.spriteconfig.SpriteConfigScript$ZLayer", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.scripting.entity.components.spriteconfig.SpriteConfigScript$XRow", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.scripting.entity.components.spriteconfig.SpriteConfigScript$TileScript", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.iso.ISWorldObjectContextMenuLogic", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.iso.areas.SafeHouse", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.characterTextures.BloodBodyPartType", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.inventory.types.WeaponType", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 368] = [
+pub static CLASSES: [Exposed; 372] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -3058,6 +3063,34 @@ pub static CLASSES: [Exposed; 368] = [
         has_metatable: true,
         statics: &[("class", S::Class), ("new", S::Method(1))],
         methods: &[("isEmptySpace", 1), ("isBlocksSquare", 1), ("getTileName", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 407,
+        global: Some("ISWorldObjectContextMenuLogic"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("checkBlowTorchForBarricade", S::Method(1)), ("createMenuEntries", S::Method(1)), ("callCustomFunction", S::Method(2)), ("fetch", S::Method(1)), ("new", S::Method(1))],
+        methods: &[("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 408,
+        global: Some("SafeHouse"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("update", S::Method(1)), ("load", S::Method(1)), ("init", S::Method(1)), ("intersects", S::Method(1)), ("hasNotSurvivedEnoughToClaim", S::Method(1)), ("isSafehouseAllowInteract", S::Method(1)), ("clearSafehouseList", S::Method(1)), ("isSafehouseAllowTrepass", S::Method(1)), ("getSafeHouse", S::Method(4)), ("getSafehouseByOwner", S::Method(1)), ("getSafehouseOverlapping", S::Method(2)), ("addSafeHouse", S::Method(2)), ("isSafehouseAllowLoot", S::Method(1)), ("isSafehouseAllowClaimWar", S::Method(1)), ("canBeSafehouse", S::Method(1)), ("getSafehouseList", S::Method(1)), ("isPlayerAllowedOnSquare", S::Method(1)), ("kickUserFromSafehouse", S::Method(1)), ("allowSafeHouse", S::Method(1)), ("hasSafehouse", S::Method(2)), ("removeSafeHouse", S::Method(1)), ("isInSameSafehouse", S::Method(1)), ("hitPoint", S::Method(1)), ("updateSafehousePlayersConnected", S::Method(1)), ("getOnlineID", S::Method(1)), ("isSafeHouse", S::Method(1)), ("new", S::Method(1))],
+        methods: &[("getLocation", 1), ("getId", 1), ("save", 1), ("getOwner", 1), ("setOwner", 1), ("getW", 1), ("getX", 1), ("getY", 1), ("getLastVisited", 1), ("setHitPoints", 1), ("setDatetimeCreated", 1), ("setPlayerConnected", 1), ("getDatetimeCreated", 1), ("updatePlayersConnected", 1), ("containsLocation", 1), ("getOpenTimer", 1), ("getPlayerConnected", 1), ("getHitPoints", 1), ("setRespawnInSafehouse", 1), ("alreadyHaveSafehouse", 2), ("isRespawnInSafehouse", 1), ("getPlayersRespawn", 1), ("getDatetimeCreatedStr", 1), ("setOpenTimer", 1), ("addPlayer", 1), ("isOwner", 2), ("getPlayers", 1), ("getH", 1), ("setY", 1), ("setX", 1), ("removePlayer", 1), ("checkTrespass", 1), ("setOnlineID", 1), ("setTitle", 1), ("setW", 1), ("setH", 1), ("getOnlineID", 1), ("setPlayers", 1), ("getTitle", 1), ("getX2", 1), ("getY2", 1), ("playerAllowed", 2), ("setLastVisited", 1), ("setLocation", 1), ("removeInvite", 1), ("addInvite", 1), ("hasInvite", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 409,
+        global: Some("BloodBodyPartType"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("values", S::Method(1)), ("valueOf", S::Method(2)), ("FromIndex", S::Method(1)), ("ToIndex", S::Method(1)), ("FromString", S::Method(1)), ("Hand_L", S::Enum(409, "Hand_L", 0)), ("Hand_R", S::Enum(409, "Hand_R", 1)), ("ForeArm_L", S::Enum(409, "ForeArm_L", 2)), ("ForeArm_R", S::Enum(409, "ForeArm_R", 3)), ("UpperArm_L", S::Enum(409, "UpperArm_L", 4)), ("UpperArm_R", S::Enum(409, "UpperArm_R", 5)), ("Torso_Upper", S::Enum(409, "Torso_Upper", 6)), ("Torso_Lower", S::Enum(409, "Torso_Lower", 7)), ("Head", S::Enum(409, "Head", 8)), ("Neck", S::Enum(409, "Neck", 9)), ("Groin", S::Enum(409, "Groin", 10)), ("UpperLeg_L", S::Enum(409, "UpperLeg_L", 11)), ("UpperLeg_R", S::Enum(409, "UpperLeg_R", 12)), ("LowerLeg_L", S::Enum(409, "LowerLeg_L", 13)), ("LowerLeg_R", S::Enum(409, "LowerLeg_R", 14)), ("Foot_L", S::Enum(409, "Foot_L", 15)), ("Foot_R", S::Enum(409, "Foot_R", 16)), ("Back", S::Enum(409, "Back", 17)), ("MAX", S::Enum(409, "MAX", 18))],
+        methods: &[("index", 1), ("getDisplayName", 1), ("getCharacterMaskParts", 1), ("name", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("compareTo", 2), ("describeConstable", 1), ("getDeclaringClass", 1), ("ordinal", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 410,
+        global: Some("WeaponType"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("values", S::Method(1)), ("valueOf", S::Method(2)), ("getWeaponType", S::Method(3)), ("UNARMED", S::Enum(410, "UNARMED", 0)), ("TWO_HANDED", S::Enum(410, "TWO_HANDED", 1)), ("ONE_HANDED", S::Enum(410, "ONE_HANDED", 2)), ("HEAVY", S::Enum(410, "HEAVY", 3)), ("KNIFE", S::Enum(410, "KNIFE", 4)), ("SPEAR", S::Enum(410, "SPEAR", 5)), ("HANDGUN", S::Enum(410, "HANDGUN", 6)), ("FIREARM", S::Enum(410, "FIREARM", 7)), ("THROWING", S::Enum(410, "THROWING", 8)), ("CHAINSAW", S::Enum(410, "CHAINSAW", 9))],
+        methods: &[("getType", 1), ("isRanged", 1), ("getPossibleAttack", 1), ("isCanMiss", 1), ("name", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("compareTo", 2), ("describeConstable", 1), ("getDeclaringClass", 1), ("ordinal", 1), ("getClass", 1)],
     },
 ];
 

@@ -4629,6 +4629,21 @@ impl PlayerController {
         Ok(())
     }
 
+    /// The player walks, aims, lies or does something else than stand, so the original does nothing with an order
+    /// to work a window: walking and aiming stop ISOpenCloseWindow, and only the idle state answers EventOpenWindow
+    /// and EventCloseWindow (ActionContext.postUpdateInternal drops the event in any other).
+    pub fn window_order_ignored(&self) -> bool {
+        self.hit_reaction_active()
+            || self.state.ai != AiState::Idle
+            || self.player.player_moving
+            || self.player.aiming
+            || self.player.is_running()
+            || self.player.is_sprinting()
+            || self.player.has_path
+            || self.player.ignore_movement
+            || self.player.block_movement
+    }
+
     fn validate_stationary_adjacent_action(&self, start: Square) -> Result<(), String> {
         if self.hit_reaction_active()
             || self.frame_time.is_some()

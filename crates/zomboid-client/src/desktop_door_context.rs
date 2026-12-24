@@ -186,6 +186,7 @@ impl DesktopPlayer {
                 }
                 scene.set_object_unrebuilt(r).map(|()| false)
             }
+            WorldRequest::Window { .. } if self.controller.window_order_ignored() => Ok(false),
             WorldRequest::Window { at, index, open } => {
                 if !self.context_action_available() {
                     return Err("player busy".into());

@@ -1,5 +1,8 @@
 //! zombie.inventory.types.Food: age, nutrition, cooking and freezing state as a save stores them.
-use crate::java_nio::{read_string, BitHeaderRead, ByteBuffer, HeaderSize};
+use crate::java_nio::{
+    read_string, write_string, BitHeaderRead, BitHeaderWrite, ByteBuffer, ByteBufferWriter,
+    HeaderSize,
+};
 
 /// zombie.inventory.types.Food, the fields its load resets to constants and then reads (so all of them come from the
 /// save). The milk fields are not reset; egg data (flag 134217728) is not ported.
@@ -89,6 +92,162 @@ impl FoodSave {
     pub fn consume_hunger(&mut self, real_used_hunger: f32) {
         let used = (real_used_hunger / self.hung_change).abs();
         self.multiply_food_values(1.0f32 - used);
+    }
+
+    /// zombie.inventory.types.Food.save (after `super.save`)
+    pub fn save(&self, w: &mut ByteBufferWriter) -> Result<(), String> {
+        w.put_float(self.age);
+        w.put_float(self.last_aged);
+        let mut header = BitHeaderWrite::alloc_write(HeaderSize::Byte, w);
+        if self.calories != 0.0
+            || self.proteins != 0.0
+            || self.lipids != 0.0
+            || self.carbohydrates != 0.0
+        {
+            header.add_flags(1);
+            w.put_float(self.calories);
+            w.put_float(self.proteins);
+            w.put_float(self.lipids);
+            w.put_float(self.carbohydrates);
+        }
+        if self.hung_change != 0.0 {
+            header.add_flags(2);
+            w.put_float(self.hung_change);
+        }
+        if self.base_hunger != 0.0 {
+            header.add_flags(4);
+            w.put_float(self.base_hunger);
+        }
+        if self.unhappy_change != 0.0 {
+            header.add_flags(8);
+            w.put_float(self.unhappy_change);
+        }
+        if self.boredom_change != 0.0 {
+            header.add_flags(16);
+            w.put_float(self.boredom_change);
+        }
+        if self.thirst_change != 0.0 {
+            header.add_flags(32);
+            w.put_float(self.thirst_change);
+        }
+        let mut bits = BitHeaderWrite::alloc_write(HeaderSize::Integer, w);
+        if self.heat != 1.0 {
+            bits.add_flags(1);
+            w.put_float(self.heat);
+        }
+        if self.last_cook_minute != 0 {
+            bits.add_flags(2);
+            w.put_int(self.last_cook_minute);
+        }
+        if self.cooking_time != 0.0 {
+            bits.add_flags(4);
+            w.put_float(self.cooking_time);
+        }
+        if self.cooked {
+            bits.add_flags(8);
+        }
+        if self.burnt {
+            bits.add_flags(16);
+        }
+        if self.is_cookable {
+            bits.add_flags(32);
+        }
+        if self.dangerous_uncooked {
+            bits.add_flags(64);
+        }
+        if self.poison_detection_level != -1 {
+            bits.add_flags(128);
+            w.put(self.poison_detection_level as i8);
+        }
+        if let Some(spices) = &self.spices {
+            bits.add_flags(256);
+            w.put(spices.len() as i8);
+            for s in spices {
+                write_string(w, Some(s));
+            }
+        }
+        if self.poison_power != 0 {
+            bits.add_flags(512);
+            w.put(self.poison_power as i8);
+        }
+        if let Some(c) = &self.chef {
+            bits.add_flags(1024);
+            write_string(w, Some(c));
+        }
+        if f64::from(self.off_age) != 1.0e9 {
+            bits.add_flags(2048);
+            w.put_int(self.off_age);
+        }
+        if f64::from(self.off_age_max) != 1.0e9 {
+            bits.add_flags(4096);
+            w.put_int(self.off_age_max);
+        }
+        if self.pain_reduction != 0.0 {
+            bits.add_flags(8192);
+            w.put_float(self.pain_reduction);
+        }
+        if self.flu_reduction != 0 {
+            bits.add_flags(16384);
+            w.put_int(self.flu_reduction);
+        }
+        if self.food_sickness_change != 0 {
+            bits.add_flags(32768);
+            w.put_int(self.food_sickness_change);
+        }
+        if self.poison {
+            bits.add_flags(65536);
+        }
+        if self.use_for_poison != 0 {
+            bits.add_flags(131072);
+            w.put_short(self.use_for_poison as i16);
+        }
+        if self.freezing_time != 0.0 {
+            bits.add_flags(262144);
+            w.put_float(self.freezing_time);
+        }
+        if self.frozen {
+            bits.add_flags(524288);
+        }
+        if self.last_frozen_update != 0.0 {
+            bits.add_flags(1048576);
+            w.put_float(self.last_frozen_update);
+        }
+        if self.rotten_time != 0.0 {
+            bits.add_flags(2097152);
+            w.put_float(self.rotten_time);
+        }
+        if self.compost_time != 0.0 {
+            bits.add_flags(4194304);
+            w.put_float(self.compost_time);
+        }
+        if self.cooked_in_microwave {
+            bits.add_flags(8388608);
+        }
+        if self.fatigue_change != 0.0 {
+            bits.add_flags(16777216);
+            w.put_float(self.fatigue_change);
+        }
+        if self.end_change != 0.0 {
+            bits.add_flags(33554432);
+            w.put_float(self.end_change);
+        }
+        if let Some((qty, milk_type)) = self.milk.as_ref().filter(|m| m.0 > 0) {
+            bits.add_flags(67108864);
+            w.put_int(*qty);
+            write_string(w, Some(milk_type));
+        }
+        // `isFertilized()` (flag 134217728): `load` refuses such an egg
+        if self.stress_change != 0.0 {
+            bits.add_flags(268435456);
+            w.put_float(self.stress_change);
+        }
+        if !bits.equals(0) {
+            header.add_flags(64);
+            bits.write(w)?;
+        } else {
+            w.set_position(bits.start_position())?;
+        }
+        header.write(w)
     }
 
     /// zombie.inventory.types.Food.load after `super.load`.

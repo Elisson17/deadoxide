@@ -177,7 +177,12 @@ pub(super) fn current(p: &IsoPlayerObject) -> Option<At> {
 }
 
 /// zombie.iso.objects.IsoWindow.isInvincible
-fn is_invincible(q: &IsoGridSquare, o: &IsoObject, index: usize, t: &ChunkTables) -> bool {
+pub(super) fn is_invincible(
+    q: &IsoGridSquare,
+    o: &IsoObject,
+    index: usize,
+    t: &ChunkTables,
+) -> bool {
     if !q.has(F::makeWindowInvincible) {
         return false;
     }

@@ -3439,6 +3439,7 @@ impl DesktopPlayer {
                     }
                 }
                 match scene.player_window_context(p, facing) {
+                    Ok(Some(_)) if controller.window_order_ignored() => return true,
                     Ok(Some(target)) => {
                         let positioning = scene.window_climb_positioning(target);
                         let climb = positioning.is_ok();

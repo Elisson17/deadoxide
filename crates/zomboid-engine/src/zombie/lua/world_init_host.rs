@@ -114,6 +114,12 @@ pub struct WorldGrid {
 pub struct SessionRoom {
     pub name: String,
     pub building_key: i32,
+    /// the room's half of IsoGridSquare.isNoPower: isDerelict or isUserDefinedRoom
+    pub no_power: bool,
+    /// IsoRoom.isDerelict
+    pub derelict: bool,
+    /// `building`: its index among the meta grid's
+    pub building: usize,
 }
 
 impl WorldGrid {
@@ -124,6 +130,12 @@ impl WorldGrid {
             .iter()
             .map(|r| SessionRoom {
                 name: g.room(r.def).name.clone(),
+                no_power: {
+                    let def = g.room(r.def);
+                    def.user_defined || def.name.to_lowercase().contains("derelict")
+                },
+                derelict: g.room(r.def).name.to_lowercase().contains("derelict"),
+                building: r.building,
                 building_key: g.building(g.iso_buildings[r.building].def).key_id,
             })
             .collect();
