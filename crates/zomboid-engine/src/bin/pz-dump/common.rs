@@ -5154,12 +5154,14 @@ pub fn body(root: &Path, cases: &Path) -> Result<String, String> {
         EFFECT_FIELDS, NODE_FIELDS, PART_FIELDS, THERMO_FIELDS,
     };
     use zomboid_engine::zombie::characters::body_damage::body_sim::{BodyWorld, PlayerBody};
+    use zomboid_engine::zombie::characters::clothing_wetness::WornCloth;
     use zomboid_engine::zombie::characters::stats::{CharacterStat, ALL_STATS};
     use zomboid_engine::zombie::game_time::GameTime;
     use zomboid_engine::zombie::iso::weather::climate_manager::{
         FLOAT_HUMIDITY, FLOAT_PRECIPITATION_INTENSITY, FLOAT_TEMPERATURE,
     };
     use zomboid_engine::zombie::sandbox_options::SandboxOptions;
+    use zomboid_engine::zombie::scripting::item::Value as ScriptValue;
     use zomboid_engine::zombie::scripting::objects::resource_location::ResourceLocation;
 
     fn hx(v: f32) -> String {
@@ -5173,6 +5175,10 @@ pub fn body(root: &Path, cases: &Path) -> Result<String, String> {
     use zomboid_engine::zombie::scripting::objects::moodle_type::ALL_MOODLE_TYPES;
     let text = std::fs::read_to_string(cases).map_err(|e| format!("{}: {e}", cases.display()))?;
     let mut sb = String::new();
+    let scripts = text
+        .contains("wear=")
+        .then(|| zomboid_engine::zombie::scripting::script_manager::ScriptManager::load(root))
+        .transpose()?;
     let globals = zomboid_globals(root)?;
     for (name, bits) in globals.fields() {
         let _ = writeln!(sb, "GLOBALS {name} {bits}");
@@ -5251,6 +5257,7 @@ pub fn body(root: &Path, cases: &Path) -> Result<String, String> {
         }
         world.climate = climate.into();
         let mut pl = PlayerBody::new(world);
+        let mut names: Vec<&str> = Vec::new();
         // the headless player the probe builds: outdoors on (8280, 11670, 0), no `square` field, nothing carried
         pl.ch.current_square = Some(SquareFacts {
             in_room: false,
@@ -5344,6 +5351,36 @@ pub fn body(root: &Path, cases: &Path) -> Result<String, String> {
                     node_field(n, name)?.assign(v)?;
                 }
                 "building" => pl.ch.in_building = v == "1",
+                // in the order worn
+                "wear" => {
+                    for (id, t) in (0i32..).zip(v.split('+')) {
+                        let script = scripts.as_ref().and_then(|s| s.item(t));
+                        let script = script.ok_or_else(|| format!("item {t}"))?;
+                        if let Some(ScriptValue::F32(d)) = script.get("discomfortModifier") {
+                            pl.ch.worn.discomfort += d;
+                        }
+                        pl.ch.worn.clothes.push(WornCloth {
+                            id,
+                            last_wetness_update: pl.world.game_time.get_world_age_hours() as f32
+                                - 0.5,
+                            ..WornCloth::of_script(script, true)
+                        });
+                    }
+                    names = v.split('+').collect();
+                }
+                _ if k.starts_with("wet.") || k.starts_with("cond.") || k.starts_with("hole.") => {
+                    let mut it = k.split('.').skip(1).map(str::parse::<usize>);
+                    let (at, part) = (it.next(), it.next());
+                    let w = at.and_then(Result::ok);
+                    let w = w.and_then(|i| pl.ch.worn.clothes.get_mut(i));
+                    let w = w.ok_or_else(|| format!("{k}: nothing worn"))?;
+                    match part {
+                        Some(Ok(part)) => w.holes[part] = true,
+                        _ if k.starts_with("wet.") => w.wetness = parse_f(v)?,
+                        _ => w.condition = v.parse().map_err(|e| format!("{k}: {e}"))?,
+                    }
+                }
+                "umbrella" => pl.ch.worn.umbrella = v == "1",
                 // the square the probe found for `room`: its facts, as FACTS prints them
                 "inroom" => {
                     if let Some(sq) = pl.ch.current_square.as_mut() {
@@ -5446,7 +5483,7 @@ pub fn body(root: &Path, cases: &Path) -> Result<String, String> {
             pl.ch.perk_strength,
             pl.ch.hours_survived.to_bits(),
             pl.ch.corpse_count,
-            hx(pl.ch.clothing_discomfort_modifier),
+            hx(pl.ch.worn.discomfort),
             pl.ch.max_weight_base,
             hx(pl.ch.max_weight_delta),
             u8::from(sq.is_some_and(|s| s.have_roof)),
@@ -5571,6 +5608,13 @@ pub fn body(root: &Path, cases: &Path) -> Result<String, String> {
                                 for name in PART_FIELDS {
                                     let _ = write!(sb, " {}", part_field(part, name)?.show());
                                 }
+                            }
+                        }
+                        "worn" => {
+                            sb.push_str(" worn");
+                            for (name, w) in names.iter().zip(&pl.ch.worn.clothes) {
+                                let (wet, last) = (hx(w.wetness), hx(w.last_wetness_update));
+                                let _ = write!(sb, " | {name} {wet} {last} {}", w.condition);
                             }
                         }
                         "bodyst" => {

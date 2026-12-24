@@ -6479,21 +6479,24 @@ mod tests {
     #[test]
     #[ignore = "requires original game assets (PZ_ROOT)"]
     fn real_player_asset_body_follows_the_clock() {
-        use crate::zombie::characters::body_damage::thermoregulator::{ClothingLayer, CORE};
+        use crate::zombie::characters::body_damage::thermoregulator::CORE;
+        use crate::zombie::characters::clothing_wetness::WornCloth;
         let root = std::env::var_os("PZ_ROOT").expect("PZ_ROOT");
         let fs = ZomboidFileSystem::init(std::path::Path::new(&root)).unwrap();
         let assets = PlayerLocomotionAssets::load(&fs).unwrap();
         let after = |cold: Option<f32>, dressed: bool| {
             let mut rand = RandAbstract::new(Random::new(42));
             let mut c = PlayerController::new(test_player(&mut rand), &assets).unwrap();
-            let t = c.player.body_damage.thermoregulator.as_mut().unwrap();
-            for node in t.nodes.values_mut().filter(|_| dressed) {
-                node.clothing.push(ClothingLayer {
+            if dressed {
+                c.player.worn.clothes.push(WornCloth {
+                    clothing: true,
+                    covered: Some((0..17).collect()),
                     insulation: 0.8,
                     windresistance: 0.8,
-                    wetness: 0.0,
-                    condition: 100.0,
-                    has_hole: false,
+                    condition: 10,
+                    condition_max: 10,
+                    last_wetness_update: -1.0,
+                    ..Default::default()
                 });
             }
             let mut climate = ClimateManager::default();

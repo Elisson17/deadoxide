@@ -8,6 +8,7 @@ use super::body_damage::{BodyDamage, Thermoregulator};
 use super::body_part_type;
 use super::nutrition::Nutrition;
 use crate::java::{JavaRandom, Random};
+use crate::zombie::characters::clothing_wetness::Worn;
 use crate::zombie::characters::moodles::moodle::MoodleCtx;
 use crate::zombie::characters::moodles::moodles::Moodles;
 use crate::zombie::characters::stats::CharacterStat;
@@ -396,10 +397,6 @@ pub struct CharCtx {
     pub stress_from_sounds: f32,
     /// `isDraggingCorpse()`
     pub dragging_corpse: bool,
-    /// `getCorpseSicknessDefense()` of the worn clothes
-    pub corpse_sickness_defense: f32,
-    /// a hand holds something with uses left that muffles a sneeze
-    pub tissue_in_hand: bool,
     /// the sneeze or cough `TriggerSneezeCough` started since the owner last took it
     pub sneeze: Option<Sneeze>,
     /// the `Sneeze1`/`Sneeze2` animation `DoSneezeText` drew last
@@ -414,8 +411,6 @@ pub struct CharCtx {
     pub corpse_count: i32,
     /// `getHoursSurvived()` (`GameTime.getWorldAgeHours()`)
     pub hours_survived: f64,
-    /// `getClothingDiscomfortModifier()`
-    pub clothing_discomfort_modifier: f32,
     /// `getMaxWeightBase()` (8) and `IsoPlayer.maxWeightDelta` (1.0)
     pub max_weight_base: i32,
     pub max_weight_delta: f32,
@@ -439,8 +434,7 @@ pub struct CharCtx {
     pub bleeding_level: i8,
     /// `getFitness().onGoingStiffness()`
     pub ongoing_stiffness: bool,
-    /// the character wears at least one item (clothing paths are not ported)
-    pub has_worn_clothing: bool,
+    pub worn: Worn,
     /// `getBed()` is a tent
     pub bed_is_tent: bool,
 }

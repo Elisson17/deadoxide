@@ -145,7 +145,6 @@ pub struct BodyFacts {
     pub muddy_floor: bool,
     pub puddle: f32,
     pub stress_from_sounds: f32,
-    pub clothing_discomfort_modifier: f32,
 }
 
 impl BodyFacts {
@@ -166,7 +165,6 @@ impl BodyFacts {
             muddy_floor: false,
             puddle: 0.0,
             stress_from_sounds: 0.0,
-            clothing_discomfort_modifier: 0.0,
         }
     }
 }
@@ -210,7 +208,7 @@ impl LiveBody {
         }
     }
 
-    /// The sneeze or cough that began since the last call.
+    /// The sneeze or cough that began in the last tick; its owner takes it before the next one.
     pub fn take_sneeze(&mut self) -> Option<Sneeze> {
         self.body.ch.sneeze.take()
     }
@@ -228,6 +226,7 @@ impl LiveBody {
         std::mem::swap(&mut b.moodles, &mut p.moodles);
         std::mem::swap(&mut b.nutrition, &mut p.nutrition);
         std::mem::swap(&mut b.ch.traits, &mut p.traits);
+        std::mem::swap(&mut b.ch.worn, &mut p.worn);
         std::mem::swap(&mut b.world.rand, rand);
     }
 
@@ -257,7 +256,6 @@ impl LiveBody {
         c.muddy_floor = facts.muddy_floor;
         c.puddle = facts.puddle;
         c.stress_from_sounds = facts.stress_from_sounds;
-        c.clothing_discomfort_modifier = facts.clothing_discomfort_modifier;
         c.is_local_instance = true;
         c.health = p.base.health;
         c.first_action_calories_modifier = p.action_calories_modifier;
@@ -331,8 +329,12 @@ impl LiveBody {
         p.effects.sleeping_pills.update(&p.stats, now);
         self.take_facts(p, facts, activity)?;
         self.exchange(p, rand);
+        self.body.ch.sneeze = None;
         self.body.update_nutrition();
         let done = self.body.update_until_drinking();
+        if self.body.ch.sneeze.is_some_and(|s| s.muffled) {
+            p.tissues_used += 1;
+        }
         self.exchange(p, rand);
         self.give_back(p);
         done?;

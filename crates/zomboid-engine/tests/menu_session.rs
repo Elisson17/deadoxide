@@ -1430,17 +1430,6 @@ fn escape_opens_and_closes_the_pause_menu() {
     let _ = std::fs::remove_dir_all(&cache);
 }
 
-/// The thermal nodes of `live` take `worn`, as `PlayerChanges::apply` puts it on the simulated player.
-fn dress(
-    live: &mut zomboid_engine::zombie::lua::session_player::SimulatedPlayerState,
-    worn: &zomboid_engine::zombie::lua::session_player::WornLayers,
-) {
-    let thermo = live.body_damage.thermoregulator.as_mut();
-    for (part, node) in &mut thermo.expect("a player's body").nodes {
-        node.clothing = worn.get(part).cloned().unwrap_or_default();
-    }
-}
-
 /// A corpse the world scene tells of is in the game's own loot window, asks for its loot once, and what is taken from it
 /// goes back to the scene.
 fn loot_a_corpse(
@@ -1686,6 +1675,8 @@ fn simulated(s: &MenuSession) -> zomboid_engine::zombie::lua::session_player::Si
     SimulatedPlayerState {
         action_calories_modifier: None,
         effects: Default::default(),
+        worn: Default::default(),
+        tissues_used: 0,
         stats: c.stats.clone(),
         body_damage: c.body_damage.clone(),
         health: 1.0,
@@ -2129,16 +2120,16 @@ fn inventory_windows_draw_and_the_pause_menu_dims_the_world() {
     s.sync_player(&live).expect("sync");
     let worn = s
         .player_changes(&live)
-        .and_then(|c| c.clothing)
+        .and_then(|c| c.worn)
         .expect("the saved clothes");
-    println!("thermal layers: {worn:?}");
-    assert!(
-        worn[&zomboid_engine::zombie::characters::body_damage::body_part_type::TORSO_UPPER][0]
-            .insulation
-            > 0.0
-    );
-    dress(&mut live, &worn);
+    println!("worn: {worn:?}");
+    assert!(worn.clothes.iter().any(|w| w.insulation > 0.0));
+    // the rain the simulated body stood in wets the session's garment
+    live.worn = worn;
+    live.worn.clothes[0].wetness = 42.0;
     s.sync_player(&live).expect("sync");
+    s.run_lua("assert(getPlayer():getWornItems():getItemByIndex(0):getWetness() == 42)")
+        .expect("the wet garment");
     s.run_lua(
         "setGameSpeed(1) local p = getPlayer() Worn = p:getWornItems():getItemByIndex(0) assert(Worn) \
          ISTimedActionQueue.add(ISUnequipAction:new(p, Worn, 20)) assert(not p:getCharacterActions():isEmpty())",
@@ -2153,7 +2144,7 @@ fn inventory_windows_draw_and_the_pause_menu_dims_the_world() {
     .expect("the action ended");
     // taking clothes off changes the layers, if the piece had any, and nothing else
     if let Some(changes) = s.player_changes(&live) {
-        dress(&mut live, &changes.clothing.expect("only the clothes"));
+        live.worn = changes.worn.expect("only the clothes");
     }
     s.sync_player(&live).expect("sync");
     assert_eq!(s.player_changes(&live), None);

@@ -1921,10 +1921,8 @@ impl DesktopPlayer {
         };
         self.previous_run = run;
         if !self.controller.player.is_dead() {
-            let mut facts = self.body_facts(scene, clock, time, zombies);
-            if let Some(f) = &mut facts {
-                f.clothing_discomfort_modifier = equipment.clothing_discomfort_modifier;
-            }
+            self.sneeze();
+            let facts = self.body_facts(scene, clock, time, zombies);
             self.controller.set_body_facts(facts);
         }
         let inventory_ui = &self.inventory_ui;

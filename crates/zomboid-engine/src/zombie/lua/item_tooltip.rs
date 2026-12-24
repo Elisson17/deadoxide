@@ -380,7 +380,7 @@ pub(super) fn tainted_water_text(s: &JavaStatics) -> bool {
 }
 
 /// zombie.scripting.objects.Item.getDiscomfortModifier: the script's times the sandbox's factor
-fn discomfort_modifier(s: &JavaStatics, script: &ScriptItem) -> f32 {
+pub(super) fn discomfort_modifier(s: &JavaStatics, script: &ScriptItem) -> f32 {
     use crate::zombie::sandbox_options::Value as Option_;
     let options = s.state.sandbox_options.borrow().clone();
     let factor = options.map_or(1.0, |o| match o.0.borrow().get("DiscomfortFactor") {

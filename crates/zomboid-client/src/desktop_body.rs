@@ -26,6 +26,36 @@ fn owed_multiplier(hours: f64, minutes_per_day: f32) -> f32 {
 }
 
 impl DesktopPlayer {
+    /// The noise of the sneeze or cough that began in the last step (BodyDamage.TriggerSneezeCough) and its voice
+    /// (IsoGameCharacter.DoSneezeText). NOT PORTED: the words over the head and the animation (`Ext`).
+    pub(super) fn sneeze(&mut self) {
+        let Some(sneeze) = self.controller.live_body().take_sneeze() else {
+            return;
+        };
+        let p = &self.controller.player;
+        if let (false, Some(world)) = (sneeze.muffled, self.combat.world.as_ref()) {
+            let m = &p.base.moving;
+            let at = [m.x.floor() as i32, m.y.floor() as i32, m.z.floor() as i32];
+            self.combat.sounds.add_player_sound(
+                1,
+                at,
+                sneeze.radius,
+                sneeze.volume,
+                world.lore.hearing,
+            );
+        }
+        let voice = match p.body_damage.sneeze_cough_active {
+            1 => "SneezeHeavy",
+            2 => "Cough",
+            3 => "SneezeLight",
+            4 => "MuffledCough",
+            _ => return,
+        };
+        let descriptor = p.base.descriptor.as_ref();
+        let prefix = descriptor.map_or("", |d| d.voice_prefix.as_str());
+        crate::sound::with_player(|s, a| s.player_voice_sound(a, prefix, voice));
+    }
+
     /// The world around the body for this step. The clock is the session's, which goes on at its own pace: the step takes
     /// all the time that passed since the last one, and None when none did. Without a session a step lasts `time`.
     /// NOT PORTED: the sounds that stress (the scene's have no `stresshumans`), toxic buildings, puddles and mud.

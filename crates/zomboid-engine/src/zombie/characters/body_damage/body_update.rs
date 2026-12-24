@@ -15,6 +15,7 @@ use super::body_sim::{PlayerBody, Sneeze};
 use super::metabolics::Metabolics;
 use super::thermoregulator::ThermoInputs;
 use crate::java;
+use crate::zombie::characters::clothing_wetness::{self, clothing_marked, WetnessFacts};
 use crate::zombie::characters::moodles::moodle_stat::MoodleStat;
 use crate::zombie::characters::stats::CharacterStat;
 use crate::zombie::core::math::pz_math;
@@ -30,6 +31,7 @@ impl<G: java::JavaRandom> PlayerBody<G> {
     fn wound_stage(&mut self) -> WoundTick<'_, G> {
         // The headless body oracle uses a dedicated server; the zombie-attack
         // oracle uses single-player with the original 60 FPS lock.
+        let clothes = &self.ch.worn.clothes;
         let facts = LiveWoundFacts {
             multiplier: self.mult_f(),
             thirty_fps_multiplier: self.thirty_fps(),
@@ -44,6 +46,8 @@ impl<G: java::JavaRandom> PlayerBody<G> {
             reduce_infection_power: self.ch.reduce_infection_power,
             pain_effect: self.ch.pain_effect,
             ongoing_stiffness: self.ch.ongoing_stiffness,
+            dirty_clothing: std::array::from_fn(|i| clothing_marked(clothes, i, |c| &c.dirty)),
+            bloody_clothing: std::array::from_fn(|i| clothing_marked(clothes, i, |c| &c.bloody)),
             ..Default::default()
         };
         WoundTick {
@@ -54,7 +58,6 @@ impl<G: java::JavaRandom> PlayerBody<G> {
             rand: &mut self.world.rand,
             facts,
             server: self.world.server,
-            clothing_known: !self.ch.has_worn_clothing,
             god_mode: self.ch.god_mode,
             character_health: self.ch.health,
             force_wake_up: self.ch.force_wake_up,
@@ -325,7 +328,7 @@ impl<G: java::JavaRandom> PlayerBody<G> {
         if self.world.sandbox_int("DecayingCorpseHealthImpact") != 1 {
             let mut rate = self.get_sickness_from_corpses_rate(self.ch.corpse_count);
             if rate > 0.0 {
-                let defense = self.ch.corpse_sickness_defense;
+                let defense = self.ch.worn.corpse_sickness_defense;
                 if defense > 0.0 {
                     rate *= java::math_max_f32(0.0, 1.0 - defense / 100.0);
                 }
@@ -372,7 +375,7 @@ impl<G: java::JavaRandom> PlayerBody<G> {
     /// zombie.characters.BodyDamage.BodyDamage.UpdateDiscomfort
     fn update_discomfort(&mut self) {
         let dragging_mod = if self.ch.dragging_corpse { 0.3f32 } else { 0.0 };
-        let clothing_mod = self.ch.clothing_discomfort_modifier;
+        let clothing_mod = self.ch.worn.discomfort;
         let mut bed_mod = 0.0f32;
         if self.ch.asleep {
             match self.ch.bed_type.as_str() {
@@ -649,7 +652,7 @@ impl<G: java::JavaRandom> PlayerBody<G> {
         } else {
             (35, 40)
         };
-        let muffled = self.ch.tissue_in_hand;
+        let muffled = self.ch.worn.tissue_in_hand;
         if muffled {
             self.body.sneeze_cough_active += 2;
         }
@@ -697,7 +700,7 @@ impl<G: java::JavaRandom> PlayerBody<G> {
             }
             wetness_decrease = val;
         }
-        self.clothing_wetness_update(wetness_increase, wetness_decrease)?;
+        self.clothing_wetness_update(wetness_increase, wetness_decrease);
         let current_wetness = self.stats.get(CharacterStat::Wetness);
         let mut average = 0.0f32;
         if !self.body.body_parts.is_empty() {
@@ -744,65 +747,31 @@ impl<G: java::JavaRandom> PlayerBody<G> {
         Ok(())
     }
 
-    /// zombie.characters.ClothingWetness.updateWetness of a character wearing nothing and holding no umbrella: the
-    /// body parts are wetted or dried, perspiring from the thermal nodes of the previous tick.
-    fn clothing_wetness_update(&mut self, outer_inc: f32, outer_dec: f32) -> R {
-        if self.ch.has_worn_clothing {
-            return Err(not_ported(
-                "ClothingWetness.updateWetness with worn clothing",
-            ));
-        }
+    /// `getClothingWetness().updateWetness(outerInc, outerDec)`
+    fn clothing_wetness_update(&mut self, outer_inc: f32, outer_dec: f32) {
         let m = self.mult_f();
-        let base_increase = (self.world.globals.field("wetnessIncrease") as f32) * m;
-        let base_decrease = (self.world.globals.field("wetnessDecrease") as f32) * m;
-        let mut perspiring = [0i32; body_part_type::MAX];
         let Some(thermo) = self.body.thermoregulator.as_ref() else {
-            return Ok(());
+            return;
         };
-        for ix in 0..body_part_type::MAX {
-            let node = &thermo.nodes[&ix];
-            let mut base_delta = 0.0f32;
-            let mut perspiration = pz_math::clamp(node.secondary_delta, 0.0, 1.0);
-            perspiration *= perspiration;
-            perspiration *= 0.2 + 0.8 * (1.0 - body_part_type::get_dist_to_core(ix));
-            if perspiration > 0.1 {
-                base_delta += perspiration;
-            } else {
-                let mut body_heat = (node.skin_celcius - 20.0) / 22.0;
-                body_heat *= body_heat;
-                body_heat -= outer_inc;
-                body_heat = java::math_max_f32(0.0, body_heat);
-                base_delta -= body_heat;
-                if outer_inc > 0.0 {
-                    base_delta = 0.0;
-                }
-            }
-            perspiring[ix] = i32::from(base_delta > 0.0);
-            if base_delta != 0.0 {
-                if base_delta > 0.0 {
-                    base_delta *= base_increase;
-                } else {
-                    base_delta *= base_decrease;
-                }
-                let part = &mut self.body.body_parts[ix];
-                part.set_wetness(part.wetness + base_delta);
-            }
+        let square = self.ch.current_square;
+        let climate = &self.world.climate;
+        let in_tent = self.ch.bed_is_tent && (self.ch.asleep || self.ch.resting);
+        let exposed = square.is_some_and(|s| !s.in_room && !s.have_roof) && !in_tent;
+        let facts = WetnessFacts {
+            outer_inc,
+            outer_dec,
+            umbrella: self.ch.worn.umbrella,
+            base_increase: (self.world.globals.field("wetnessIncrease") as f32) * m,
+            base_decrease: (self.world.globals.field("wetnessDecrease") as f32) * m,
+            world_age_hours: self.world.game_time.get_world_age_hours() as f32,
+            on_square: square.is_some(),
+            rain: (exposed && climate.is_raining()).then(|| climate.get_rain_intensity()),
+        };
+        let mut wetness = std::array::from_fn(|i| self.body.body_parts[i].wetness);
+        clothing_wetness::update_wetness(&mut self.ch.worn.clothes, &mut wetness, thermo, &facts);
+        for (part, wetness) in self.body.body_parts.iter_mut().zip(wetness) {
+            part.set_wetness(wetness);
         }
-        for ix in 0..body_part_type::MAX {
-            // no umbrella: maxWetness 100
-            let max_wetness = 100.0f32;
-            let mut base_delta = 0.0f32;
-            if outer_inc > 0.0 {
-                base_delta = outer_inc * base_increase;
-            } else {
-                base_delta -= outer_dec * base_decrease;
-            }
-            let part = &mut self.body.body_parts[ix];
-            if (base_delta < 0.0 && perspiring[ix] == 0) || part.wetness <= max_wetness {
-                part.set_wetness(part.wetness + base_delta);
-            }
-        }
-        Ok(())
     }
 
     /// zombie.characters.BodyDamage.Thermoregulator.update with the player's state
@@ -843,6 +812,7 @@ impl<G: java::JavaRandom> PlayerBody<G> {
                 attacking: self.ch.attacking.then_some(self.ch.attack_weapon),
                 fitness_exercise: self.ch.fitness_exercise,
             };
+            clothing_wetness::clothe_nodes(&mut t, &self.ch.worn.clothes);
             t.update(&mut i)
         };
         self.body.thermoregulator = Some(t);
@@ -1078,7 +1048,6 @@ struct WoundTick<'a, Rng: crate::java::JavaRandom> {
     rand: &'a mut crate::zombie::core::random::rand_abstract::RandAbstract<Rng>,
     facts: LiveWoundFacts,
     server: bool,
-    clothing_known: bool,
     god_mode: bool,
     character_health: f32,
     force_wake_up: bool,
@@ -1287,10 +1256,6 @@ impl<Rng: crate::java::JavaRandom> WoundTick<'_, Rng> {
                 if p!().need_burn_wash {
                     base_chance -= 7000;
                 }
-            }
-            // hasDirtyClothing / hasBloodyClothing: nothing worn
-            if !self.clothing_known {
-                return Err(not_ported("BodyPart.DamageUpdate with worn clothing"));
             }
             if self.facts.dirty_clothing[idx] {
                 base_chance -= 20000;
@@ -1752,7 +1717,6 @@ impl super::body_damage::BodyDamage {
             rand,
             facts,
             server: false,
-            clothing_known: true,
             god_mode: false,
             character_health: 1.0,
             force_wake_up: false,
