@@ -133,10 +133,7 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
         (GENOME, "getGeneticDisorderList") => |s, _, cf, n| {
             want_args(n, false, 0)?;
             let state = s.state.animals.borrow();
-            let list = state
-                .genome
-                .as_ref()
-                .and_then(|g| g.genetic_disorder.as_ref());
+            let list = state.genome.as_ref().and_then(|g| g.genetic_disorder.as_ref());
             let list = list.map(|l| l.iter().map(|d| Object::str(d)).collect::<Vec<_>>());
             ret_opt(cf, list.map(|l| Rc::new(ArrayListObject(l.into()))))
         },
