@@ -1,4 +1,4 @@
-//! The containers of the chunks this session made (zombie.iso.IsoChunk.doLoadGridsquare, see
+//! The containers of the map's chunks (zombie.iso.IsoChunk.doLoadGridsquare, see
 //! `zomboid_engine::zombie::iso::do_load_gridsquare`): made from the sprites' properties, filled by ItemPickerJava once
 //! the chunk's neighbours are loaded, and kept as the bytes a saved chunk would hold, which is what the inventory UI and
 //! the chunk writer read.
@@ -10,6 +10,7 @@ use anyhow::{anyhow, Result};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use zomboid_engine::java;
+use zomboid_engine::java_nio::ByteBufferWriter;
 use zomboid_engine::zombie::core::random::rand_abstract::RandAbstract;
 use zomboid_engine::zombie::core::tile_property_alias_map::TilePropertyAliasMap;
 use zomboid_engine::zombie::game_time::GameTime;
@@ -24,6 +25,7 @@ use zomboid_engine::zombie::inventory::item_picker_roll::{
 use zomboid_engine::zombie::inventory::runtime::world::{Scripts, World};
 use zomboid_engine::zombie::iso::do_load_gridsquare::{ChunkList, ChunkStories};
 use zomboid_engine::zombie::iso::iso_chunk::IsoChunk;
+use zomboid_engine::zombie::iso::iso_grid_square::IsoGridSquare;
 use zomboid_engine::zombie::iso::iso_meta_grid::IsoMetaGrid;
 use zomboid_engine::zombie::iso::objects::iso_dead_body::IsoDeadBody;
 use zomboid_engine::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager;
@@ -108,7 +110,10 @@ impl NewChunkLoot {
         }
         for ch in b.chunks.iter_mut() {
             if ready.contains(&(ch.wx, ch.wy)) {
-                make_containers(ch, b.sprites, b.alias)?;
+                take_unexplored(ch)?;
+                if never_filled(ch) {
+                    make_containers(ch, b.sprites, b.alias)?;
+                }
             }
         }
         let rand = std::mem::replace(b.rand, RandAbstract::new(java::Random::new(0)));
@@ -295,23 +300,105 @@ fn world_levels(world: &ChunkList<'_>, at: (i32, i32)) -> (i32, i32) {
     chunk.map_or((0, -1), |c| (c.get_min_level(), c.get_max_level()))
 }
 
-/// zombie.iso.IsoObject.createContainersFromSpriteProperties for every object of a chunk made from the map.
+/// Does something to every square LoadGridsquarePerformanceWorkaround.LoadGridsquare has not done yet.
+fn unfilled_squares(
+    ch: &mut IsoChunk,
+    mut f: impl FnMut(&mut IsoGridSquare) -> Result<()>,
+) -> Result<()> {
+    for z in ch.get_min_level()..=ch.get_max_level() {
+        for i in 0..64 {
+            let sq = ch.get_grid_square_mut(i / 8, i % 8, z);
+            if let Some(sq) = sq.filter(|sq| !sq.is_overlay_done()) {
+                f(sq)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether the chunk has such squares with something on them.
+pub(crate) fn is_unfilled(ch: &IsoChunk) -> bool {
+    (ch.get_min_level()..=ch.get_max_level())
+        .flat_map(|z| ch.get_squares_for_level(z).iter().flatten())
+        .any(|sq| !sq.objects.is_empty() && !sq.is_overlay_done())
+}
+
+/// No square of the chunk was done: it did not join a map yet. A square the player added to a filled chunk is not done
+/// either, and its objects keep the containers they were given.
+fn never_filled(ch: &IsoChunk) -> bool {
+    (ch.get_min_level()..=ch.get_max_level())
+        .flat_map(|z| ch.get_squares_for_level(z).iter().flatten())
+        .all(|sq| !sq.is_overlay_done())
+}
+
+/// What CellLoader does to the objects of a chunk made from the map: their containers, empty and not explored. The save
+/// keeps them so, and the first load that has the chunk's neighbours fills them.
+pub(crate) fn make_unexplored(
+    ch: &mut IsoChunk,
+    sprites: &IsoSpriteManager,
+    alias: &TilePropertyAliasMap,
+) -> Result<()> {
+    make_containers(ch, sprites, alias)?;
+    unfilled_squares(ch, |sq| {
+        for o in &mut sq.objects {
+            for c in std::mem::take(&mut o.containers) {
+                let mut made = ItemContainer {
+                    r#type: c.type_name,
+                    capacity: c.capacity,
+                    container_position: c.container_position,
+                    ..ItemContainer::default()
+                };
+                let mut raw = ByteBufferWriter::new();
+                made.save_plain_items(&mut raw).map_err(|e| anyhow!(e))?;
+                made.raw = raw.bytes().to_vec();
+                o.save.get_or_insert_default().containers.push(made);
+            }
+        }
+        Ok(())
+    })
+}
+
+/// The saved containers the loot goes into, as the rolls take them. An object that has something in one, or whose first
+/// one was explored, keeps them as they are.
+/// shortcut: the original also adds loot to an unexplored container that holds something, do it when a save has one.
+fn take_unexplored(ch: &mut IsoChunk) -> Result<()> {
+    unfilled_squares(ch, |sq| {
+        let (x, y, z) = (sq.x, sq.y, sq.z);
+        let room = None;
+        for o in &mut sq.objects {
+            let Some(s) = o.save.as_mut() else {
+                continue;
+            };
+            if s.containers.first().is_none_or(|c| c.explored)
+                || s.containers.iter().any(|c| !c.items.is_empty())
+            {
+                continue;
+            }
+            for c in std::mem::take(&mut s.containers) {
+                let square = Some(LootSquare { x, y, z, room });
+                let mut taken = LootContainer::new(&c.r#type, c.capacity, square);
+                taken.explored = c.explored;
+                taken.container_position = c.container_position;
+                o.containers.push(taken);
+            }
+        }
+        Ok(())
+    })
+}
+
+/// zombie.iso.IsoObject.createContainersFromSpriteProperties for every object that has none yet: also for the chunks the
+/// port saved without them before 2026-12-24.
 fn make_containers(
     ch: &mut IsoChunk,
     sprites: &IsoSpriteManager,
     alias: &TilePropertyAliasMap,
 ) -> Result<()> {
-    for z in ch.get_min_level()..=ch.get_max_level() {
-        for i in 0..64 {
-            let Some(sq) = ch.get_grid_square_mut(i / 8, i % 8, z) else {
-                continue;
-            };
-            let at = (sq.x, sq.y, sq.z);
-            for o in &mut sq.objects {
-                o.create_containers_from_sprite_properties(sprites, alias, at)
-                    .map_err(|e| anyhow!("containers at {at:?}: {e}"))?;
-            }
+    unfilled_squares(ch, |sq| {
+        let at = (sq.x, sq.y, sq.z);
+        for o in &mut sq.objects {
+            o.create_containers_from_sprite_properties(sprites, alias, at)
+                .map_err(|e| anyhow!("containers at {at:?}: {e}"))?;
         }
-    }
-    Ok(())
+        Ok(())
+    })
 }

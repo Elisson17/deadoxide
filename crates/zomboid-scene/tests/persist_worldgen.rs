@@ -217,6 +217,112 @@ fn the_loot_of_a_new_world_is_saved() {
     remove(&save);
 }
 
+/// The chunks at the edge of the map are saved unfilled. A later session that goes there fills them, once: what the
+/// first one filled stays as it was, and an empty container it left is not filled again.
+#[test]
+fn a_continued_game_fills_the_edge_of_the_last_one() {
+    use zomboid_engine::zombie::lua::exposed_doors::WorldRequest;
+    let Some((root, save)) = new_world("persist-edge") else {
+        return;
+    };
+    let cache = save.to_string_lossy().into_owned();
+    let tables = || NewChunkLoot::load(&root, &cache, SandboxOptions::new()).expect("tables");
+    let clock = GameTime::default();
+    // (square, object, container) -> explored, how many items
+    let state = |scene: &Scene| -> BTreeMap<_, (bool, usize)> {
+        let chunks = &scene.state.as_ref().expect("state").chunks;
+        let squares = chunks.iter().flat_map(|c| {
+            (c.get_min_level()..=c.get_max_level()).flat_map(|z| c.get_squares_for_level(z))
+        });
+        let mut found = BTreeMap::new();
+        for q in squares.flatten() {
+            for (i, o) in q.objects.iter().enumerate() {
+                for (n, c) in o.save.iter().flat_map(|s| &s.containers).enumerate() {
+                    found.insert((q.x, q.y, q.z, i, n), (c.explored, c.items.len()));
+                }
+            }
+        }
+        found
+    };
+    let mut scene = load(&root, &save);
+    scene
+        .fill_new_chunks(&mut tables(), &clock, PLAYER)
+        .expect("fill");
+    // the player empties one
+    let (key, _) = (state(&scene).into_iter())
+        .find(|(k, c)| k.4 == 0 && c.0 && c.1 > 0)
+        .expect("a full container");
+    let square = scene.square((key.0, key.1, key.2)).expect("its square");
+    let mut container = square.objects[key.3]
+        .save
+        .as_ref()
+        .expect("save")
+        .containers[0]
+        .clone();
+    container.items.clear();
+    let mut raw = zomboid_engine::java_nio::ByteBufferWriter::new();
+    container.save_plain_items(&mut raw).expect("empty");
+    container.raw = raw.bytes().to_vec();
+    let emptied = WorldRequest::Container {
+        at: (key.0, key.1, key.2),
+        index: key.3,
+        number: 0,
+        container: Box::new(container),
+    };
+    scene.set_object_unrebuilt(&emptied).expect("emptied");
+    let first = containers(&scene);
+    let edge: Vec<_> = (state(&scene).into_iter())
+        .filter(|(k, c)| k.4 == 0 && !c.0)
+        .map(|(k, _)| k)
+        .collect();
+    assert!(edge.len() > 10, "{} at the edge", edge.len());
+    scene.save_changed_chunks(true).expect("save");
+    drop(scene);
+
+    // the next session walks two chunks east
+    let mut loot = tables();
+    let mut scene = load(&root, &save);
+    assert_eq!(containers(&scene), first);
+    assert_eq!(
+        scene
+            .fill_new_chunks(&mut loot, &clock, PLAYER)
+            .expect("fill"),
+        0
+    );
+    assert_eq!(containers(&scene), first);
+    let east = (PLAYER.0 + 16.0, PLAYER.1);
+    scene
+        .stream_around_budget_unrebuilt(east.0, east.1, usize::MAX)
+        .expect("the walk");
+    assert!(
+        scene
+            .fill_new_chunks(&mut loot, &clock, east)
+            .expect("fill")
+            > 0
+    );
+    let now = state(&scene);
+    let filled = edge.iter().filter_map(|k| now.get(k)).filter(|c| c.0);
+    let items: usize = filled.clone().map(|c| c.1).sum();
+    assert!(filled.count() > 0 && items > 0, "{items} items");
+    for (k, bytes) in containers(&scene) {
+        let was = first.get(&k).filter(|_| !edge.contains(&k) && k.4 == 0);
+        assert!(was.is_none_or(|was| *was == bytes), "{k:?} filled again");
+    }
+    let walked = containers(&scene);
+    assert!(scene.save_changed_chunks(true).expect("save") > 0);
+    drop(scene);
+    let again = containers(&load(&root, &save));
+    for (k, bytes) in &walked {
+        assert!(again.get(k).is_none_or(|b| b == bytes), "{k:?}");
+    }
+    // the save for `PZ_RESAVE_SAVE=<folder> sh tools/oracle.sh chunkresave`
+    if let Some(out) = std::env::var_os("PZ_EDGE_OUT") {
+        std::fs::rename(&save, out).expect("the kept save");
+        return;
+    }
+    remove(&save);
+}
+
 /// The desktop's way: a worker makes and owns the world, the scene the player sees takes it from the snapshots.
 #[test]
 fn the_worker_of_a_new_world_fills_and_saves_it() {
