@@ -977,6 +977,11 @@ fn zombieclimb_matches_original() {
 }
 
 #[test]
+fn idlefidget_matches_original() {
+    check("idlefidget", &[]);
+}
+
+#[test]
 fn zombieclimbhit_matches_original() {
     // keep in step with tools/oracle.d/2260-zombieclimbhit.sh
     check(

@@ -4335,13 +4335,15 @@ its tick or its contact with the player gives one. The port gave errors where th
 - The player stopped on an animation event or variable with no field in the port (the original ignores an event no state listens to), on a
   hit on a zombie climbing a fence or window, on a bump while climbing, getting up or at a window, on dying in one of those states, and on
   being pushed to another square while turning to a fence or window.
+- An attack stopped the player too: a shove or a pistol whip as a sub-state, `melee` or `shoveAim` as the root state (a click before the aim
+  began), a sprint into a wall or a tree together with another action, and `PlaySoundNoBlend` (the clapping).
 - Ported for it: `IsoZombie.checkClimbOverFenceHit`, `checkClimbThroughWindowHit` and `climbFenceWindowHit` (the zombie falls on the far side),
   `attackFromWindowsLunge` on the real player (the bump, `BumpFallType`, `lungeFallTimer`), `forceStop` of the first timed action in
   `PlayerHitReactionState.enter` (a bite ends an exercise or a meal).
 - Measured: `sh tools/oracle.sh zombieclimbhit` (eight hits on climbing zombies: before the climb, during it, after the fall, four
   directions, fence and window), identical. `real_player_asset_fight_never_stops` (120 random fights of 900 ticks on the player's graph) gave
   13 kinds of errors before and none now; `real_live_fight_never_freezes_anyone` (12 fights with six zombies in the client's own tick) left
-  zombies suspended in `Attack` with the old rule and none now. Both need the installed game.
+  zombies suspended in `Attack` with the old rule and none now; the same fight over a fence passes too. All need the installed game.
 
 The burpee that breaks the spine is the ORIGINAL's. A torso twist of up to 15 degrees stays after aiming (`IsoPlayer.allowsTwist`, `maxTwist`
 of the state), and `Bob_Burpees` takes the head past the vertical: the twist of the spine then turns over for two frames. Measured:
@@ -4353,10 +4355,26 @@ The character stood still while eating, drinking, reading, dressing, crafting or
 (`PerformingAction`, `IsPerformingAnAction`, `LootPosition`, `FoodType`...) did not reach the simulated player. They do now
 (`ExerciseRequest::others`), the animation's events go back to the action (`IsoPlayer.OnAnimEvent`), and aiming ends an action that says so
 (`StopAllActionQueueAiming`). Checks: `real_player_asset_timed_actions` plays the `actions` nodes of the installed game whose conditions are
-plain values, and `the_mouse_opens_doors_and_drags_items` eats an apple in a session and is bitten out of push-ups.
+plain values (121 of 121, none still), and `the_mouse_opens_doors_and_drags_items` eats an apple in a session and is bitten out of push-ups.
 
-- NOT PORTED: ragdolls (the original can use one for a shot zombie, a fall and a death; the port plays the clips); the item an action puts in
-  the hands (`overrideHandModels`: the food, the book); `SharedSkeleAnimationTrack` (far zombies share a pose); the clothing's defence of the
+Also new in the played game, each from its Java class:
+
+- The item an action puts in the hands (`overrideHandModels`: the food, the book, the dumbbell; the `_Fluid` model of a vessel over half
+  full), and the items attached to the body (`ModelManager.DoCharacterModelEquipped`: the weapon on the back, the tool on the belt), hidden
+  under a jacket as the original does. `actual_static_models_in_the_hand`: 960 models of the game's items load, 54 of 54 places are on the body.
+- Climbing through a window can go wrong (`ClimbThroughWindowState`): pushed back or down by a zombie on the other side, or a fall.
+- Sitting on the ground (`PlayerSitOnGroundState`, `updateEnduranceWhileSitting`: `sh tools/oracle.sh playerendurance`), the gestures of the
+  emote menu (`PlayerEmoteState`; the looped ones end with the cancel key) and the fidgets of who stands still (`IsoPlayer.updateExt`,
+  `onIdlePerformFidgets`: `sh tools/oracle.sh idlefidget`, 25,200 cases). Which state follows which is checked by tests on the game's graph
+  and clips (`real_player_asset_sitting_and_emotes`, `real_player_asset_idle_fidgets`), not by an oracle.
+
+- NOT PORTED: ragdolls (the original can use one for a shot zombie, a fall and a death; the port plays the clips); the mask of an
+  `ItemReplacement` and the smart textures of a held or attached item (a dish's colour, blood, dirt), the weapon parts on an attached gun; the
+  items attached to zombies; warming the hands at a fire (`PlayerSitOnGroundState.checkFire`); sitting on furniture and lying on a bed; sneezing
+  and coughing with a cold (`DoSneezeText`); zombies in sight do not keep the hands still in `updateExt`; the looping sound of an emote
+  (`PlayLoopingSound`: whistle, harmonica); `BlockTurn` in the knife's close kill; the climb out of a window with no floor behind it (`fall`);
+  dragging corpses, forcing a door, fishing and petting, milking or shearing an animal (the player does the action standing: `request_exercise`
+  leaves out the events and variables that would enter a state with no port); `SharedSkeleAnimationTrack` (far zombies share a pose); the clothing's defence of the
   live player's starting outfit; a lunge onto the headless stand-in; the `DoDeath`, `PlayDeathSound` and `SplatBlood` events, only in the
   close-kill and chainsaw deaths the port never starts; `ModelManager.execRuntimeAnimationScripts` (the game's only script makes two test
   clips no animation uses); the live reload of `AdvancedAnimator.checkModifiedFiles`; the vehicle lights of `ModelManager.update`.

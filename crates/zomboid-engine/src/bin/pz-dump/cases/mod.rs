@@ -58,6 +58,7 @@ cases! {
     gametime,
     gos,
     human_pose,
+    idlefidget,
     ingame,
     invcorpus,
     inventory,

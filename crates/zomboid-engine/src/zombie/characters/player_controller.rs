@@ -994,6 +994,11 @@ struct AnimState {
     sit_on_ground: bool,
     /// PlayerEmoteState is on as a sub-state
     emote: bool,
+    /// PlayerExtState is on as a sub-state, and how many times it was (its sounds are once each)
+    ext: bool,
+    ext_serial: u32,
+    /// IsoPlayer.extUpdateCount
+    ext_update_count: f32,
     /// The layer of the `PlaySoundNoBlend` being handled blends
     layer_blending: bool,
     ai: AiState,
@@ -1103,6 +1108,9 @@ impl Default for AnimState {
             stop_actions: false,
             sit_on_ground: false,
             emote: false,
+            ext: false,
+            ext_serial: 0,
+            ext_update_count: 0.0,
             layer_blending: false,
             ai: AiState::Idle,
             state_run: false,
@@ -2008,6 +2016,8 @@ impl Owner<'_> {
         let state = ai as u32;
         let key = if swipe {
             1000 + self.state.attack_serial
+        } else if in_layer("ext") || in_layer("sitext") {
+            u32::MAX - self.state.ext_serial
         } else {
             state
         };
@@ -2974,6 +2984,13 @@ impl AnimatorOwner for Owner<'_> {
                     self.state.set_shared("sitgroundanim", Some(idle));
                 }
             }
+            // PlayerExtState.animEvent
+            "extfinishing" => {
+                if self.state.ext {
+                    let off = Some(SlotValue::Bool(false));
+                    self.state.set_shared("extplaying", off);
+                }
+            }
             // PlayerEmoteState.OnAnimEvent_EmoteFinishing
             "emotefinishing" => {
                 if self.state.emote {
@@ -3287,6 +3304,7 @@ impl PlayerController {
             self.input_prepared = true;
             return Ok(());
         }
+        self.update_ext(time.multiplier, rand.as_deref_mut());
         // IsoPlayer.updateMovementRates: aiming needs an empty BumpFallType
         input.aim_button &= self.state.bump_fall_type.is_empty();
         let reacting = self.hit_reaction_active();
@@ -4613,6 +4631,8 @@ impl PlayerController {
                         | "ranged"
                         | "shoveaim"
                         | "emote"
+                        | "ext"
+                        | "sitext"
                         | "shove"
                         | "shovewithfirearm"
                         | "shovewithhandgun"
@@ -4668,6 +4688,16 @@ impl PlayerController {
                     self.state.set_shared("emoteplaying", None);
                     self.state.set_shared("emote", None);
                 }
+            }
+            // PlayerExtState, a sub-state of standing and sitting
+            let ext_child = children
+                .iter()
+                .any(|s| s.eq_ignore_ascii_case("ext") || s.eq_ignore_ascii_case("sitext"));
+            if ext_child != self.state.ext {
+                self.state.ext = ext_child;
+                self.state.ext_serial += u32::from(ext_child);
+                let playing = ext_child.then_some(SlotValue::Bool(true));
+                self.state.set_shared("extplaying", playing);
             }
             let shove_child =
                 children.iter().any(|s| is_shove_state(s)) || root.eq_ignore_ascii_case("shoveAim");
@@ -4971,7 +5001,11 @@ impl PlayerController {
     /// What the session's Lua asked of the fitness state.
     pub fn request_exercise(&mut self, request: super::exercise::ExerciseRequest) {
         self.state.exercise.take(request.set);
-        self.state.session_variables.extend(request.others);
+        // NOT PORTED: petting, milking and shearing an animal; entering those states would stop the player
+        let animal = ["petanimal", "milkanimal", "shearanimal"];
+        let mut others = request.others;
+        others.retain(|(name, _)| !animal.contains(&name.as_str()));
+        self.state.session_variables.extend(others);
         if let Some(hands) = request.hands {
             self.state.hand_models = hands;
         }
@@ -4982,7 +5016,12 @@ impl PlayerController {
             self.player.action_context.report_event("EventFitness");
         }
         for event in request.reported {
-            self.player.action_context.report_event(&event);
+            // NOT PORTED: the states of the others the player's graph listens to (EventFishing, EventGetOnBed,
+            // EventSitOnFurniture). Entering one would stop the player, so they are left out.
+            let known = ["EventSitOnGround", "EventEmote", "EventDoExt"];
+            if known.iter().any(|k| event.eq_ignore_ascii_case(k)) {
+                self.player.action_context.report_event(&event);
+            }
         }
     }
 
@@ -4991,6 +5030,36 @@ impl PlayerController {
         if self.state.emote {
             let off = Some(SlotValue::Bool(false));
             self.state.set_shared("emoteplaying", off);
+        }
+    }
+
+    /// IsoPlayer.updateExt. NOT PORTED: the zombies in sight (the counter stays 0 here) and those that chase, which keep
+    /// the character's hands still.
+    fn update_ext(&mut self, multiplier: f32, rand: Option<&mut RandAbstract<Random>>) {
+        if self.player.sneaking || self.player.grappling {
+            return;
+        }
+        let still = self.animator.contains_any_idle_nodes() || self.state.sit_on_ground;
+        self.state.ext_update_count += multiplier / 0.8;
+        if !still {
+            self.state.ext_update_count = 0.0;
+        }
+        if self.state.ext_update_count <= 5000.0 {
+            return;
+        }
+        self.state.ext_update_count = 0.0;
+        let Some(rand) = rand else { return };
+        if self.player.stats.num_visible_zombies == 0 && rand.next_bool(3) && still {
+            let ext = super::player_fidget::on_idle_perform_fidgets(
+                &self.player.moodles,
+                &self.player.body_damage.body_parts,
+                self.state.sit_on_ground,
+                self.state.equipment_weapon.is_empty(),
+                rand,
+            );
+            self.state
+                .set_shared("ext", Some(SlotValue::String(Some(ext))));
+            self.player.action_context.report_event("EventDoExt");
         }
     }
 
@@ -7080,6 +7149,19 @@ mod tests {
         let text = |v: &str| SlotValue::String(Some(v.to_string()));
         let on = Some(SlotValue::Bool(true));
         run(&mut c, 10, false);
+        // the states without a port are not entered: the player goes on
+        for event in ["EventFishing", "EventGetOnBed", "EventSitOnFurniture"] {
+            c.request_exercise(ExerciseRequest {
+                reported: vec![event.into()],
+                ..Default::default()
+            });
+            assert_eq!(run(&mut c, 5, false).0, ["idle"], "{event}");
+        }
+        c.request_exercise(ExerciseRequest {
+            others: vec![("petanimal".into(), SlotValue::Bool(true))],
+            ..Default::default()
+        });
+        assert_eq!(run(&mut c, 5, false).0, ["idle"]);
         c.request_exercise(ExerciseRequest {
             reported: vec!["EventSitOnGround".into()],
             ..Default::default()
@@ -7164,6 +7246,69 @@ mod tests {
                 let ended = news.others.contains(&("emoteplaying".into(), None));
                 assert!(ended, "{emote} cancelled");
             }
+        }
+    }
+
+    /// Standing or sitting still for minutes, unarmed and with weapons: every fidget plays and ends.
+    #[test]
+    #[ignore = "requires original game assets (PZ_ROOT)"]
+    fn real_player_asset_idle_fidgets() {
+        use crate::zombie::characters::exercise::ExerciseRequest;
+        let root = std::env::var_os("PZ_ROOT").expect("PZ_ROOT");
+        let fs = ZomboidFileSystem::init(std::path::Path::new(&root)).unwrap();
+        let assets = PlayerLocomotionAssets::load(&fs).unwrap();
+        let time = PlayerFrameTime {
+            multiplier: 1.6,
+            thirty_fps_multiplier: 1.0,
+            real_seconds: 1.0 / 30.0,
+            animation_delta: 1.0 / 30.0,
+            delta_minutes_per_day: 1.0,
+            world_seconds: 0.0,
+        };
+        let mut rand = RandAbstract::new(Random::new(7));
+        for (weapon, sit) in [
+            ("", false),
+            ("", true),
+            ("1handed", false),
+            ("firearm", true),
+        ] {
+            let mut p = test_player(&mut rand);
+            p.set_resolved_position(10.5, 20.5, 0.0, Some((10, 20, 0)));
+            let mut c = PlayerController::new(p, &assets).unwrap();
+            c.state.equipment_weapon = weapon;
+            if sit {
+                c.request_exercise(ExerciseRequest {
+                    reported: vec!["EventSitOnGround".into()],
+                    ..Default::default()
+                });
+            }
+            let (mut started, mut ended, mut clips) = (0, 0, std::collections::BTreeSet::new());
+            for tick in 0..12000 {
+                if tick % 400 == 399 {
+                    // the wait of minutes, cut short
+                    c.state.ext_update_count = 5000.0;
+                }
+                let was = c.state.ext;
+                let rates = MovementRateInputs::default();
+                c.begin_tick_with_rng_and_auto_drink(
+                    LocalPlayerInput::default(),
+                    &rates,
+                    time,
+                    &mut rand,
+                    |_| Ok(()),
+                )
+                .unwrap();
+                c.finish_tick(time, false, &mut rand).unwrap();
+                started += usize::from(c.state.ext && !was);
+                ended += usize::from(!c.state.ext && was);
+                if c.state.ext {
+                    let id = *c.animator.sub_layer_ids().last().unwrap();
+                    let nodes = c.animator.layer(id).unwrap().get_live_anim_nodes().iter();
+                    clips.extend(nodes.map(|n| c.animator.node_anim_name(n)));
+                }
+            }
+            println!("{weapon:?} sitting={sit}: {started} started, {ended} ended, {clips:?}");
+            assert!(started >= 5 && started - ended <= 1 && clips.len() >= 2);
         }
     }
 

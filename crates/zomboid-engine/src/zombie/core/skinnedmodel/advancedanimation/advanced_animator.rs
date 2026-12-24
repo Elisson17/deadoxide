@@ -623,6 +623,28 @@ impl AdvancedAnimator {
     }
 
     /// The sub layers in slot order.
+    /// zombie.core.skinnedmodel.advancedanimation.AdvancedAnimator.containsAnyIdleNodes: the answer of the last sub-layer
+    /// with live nodes, else the root's.
+    pub fn contains_any_idle_nodes(&self) -> bool {
+        // LiveAnimNode.isIdleAnimActive
+        let idle_active = |n: &LiveAnimNode| {
+            let node = self.anim_set.as_ref().map(|set| node_of(set, &n.source));
+            n.is_active() && node.is_some_and(|a| a.is_ok_and(|a| a.is_idle_anim))
+        };
+        let mut idle = self
+            .root_layer()
+            .get_live_anim_nodes()
+            .iter()
+            .any(idle_active);
+        for id in self.sub_layer_ids() {
+            let nodes = self.layer(id).map_or(&[][..], |l| l.get_live_anim_nodes());
+            if !nodes.is_empty() {
+                idle = nodes.iter().all(idle_active);
+            }
+        }
+        idle
+    }
+
     pub fn sub_layer_ids(&self) -> Vec<u32> {
         self.sub_layers.iter().map(|s| s.anim_layer).collect()
     }
