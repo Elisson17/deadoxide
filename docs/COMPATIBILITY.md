@@ -4558,5 +4558,12 @@ understand as it found it.
 `feat/saves` (`f7fe45c1`) and `feat/lua-api` (`4c923a2f`) on `1635ada4`. On the merged code (`2a6c26ba`): every oracle case of the two branches and
 their neighbours is identical to the original, with two notes. `luabuild` differed because the original's answer changes between runs; the port's
 answer is the recorded one. `luagame` differed in the last digit of 9 lines in one run and was identical in the next. Tests of engine, scene and
-client pass, except the recorded hashes of `luagame` and `msstartup`, which hold a path of the main checkout; clippy ended without error. NOT RUN: the whole
-oracle suite, the ignored tests, the client's window, Linux.
+client pass, except the recorded hashes of `luagame` and `msstartup`, which hold a path of the main checkout; clippy ended without error. NOT RUN: the
+ignored tests, Linux.
+
+Afterwards, in the main checkout on `15d8bbe3`: the whole oracle suite, 231 cases, all identical but `fdlibm` (the known HotSpot difference);
+`luagame` differed in the last digit while another session ran the same case, and was identical alone. The Lua warnings are those of the real client (22 kinds). In the window, on
+copies of saves: a crate built and taken apart from the menu; an axe that breaks leaves its handle in the hand, its head and splinters on the ground; leaving
+and continuing (a save of version 253) brings back the player, the items, the broken axe and the hour. What was on the ground is lost, as said
+above. A save of version 249 (42.21) can be played but is not written on leaving: `new_game_save.rs` refuses it, with a line in the log only.
+`SFarmingSystem` now stops at `IsoObject.transmitModData` (not ported), one step after the point recorded before.
