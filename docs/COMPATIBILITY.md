@@ -4552,3 +4552,11 @@ understand as it found it.
   `ClimateFloat` (administrator and debug panels) and `DeviceData` (radios and televisions).
 - `node tools/measure_lua_api.mjs`, before and after (functions the Lua calls, 4649): answered in some class 2113 -> 2292, in all 1394 -> 1490;
   call sites 45852 -> 47151 of 56259. "Answered" counts names, not proven behaviour.
+
+## The saves and the Java functions of the Lua, merged (2026-12-24, 42.23, Windows)
+
+`feat/saves` (`f7fe45c1`) and `feat/lua-api` (`4c923a2f`) on `1635ada4`. On the merged code (`2a6c26ba`): every oracle case of the two branches and
+their neighbours is identical to the original, with two notes. `luabuild` differed because the original's answer changes between runs; the port's
+answer is the recorded one. `luagame` differed in the last digit of 9 lines in one run and was identical in the next. Tests of engine, scene and
+client pass, except the recorded hashes of `luagame` and `msstartup`, which hold a path of the main checkout; clippy ended without error. NOT RUN: the whole
+oracle suite, the ignored tests, the client's window, Linux.
