@@ -41,6 +41,15 @@ pub struct SpriteObject {
     class: &'static str,
 }
 
+/// The sprite of an IsoSprite value
+pub(super) fn sprite_ref(o: &Object) -> Result<SpriteRef, Fail> {
+    let Object::Userdata(u) = o else {
+        return Err(npe());
+    };
+    let s = u.as_any().downcast_ref::<SpriteObject>();
+    Ok(s.ok_or_else(npe)?.r)
+}
+
 impl Userdata for SpriteObject {
     fn class(&self) -> &'static JavaClass {
         class_named(self.class)

@@ -15,7 +15,7 @@ use super::exposed_methods::{
 use super::exposed_player::{
     square_arg, square_xyz, with_tables, xyz, CellSquares, IsoPlayerObject, MapObjectObject,
 };
-use super::exposed_sprites::{key_arg, sprite_object, Key, SPRITE};
+use super::exposed_sprites::{key_arg, sprite_object, with_sprites, Key, SPRITE};
 use super::exposer::{class_named, Fail, Imp, Invoker, JavaEnum, JavaStatics, Ret};
 use super::fluid_container::component_id;
 use super::item_place::not_ported;
@@ -28,6 +28,7 @@ use crate::zombie::iso::chunk_save::ClassSave;
 use crate::zombie::iso::iso_directions::IsoDirections as D;
 use crate::zombie::iso::iso_grid_square::{GetSquare, IsoGridSquare};
 use crate::zombie::iso::iso_object::{IsoObject, ObjectKind};
+use crate::zombie::iso::sprite::iso_sprite_manager::{GridRef, SpriteRef};
 use crate::zombie::iso::sprite_details::iso_flag_type::IsoFlagType as F;
 use crate::zombie::iso::sprite_details::iso_object_type::IsoObjectType as T;
 
@@ -660,6 +661,17 @@ fn thumpable_hoppable(o: &IsoObject, t: &ChunkTables) -> bool {
         || v.is_hoppable
 }
 
+/// zombie.iso.IsoObject.isGrave
+fn is_grave(o: &IsoObject, t: &ChunkTables) -> bool {
+    let Some(p) = o.sprite.map(|r| t.sprites.sprite(r)) else {
+        return false;
+    };
+    p.properties
+        .get(&t.alias, "CustomName")
+        .is_some_and(|v| v.contains("Grave") || v.contains("grave"))
+        || p.name.as_ref().is_some_and(|v| v.contains("cemetary"))
+}
+
 /// zombie.iso.IsoObject.isWindow
 fn is_window(o: &IsoObject, t: &ChunkTables) -> bool {
     o.has_property(&t.sprites, F::WindowN) || o.has_property(&t.sprites, F::WindowW)
@@ -906,7 +918,7 @@ pub(super) fn object_method(class: &str, name: &str) -> Option<Imp> {
             ret_bool(cf, b)
         },
         // IsoObject.getAttachedAnimSprite: null until the first overlay
-        (_, "getAttachedAnimSprite") => |s, _, cf, n| {
+        (_, "getAttachedAnimSprite" | "getChildSprites") => |s, _, cf, n| {
             want_args(n, true, 0)?;
             let all = on(s, map_object(&receiver(cf)?)?, |_, o, _, _| {
                 Ok(o.attached_anim_sprite.clone())
@@ -1044,6 +1056,42 @@ pub(super) fn object_method(class: &str, name: &str) -> Option<Imp> {
             o.save.as_ref().map(|v| &v.class),
             Some(ClassSave::Mannequin(m)) if m.female
         )),
+        (_, "isGrave") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let b = on(s, map_object(&receiver(cf)?)?, |_, o, _, t| {
+                Ok(is_grave(o, t))
+            })?;
+            ret_bool(cf, b)
+        },
+        (_, "getSpriteGrid") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let r = on(s, map_object(&receiver(cf)?)?, |_, o, _, _| Ok(o.sprite))?;
+            let v = r.map_or(Ok(Object::Nil), |r| sprite_grid(s, r))?;
+            ret(cf, v)
+        },
+        // IsoObject.isObjectNoContainerOrEmpty. NOT PORTED: Component.isNoContainerOrEmpty (a workbench's items)
+        (_, "isObjectNoContainerOrEmpty") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let all = map_object(&receiver(cf)?)?.containers(s)?;
+            let b = all.iter().all(|c| {
+                let c = c.c.borrow();
+                c.items.is_empty() && c.explored
+            });
+            ret_bool(cf, b)
+        },
+        (_, "getRenderYOffset") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = on(s, map_object(&receiver(cf)?)?, |_, o, _, _| {
+                Ok(o.render_y_offset)
+            })?;
+            ret_float(cf, v)
+        },
+        ("IsoThumpable", "isDismantable") => {
+            is!(|_, o, _, _| matches!(&o.kind, ObjectKind::IsoThumpable(t) if t.dismantable))
+        }
+        ("IsoThumpable", "isDoorFrame") => {
+            is!(|_, o, _, _| matches!(&o.kind, ObjectKind::IsoThumpable(t) if t.is_door_frame))
+        }
         // IsoObject.isStump
         (_, "isStump") => |s, _, cf, n| {
             want_args(n, true, 0)?;
@@ -1108,6 +1156,20 @@ pub(super) fn object_method(class: &str, name: &str) -> Option<Imp> {
                 Ok(ropes(q, o, g, t))
             })?;
             ret_int(cf, v)
+        },
+        ("IsoLightSwitch", "hasLightBulb") => is!(|_, o, _, _| matches!(
+            o.save.as_ref().map(|v| &v.class),
+            Some(ClassSave::LightSwitch(l)) if l.bulb_item.is_some()
+        )),
+        ("IsoLightSwitch", "getBulbItem") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = on(s, map_object(&receiver(cf)?)?, |_, o, _, _| {
+                Ok(match o.save.as_ref().map(|v| &v.class) {
+                    Some(ClassSave::LightSwitch(l)) => l.bulb_item.clone(),
+                    _ => None,
+                })
+            })?;
+            ret_str(cf, v.as_deref())
         },
         ("IsoLightSwitch", "getCanBeModified") => is!(|_, o, _, _| matches!(
             o.save.as_ref().map(|v| &v.class),
@@ -1471,6 +1533,98 @@ fn sprite_grid_objects(s: &JavaStatics, m: &MapObjectObject) -> Result<Vec<(At, 
     })
 }
 
+/// A zombie.iso.sprite.IsoSpriteGrid: one value each, its index among the sprites' grids
+pub struct SpriteGridObject(GridRef);
+
+const GRID: &str = "zombie.iso.sprite.IsoSpriteGrid";
+
+impl Userdata for SpriteGridObject {
+    fn class(&self) -> &'static JavaClass {
+        class_named(GRID)
+    }
+    fn java_to_string(&self) -> String {
+        format!("{GRID}@{:?}", self.0)
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+/// zombie.iso.sprite.IsoSprite.getSpriteGrid
+fn sprite_grid(s: &JavaStatics, r: SpriteRef) -> Result<Object, Fail> {
+    let i = with_sprites(s, |t| Ok(t.sprites.sprite(r).sprite_grid))?;
+    Ok(i.map_or(Object::Nil, |i| {
+        let mut all = s.state.sprite_grids.borrow_mut();
+        let o = all.entry(i).or_insert_with(|| Rc::new(SpriteGridObject(i)));
+        Object::Userdata(o.clone())
+    }))
+}
+
+fn grid_method(name: &str) -> Option<Imp> {
+    /// `f` of the receiver grid
+    fn of<R>(
+        s: &JavaStatics,
+        cf: &FrameRef,
+        f: impl FnOnce(&crate::zombie::iso::sprite::iso_sprite_grid::IsoSpriteGrid) -> R,
+    ) -> Result<R, Fail> {
+        let u = this::<SpriteGridObject>(cf)?;
+        let g = u.as_any().downcast_ref::<SpriteGridObject>();
+        let i = g.ok_or_else(npe)?.0;
+        with_sprites(s, |t| Ok(f(t.sprites.grid(i))))
+    }
+    fn sprite(s: &Rc<JavaStatics>, cf: &FrameRef, r: Option<SpriteRef>) -> Ret {
+        ret(cf, r.map_or(Object::Nil, |r| sprite_object(s, r, SPRITE)))
+    }
+    Some(match name {
+        "getWidth" => |s, _, cf, _| {
+            let v = of(s, cf, |g| g.get_width())?;
+            ret_int(cf, v)
+        },
+        "getHeight" => |s, _, cf, _| {
+            let v = of(s, cf, |g| g.get_height())?;
+            ret_int(cf, v)
+        },
+        "getLevels" => |s, _, cf, _| {
+            let v = of(s, cf, |g| g.get_levels())?;
+            ret_int(cf, v)
+        },
+        "getSpriteCount" => |s, _, cf, _| {
+            let v = of(s, cf, |g| g.get_sprite_count())?;
+            ret_int(cf, v as i32)
+        },
+        "getAnchorSprite" => |s, _, cf, _| {
+            let r = of(s, cf, |g| g.get_anchor_sprite())?;
+            sprite(s, cf, r)
+        },
+        // IsoSpriteGrid.getSprite(x, y) and (x, y, z)
+        "getSprite" => |s, _, cf, n| {
+            let z = if n == 4 { int_arg(cf, 3)? } else { 0 };
+            let (x, y) = (int_arg(cf, 1)?, int_arg(cf, 2)?);
+            let r = of(s, cf, |g| g.get_sprite(x, y, z))?;
+            sprite(s, cf, r)
+        },
+        "getSpriteGridPosX" | "getSpriteGridPosY" => {
+            let x = name == "getSpriteGridPosX";
+            if x {
+                |s, _, cf, n| {
+                    want_args(n, true, 1)?;
+                    let r = super::exposed_sprites::sprite_ref(&cf.get(1))?;
+                    let v = of(s, cf, |g| g.get_sprite_grid_pos_x(r))?;
+                    ret_int(cf, v)
+                }
+            } else {
+                |s, _, cf, n| {
+                    want_args(n, true, 1)?;
+                    let r = super::exposed_sprites::sprite_ref(&cf.get(1))?;
+                    let v = of(s, cf, |g| g.get_sprite_grid_pos_y(r))?;
+                    ret_int(cf, v)
+                }
+            }
+        }
+        _ => return None,
+    })
+}
+
 /// zombie.iso.sprite.IsoSpriteInstance of an attached sprite: its parent sprite. The rest is NOT PORTED.
 struct SpriteInstance(Object);
 
@@ -1618,6 +1772,15 @@ pub(super) fn square_method(name: &str) -> Option<Imp> {
             want_args(n, true, 0)?;
             let v = building_at(s, Some(square_xyz(cf)?))?;
             ret(cf, v)
+        },
+        "hasGrave" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let at = square_xyz(cf)?;
+            let b = with_tables(s, |g, t| {
+                Ok(g.get_grid_square(at.0, at.1, at.2)
+                    .is_some_and(|q| q.objects.iter().any(|o| is_grave(o, t))))
+            })?;
+            ret_bool(cf, b)
         },
         "getWindowTo" => |s, _, cf, n| element_to(s, cf, n, |q, north, _| q.get_window(north)),
         "getWindowFrameTo" => |s, _, cf, n| {
@@ -1983,7 +2146,8 @@ fn player_method(name: &str) -> Option<Imp> {
                 ret_bool(cf, false)
             }
         }
-        "isAnimal" => |_, _, cf, _| {
+        // the cheats are never on
+        "isAnimal" | "isMovablesCheat" => |_, _, cf, _| {
             this::<IsoPlayerObject>(cf)?;
             ret_bool(cf, false)
         },
@@ -2177,6 +2341,14 @@ fn item_method(name: &str) -> Option<Imp> {
     })
 }
 
+/// The receiver of an ItemContainer method
+fn container(cf: &FrameRef) -> Result<Rc<dyn Userdata>, Fail> {
+    match cf.get(0) {
+        Object::Userdata(u) => Ok(u),
+        _ => Err(npe()),
+    }
+}
+
 fn container_method(name: &str) -> Option<Imp> {
     const CLASS: &str = "zombie.inventory.ItemContainer";
     /// `type` of the receiver
@@ -2205,7 +2377,7 @@ fn container_method(name: &str) -> Option<Imp> {
         // ItemContainer.getVehicle: null, no container handed to Lua is a vehicle part's
         "getVehicle" => |_, _, cf, n| {
             want_args(n, true, 0)?;
-            receiver(cf)?;
+            container(cf)?;
             ret(cf, Object::Nil)
         },
         // ItemContainer.getSoapList(result, includeLiquidSoap)
@@ -2222,7 +2394,7 @@ fn container_method(name: &str) -> Option<Imp> {
                 .as_any()
                 .downcast_ref::<ArrayListObject>()
                 .ok_or_else(npe)?;
-            soaps(s, t, &receiver(cf)?, is_true(&cf.get(2)), l)?;
+            soaps(s, t, &container(cf)?, is_true(&cf.get(2)), l)?;
             ret(cf, result.clone())
         },
         _ => return None,
@@ -2293,6 +2465,12 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             _ => return None,
         }),
         // Enum.ordinal() under the class's own name
+        GRID => grid_method(name),
+        SPRITE if name == "getSpriteGrid" => Some(|s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = sprite_grid(s, super::exposed_sprites::sprite_ref(&cf.get(0))?)?;
+            ret(cf, v)
+        }),
         BLOOD_PART | "zombie.iso.SpriteDetails.IsoObjectType" if name == "index" => {
             Some(|_, _, cf, n| {
                 want_args(n, true, 0)?;

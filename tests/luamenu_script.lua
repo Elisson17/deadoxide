@@ -20,9 +20,7 @@ local function s(v)
   if type(v) == "string" then return "'" .. v .. "'" end
   if type(v) == "function" then return names[v] or "function" end
   if type(v) == "table" then
-    local n = 0
-    for _ in pairs(v) do n = n + 1 end
-    return "table#" .. n
+    return "table"
   end
   for _, k in ipairs({ "IsoPlayer", "IsoGridSquare", "InventoryItem", "IsoDoor", "IsoWindow", "IsoCurtain", "IsoLightSwitch",
     "IsoThumpable", "IsoStove", "IsoWorldInventoryObject", "IsoTree", "IsoDeadBody", "IsoObject", "Texture", "ArrayList" }) do
@@ -34,6 +32,8 @@ local function s(v)
       return k .. " " .. tostring(v:getSpriteName())
     end
   end
+  -- a boxed java.lang.Integer (the original's Java builds part of the menu)
+  if tonumber(tostring(v)) then return string.format("%.3f", tonumber(tostring(v))) end
   return "object"
 end
 local function dump(context, menu, indent)

@@ -927,6 +927,17 @@ pub fn global(name: &str) -> Option<Imp> {
             static_args(n, 0)?;
             ret(cf, super::exposed_game::base_sound_bank(s))
         },
+        // InventoryItemFactory.getItem(itemType, true). NOT PORTED: the "...Empty" name of a fluid container
+        "getItem" => |s, _, cf, n| {
+            static_args(n, 1)?;
+            let name = string_arg(cf, 0)?.ok_or_else(npe)?;
+            let client = s.state.client.borrow().clone();
+            let item = client.and_then(|c| {
+                c.find_item(&name)
+                    .map(|i| super::exposed_game::item_object(s, i))
+            });
+            ret(cf, item.unwrap_or(Object::Nil))
+        },
         "getScriptManager" => |s, _, cf, n| {
             static_args(n, 0)?;
             ret(

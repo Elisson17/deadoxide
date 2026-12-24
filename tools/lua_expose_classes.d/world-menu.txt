@@ -3,3 +3,5 @@ zombie.iso.ISWorldObjectContextMenuLogic
 zombie.iso.areas.SafeHouse
 zombie.characterTextures.BloodBodyPartType
 zombie.inventory.types.WeaponType
+zombie.iso.sprite.IsoSpriteGrid
+zombie.iso.sprite.IsoSpriteInstance

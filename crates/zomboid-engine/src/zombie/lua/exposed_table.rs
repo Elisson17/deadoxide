@@ -55,6 +55,7 @@
 //! HAND-SPLICED (2026-12-23): the classes of tools/lua_expose_classes.d/sound.txt from a new Windows luaexpose
 //! measurement (the client with sound).
 //! HAND-SPLICED (2026-12-24): the classes of tools/lua_expose_classes.d/world-menu.txt from the same measurement.
+//! HAND-SPLICED (2026-12-24): the classes of tools/lua_expose_classes.d/world-menu.txt from the same measurement.
 //! HAND-SPLICED (2026-12-23): the classes of tools/lua_expose_classes.d/building.txt from the same measurement.
 //! HAND-SPLICED (2026-12-23): the classes of tools/lua_expose_classes.d/exercises.txt from the same measurement.
 //! HAND-SPLICED (2026-12-23): the classes of tools/lua_expose_classes.d/mouse.txt from the same measurement.
@@ -70,7 +71,7 @@ use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 411] = [
+pub static JAVA_CLASSES: [JavaClass; 414] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -484,10 +485,13 @@ pub static JAVA_CLASSES: [JavaClass; 411] = [
     JavaClass { name: "zombie.iso.areas.SafeHouse", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characterTextures.BloodBodyPartType", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.inventory.types.WeaponType", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.iso.sprite.IsoSpriteGrid", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.iso.sprite.IsoSpriteInstance", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.popman.ObjectPool", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 372] = [
+pub static CLASSES: [Exposed; 374] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -3091,6 +3095,20 @@ pub static CLASSES: [Exposed; 372] = [
         has_metatable: true,
         statics: &[("class", S::Class), ("values", S::Method(1)), ("valueOf", S::Method(2)), ("getWeaponType", S::Method(3)), ("UNARMED", S::Enum(410, "UNARMED", 0)), ("TWO_HANDED", S::Enum(410, "TWO_HANDED", 1)), ("ONE_HANDED", S::Enum(410, "ONE_HANDED", 2)), ("HEAVY", S::Enum(410, "HEAVY", 3)), ("KNIFE", S::Enum(410, "KNIFE", 4)), ("SPEAR", S::Enum(410, "SPEAR", 5)), ("HANDGUN", S::Enum(410, "HANDGUN", 6)), ("FIREARM", S::Enum(410, "FIREARM", 7)), ("THROWING", S::Enum(410, "THROWING", 8)), ("CHAINSAW", S::Enum(410, "CHAINSAW", 9))],
         methods: &[("getType", 1), ("isRanged", 1), ("getPossibleAttack", 1), ("isCanMiss", 1), ("name", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("compareTo", 2), ("describeConstable", 1), ("getDeclaringClass", 1), ("ordinal", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 411,
+        global: Some("IsoSpriteGrid"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(2))],
+        methods: &[("validate", 1), ("getSpriteFromIndex", 1), ("getHeight", 1), ("getSprite", 2), ("setSprite", 2), ("getSpriteCount", 1), ("getAnchorSprite", 1), ("isValidXYZ", 1), ("getSprites", 1), ("getSpriteIndex", 2), ("getLevels", 1), ("getWidth", 1), ("getSpriteGridPosY", 1), ("getSpriteGridPosX", 1), ("getSpriteGridPosZ", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 412,
+        global: Some("IsoSpriteInstance"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("add", S::Method(1)), ("get", S::Method(1)), ("pool", S::Object(413, "")), ("new", S::Method(2))],
+        methods: &[("update", 1), ("getName", 1), ("getID", 1), ("setScale", 1), ("getFrame", 1), ("RenderGhostTileColor", 1), ("isCopyTargetAlpha", 1), ("isMultiplyObjectAlpha", 1), ("SetAlpha", 1), ("getAlpha", 1), ("render", 3), ("isFinished", 1), ("getTintG", 1), ("getTintR", 1), ("getTintB", 1), ("setFrameSpeedPerFrame", 1), ("getScaleX", 1), ("getTargetAlpha", 1), ("SetTargetAlpha", 1), ("getParentSprite", 1), ("scaleAspect", 1), ("getScaleY", 1), ("Dispose", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
     },
 ];
 

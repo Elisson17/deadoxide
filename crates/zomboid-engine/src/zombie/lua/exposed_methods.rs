@@ -112,6 +112,8 @@ pub struct State {
     >,
     /// The Lua value of each room (exposed_doors)
     pub rooms: RefCell<HashMap<usize, Rc<super::exposed_doors::RoomObject>>>,
+    /// The Lua value of each IsoSpriteGrid
+    pub sprite_grids: RefCell<HashMap<crate::zombie::iso::sprite::iso_sprite_manager::GridRef, Rc<super::world_object::SpriteGridObject>>>,
     /// The Lua value of each building and of its definition
     pub buildings:
         RefCell<HashMap<(usize, &'static str), Rc<super::world_object::BuildingObject>>>,
