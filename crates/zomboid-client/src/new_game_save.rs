@@ -1,20 +1,17 @@
 //! The save writes performed when a menu-created world first enters play.
 
 use std::path::Path;
-use zomboid_engine::java_nio::ByteBufferWriter;
 use zomboid_engine::zombie::characters::iso_player::{player_db, IsoPlayer, PlayerData};
 use zomboid_engine::zombie::core::skinnedmodel::visual::human_visual::HumanVisual;
 use zomboid_engine::zombie::game_time::{CorePoisonous, GameTime};
 use zomboid_engine::zombie::iso::chunk_save::WORLD_VERSION;
 use zomboid_engine::zombie::iso::iso_meta_grid::IsoMetaGrid;
-use zomboid_engine::zombie::iso::map_meta::MapMeta;
 use zomboid_engine::zombie::iso::weather::climate_manager::ClimateManager;
 use zomboid_engine::zombie::iso::world_version::write_map_ver;
 use zomboid_engine::zombie::lua::character_spawn::SelectedCharacter;
-use zomboid_engine::zombie::network::id::object_id_manager::write_new_game_ids;
 use zomboid_engine::zombie::scripting::script_manager::ScriptManager;
 use zomboid_engine::zombie::world::dictionary_data::DictionaryData;
-use zomboid_engine::zombie::world::world_dictionary::init_new_game;
+use zomboid_engine::zombie::world::world_dictionary::{init, InitWorld};
 use zomboid_scene::scene::MenuWorld;
 
 use crate::desktop_player::DesktopPlayer;
@@ -43,8 +40,16 @@ pub fn write_initial(
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or_default();
-    let time = chrono::Local::now().format("%Y/%m/%d %H:%M:%S").to_string();
-    let dictionary = init_new_game(save_dir, scripts, save_world, &time)?;
+    let now = chrono::Local::now();
+    let dictionary = init(
+        &InitWorld {
+            save_dir,
+            save_world,
+            time: &now.format("%Y/%m/%d %H:%M:%S").to_string(),
+            epoch_second: now.timestamp(),
+        },
+        scripts,
+    )?;
     std::fs::write(save_dir.join("map_ver.bin"), write_map_ver(Some(game_map)))
         .map_err(|e| e.to_string())?;
     // GameWindow.save: `map_sand.bin` (SandboxOptions.instance.save) right after `map_ver.bin`. The client reads its
@@ -55,11 +60,7 @@ pub fn write_initial(
         <[u8]>::to_vec,
     );
     std::fs::write(save_dir.join("map_sand.bin"), &sandbox).map_err(|e| e.to_string())?;
-    let mut meta = ByteBufferWriter::new();
-    world
-        .meta_grid
-        .save_single_player(&MapMeta::default(), &mut meta)?;
-    std::fs::write(save_dir.join("map_meta.bin"), meta.bytes()).map_err(|e| e.to_string())?;
+    save_meta_grid(save_dir, &world.meta_grid)?;
     let mut game_time = game_time.clone();
     apply_start_settings(&mut game_time, &sandbox)?;
     let climate = ClimateManager::default();
@@ -68,7 +69,6 @@ pub fn write_initial(
         game_time.save_single_player(&CorePoisonous::default(), &climate)?,
     )
     .map_err(|e| e.to_string())?;
-    write_new_game_ids(save_dir)?;
 
     let desc = selected.descriptor.clone();
     let color = |value: Option<zomboid_engine::zombie::core::immutable_color::ImmutableColor>| {
@@ -264,8 +264,15 @@ pub fn write_player(
     save_meta_grid(save_dir, meta_grid)
 }
 
-fn save_meta_grid(save_dir: &Path, meta_grid: &IsoMetaGrid) -> Result<(), String> {
-    let mut meta = ByteBufferWriter::new();
-    meta_grid.save_single_player(&MapMeta::default(), &mut meta)?;
-    std::fs::write(save_dir.join("map_meta.bin"), meta.bytes()).map_err(|e| e.to_string())
+/// zombie.iso.IsoMetaGrid.save's `map_meta.bin`, the scene's half: its rooms and buildings (explored, lights, alarms,
+/// keys). The world lists after them are the menu session's, which writes them when it saves next.
+pub fn save_meta_grid(save_dir: &Path, meta_grid: &IsoMetaGrid) -> Result<(), String> {
+    let file = save_dir.join("map_meta.bin");
+    let existing = match std::fs::read(&file) {
+        Ok(data) => Some(data),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.to_string()),
+    };
+    let data = meta_grid.save_keeping_world_lists(existing.as_deref());
+    std::fs::write(file, data).map_err(|e| e.to_string())
 }

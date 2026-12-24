@@ -664,6 +664,25 @@ impl ScriptManager {
         self.bucket_get(index, module, get_item_name(name), depth + 1)
     }
 
+    /// zombie.scripting.ScriptManager.getSpecificItem / getSpecificEntity: the full type of the script it finds for
+    /// the full type `name`. Unlike `get_script`, a module that does not exist is not Base (`getModule(module, false)`).
+    pub fn specific_script(&self, index: &BucketIndex, name: &str) -> Option<String> {
+        let (module, script) = name.split_once('.')?;
+        if index.full_types.contains(name) {
+            return Some(name.to_string());
+        }
+        let module = self.module_list.iter().position(|m| m.name == module)?;
+        self.bucket_get(index, module, script, 0)
+    }
+
+    /// The entity scripts' buckets.
+    pub fn entity_index(&self) -> BucketIndex {
+        let module = |name: &str| self.module_list.iter().position(|m| m.name == name);
+        let entities = (self.entities.iter())
+            .filter_map(|entity| Some((module(&entity.module)?, entity.name.as_str())));
+        BucketIndex::new(&self.module_list, entities)
+    }
+
     /// zombie.scripting.ScriptBucket.get: a dotted name that is not a script name of the module (`dotInName`) goes
     /// back to the manager (`getFromManager`); else the module's own script, else the first found in an import
     /// (`getFromModule`, which is the import's own `ScriptBucket.get`).

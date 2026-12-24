@@ -4421,9 +4421,9 @@ Still printed, or a gap without a line of its own:
 - `IsoWorld.update` no longer prints as a whole; not done in it: `WorldSimulation.update`, `HutchManager`, `ImprovedFog`, the helicopter, the world
   emitters, `checkTriggers`, `ZombieGroupManager.preupdate`.
 - World: items that age or run by themselves (`ItemContainer.addItemsToProcessItems`); `Meta.update` (hours since a zone was seen);
-  `WorldSoundManager.update`; `GameEntityManager.Update`; `ObjectIDManager` (its file is not read, a new game writes zeros);
+  `WorldSoundManager.update`; `GameEntityManager.Update`; `ObjectIDManager` (its file is not read);
   `WorldGenChunk.generateChunks`, `ZoneGenerator.genForaging`, `SpawnBasementInChunk`, `RDSTableStory.init`; `map_animals.bin` and `metagrid`
-  are not written; the scripts a save's dictionary does not know (`WorldDictionary.init`); `FliesSound` and `CorpseFlies`.
+  are not written (what a save holds: last section); `FliesSound` and `CorpseFlies`.
 - Farming: every ten minutes `SFarmingSystem` now gets as far as writing a plant's data into its world object and stops there with an error
   in the log (`IsoObject.hasModData`, `getModData` of a plain object): the plants of loaded squares do not grow, dry or die.
 - Losing strength and fitness by laziness: the timers run; at 20000 (about 14 days) `IsoGameCharacter.getPerkInfo` and `LoseLevel` are missing.
@@ -4435,3 +4435,43 @@ Still printed, or a gap without a line of its own:
   `FBORenderObjectHighlight`; the FPS graph; elements that follow the world in the UI list; blinking moods (the tutorial).
 - Paths: `PathfindNative`: the client has its own path finder (`desktop_zombie_paths.rs`).
 - Another session's: `ModelManager.update`, `execRuntimeAnimationScripts`, `AdvancedAnimator.checkModifiedFiles`.
+
+## What a save holds, and what the port writes back (feat/saves, 2026-12-24, 42.23, Windows)
+
+Read in `decompiled/` (`GameWindow.save`, `IsoWorld.init`, each class named) and in the port. "Kept" means the port leaves a file it does not
+understand as it found it.
+
+| File | The original | The port |
+|---|---|---|
+| `map_meta.bin` | every save: rooms (explored, lights, spawned), buildings (alarm, key, visited), safehouses, non-PvP zones, factions, animal pens, treasure maps, unique stories | now every save, all of it; before, a new game wrote a file the original could not read to its end, and a continued game never wrote it |
+| `WorldDictionary.bin`, `...Readable.lua`, `...Log.lua` | every load: brought up to the loaded scripts, backed up and rewritten | now the same; before, a dictionary of other scripts was kept as it was and new types had no id |
+| `id_manager_data.bin` | written only by a server; read when there (last id + 100) | not read (nothing ported takes ids from it), kept; a new game no longer makes one |
+| `map_animals.bin`, `metagrid/metacell_*` | every save | read, not written: kept. The zones' junctions (`AnimalZones`) are not ported, so a rewrite would lose them |
+| `reanimated.bin` | every save | written when empty; one with bodies is kept unread |
+| `vehicles.db` | as vehicles change | kept; `VehiclesDB2.loadVehiclesInMeta` not ported |
+| `apop/`, `zpop/`, `chunkdata/` | the native libraries | kept |
+| `player_buildings.bin` | the buildings players defined | read, not applied, kept |
+| `important_area_data.bin` | server only | not applicable |
+| `thumb.png`, `InGameMap.ini` | the picture of the save, the map screen's options | not written, kept |
+| `mods.txt`, `z_outfits.bin`, `erosion.ini`, `isoregiondata/` | read and written | `mods.txt`, `z_outfits.bin` and `erosion.ini` read and written; `isoregiondata` read (its folder is made), not written |
+| `map_t.bin`, `map.bin`, `gos_*`, `radio`, `global_mod_data`, `map_symbols`, `map_visited`, `players.db`, chunks and the rest of `GameWindow.save` | every save | written (cases `gamesave`, `newgamesave`, `newworldstate` and the chunk cases) |
+
+- `map_meta.bin` (`IsoMetaGrid.savePart`, both parts). Case `mapmetasave` (34 lines identical): the whole file of an original save loaded and written back by both
+  gives the same bytes, and so do made lists (safehouse, zones, factions, pens, treasure maps) read in versions 253, 223, 222 and 215.
+  In a session (`tests/save_map_meta.rs`): a copy of the original's save, continued and saved, keeps its world lists byte for byte, and
+  continued once more keeps the whole file. (That save is of an older map: the first rewrite changes rooms and buildings, in the original too;
+  131 rooms and one building it does not know differ between the two in what they drew.)
+- A file the port wrote before today ends without the treasure map block (20 zero bytes). It is recognised by that and gets the maps `StashSystem.init` gives a new world.
+  If a file's lists cannot be read, the session leaves the file alone rather than write it without them.
+- `Faction.load` and `DesignationZone.load` draw from `Rand` (a faction without a tag colour, a pen without an id): the port draws at the same places.
+- The worker that streams chunks replaced the room and building tables of the live grid with its own copy, which undid what play had changed in them;
+  it now keeps the live flags (`IsoTables::keep_live_state`, a unit test).
+- `WorldDictionary.init`. Case `dictionarysaved` (402 lines identical: the bin, the readable text, the log, the error folder): the save's own
+  dictionary; one that lacks items, entities, an object name and scripts and has other script versions; one with unknown, removed, obsolete and
+  modded types; one with two types of one script (`GameEntityScript.setRegistry_id` takes one id: the original refuses the world, so does the
+  port); no ids left; a file cut short.
+- In both, an item the scripts no longer have keeps its id and is marked removed; it is reinstated when a later load has it. The port loads no mods, so
+  a modded save played in the port has the mods' items marked removed, as in the original with the mods off.
+- NOT PORTED: the original refuses to load an old world without a `WorldDictionary.bin`; the port makes a new one.
+- Not modelled: the replacements `SafeHouse.load` makes for a zero creation date or an empty location (multiplayer). The animal pens of a save are
+  kept and written back but the Lua zone panel does not list them. The port never starts a unique story, so that list only comes from the file.

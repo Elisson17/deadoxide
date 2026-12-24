@@ -1,17 +1,16 @@
 //! pz-dump mapmeta: moved out of pz-dump.rs unchanged (see `route` for the arms).
 
+use crate::common::{mix, mix_long};
 use std::fmt::Write as _;
 use std::path::Path;
+use zomboid_engine::zombie::basements::Basements;
+use zomboid_engine::zombie::core::random::rand_abstract::RandAbstract;
 use zomboid_engine::zombie::iso::iso_meta_grid::AlarmSettings;
 use zomboid_engine::zombie::iso::iso_meta_grid::IsoMetaGrid;
-use crate::common::{mix, mix_long};
 
-/// The meta grid as a loaded save has it (pairs with MapMetaProbe.java): `IsoMetaGrid.Create`, the save's basements
-/// from `map_basements.bin`, then `IsoMetaGrid.load` of its `map_meta.bin` as a single-player game reads it.
-pub fn mapmeta(root: &Path, save: &Path) -> Result<String, String> {
-    use zomboid_engine::java_nio::ByteBuffer;
-    use zomboid_engine::zombie::basements::Basements;
-    use zomboid_engine::zombie::iso::map_meta::MetaSide;
+/// `IsoMetaGrid.Create` and the save's basements from `map_basements.bin`, the rooms and buildings with the field
+/// defaults (as the probes: the state Create drew from Rand is not reproducible).
+pub fn saved_grid(root: &Path, save: &Path) -> Result<(IsoMetaGrid, Basements), String> {
     let media = root.join("media");
     let mut g = IsoMetaGrid::default();
     let dirs = IsoMetaGrid::lot_directories(&media, "Muldraugh, KY");
@@ -39,6 +38,23 @@ pub fn mapmeta(root: &Path, save: &Path) -> Result<String, String> {
     for l in &b.log {
         eprintln!("{l}");
     }
+    // As MapMetaProbe: the state Create drew from Rand goes back to the field defaults before the load.
+    for r in &mut g.room_defs {
+        (r.explored, r.lights_active, r.done_spawn, r.roof_fixed) = (false, false, false, false);
+    }
+    for d in &mut g.building_defs {
+        (d.alarmed, d.key_id, d.seen, d.has_been_visited) = (false, -1, false, false);
+        (d.loot_respawn_hour, d.alarm_decay) = (-1, 10000000);
+    }
+    Ok((g, b))
+}
+
+/// The meta grid as a loaded save has it (pairs with MapMetaProbe.java): `IsoMetaGrid.Create`, the save's basements
+/// from `map_basements.bin`, then `IsoMetaGrid.load` of its `map_meta.bin` as a single-player game reads it.
+pub fn mapmeta(root: &Path, save: &Path) -> Result<String, String> {
+    use zomboid_engine::java_nio::ByteBuffer;
+    use zomboid_engine::zombie::iso::map_meta::MetaSide;
+    let (mut g, b) = saved_grid(root, save)?;
     let mut sb = String::new();
     let mut h: u64 = 0xcbf29ce484222325;
     for p in &b.basement_placements {
@@ -56,7 +72,8 @@ pub fn mapmeta(root: &Path, save: &Path) -> Result<String, String> {
         mix_long(&mut h, g.building(*bd).meta_id);
     }
     let _ = writeln!(sb, "B {} {h:x}", g.buildings.len());
-    let data = read("map_meta.bin")?;
+    let file = save.join("map_meta.bin");
+    let data = std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
     let mut bb = ByteBuffer::wrap(&data);
     let int_at = |i: usize| {
         data.get(i..i + 4)
@@ -71,15 +88,8 @@ pub fn mapmeta(root: &Path, save: &Path) -> Result<String, String> {
         int_at(16),
         int_at(20)
     );
-    // As MapMetaProbe: the state Create drew from Rand goes back to the field defaults before the load.
-    for r in &mut g.room_defs {
-        (r.explored, r.lights_active, r.done_spawn, r.roof_fixed) = (false, false, false, false);
-    }
-    for d in &mut g.building_defs {
-        (d.alarmed, d.key_id, d.seen, d.has_been_visited) = (false, -1, false, false);
-        (d.loot_respawn_hour, d.alarm_decay) = (-1, 10000000);
-    }
-    let m = g.load(&mut bb, MetaSide::SinglePlayer)?;
+    let rand = &mut RandAbstract::new(zomboid_engine::java::Random::new(0));
+    let m = g.load(&mut bb, MetaSide::SinglePlayer, rand)?;
     for l in &m.log {
         eprintln!("{l}");
     }

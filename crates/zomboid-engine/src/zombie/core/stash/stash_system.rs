@@ -1,5 +1,5 @@
 //! zombie.core.stash.StashSystem: which annotated-map stashes can still spawn, as `map_meta.bin` stores them.
-use crate::java_nio::{read_string, ByteBuffer};
+use crate::java_nio::{read_string, write_string, ByteBuffer, ByteBufferWriter};
 
 /// zombie.core.stash.StashBuilding
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -16,6 +16,12 @@ impl StashBuilding {
             building_x: b.get_int()?,
             building_y: b.get_int()?,
         })
+    }
+
+    fn save(&self, output: &mut ByteBufferWriter) {
+        write_string(output, Some(&self.stash_name));
+        output.put_int(self.building_x);
+        output.put_int(self.building_y);
     }
 }
 
@@ -42,6 +48,22 @@ impl StashSystem {
             s.already_read_map.push(read_string(b)?);
         }
         Ok(s)
+    }
+
+    /// zombie.core.stash.StashSystem.save, with `allStashes` made (`IsoMetaGrid::save_world_lists` has its null).
+    pub fn save(&self, output: &mut ByteBufferWriter) {
+        output.put_int(self.possible_stashes.len() as i32);
+        for stash_building in &self.possible_stashes {
+            stash_building.save(output);
+        }
+        output.put_int(self.buildings_to_do.len() as i32);
+        for stash_building in &self.buildings_to_do {
+            stash_building.save(output);
+        }
+        output.put_int(self.already_read_map.len() as i32);
+        for name in &self.already_read_map {
+            write_string(output, Some(name));
+        }
     }
 
     /// zombie.core.stash.StashSystem.isStashBuilding: a stash of possibleStashes, then of buildingsToDo, lies strictly

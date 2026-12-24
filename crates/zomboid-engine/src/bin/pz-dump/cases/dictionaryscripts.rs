@@ -6,7 +6,7 @@ use std::path::Path;
 use zomboid_engine::zombie::scripting::script_manager::ScriptManager;
 use zomboid_engine::zombie::world::dictionary_data::DictionaryData;
 use zomboid_engine::zombie::world::world_dictionary::{
-    collect_erosion_object_names, init_new_game, init_new_game_scripts,
+    collect_erosion_object_names, init, init_new_game_scripts, InitWorld,
 };
 
 fn dictionaryscripts(root: &Path, scratch: &Path) -> Result<String, String> {
@@ -65,7 +65,15 @@ fn dictionaryscripts(root: &Path, scratch: &Path) -> Result<String, String> {
     // The whole init: registers, readable text and log. The log's wall-clock times are "T" (the probe normalizes the
     // original's the same way before hashing).
     let full_dir = scratch.join("rust-dictionary-full");
-    let _ = init_new_game(&full_dir, &scripts, "dictionary-scripts", "T")?;
+    let world = InitWorld {
+        save_dir: &full_dir,
+        save_world: "dictionary-scripts",
+        time: "T",
+        epoch_second: 0,
+    };
+    // a folder of an earlier run has its dictionary: the init is a new world's
+    let _ = std::fs::remove_dir_all(&full_dir);
+    let _ = init(&world, &scripts)?;
     let bytes = std::fs::read(full_dir.join("WorldDictionary.bin")).map_err(|e| e.to_string())?;
     let _ = write!(out, "dictionary full {} ", bytes.len());
     for byte in bytes {

@@ -13,7 +13,9 @@ use super::exposed_world::{state_object, table_impl_arg};
 use super::exposer::{class_named, Fail, Imp, JavaStatics, Ret};
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
-use crate::se::krka::kahlua::vm::object::{JavaClass, Object, TableRef, Throwable, Userdata, R};
+use crate::se::krka::kahlua::vm::object::{
+    rstr, JavaClass, Object, TableRef, Throwable, Userdata, R,
+};
 use crate::zombie::core::stash::stash::{Stash, StashHost};
 use crate::zombie::core::stash::stash_system::{StashBuilding, StashSystem};
 use crate::zombie::text::{SurvivorNames, TemplateText};
@@ -87,6 +89,33 @@ impl StashStatics {
         );
         self.possible_stashes = Some(Self::stash_buildings(saved.possible_stashes.clone()));
         self.buildings_to_do = Some(saved.buildings_to_do.clone());
+    }
+
+    /// The lists as StashSystem.save writes them; None: allStashes is null.
+    pub fn saved(&self) -> Option<StashSystem> {
+        self.all_stashes.as_ref()?;
+        let mut saved = StashSystem {
+            buildings_to_do: self.buildings_to_do.clone().unwrap_or_default(),
+            ..StashSystem::default()
+        };
+        for o in self
+            .possible_stashes
+            .iter()
+            .flat_map(|l| l.0.borrow().clone())
+        {
+            if let Object::Userdata(u) = o {
+                let building = u.as_any().downcast_ref::<StashBuildingObject>();
+                saved
+                    .possible_stashes
+                    .extend(building.map(|b| b.0.borrow().clone()));
+            }
+        }
+        for o in self.already_read_map.0.borrow().iter() {
+            if let Object::String(name) = o {
+                saved.already_read_map.push(rstr(name));
+            }
+        }
+        Some(saved)
     }
 
     /// zombie.core.stash.StashSystem.Reset

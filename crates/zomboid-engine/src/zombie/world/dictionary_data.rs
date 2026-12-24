@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 
+use super::world_dictionary_logger::WorldDictionaryLogger;
 use crate::java_nio::{
     read_string, write_string, BitHeaderRead, BitHeaderWrite, ByteBlock, ByteBuffer,
     ByteBufferWriter, HeaderSize,
@@ -22,6 +23,18 @@ pub struct DictionaryInfo {
     pub obsolete: bool,
     pub removed: bool,
     pub mod_overrides: Option<Vec<String>>,
+    /// The loaded scripts named it (not saved).
+    pub is_loaded: bool,
+    /// `scriptItem != null` (an entity's `entityScript`; not saved).
+    pub has_script: bool,
+}
+
+/// One entry of WorldDictionary's item or entity load list, as `onLoadItem` and `onLoadEntity` fill it.
+#[derive(Clone, Copy, Debug)]
+pub struct LoadInfo<'a> {
+    pub full_type: &'a str,
+    pub mod_id: &'a str,
+    pub obsolete: bool,
 }
 
 /// zombie.world.DictionaryStringInfo
@@ -101,6 +114,20 @@ fn index_into<'a>(list: &'a [String], b: &mut ByteBuffer) -> Result<&'a String, 
         })
 }
 
+const VANILLA: &str = "pz-vanilla";
+
+impl<'a> LoadInfo<'a> {
+    /// A script of the game's own files. `obsolete` is false for every script of a first load, mods' included:
+    /// `GameEntityScript.InitLoadPP` calls `onLoadEntity` before the body, which has the word, is read.
+    pub fn vanilla(full_type: &'a str) -> Self {
+        LoadInfo {
+            full_type,
+            mod_id: VANILLA,
+            obsolete: false,
+        }
+    }
+}
+
 impl DictionaryInfo {
     /// zombie.world.DictionaryInfo.load
     fn load(b: &mut ByteBuffer, mod_ids: &[String], modules: &[String]) -> Result<Self, String> {
@@ -139,6 +166,8 @@ impl DictionaryInfo {
             obsolete: has(4),
             removed: has(8),
             mod_overrides,
+            is_loaded: false,
+            has_script: false,
         })
     }
 
@@ -230,122 +259,212 @@ impl DictionaryData {
         }
     }
 
-    /// zombie.world.DictionaryData.parseInfoLoadList: assign ids to the non-obsolete entries in
-    /// the Java HashMap iteration order of WorldDictionary's item load list. `entries` are in
-    /// first insertion order from WorldDictionary.onLoadItem; a later script replaces its values
-    /// without moving its key.
+    /// `parse_info_load_list` of (full type, mod id, obsolete) items, unlogged.
     pub fn register_item_load_list(
         &mut self,
         entries: &[(&str, &str, bool)],
     ) -> Result<(), String> {
-        let keys: Vec<&str> = entries.iter().map(|entry| entry.0).collect();
+        let entries: Vec<_> = (entries.iter())
+            .map(|&(full_type, mod_id, obsolete)| LoadInfo {
+                full_type,
+                mod_id,
+                obsolete,
+            })
+            .collect();
+        self.parse_info_load_list(true, &entries, &mut Default::default())
+    }
+
+    /// `parse_info_load_list` of the vanilla entities, unlogged.
+    pub fn register_entity_load_list(&mut self, names: &[String]) -> Result<(), String> {
+        let entries: Vec<_> = names.iter().map(|name| LoadInfo::vanilla(name)).collect();
+        self.parse_info_load_list(false, &entries, &mut Default::default())
+    }
+
+    /// `parse_object_name_load_list`, unlogged.
+    pub fn register_object_name_load_list(&mut self, names: &[String]) {
+        self.parse_object_name_load_list(names, &mut Default::default());
+    }
+
+    /// zombie.world.DictionaryData.parseInfoLoadList, of the items or the entities: a new type gets the next id, a
+    /// known one is reinstated, changes its mod or becomes obsolete. `load_list` is in first insertion order (a later
+    /// script replaces its values without moving its key); it is walked in the Java HashMap's order.
+    pub fn parse_info_load_list(
+        &mut self,
+        item: bool,
+        load_list: &[LoadInfo],
+        log: &mut WorldDictionaryLogger,
+    ) -> Result<(), String> {
+        let (infos, types) = if item {
+            (&mut self.items, &mut self.item_types)
+        } else {
+            (&mut self.entities, &mut self.entity_types)
+        };
+        let keys: Vec<&str> = load_list.iter().map(|info| info.full_type).collect();
         for index in crate::java::hash_map_order(&keys) {
-            let (full_type, mod_id, obsolete) = entries[index];
-            if obsolete || self.item_types.contains_key(full_type) {
+            let info = load_list[index];
+            let stored = types.get(info.full_type).and_then(|id| infos.get_mut(id));
+            let Some(stored) = stored else {
+                if info.obsolete {
+                    continue;
+                }
+                if self.next_info_id == i16::MAX {
+                    return Err("Max item ID value reached for WorldDictionary!".into());
+                }
+                let (module_name, name) = (info.full_type)
+                    .split_once('.')
+                    .ok_or_else(|| format!("invalid script type {}", info.full_type))?;
+                let registry_id = self.next_info_id;
+                self.next_info_id += 1;
+                let vanilla = info.mod_id == VANILLA;
+                let new = DictionaryInfo {
+                    registry_id,
+                    module_name: module_name.to_string(),
+                    name: name.to_string(),
+                    full_type: info.full_type.to_string(),
+                    mod_id: info.mod_id.to_string(),
+                    is_modded: !vanilla,
+                    exists_as_vanilla: vanilla,
+                    obsolete: false,
+                    removed: false,
+                    mod_overrides: None,
+                    is_loaded: true,
+                    has_script: true,
+                };
+                log.register_item(&new, item);
+                types.insert(info.full_type.to_string(), registry_id);
+                infos.insert(registry_id, new);
                 continue;
-            }
-            if self.next_info_id == i16::MAX {
-                return Err("Max item ID value reached for WorldDictionary!".into());
-            }
-            let (module_name, name) = full_type
-                .split_once('.')
-                .ok_or_else(|| format!("invalid script item {full_type}"))?;
-            let registry_id = self.next_info_id;
-            self.next_info_id += 1;
-            let info = DictionaryInfo {
-                registry_id,
-                module_name: module_name.to_string(),
-                name: name.to_string(),
-                full_type: full_type.to_string(),
-                mod_id: mod_id.to_string(),
-                is_modded: mod_id != "pz-vanilla",
-                exists_as_vanilla: mod_id == "pz-vanilla",
-                obsolete: false,
-                removed: false,
-                mod_overrides: None,
             };
-            self.item_types.insert(full_type.to_string(), registry_id);
-            self.items.insert(registry_id, info);
+            if stored.removed && !info.obsolete {
+                stored.removed = false;
+                log.reinstate_item(stored, item);
+            }
+            if stored.mod_id != info.mod_id {
+                let old_id = std::mem::replace(&mut stored.mod_id, info.mod_id.to_string());
+                stored.is_modded = info.mod_id != VANILLA;
+                log.mod_id_changed_item(stored, item, &old_id);
+            }
+            if info.obsolete && (!stored.obsolete || !stored.removed) {
+                stored.obsolete = true;
+                stored.removed = true;
+                log.obsolete_item(stored, item);
+            }
+            stored.is_loaded = true;
         }
         Ok(())
     }
 
-    /// zombie.world.DictionaryData.parseInfoLoadList: assign ids to the entity load list after
-    /// item registration, using the entity HashMap's iteration order and the shared nextInfoId.
-    pub fn register_entity_load_list(&mut self, names: &[String]) -> Result<(), String> {
-        let keys: Vec<&str> = names.iter().map(String::as_str).collect();
-        for index in crate::java::hash_map_order(&keys) {
-            let full_type = &names[index];
-            if self.entity_types.contains_key(full_type) {
-                continue;
+    /// zombie.world.DictionaryData.parseCurrentInfoSet: every item, then every entity, that the scripts no longer have
+    /// is marked removed; its id stays taken. `find_script(item, full type)`: the full type of the script
+    /// ScriptManager.getSpecificItem or getSpecificEntity finds, which can be an imported module's.
+    /// GameEntityScript.setRegistry_id takes one id: two types that find the same script are its RuntimeException.
+    /// The scripts' ids themselves are not kept: they are looked up by type.
+    pub fn parse_current_info_set(
+        &mut self,
+        find_script: &dyn Fn(bool, &str) -> Option<String>,
+        log: &mut WorldDictionaryLogger,
+    ) -> Result<(), String> {
+        for item in [true, false] {
+            let infos = if item {
+                &mut self.items
+            } else {
+                &mut self.entities
+            };
+            let mut registry_ids = HashMap::<String, i16>::new();
+            // the type map was filled in id order: by registration, or from the file, which has that order
+            let mut infos: Vec<&mut DictionaryInfo> = infos.values_mut().collect();
+            let types: Vec<&str> = infos.iter().map(|info| info.full_type.as_str()).collect();
+            for index in crate::java::hash_map_order(&types) {
+                let info = &mut *infos[index];
+                let mut logged_removed = false;
+                if !info.is_loaded {
+                    info.removed = true;
+                    log.removed_item(info, item, false);
+                    logged_removed = true;
+                }
+                let script = if info.has_script {
+                    Some(info.full_type.clone())
+                } else {
+                    find_script(item, &info.full_type)
+                };
+                if let Some(script) = script {
+                    info.has_script = true;
+                    let id = info.registry_id;
+                    if let Some(old) = registry_ids.get(&script) {
+                        return Err(format!(
+                            "Cannot override existing registry id ({old}) to new id ({id}), item: {script}"
+                        ));
+                    }
+                    registry_ids.insert(script, id);
+                } else {
+                    info.removed = true;
+                    if !logged_removed {
+                        log.removed_item(info, item, true);
+                    }
+                }
             }
-            if self.next_info_id == i16::MAX {
-                return Err("Max item ID value reached for WorldDictionary!".into());
-            }
-            let (module_name, name) = full_type
-                .split_once('.')
-                .ok_or_else(|| format!("invalid entity script {full_type}"))?;
-            let registry_id = self.next_info_id;
-            self.next_info_id += 1;
-            self.entities.insert(
-                registry_id,
-                DictionaryInfo {
-                    registry_id,
-                    module_name: module_name.to_string(),
-                    name: name.to_string(),
-                    full_type: full_type.clone(),
-                    mod_id: "pz-vanilla".to_string(),
-                    is_modded: false,
-                    exists_as_vanilla: true,
-                    obsolete: false,
-                    removed: false,
-                    mod_overrides: None,
-                },
-            );
-            self.entity_types.insert(full_type.clone(), registry_id);
         }
         Ok(())
     }
 
     /// zombie.world.DictionaryData.parseObjectNameLoadList: assign signed-byte ids to the
     /// first occurrence of each erosion object name, stopping at the original's limit of 127.
-    pub fn register_object_name_load_list(&mut self, names: &[String]) {
+    pub fn parse_object_name_load_list(
+        &mut self,
+        names: &[String],
+        log: &mut WorldDictionaryLogger,
+    ) {
         for name in names {
-            if self.object_ids.contains_key(name) || self.next_object_name_id == 127 {
+            if self.object_ids.contains_key(name) {
+                continue;
+            }
+            if self.next_object_name_id == 127 {
+                log.comment("Max value for object names reached.");
                 continue;
             }
             let id = self.next_object_name_id;
             self.next_object_name_id += 1;
             self.object_names.insert(id, name.clone());
             self.object_ids.insert(name.clone(), id);
+            log.register_object(name, id);
         }
     }
 
-    /// zombie.world.StringDictionary.StringRegister.parseLoadList for a fresh dictionary: ids are assigned to the
-    /// registered strings in the Java HashMap iteration order of the register's load list. `strings` are in
-    /// registration order (`StringRegister.register`); a repeat is ignored as `register` ignores it.
-    pub fn register_string_load_list(
+    /// zombie.world.StringDictionary.StringRegister.parseLoadList: the registered strings the register does not have
+    /// get ids, in the Java HashMap iteration order of its load list. `strings` are in registration order
+    /// (`StringRegister.register`); a repeat is ignored as `register` ignores it.
+    pub fn parse_string_load_list(
         &mut self,
         register: &str,
         strings: &[String],
+        log: &mut WorldDictionaryLogger,
     ) -> Result<(), String> {
         let r = self
             .string_registers
             .iter_mut()
             .find(|r| r.name == register)
             .ok_or_else(|| format!("no string register {register}"))?;
+        let known: HashMap<String, i16> = (r.by_id.iter())
+            .map(|(&id, info)| (info.string.clone(), id))
+            .collect();
         let keys: Vec<&str> = strings.iter().map(String::as_str).collect();
         for index in crate::java::hash_map_order(&keys) {
+            let string = &strings[index];
+            if let Some(stored) = known.get(string).and_then(|id| r.by_id.get_mut(id)) {
+                stored.is_loaded = true;
+                continue;
+            }
             if r.next_id == i16::MAX {
                 return Err(format!("Max string ID value reached for {register}!"));
             }
             let registry_id = r.next_id;
             r.next_id += 1;
+            log.register_string(register, string, registry_id);
             r.by_id.insert(
                 registry_id,
                 DictionaryStringInfo {
                     registry_id,
-                    string: strings[index].clone(),
+                    string: string.clone(),
                     is_loaded: true,
                 },
             );
@@ -353,37 +472,66 @@ impl DictionaryData {
         Ok(())
     }
 
-    /// zombie.world.ScriptsDictionary.ScriptRegister.parseLoadList for a fresh dictionary: ids and version hashes
-    /// (`getVersionHash`) for the registered scripts, in the Java HashMap iteration order of the register's load list.
-    /// `scripts` are (full type, version) in registration order.
-    pub fn register_script_load_list(
+    /// zombie.world.ScriptsDictionary.ScriptRegister.parseLoadList: ids and version hashes (`getVersionHash`) for the
+    /// registered scripts the register does not have, in the Java HashMap iteration order of its load list, and the
+    /// new version of the ones it has. `scripts` are (full type, version) in registration order.
+    pub fn parse_script_load_list(
         &mut self,
         register: &str,
         scripts: &[(String, i64)],
+        log: &mut WorldDictionaryLogger,
     ) -> Result<(), String> {
         let r = self
             .script_registers
             .iter_mut()
             .find(|r| r.name == register)
             .ok_or_else(|| format!("no script register {register}"))?;
+        let known: HashMap<String, i16> = (r.by_id.iter())
+            .map(|(&id, info)| (info.name.clone(), id))
+            .collect();
         let keys: Vec<&str> = scripts.iter().map(|s| s.0.as_str()).collect();
         for index in crate::java::hash_map_order(&keys) {
-            if r.next_id == i16::MAX {
-                return Err(format!("[{register}] Max script ID value reached for {register}!"));
+            let (name, version) = &scripts[index];
+            let mut info = DictionaryScriptInfo {
+                registry_id: 0,
+                version: *version,
+                name: name.clone(),
+                is_loaded: false,
+            };
+            if let Some(stored) = known.get(name).and_then(|id| r.by_id.get_mut(id)) {
+                stored.is_loaded = true;
+                if stored.version != *version {
+                    log.version_changed_script(&info, stored.version);
+                    stored.version = *version;
+                }
+                continue;
             }
-            let registry_id = r.next_id;
+            if r.next_id == i16::MAX {
+                return Err(format!(
+                    "[{register}] Max script ID value reached for {register}!"
+                ));
+            }
+            info.registry_id = r.next_id;
             r.next_id += 1;
-            r.by_id.insert(
-                registry_id,
-                DictionaryScriptInfo {
-                    registry_id,
-                    version: scripts[index].1,
-                    name: scripts[index].0.clone(),
-                    is_loaded: true,
-                },
-            );
+            info.is_loaded = true;
+            log.register_script(&info);
+            r.by_id.insert(info.registry_id, info);
         }
         Ok(())
+    }
+
+    /// zombie.world.DictionaryData.getDictionaryMods: the mods of the items, then of the entities, each with those it
+    /// overrides.
+    pub fn get_dictionary_mods(&self) -> Vec<String> {
+        let mut list = Vec::<String>::new();
+        for info in self.items.values().chain(self.entities.values()) {
+            for id in std::iter::once(&info.mod_id).chain(info.mod_overrides.iter().flatten()) {
+                if !list.contains(id) {
+                    list.push(id.clone());
+                }
+            }
+        }
+        list
     }
 
     /// zombie.world.DictionaryData.saveAsText (with StringDictionary.saveAsText and ScriptsDictionary.saveAsText): the
@@ -410,7 +558,11 @@ impl DictionaryData {
             let _ = write!(out, "registryID = {},{eol}", info.registry_id);
             let _ = write!(out, "\t\tfulltype = \"{}\",{eol}", info.full_type);
             let _ = write!(out, "\t\tmodID = \"{}\",{eol}", info.mod_id);
-            let _ = write!(out, "\t\texistsAsVanilla = {},{eol}", info.exists_as_vanilla);
+            let _ = write!(
+                out,
+                "\t\texistsAsVanilla = {},{eol}",
+                info.exists_as_vanilla
+            );
             let _ = write!(out, "\t\tisModded = {},{eol}", info.is_modded);
             let _ = write!(out, "\t\tobsolete = {},{eol}", info.obsolete);
             let _ = write!(out, "\t\tremoved = {},{eol}", info.removed);
@@ -427,21 +579,33 @@ impl DictionaryData {
             info_text(&mut out, eol, info);
             let _ = write!(out, "\t}},{eol}");
         }
-        let _ = write!(out, "}}{eol}{eol}--[[ ---- ENTITIES ---- --]]{eol}entities = {{{eol}");
+        let _ = write!(
+            out,
+            "}}{eol}{eol}--[[ ---- ENTITIES ---- --]]{eol}entities = {{{eol}"
+        );
         for (_, info) in hash_ordered(&self.entities) {
             let _ = write!(out, "\t{{{eol}");
             info_text(&mut out, eol, info);
             let _ = write!(out, "\t}},{eol}");
         }
-        let _ = write!(out, "}}{eol}{eol}--[[ ---- OBJECTS ---- --]]{eol}objects = {{{eol}");
+        let _ = write!(
+            out,
+            "}}{eol}{eol}--[[ ---- OBJECTS ---- --]]{eol}objects = {{{eol}"
+        );
         for (id, name) in hash_ordered(&self.object_names) {
             let _ = write!(out, "\t{id} = \"{name}\",{eol}");
         }
-        let _ = write!(out, "}}{eol}{eol}--[[ ---- SPRITES ---- --]]{eol}sprites = {{{eol}");
+        let _ = write!(
+            out,
+            "}}{eol}{eol}--[[ ---- SPRITES ---- --]]{eol}sprites = {{{eol}"
+        );
         for (id, name) in hash_ordered(&self.sprite_names) {
             let _ = write!(out, "\t{id} = \"{name}\",{eol}");
         }
-        let _ = write!(out, "}}{eol}{eol}--[[ ---- STRINGS ---- --]]{eol}strings = {{{eol}");
+        let _ = write!(
+            out,
+            "}}{eol}{eol}--[[ ---- STRINGS ---- --]]{eol}strings = {{{eol}"
+        );
         for r in &self.string_registers {
             let _ = write!(out, "\t{} = {{{eol}", r.name);
             for info in name_ordered(&r.by_id, |i| &i.string) {
@@ -453,7 +617,10 @@ impl DictionaryData {
             }
             let _ = write!(out, "\t}},{eol}");
         }
-        let _ = write!(out, "}}{eol}{eol}}}{eol}--[[ ---- SCRIPTS ---- --]]{eol}scripts = {{{eol}");
+        let _ = write!(
+            out,
+            "}}{eol}{eol}}}{eol}--[[ ---- SCRIPTS ---- --]]{eol}scripts = {{{eol}"
+        );
         for r in &self.script_registers {
             let _ = write!(out, "\t{} = {{{eol}", r.name);
             for info in name_ordered(&r.by_id, |i| &i.name) {
@@ -496,20 +663,8 @@ impl DictionaryData {
         }
         let items = ordered(&self.items);
         let entities = ordered(&self.entities);
-        let mut mod_ids = Vec::<String>::new();
+        let mod_ids = self.get_dictionary_mods();
         let mut modules = Vec::<String>::new();
-        for info in items.iter().chain(entities.iter()) {
-            if !mod_ids.contains(&info.mod_id) {
-                mod_ids.push(info.mod_id.clone());
-            }
-            if let Some(overrides) = &info.mod_overrides {
-                for name in overrides {
-                    if !mod_ids.contains(name) {
-                        mod_ids.push(name.clone());
-                    }
-                }
-            }
-        }
         for info in items.iter().chain(entities.iter()) {
             if !modules.contains(&info.module_name) {
                 modules.push(info.module_name.clone());

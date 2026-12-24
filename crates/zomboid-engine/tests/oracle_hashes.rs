@@ -628,6 +628,19 @@ fn map_meta_matches_original() {
 }
 
 #[test]
+fn map_meta_save_matches_original() {
+    let Some(save) = profile_save() else {
+        eprintln!("SKIPPED mapmetasave: the isolated profile's save is not present");
+        return;
+    };
+    let cases = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/mapmetasave_cases.txt"
+    );
+    check("mapmetasave", &[&save, cases]);
+}
+
+#[test]
 fn map_zone_matches_original() {
     let Some(save) = profile_save() else {
         eprintln!("SKIPPED mapzone: the isolated profile's save is not present");
@@ -1398,6 +1411,20 @@ fn new_game_script_item_dictionary_matches_original() {
     let _ = std::fs::remove_dir_all(&scratch);
     std::fs::create_dir_all(&scratch).expect("scratch dir");
     check("dictionaryscripts", &[&scratch.to_string_lossy()]);
+}
+
+/// zombie.world.WorldDictionary.init over a save's dictionary that the installed scripts do not match.
+#[test]
+fn saved_dictionary_init_matches_original() {
+    let Some(save) = profile_save() else { return };
+    let scratch = Path::new(env!("CARGO_TARGET_TMPDIR")).join("pz-oracle-dictionarysaved");
+    let _ = std::fs::remove_dir_all(&scratch);
+    std::fs::create_dir_all(&scratch).expect("scratch dir");
+    let saved = Path::new(&save).join("WorldDictionary.bin");
+    check(
+        "dictionarysaved",
+        &[&scratch.to_string_lossy(), &saved.to_string_lossy()],
+    );
 }
 
 /// The radio of a world (`ZomboidRadio.Init`/`Load`/`Save`/`update`, the script manager, channels, scripts, broadcasts,

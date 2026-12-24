@@ -55,7 +55,7 @@ use crate::zombie::iso::iso_chunk_map::ChunkStatics;
 use crate::zombie::iso::iso_meta_grid::{AlarmSettings, IsoMetaGrid};
 use crate::zombie::iso::iso_world::{IsoWorld, TileDefinitions};
 use crate::zombie::iso::map_animals::MapAnimals;
-use crate::zombie::iso::map_meta::{MapMeta, MetaSide};
+use crate::zombie::iso::map_meta::{is_missing_stash_block, MapMeta, MetaSide};
 use crate::zombie::iso::map_zone::MapZone;
 use crate::zombie::iso::meta_tracker::{self, Alarm, Helicopter};
 use crate::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager;
@@ -174,6 +174,8 @@ pub struct WorldLoad {
     pub systems: super::world_systems::WorldSystems,
     /// What `IsoMetaGrid.load` read from `map_meta.bin` besides the grid's rooms and buildings (None: no file)
     pub map_meta: Option<MapMeta>,
+    /// The save's `map_meta.bin` could not be read: GameWindow.save then leaves the file as it is.
+    pub map_meta_unread: bool,
     /// What `IsoMetaGrid.load("map_zone.bin", loadZone)` read (None: no file)
     pub map_zone: Option<MapZone>,
     /// What `IsoMetaGrid.load("map_animals.bin", loadAnimalZones)` read (None: no file)
@@ -272,6 +274,7 @@ impl Default for WorldLoad {
             start: Default::default(),
             systems: Default::default(),
             map_meta: None,
+            map_meta_unread: false,
             map_zone: None,
             map_animals: None,
             player: None,
@@ -720,8 +723,8 @@ impl Session<'_> {
         Ok(())
     }
 
-    /// zombie.world.WorldDictionary.init: a new world's dictionary is made and written to the save, a saved one is
-    /// parsed again over the scripts. A world without a save folder (the forced `--loading` preview) writes nothing.
+    /// zombie.world.WorldDictionary.init: a new world's dictionary is made, a saved one is brought up to the
+    /// loaded scripts, and either is written to the save. A world without a save folder (the forced `--loading` preview) writes nothing.
     fn world_dictionary_init(&mut self) -> Result<(), String> {
         use crate::zombie::world::world_dictionary;
         let client = self.client()?;
@@ -730,34 +733,28 @@ impl Session<'_> {
             .get()
             .map(|s| &s.scripts)
             .ok_or("no scripts")?;
-        if let Some(saved) = self.read_save_file("WorldDictionary.bin") {
-            let (data, same) = world_dictionary::init_saved(&saved, scripts)?;
-            if !same {
-                self.s.not_ported(
-                    "world.WorldDictionary.init (scripts other than the save's dictionary: the save keeps its own)",
-                );
-            } else if let Some(Ok(t)) = self.load.chunk_tables.borrow_mut().as_mut() {
-                t.dictionary = data;
-            }
-            return Ok(());
-        }
         if !self.has_save() {
             self.s
                 .not_ported("world.WorldDictionary.init (a world without a save folder)");
             return Ok(());
         }
         let dir = GameLoadingHost::current_save_dir(self.s);
-        let time = super::exposed_calendar::format_date(
-            "yyyy/MM/dd HH:mm:ss",
-            GameLoadingHost::current_time_millis(self.s),
-        )
-        .map_err(|e| format!("{e:?}"))?;
-        let world = GameLoadingHost::game_save_world(self.s);
-        let data = world_dictionary::init_new_game(Path::new(&dir), scripts, &world, &time)?;
-        // the World Streamer reads the new world's chunks with it
+        let now = GameLoadingHost::current_time_millis(self.s);
+        let time = super::exposed_calendar::format_date("yyyy/MM/dd HH:mm:ss", now)
+            .map_err(|e| format!("{e:?}"))?;
+        let world = world_dictionary::InitWorld {
+            save_dir: Path::new(&dir),
+            save_world: &GameLoadingHost::game_save_world(self.s),
+            time: &time,
+            epoch_second: now.div_euclid(1000),
+        };
+        let data = world_dictionary::init(&world, scripts)?;
+        // the World Streamer reads the world's chunks with it
         if let Some(mut t) = self.load.tables_without_dictionary.take() {
             t.dictionary = data;
             *self.load.chunk_tables.borrow_mut() = Some(Ok(t));
+        } else if let Some(Ok(t)) = self.load.chunk_tables.borrow_mut().as_mut() {
+            t.dictionary = data;
         }
         Ok(())
     }
@@ -958,9 +955,10 @@ impl Session<'_> {
     }
 
     /// zombie.iso.IsoMetaGrid.load(): `map_meta.bin` into the meta grid; no file is nothing, an exception is logged.
-    /// The `compact()` of the cells' id maps has no counterpart here.
+    /// The `compact()` of the cells' id maps has no counterpart here. A file of this port before 2026-12-24 has no
+    /// stash block (the original fails on it): it is read as having the lists StashSystem.init just made.
     fn meta_grid_load(&mut self) -> Result<(), String> {
-        let Some(data) = self.read_save_file("map_meta.bin") else {
+        let Some(mut data) = self.read_save_file("map_meta.bin") else {
             return Ok(());
         };
         let Some(g) = self.load.meta_grid.as_mut() else {
@@ -968,19 +966,27 @@ impl Session<'_> {
                 "java.lang.NullPointerException: IsoMetaGrid.load before CreateStep1".into(),
             );
         };
-        match g.load(
-            &mut ByteBuffer::wrap_slice_buffer(&data),
-            MetaSide::SinglePlayer,
-        ) {
+        let no_stashes = is_missing_stash_block(&data);
+        if no_stashes {
+            data.extend([0; 12]);
+        }
+        let client = self.s.lm.statics.state.client.borrow().clone();
+        let client = client.ok_or("IsoMetaGrid.load before Rand.init")?;
+        let rand = &mut *client.rand_standard.borrow_mut();
+        let input = &mut ByteBuffer::wrap_slice_buffer(&data);
+        match g.load(input, MetaSide::SinglePlayer, rand) {
             Ok(m) => {
                 self.load.logged.extend(m.log.iter().cloned());
-                if let Some(saved) = &m.stash_system {
+                if let Some(saved) = m.stash_system.as_ref().filter(|_| !no_stashes) {
                     let state = &self.s.lm.statics.state;
                     state.world_state.borrow_mut().stash.load(saved);
                 }
                 self.load.map_meta = Some(m);
             }
-            Err(e) => self.load.logged.push(e),
+            Err(e) => {
+                self.load.map_meta_unread = true;
+                self.load.logged.push(e);
+            }
         }
         Ok(())
     }

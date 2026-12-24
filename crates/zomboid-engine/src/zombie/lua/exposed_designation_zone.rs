@@ -1,7 +1,7 @@
 //! zombie.iso.areas.DesignationZoneAnimal's statics as the Lua reaches them (ISDesignationZonePanel).
 //!
-//! The port's `map_meta.bin` load stops at an animal zone (DesignationZone.load: NOT PORTED), so a world that
-//! loaded has none: `designationAnimalZoneList` is empty.
+//! NOT PORTED: the zones of the save's `map_meta.bin` (`MapMeta::designation_zones`, kept and written back) do not
+//! reach this list, which is empty.
 use std::cell::RefCell;
 use std::rc::Rc;
 
