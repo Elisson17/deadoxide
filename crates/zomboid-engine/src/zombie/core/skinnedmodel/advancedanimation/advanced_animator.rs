@@ -85,6 +85,9 @@ pub trait AnimatorOwner: IAnimationVariableSource {
         rand: &mut RandAbstract<Random>,
     ) -> Result<(), String>;
 
+    /// The `layer.isBlendingIn() || layer.isBlendingOut()` the event `PlaySoundNoBlend` asks of its layer, told before it.
+    fn note_layer_blending(&mut self, _blending: bool) {}
+
     /// AnimationVariableReference.setVariable(character, boolean)
     fn set_variable_bool(
         &mut self,
@@ -1364,6 +1367,21 @@ impl AdvancedAnimator {
         let depth = self.get_depth(layer);
         let state_name = self.state_name_of_layer(layer);
         let track_copy = track.and_then(|t| self.track(t).cloned());
+        if event
+            .event_name
+            .as_deref()
+            .is_some_and(|n| n.eq_ignore_ascii_case("PlaySoundNoBlend"))
+        {
+            // AnimLayer.isBlendingIn, isBlendingOut
+            let blending = self.layer(layer).is_some_and(|l| {
+                let nodes = l.get_live_anim_nodes();
+                nodes
+                    .iter()
+                    .any(|n| n.is_blending_in() && n.get_weight() < 0.9)
+                    || nodes.iter().any(|n| n.is_blending_out())
+            });
+            env.owner.note_layer_blending(blending);
+        }
         env.owner.on_anim_event(
             depth,
             state_name.as_deref(),

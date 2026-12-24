@@ -34,6 +34,8 @@ pub struct EnduranceInputs {
     pub sprinting_endurance_reduce: f64,
     /// ZomboidGlobals.imobileEnduranceReduce (double)
     pub imobile_endurance_reduce: f64,
+    /// ZomboidGlobals.sittingEnduranceMultiplier (double)
+    pub sitting_endurance_multiplier: f64,
     /// SandboxOptions.endRegen.getValue(), not its multiplier.
     pub end_regen: i32,
 }
@@ -143,8 +145,7 @@ fn expenditure_delta(
 /// from endurance after a removal. Java double arithmetic is retained where
 /// ZomboidGlobals or an unsuffixed double literal starts the expression.
 ///
-/// Animal/client guards are original no-ops. Vehicle, server and sitting/resting
-/// execution are outside this port's scope. Dragging's endurance arithmetic is
+/// Animal/client guards are original no-ops. Vehicle and server execution are outside this port's scope. Dragging's endurance arithmetic is
 /// supported given a resolved flag; the actual corpse-dragging system is not here.
 pub fn update_endurance(
     stats: &mut Stats,
@@ -163,7 +164,16 @@ pub fn update_endurance(
         return Err("not ported: IsoPlayer.updateEndurance server branch".into());
     }
     if input.sitting || input.resting {
-        return Err("not ported: IsoPlayer.updateEnduranceWhileSitting".into());
+        // IsoPlayer.updateEnduranceWhileSitting
+        let mut mul = input.sitting_endurance_multiplier as f32;
+        mul *= 1.0 - stats.get(CharacterStat::Fatigue) * 0.8;
+        mul *= input.multiplier;
+        let amount = input.imobile_endurance_reduce
+            * endurance_regen_multiplier(input.end_regen)
+            * f64::from(recovery_mod(input.fitness_level, traits, nutrition))
+            * f64::from(mul);
+        stats.add(CharacterStat::Endurance, amount as f32);
+        return Ok(());
     }
     let heavy = moodles.get_moodle_level(MoodleType::HeavyLoad);
     let hyperthermia = moodles.get_moodle_level(MoodleType::Hyperthermia);
@@ -280,6 +290,7 @@ mod tests {
             running_endurance_reduce: 0.0000520,
             sprinting_endurance_reduce: 0.0004550,
             imobile_endurance_reduce: 0.0000930 / 3.0,
+            sitting_endurance_multiplier: 5.0,
             end_regen: 3,
         }
     }
@@ -405,7 +416,19 @@ mod tests {
         update(&mut s, &m, i);
         assert_eq!(s.get(CharacterStat::Endurance), 0.5);
         i.game_client = false;
-        assert!(update_endurance(&mut s, &m, &t, &n, i).is_err());
+        // five times the recovery of standing still, with the fatigue's own factor
+        s.set(CharacterStat::Fatigue, 0.25);
+        let expected = 0.0000930 / 3.0
+            * endurance_regen_multiplier(i.end_regen)
+            * f64::from(recovery_mod(i.fitness_level, &t, &n))
+            * f64::from(5.0f32 * 0.8 * i.multiplier);
+        update_endurance(&mut s, &m, &t, &n, i).unwrap();
+        assert_eq!(
+            s.get(CharacterStat::Endurance),
+            0.5 + expected as f32,
+            "sitting"
+        );
+        s.set(CharacterStat::Endurance, 0.5);
         i.sitting = false;
         i.in_vehicle = true;
         assert!(update_endurance(&mut s, &m, &t, &n, i).is_err());

@@ -23,17 +23,25 @@ pub type VariableChanges = Vec<(&'static str, Option<SlotValue>)>;
 /// hands show what they hold.
 pub type HandModels = Option<[Option<String>; 2]>;
 
+/// An item attached to the body (the weapon on the back, the hammer on the belt): its model script and the name of the
+/// body's attachment.
+pub type AttachedModel = (String, String);
+
 /// What the session's Lua did in a frame.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ExerciseRequest {
     pub set: VariableChanges,
     /// `reportEvent("EventFitness")`
     pub start: bool,
+    /// `reportEvent` of the others: `EventSitOnGround`, `EventEmote`
+    pub reported: Vec<String>,
     /// The other variables Lua and the timed actions changed (`PerformingAction`, `IsPerformingAnAction`,
     /// `LootPosition`...), by their lower-case name: the animation of eating, reading, searching.
     pub others: Vec<(String, SlotValue)>,
     /// The models in the hands, when they changed: the food, the book, the dumbbell
     pub hands: Option<HandModels>,
+    /// The models on the body, when they changed
+    pub attached: Option<Vec<AttachedModel>>,
 }
 
 /// What the simulated player's animation did in a frame.
@@ -46,6 +54,10 @@ pub struct ExerciseNews {
     pub state: String,
     /// `characterActions.getFirst().forceStop()`: a zombie's hit interrupts whatever the character is doing
     pub force_stop: bool,
+    /// `StopAllActionQueue()`: the player walks off from the ground they sit on
+    pub stop_actions: bool,
+    /// The other variables the player's states set (`Some`) or cleared (`None`), by their lower-case name
+    pub others: Vec<(String, Option<SlotValue>)>,
 }
 
 /// The variables as one side has them, and what the other side has not been told.

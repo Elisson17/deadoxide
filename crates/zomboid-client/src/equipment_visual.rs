@@ -367,6 +367,18 @@ impl EquipmentAssetLoader {
         name: &str,
         hand: Hand,
     ) -> Result<EquipmentVisual, String> {
+        self.load_named_attached(scripts, module, name, hand.bone())
+    }
+
+    /// The model script `name` as `module` sees it, at an attachment of the body (`rifle_back`, `belt_left`) or at a
+    /// hand's bone.
+    pub fn load_named_attached(
+        &self,
+        scripts: &ScriptManager,
+        module: &str,
+        name: &str,
+        place: &str,
+    ) -> Result<EquipmentVisual, String> {
         let at = scripts.get_module(module).ok_or("weapon module missing")?;
         let full = scripts
             .resolve_model_script(at, Some(name))
@@ -377,7 +389,7 @@ impl EquipmentAssetLoader {
             .flatten()
             .find(|m| m.get_full_type() == full)
             .ok_or_else(|| format!("{module}: model script {full} unavailable"))?;
-        self.load_held(model, hand)
+        self.load_held(model, place)
     }
 
     fn model_scripts(root: &Path) -> Result<Arc<ModelScripts>, String> {
@@ -481,7 +493,7 @@ impl EquipmentAssetLoader {
 
     /// The caller must supply the resolved original ModelScript, not a UI
     /// icon or WorldStaticModel. Only the ordinary basicEffect static path.
-    pub fn load_held(&self, model: &ModelScript, hand: Hand) -> Result<EquipmentVisual, String> {
+    pub fn load_held(&self, model: &ModelScript, place: &str) -> Result<EquipmentVisual, String> {
         if !model.enabled
             || !model.is_static
             || !model.scale.is_finite()
@@ -520,12 +532,12 @@ impl EquipmentAssetLoader {
         // Body attachment overrides the implicit Prop bone. The held item's
         // self attachment (if present) is multiplied, not inverted: original
         // invertAttachmentSelfTransform defaults to false.
-        let parent = self.named_attachment(&self.body, hand.bone())?;
-        let self_attachment = self.named_attachment(&model.get_full_type(), hand.bone())?;
+        let parent = self.named_attachment(&self.body, place)?;
+        let self_attachment = self.named_attachment(&model.get_full_type(), place)?;
         let bone = parent
             .as_ref()
             .and_then(|a| a.bone.clone())
-            .unwrap_or_else(|| hand.bone().to_owned());
+            .unwrap_or_else(|| place.to_owned());
         let mut local = parent.map_or_else(Matrix4f::new, |a| a.matrix);
         if let Some(a) = self_attachment {
             local = compose(&local, &a.matrix);
@@ -880,6 +892,29 @@ mod tests {
         let failed: usize = bad.values().map(Vec::len).sum();
         println!("{} models, {failed} not drawn", names.len());
         assert!(names.len() > 500 && failed * 50 < names.len(), "{failed}");
+        // every place of the hotbar is on the body: the bone of its attachment, not a bone of its own name
+        let text =
+            std::fs::read_to_string(root.join("media/lua/shared/NPCs/AttachedLocations.lua"));
+        let text = text.unwrap();
+        let places: Vec<&str> = text
+            .lines()
+            .skip_while(|l| !l.contains("getGroup(\"Human\")"))
+            .filter(|l| !l.trim_start().starts_with("--"))
+            .filter_map(|l| l.split("setAttachmentName(\"").nth(1)?.split('"').next())
+            .collect();
+        let mut missing = Vec::new();
+        for place in &places {
+            let v = loader.load_named_attached(&manager, "Base", "BaseballBat", place);
+            match v.map(|v| v.binding) {
+                Ok(EquipmentBinding::Rigid(b)) if b.bone != *place => {}
+                _ => missing.push(*place),
+            }
+        }
+        println!(
+            "{} places, without one on the body: {missing:?}",
+            places.len()
+        );
+        assert!(places.len() > 40 && missing.is_empty());
     }
 
     #[test]

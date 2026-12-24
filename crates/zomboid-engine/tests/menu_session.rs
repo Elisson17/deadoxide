@@ -2066,6 +2066,7 @@ fn the_mouse_opens_doors_and_drags_items() {
                     .collect(),
                 set: Vec::new(),
                 force_stop: false,
+                ..Default::default()
             };
             s.follow_exercise(news).expect("the exercise");
             let buttons = [down, false, false, false, false, false, false, false];
@@ -2245,5 +2246,29 @@ fn the_mouse_opens_doors_and_drags_items() {
     frames(&mut s, 6, false);
     assert_eq!(text("isperforminganaction").as_deref(), Some("Bool(false)"));
     assert_eq!(*hands.borrow(), None, "the hands are the player's again");
+    // an item on the back reaches the simulated player once
+    s.run_lua("local a = p:getInventory():AddItem('Base.BaseballBat') p:setAttachedItem('Big Weapon On Back', a)")
+        .expect("attach");
+    let on_back = vec![("BaseballBat".to_string(), "big_w_back".to_string())];
+    let told = s.take_exercise().and_then(|r| r.attached);
+    assert_eq!(told, Some(on_back));
+    assert_eq!(s.take_exercise().and_then(|r| r.attached), None);
+    // a gesture and sitting down reach the simulated player, whose state tells the session back
+    s.run_lua(
+        "p:playEmote('shout') p:reportEvent('EventSitOnGround') assert(not p:isSitOnGround())",
+    )
+    .expect("emote");
+    let asked = s.take_exercise().expect("asked");
+    assert_eq!(asked.reported, ["EventEmote", "EventSitOnGround"]);
+    for sitting in [true, false] {
+        let on = sitting.then_some(zomboid_engine::zombie::core::skinnedmodel::advancedanimation::animation_variable_source::SlotValue::Bool(true));
+        s.follow_exercise(ExerciseNews {
+            others: vec![("sitonground".into(), on)],
+            ..Default::default()
+        })
+        .expect("news");
+        s.run_lua(&format!("assert(p:isSitOnGround() == {sitting})"))
+            .expect("sitting");
+    }
     let _ = std::fs::remove_dir_all(&cache);
 }

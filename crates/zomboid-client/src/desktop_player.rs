@@ -110,6 +110,7 @@ type EquipmentKey = (
     Vec<usize>,
     bool,
     zomboid_engine::zombie::characters::exercise::HandModels,
+    Vec<zomboid_engine::zombie::characters::exercise::AttachedModel>,
 );
 
 #[derive(Clone, Debug, Default)]
@@ -702,10 +703,16 @@ impl DesktopPlayer {
             e.worn().iter().map(|w| w.item).collect::<Vec<_>>(),
             hide,
             self.controller.hand_models().clone(),
+            self.controller.attached_models().to_vec(),
         );
         if self.equipment_key.borrow().as_ref() != Some(&key) {
             let mut visuals = self.appearance_visuals.clone();
-            if key.0.is_some() || key.1.is_some() || !key.2.is_empty() || key.4.is_some() {
+            if key.0.is_some()
+                || key.1.is_some()
+                || !key.2.is_empty()
+                || key.4.is_some()
+                || !key.5.is_empty()
+            {
                 let mut loader = self.equipment_loader.borrow_mut();
                 if loader.is_none() {
                     *loader = Some(EquipmentAssetLoader::new(
@@ -720,6 +727,12 @@ impl DesktopPlayer {
                     .ok_or("missing engine world")?
                     .world
                     .scripts;
+                for (name, at) in &key.5 {
+                    match loader.load_named_attached(scripts, "Base", name, at) {
+                        Ok(v) => visuals.push(v),
+                        Err(e) => log::warn!("the item attached to the body: {e}"),
+                    }
+                }
                 if let Some(models) = &key.4 {
                     for (name, hand) in models.iter().zip([Hand::Primary, Hand::Secondary]) {
                         let Some(name) = name else { continue };

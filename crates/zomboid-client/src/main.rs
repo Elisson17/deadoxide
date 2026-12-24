@@ -3195,6 +3195,7 @@ impl App {
             "Crouch",
             "Melee",
             "Interact",
+            "CancelAction",
             "Aim",
             "PanCamera",
             "Zoom in",
@@ -4802,6 +4803,9 @@ impl ApplicationHandler for App {
                             ];
                             let (run, sprint) = (self.input.running, self.input.sprinting);
                             let crouch = down("Crouch");
+                            if down("CancelAction") {
+                                player.controller.cancel_emote();
+                            }
                             // CharacterInputKeyBinding.Aim.isKeyDownInWorld.
                             // Keep the original inventory hit test authoritative.
                             let aim_blocked = l

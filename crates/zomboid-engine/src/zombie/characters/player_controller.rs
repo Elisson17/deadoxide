@@ -279,6 +279,9 @@ enum AiState {
     OnGround,
     HitReaction,
     Fitness,
+    SitOnGround,
+    /// SwipeStatePlayer as the root state: a click from standing or walking, before the aim began
+    Swipe,
 }
 
 impl AiState {
@@ -347,6 +350,7 @@ fn ai_state_for(root: &str) -> Result<AiState, String> {
         "climbwindow" => Ok(AiState::ClimbWindow),
         "smashwindow" => Ok(AiState::SmashWindow),
         "shove" | "shovewithfirearm" | "shovewithhandgun" => Ok(AiState::Shove),
+        "melee" | "ranged" | "shoveaim" => Ok(AiState::Swipe),
         "stomp" => Ok(AiState::Stomp),
         "slowidleblend" => Ok(AiState::SlowIdleBlend),
         "bumped" | "bumped-bump" => Ok(AiState::Bumped),
@@ -357,6 +361,9 @@ fn ai_state_for(root: &str) -> Result<AiState, String> {
         "knockeddown" => Ok(AiState::KnockedDown),
         "onground" => Ok(AiState::OnGround),
         "fitness" => Ok(AiState::Fitness),
+        "sitonground" | "sitonground-sitting" | "sitonground-sitting-warmhands" => {
+            Ok(AiState::SitOnGround)
+        }
         "hitreaction"
         | "hitreaction-bite"
         | "hitreaction-bitegeneric"
@@ -975,8 +982,20 @@ struct AnimState {
     climb_zombies: Vec<ClimbZombie>,
     /// the models a timed action puts in the hands
     hand_models: super::exercise::HandModels,
+    /// the models of the items attached to the body
+    attached_models: Vec<super::exercise::AttachedModel>,
     /// the variables the session's Lua and timed actions set (`ExerciseRequest::others`)
     session_variables: std::collections::BTreeMap<String, SlotValue>,
+    /// what the states below changed of them, for the session (`ExerciseNews::others`)
+    shared_news: Vec<(String, Option<SlotValue>)>,
+    /// PlayerSitOnGroundState called `StopAllActionQueue`
+    stop_actions: bool,
+    /// IsoGameCharacter.sitOnGround
+    sit_on_ground: bool,
+    /// PlayerEmoteState is on as a sub-state
+    emote: bool,
+    /// The layer of the `PlaySoundNoBlend` being handled blends
+    layer_blending: bool,
     ai: AiState,
     state_run: bool,
     state_sprint: bool,
@@ -1078,7 +1097,13 @@ impl Default for AnimState {
             variables: Default::default(),
             climb_zombies: Vec::new(),
             hand_models: None,
+            attached_models: Vec::new(),
             session_variables: Default::default(),
+            shared_news: Vec::new(),
+            stop_actions: false,
+            sit_on_ground: false,
+            emote: false,
+            layer_blending: false,
             ai: AiState::Idle,
             state_run: false,
             state_sprint: false,
@@ -1150,6 +1175,37 @@ impl AnimState {
     /// IsoPlayer.isPerformingAnAction as the session's timed action set it.
     fn session_action(&self) -> bool {
         self.session_variables.get("isperforminganaction") == Some(&SlotValue::Bool(true))
+    }
+    /// setVariable and clearVariable of a variable the session's Lua reads and writes too (`name` in lower case).
+    fn set_shared(&mut self, name: &str, value: Option<SlotValue>) {
+        if self.session_variables.get(name) == value.as_ref() {
+            return;
+        }
+        match &value {
+            Some(v) => self.session_variables.insert(name.to_string(), v.clone()),
+            None => self.session_variables.remove(name),
+        };
+        self.shared_news.push((name.to_string(), value));
+    }
+    /// IsoGameCharacter.setSitOnGround
+    fn set_sit_on_ground(&mut self, sitting: bool) {
+        self.sit_on_ground = sitting;
+        self.set_shared("sitonground", sitting.then_some(SlotValue::Bool(true)));
+    }
+    /// PlayerSitOnGroundState.execute. NOT PORTED: a fire near the player (`checkFire`), so nobody warms their hands
+    /// and no draw is made.
+    fn sit_on_ground(&mut self, pressed_movement: bool) {
+        if pressed_movement {
+            self.stop_actions = true;
+            self.set_shared("forcegetup", Some(SlotValue::Bool(true)));
+        }
+        if self.session_variables.get("sitgroundstarted") == Some(&SlotValue::Bool(true)) {
+            self.set_shared("firenear", None);
+            self.set_shared(
+                "sitgroundanim",
+                Some(SlotValue::String(Some("Idle".into()))),
+            );
+        }
     }
     /// IsoGameCharacter.updateMovementMomentum:9304; uses isPlayerMoving, not root displacement.
     fn update_momentum(&mut self, player: &LocalPlayer, dt: f32) {
@@ -1306,6 +1362,18 @@ impl AnimState {
             }
             v.set("ExerciseEnded", Some(SlotValue::Bool(true)));
         }
+        if self.ai == AiState::GetUp {
+            // PlayerGetUpState.exit
+            self.set_sit_on_ground(false);
+        }
+        if self.ai == AiState::SitOnGround && self.hit_reaction.is_none() {
+            // PlayerSitOnGroundState.exit
+            self.set_shared("sitgroundstarted", None);
+            self.set_shared("forcegetup", None);
+            self.set_shared("sitgroundanim", None);
+            player.ignore_movement = false;
+        }
+        let previous = self.ai;
         self.ai = ai;
         if ai == AiState::Idle {
             player.aiming = false;
@@ -1343,6 +1411,15 @@ impl AnimState {
                 self.shove_candidate = None;
                 self.stomp = None;
                 self.stomp_request = None;
+            }
+            AiState::SitOnGround => {
+                // PlayerSitOnGroundState.enter
+                self.set_sit_on_ground(true);
+                if previous == AiState::Idle {
+                    self.set_shared("sitgroundstarted", None);
+                    self.set_shared("forcegetup", None);
+                    self.set_shared("sitgroundanim", None);
+                }
             }
             AiState::Fitness => {
                 // FitnessState.enter (ignoreMovement above)
@@ -1430,6 +1507,8 @@ impl AnimState {
             | AiState::KnockedDown
             | AiState::OnGround
             | AiState::Fitness
+            | AiState::SitOnGround
+            | AiState::Swipe
             | AiState::HitReaction => {}
             AiState::Movement => {
                 self.state_run = player.is_running();
@@ -1566,7 +1645,8 @@ impl AnimState {
             "getupwalk" => (SlotValue::Bool(self.get_up_walk?), false),
             "getupquick" => (SlotValue::Bool(self.get_up_quick?), false),
             "bclient" => (SlotValue::Bool(false), true),
-            "onbed" | "sittingonfurniture" | "sitonground" => (SlotValue::Bool(false), true),
+            "onbed" | "sittingonfurniture" => (SlotValue::Bool(false), true),
+            "sitonground" => (SlotValue::Bool(self.sit_on_ground), true),
             "climbfencestarted" if self.ai == AiState::ClimbWall => {
                 (SlotValue::Bool(self.wall_climb.as_ref()?.started), false)
             }
@@ -1941,6 +2021,9 @@ impl Owner<'_> {
         let file = param.to_string();
         match name {
             "playsound" if !param.is_empty() => cues.push(SoundCue::Play(file)),
+            "playsoundnoblend" if !param.is_empty() && !self.state.layer_blending => {
+                cues.push(SoundCue::Play(file));
+            }
             "playervoicesound" => cues.voice(param, swipe),
             "playswingsound" if swipe => cues.swing(param),
             "playclicksound" | "weaponemptycheck" if swipe => cues.push(SoundCue::Click),
@@ -2068,6 +2151,10 @@ impl Owner<'_> {
 impl AnimatorOwner for Owner<'_> {
     fn is_player_ready(&self) -> bool {
         true
+    }
+
+    fn note_layer_blending(&mut self, blending: bool) {
+        self.state.layer_blending = blending;
     }
 
     fn on_anim_event(
@@ -2878,6 +2965,22 @@ impl AnimatorOwner for Owner<'_> {
             {
                 // FitnessState.animEvent: the voice is a sound cue
             }
+            // PlayerSitOnGroundState.animEvent
+            "sitgroundstarted" => {
+                if self.state.ai == AiState::SitOnGround {
+                    let idle = SlotValue::String(Some("Idle".into()));
+                    self.state
+                        .set_shared("sitgroundstarted", Some(SlotValue::Bool(true)));
+                    self.state.set_shared("sitgroundanim", Some(idle));
+                }
+            }
+            // PlayerEmoteState.OnAnimEvent_EmoteFinishing
+            "emotefinishing" => {
+                if self.state.emote {
+                    let off = Some(SlotValue::Bool(false));
+                    self.state.set_shared("emoteplaying", off);
+                }
+            }
             "playsound" if event.parameter_value.as_deref() == Some("ExerciseBurpees") => {
                 let _ = rand.next_long(i64::MAX);
             }
@@ -2923,6 +3026,13 @@ impl AnimatorOwner for Owner<'_> {
                 // IsoGameCharacter.OnAnimEvent_PlaySound listens in every state and layer
                 let _ = rand.next_long(i64::MAX);
             }
+            "playsoundnoblend" => {
+                // IsoGameCharacter.OnAnimEvent_PlaySoundNoBlend
+                let file = event.parameter_value.as_deref();
+                if !self.state.layer_blending && file.is_some_and(|f| !f.is_empty()) {
+                    let _ = rand.next_long(i64::MAX);
+                }
+            }
             "fallonfront" => {
                 // IsoGameCharacter.OnAnimEvent_FallOnFront, also in every state
                 self.state.fall_on_front = event
@@ -2948,7 +3058,6 @@ impl AnimatorOwner for Owner<'_> {
             | "setsharedgrappletype"
             | "turnaround"
             | "turnaround_flipskeleton"
-            | "playsoundnoblend"
             | "clearvariable" => {
                 return Err(not_ported(&format!(
                     "player locomotion animation event {name}"
@@ -3193,6 +3302,14 @@ impl PlayerController {
             self.state.stomp_request = None;
             self.state.shove_candidate = None;
         }
+        if self.state.sit_on_ground {
+            // IsoGameCharacter.DoAttack: nobody attacks from the ground
+            input.melee_pressed = false;
+            self.state.melee_request = None;
+            self.state.firearm_request = None;
+            self.state.stomp_request = None;
+            self.state.shove_candidate = None;
+        }
         self.validate_input(&input, rates)?;
         // IsoGameCharacter.isInTrees2 explicitly excludes BumpedState.
         let mut suppressed_trees;
@@ -3300,6 +3417,7 @@ impl PlayerController {
             }
             let globals = &self.globals;
             let end_regen = self.end_regen;
+            let sit_on_ground = self.state.sit_on_ground;
             let severity = self
                 .sandbox
                 .get_int("InjurySeverity")
@@ -3348,7 +3466,7 @@ impl PlayerController {
                         player_moving: player.player_moving,
                         sneaking: player.sneaking,
                         dragging_corpse: false,
-                        sitting: false,
+                        sitting: sit_on_ground,
                         resting: false,
                         in_vehicle: player.in_vehicle,
                         is_animal: false,
@@ -3359,6 +3477,7 @@ impl PlayerController {
                         running_endurance_reduce: globals.field("runningEnduranceReduce"),
                         sprinting_endurance_reduce: globals.field("sprintingEnduranceReduce"),
                         imobile_endurance_reduce: globals.field("imobileEnduranceReduce"),
+                        sitting_endurance_multiplier: globals.sitting_endurance_multiplier,
                         end_regen,
                     };
                     update_endurance(
@@ -3995,6 +4114,10 @@ impl PlayerController {
         if matches!(self.state.ai, AiState::KnockedDown | AiState::OnGround) {
             self.state.reanimate_timer -= time.thirty_fps_multiplier;
         }
+        if self.state.ai == AiState::SitOnGround {
+            self.state
+                .sit_on_ground(self.player.pressed_movement == Some(true));
+        }
         if self.state.ai == AiState::ClimbWindow {
             self.climb_correction = Some(
                 self.state
@@ -4455,6 +4578,7 @@ impl PlayerController {
                         | AiState::KnockedDown
                         | AiState::OnGround
                         | AiState::ClimbFence
+                        | AiState::SitOnGround
                 )
             {
                 return Err(not_ported("getup outside collision reaction"));
@@ -4488,6 +4612,7 @@ impl PlayerController {
                         | "melee"
                         | "ranged"
                         | "shoveaim"
+                        | "emote"
                         | "shove"
                         | "shovewithfirearm"
                         | "shovewithhandgun"
@@ -4497,8 +4622,12 @@ impl PlayerController {
                     "player animation sublayers {children:?}"
                 )));
             }
-            let melee_child = children.iter().any(|s| s.eq_ignore_ascii_case("melee"));
-            let ranged_child = children.iter().any(|s| s.eq_ignore_ascii_case("ranged"));
+            let root_or_child = |name: &str| {
+                root.eq_ignore_ascii_case(name)
+                    || children.iter().any(|s| s.eq_ignore_ascii_case(name))
+            };
+            let melee_child = root_or_child("melee");
+            let ranged_child = root_or_child("ranged");
             if ranged_child {
                 let a = self
                     .state
@@ -4528,7 +4657,20 @@ impl PlayerController {
             } else if self.state.melee_attack.is_some_and(|a| a.entered) {
                 self.state.melee_attack = None;
             }
-            let shove_child = children.iter().any(|s| is_shove_state(s));
+            // PlayerEmoteState, a sub-state of standing and walking
+            let emote_child = children.iter().any(|s| s.eq_ignore_ascii_case("emote"));
+            if emote_child != self.state.emote {
+                self.state.emote = emote_child;
+                if emote_child {
+                    let on = Some(SlotValue::Bool(true));
+                    self.state.set_shared("emoteplaying", on);
+                } else {
+                    self.state.set_shared("emoteplaying", None);
+                    self.state.set_shared("emote", None);
+                }
+            }
+            let shove_child =
+                children.iter().any(|s| is_shove_state(s)) || root.eq_ignore_ascii_case("shoveAim");
             if shove_child {
                 let a = self
                     .state
@@ -4833,9 +4975,28 @@ impl PlayerController {
         if let Some(hands) = request.hands {
             self.state.hand_models = hands;
         }
+        if let Some(models) = request.attached {
+            self.state.attached_models = models;
+        }
         if request.start {
             self.player.action_context.report_event("EventFitness");
         }
+        for event in request.reported {
+            self.player.action_context.report_event(&event);
+        }
+    }
+
+    /// PlayerEmoteState.execute: IsoPlayer.pressedCancelAction
+    pub fn cancel_emote(&mut self) {
+        if self.state.emote {
+            let off = Some(SlotValue::Bool(false));
+            self.state.set_shared("emoteplaying", off);
+        }
+    }
+
+    /// The items attached to the body.
+    pub fn attached_models(&self) -> &[super::exercise::AttachedModel] {
+        &self.state.attached_models
     }
 
     /// The models the timed action in progress puts in the hands, in place of what they hold.
@@ -4850,6 +5011,8 @@ impl PlayerController {
             events: std::mem::take(&mut self.state.exercise_events),
             state: self.player.action_context.get_current_state_name(),
             force_stop: std::mem::take(&mut self.state.force_stop_action),
+            stop_actions: std::mem::take(&mut self.state.stop_actions),
+            others: std::mem::take(&mut self.state.shared_news),
         }
     }
 
@@ -6707,6 +6870,18 @@ mod tests {
                         ..Default::default()
                     });
                 }
+                if dice.next(80) == 0 {
+                    let event = ["EventSitOnGround", "EventEmote"][dice.next(2) as usize];
+                    let emote = ["shout", "wavehi", "surrender"][dice.next(3) as usize];
+                    c.request_exercise(ExerciseRequest {
+                        others: vec![
+                            ("emote".into(), SlotValue::String(Some(emote.into()))),
+                            ("emoteplaying".into(), SlotValue::Bool(true)),
+                        ],
+                        reported: vec![event.into()],
+                        ..Default::default()
+                    });
+                }
                 if dice.next(200) == 0 {
                     let _ = c.receive_window_lunge(dice.next(2) == 0, &mut rand);
                 }
@@ -6850,6 +7025,148 @@ mod tests {
         );
     }
 
+    /// Sitting on the ground, eating there, getting up, and every gesture of the emote menu.
+    #[test]
+    #[ignore = "requires original game assets (PZ_ROOT)"]
+    fn real_player_asset_sitting_and_emotes() {
+        use crate::zombie::characters::exercise::ExerciseRequest;
+        let root = std::env::var_os("PZ_ROOT").expect("PZ_ROOT");
+        let fs = ZomboidFileSystem::init(std::path::Path::new(&root)).unwrap();
+        let assets = PlayerLocomotionAssets::load(&fs).unwrap();
+        let time = PlayerFrameTime {
+            multiplier: 1.6,
+            thirty_fps_multiplier: 1.0,
+            real_seconds: 1.0 / 30.0,
+            animation_delta: 1.0 / 30.0,
+            delta_minutes_per_day: 1.0,
+            world_seconds: 0.0,
+        };
+        let mut rand = RandAbstract::new(Random::new(42));
+        let mut p = test_player(&mut rand);
+        p.set_resolved_position(10.5, 20.5, 0.0, Some((10, 20, 0)));
+        let mut c = PlayerController::new(p, &assets).unwrap();
+        // the states and clips of `ticks` steps, and what the session was told
+        let mut run = |c: &mut PlayerController, ticks: usize, walk: bool| {
+            let (mut states, mut clips) = (Vec::<String>::new(), Vec::<String>::new());
+            let mut news = crate::zombie::characters::exercise::ExerciseNews::default();
+            for _ in 0..ticks {
+                let input = LocalPlayerInput {
+                    move_vector: Vector2::new(if walk { 1.0 } else { 0.0 }, 0.0),
+                    ..Default::default()
+                };
+                let d = c
+                    .begin_tick(input, &MovementRateInputs::default(), time)
+                    .unwrap();
+                let m = &c.player.base.moving;
+                let (x, y) = (m.x + d.x, m.y + d.y);
+                let at = Some((x.floor() as i32, y.floor() as i32, 0));
+                c.player.set_resolved_position(x, y, 0.0, at);
+                c.finish_tick(time, false, &mut rand).unwrap();
+                let state = c.action_state();
+                if states.last() != Some(&state) {
+                    states.push(state);
+                }
+                for track in c.animator.tracks() {
+                    if !clips.contains(&track.name) {
+                        clips.push(track.name.clone());
+                    }
+                }
+                let n = c.exercise_news();
+                news.stop_actions |= n.stop_actions;
+                news.others.extend(n.others);
+            }
+            (states, clips, news)
+        };
+        let text = |v: &str| SlotValue::String(Some(v.to_string()));
+        let on = Some(SlotValue::Bool(true));
+        run(&mut c, 10, false);
+        c.request_exercise(ExerciseRequest {
+            reported: vec!["EventSitOnGround".into()],
+            ..Default::default()
+        });
+        let (states, clips, news) = run(&mut c, 120, false);
+        assert_eq!(states, ["sitonground", "sitonground-sitting"]);
+        assert!(clips.contains(&"Bob_SitGround_In".to_string()), "{clips:?}");
+        assert!(news.others.contains(&("sitonground".into(), on.clone())));
+        assert!(news.others.contains(&("sitgroundstarted".into(), on)));
+        // an action on the ground does not get the player up
+        let eat = |value: bool, name: &str| ExerciseRequest {
+            others: vec![
+                ("isperforminganaction".into(), SlotValue::Bool(value)),
+                ("performingaction".into(), text(name)),
+            ],
+            ..Default::default()
+        };
+        c.request_exercise(eat(true, "Eat"));
+        let (states, clips, _) = run(&mut c, 60, false);
+        assert_eq!(states, ["sitonground-sitting"], "{clips:?}");
+        c.request_exercise(eat(false, ""));
+        run(&mut c, 30, false);
+        // walking does, and drops the actions
+        let (states, clips, news) = run(&mut c, 120, true);
+        assert_eq!(states, ["getup", "movement"]);
+        assert!(
+            clips.iter().any(|c| c.starts_with("Bob_SitGround_Out")),
+            "{clips:?}"
+        );
+        assert!(news.stop_actions && news.others.contains(&("sitonground".into(), None)));
+        run(&mut c, 60, false);
+        // the gestures: each has a clip of its own over the standing body, and ends alone but the looped ones
+        for emote in [
+            "insult",
+            "stop",
+            "surrender",
+            "thumbsdown",
+            "followme",
+            "comehere",
+            "yes",
+            "no",
+            "shrug",
+            "undecided",
+            "ceasefire",
+            "signalok",
+            "moveout",
+            "freeze",
+            "followbehind",
+            "signalfire",
+            "comefront",
+            "saluteformal",
+            "salutecasual",
+            "shout",
+            "wavehi",
+            "wavehi02",
+            "wavebye",
+            "clap",
+            "clap02",
+            "thumbsup",
+            "thankyou",
+        ] {
+            c.request_exercise(ExerciseRequest {
+                others: vec![
+                    ("emote".into(), text(emote)),
+                    ("emoteplaying".into(), SlotValue::Bool(true)),
+                ],
+                reported: vec!["EventEmote".into()],
+                ..Default::default()
+            });
+            let (states, clips, news) = run(&mut c, 240, false);
+            assert_eq!(states, ["idle"], "{emote}");
+            assert!(
+                clips.iter().any(|c| !c.contains("Idle")),
+                "{emote}: {clips:?}"
+            );
+            let ended = news.others.contains(&("emoteplaying".into(), None));
+            let looped = matches!(emote, "surrender" | "clap" | "clap02");
+            assert_eq!(ended, !looped, "{emote}");
+            if looped {
+                c.cancel_emote();
+                let (_, _, news) = run(&mut c, 60, false);
+                let ended = news.others.contains(&("emoteplaying".into(), None));
+                assert!(ended, "{emote} cancelled");
+            }
+        }
+    }
+
     /// Climbing through a window: with nobody there the player lands on the other side; a zombie there pushes them back,
     /// one that bites makes them fall, and a drunk can fall alone. The clips are those of AnimSets/player/climbwindow.
     #[test]
@@ -6908,10 +7225,8 @@ mod tests {
                             |_, root| Ok((root, Vec::new())),
                         )
                         .unwrap();
-                    let (mut x, mut y) = (
-                        c.player.base.moving.x + d.x,
-                        c.player.base.moving.y + d.y,
-                    );
+                    let (mut x, mut y) =
+                        (c.player.base.moving.x + d.x, c.player.base.moving.y + d.y);
                     if let Some((_, next)) = c.climb_movement_correction() {
                         (x, y) = (next[0], next[1]);
                     }
