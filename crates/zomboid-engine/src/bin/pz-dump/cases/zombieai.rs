@@ -1068,6 +1068,7 @@ pub fn route(a: &[String]) -> Option<Result<String, String>> {
         | Some("zombiecrawlmove")
         | Some("zombiethump")
         | Some("zombieclimb")
+        | Some("zombieclimbhit")
         | Some("zombieattack")
         | Some("zombieattackx")
             if a.len() >= 4 =>

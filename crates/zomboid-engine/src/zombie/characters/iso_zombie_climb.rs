@@ -515,23 +515,57 @@ impl IsoZombie {
         self.climb_exit_resume(prev, "bPathfind")
     }
 
-    /// IsoGameCharacter.attackFromWindowsLunge(zombie) as far as it can be decided: it hits when the zombie's right hand
-    /// is closer than 1 to the player, which a zombie at 2 or more cannot reach; a closer one is an `Err` (the hand's
-    /// bone and the hit on the player are not ported).
-    fn attack_from_windows_lunge(&self, rd: &SpRead) -> Result<(), String> {
+    /// zombie.characters.IsoGameCharacter.attackFromWindowsLunge(zombie), the zombie's side: the same level, no closed door,
+    /// wall or window between the squares and the right hand's bone closer than 1. The player's side is
+    /// `PlayerController::receive_window_lunge`. The headless stand-in has no such side: a zombie within 2 is an `Err`.
+    fn attack_from_windows_lunge(&mut self, rd: &SpRead) -> Result<(), String> {
         if !self.sp.target {
             return Ok(());
         }
-        let m = &self.character.moving;
         let p = &rd.world.player;
-        if pz_math::fastfloor(p.z) != pz_math::fastfloor(m.z) {
+        let m = &self.character.moving;
+        let (mx, my, mz) = (m.x, m.y, m.z);
+        if pz_math::fastfloor(p.z) != pz_math::fastfloor(mz) || self.is_dead() {
             return Ok(());
         }
-        let (dx, dy) = (m.x - p.x, m.y - p.y);
-        if dx * dx + dy * dy < 4.0 {
-            return Err(
-                "IsoGameCharacter.attackFromWindowsLunge: a lunging zombie in reach of the player is not ported"
-                    .into(),
+        let near = |x: f32, y: f32, reach: f32| {
+            let (dx, dy) = (x - p.x, y - p.y);
+            dx * dx + dy * dy < reach * reach
+        };
+        if !self.sp.live_player_attack_contacts {
+            return if near(mx, my, 2.0) {
+                Err(
+                    "IsoGameCharacter.attackFromWindowsLunge: the player stand-in cannot be hit"
+                        .into(),
+                )
+            } else {
+                Ok(())
+            };
+        }
+        let Some(current) = Self::sp_square(rd.squares, p.x, p.y, p.z) else {
+            return Ok(());
+        };
+        if let Some(own) = Self::sp_square(rd.squares, mx, my, mz) {
+            let g = Sq(rd.squares);
+            if current.is_door_blocked_to(own, &g)
+                || current.is_wall_to(own, &g)
+                || current.is_window_to(own, &g)
+            {
+                return Ok(());
+            }
+        }
+        // DoSwingCollisionBoneCheck(zombie, "Bip01_R_Hand", 1.0F)
+        if self
+            .live_bone_world("Bip01_R_Hand", 0.0)
+            .is_some_and(|hand| near(hand[0], hand[1], 1.0))
+        {
+            self.sp.player_lunge_contacts.push(
+                crate::zombie::ai::states::attack_state::ZombieAttackContact {
+                    position: [mx, my, mz],
+                    crawling: self.crawling,
+                    inactive: self.inactive,
+                    reaction: String::new(),
+                },
             );
         }
         Ok(())

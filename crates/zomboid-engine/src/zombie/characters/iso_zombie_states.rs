@@ -186,7 +186,7 @@ pub fn ai_state_for(root: &str, crawler: bool) -> Result<ZombieState, String> {
         "ZombieOnGroundState" => Ok(ZombieState::OnGround),
         "ZombieGetUpState" => Ok(ZombieState::GetUp),
         "ZombieHitReactionState" if lower=="hitreaction-onfloor" => Ok(ZombieState::FloorHitReaction),
-        "ZombieHitReactionState" if matches!(lower.as_str(),"hitreaction"|"hitreaction-hit"|"hitreaction-gettingup"|"hitreaction-whilesitting"|"hitreaction-knockeddown") => Ok(ZombieState::HitReaction),
+        "ZombieHitReactionState" if matches!(lower.as_str(),"hitreaction"|"hitreaction-fencewindow"|"hitreaction-hit"|"hitreaction-gettingup"|"hitreaction-whilesitting"|"hitreaction-knockeddown") => Ok(ZombieState::HitReaction),
         "ZombieReanimateState" => Ok(ZombieState::Reanimate),
         "CrawlingZombieTurnState" => Ok(ZombieState::CrawlingTurn),
         "ThumpState" => Ok(ZombieState::Thump),

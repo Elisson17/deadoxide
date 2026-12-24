@@ -85,6 +85,9 @@ pub trait AnimatorOwner: IAnimationVariableSource {
         rand: &mut RandAbstract<Random>,
     ) -> Result<(), String>;
 
+    /// The `layer.isBlendingIn() || layer.isBlendingOut()` the event `PlaySoundNoBlend` asks of its layer, told before it.
+    fn note_layer_blending(&mut self, _blending: bool) {}
+
     /// AnimationVariableReference.setVariable(character, boolean)
     fn set_variable_bool(
         &mut self,
@@ -620,6 +623,28 @@ impl AdvancedAnimator {
     }
 
     /// The sub layers in slot order.
+    /// zombie.core.skinnedmodel.advancedanimation.AdvancedAnimator.containsAnyIdleNodes: the answer of the last sub-layer
+    /// with live nodes, else the root's.
+    pub fn contains_any_idle_nodes(&self) -> bool {
+        // LiveAnimNode.isIdleAnimActive
+        let idle_active = |n: &LiveAnimNode| {
+            let node = self.anim_set.as_ref().map(|set| node_of(set, &n.source));
+            n.is_active() && node.is_some_and(|a| a.is_ok_and(|a| a.is_idle_anim))
+        };
+        let mut idle = self
+            .root_layer()
+            .get_live_anim_nodes()
+            .iter()
+            .any(idle_active);
+        for id in self.sub_layer_ids() {
+            let nodes = self.layer(id).map_or(&[][..], |l| l.get_live_anim_nodes());
+            if !nodes.is_empty() {
+                idle = nodes.iter().all(idle_active);
+            }
+        }
+        idle
+    }
+
     pub fn sub_layer_ids(&self) -> Vec<u32> {
         self.sub_layers.iter().map(|s| s.anim_layer).collect()
     }
@@ -1364,6 +1389,21 @@ impl AdvancedAnimator {
         let depth = self.get_depth(layer);
         let state_name = self.state_name_of_layer(layer);
         let track_copy = track.and_then(|t| self.track(t).cloned());
+        if event
+            .event_name
+            .as_deref()
+            .is_some_and(|n| n.eq_ignore_ascii_case("PlaySoundNoBlend"))
+        {
+            // AnimLayer.isBlendingIn, isBlendingOut
+            let blending = self.layer(layer).is_some_and(|l| {
+                let nodes = l.get_live_anim_nodes();
+                nodes
+                    .iter()
+                    .any(|n| n.is_blending_in() && n.get_weight() < 0.9)
+                    || nodes.iter().any(|n| n.is_blending_out())
+            });
+            env.owner.note_layer_blending(blending);
+        }
         env.owner.on_anim_event(
             depth,
             state_name.as_deref(),

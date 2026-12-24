@@ -20,7 +20,7 @@ mod character;
 mod data;
 pub(super) mod item_ops;
 mod logic;
-mod manager;
+pub(in crate::zombie::lua) mod manager;
 mod nodes;
 mod recipe_code;
 mod script_objects;

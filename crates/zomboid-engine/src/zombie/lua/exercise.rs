@@ -308,7 +308,15 @@ impl MenuSession {
     /// What this frame's Lua did to the exercise's variables; None when nothing.
     pub fn take_exercise(&self) -> Option<ExerciseRequest> {
         let p = self.world_load.player0.as_ref()?;
-        let r = p.actions.take_exercise();
+        let mut r = p.actions.take_exercise();
+        match super::timed_action::hand_models(&self.lm.statics, p) {
+            Ok(hands) => r.hands = p.actions.changed_hands(hands),
+            Err(e) => eprintln!("the models of the action in hand: {e:?}"),
+        }
+        match super::timed_action::attached_models(&self.lm.statics, p) {
+            Ok(models) => r.attached = p.actions.changed_attached(models),
+            Err(e) => eprintln!("the models attached to the body: {e:?}"),
+        }
         (r != ExerciseRequest::default()).then_some(r)
     }
 
@@ -323,6 +331,14 @@ impl MenuSession {
         for (name, parameter) in news.events {
             super::timed_action::on_anim_event(&mut self.lm.thread, &p, &name, &parameter)
                 .map_err(|e| format!("{name}: {e:?}"))?;
+        }
+        p.actions.follow_others(news.others);
+        if news.stop_actions {
+            super::timed_action::stop_all_actions(&mut self.lm.thread, &p)
+                .map_err(|e| format!("StopAllActionQueue: {e:?}"))?;
+        }
+        if news.force_stop {
+            super::timed_action::force_stop_first(&p).map_err(|e| format!("forceStop: {e:?}"))?;
         }
         Ok(())
     }

@@ -38,6 +38,7 @@ pub mod player_craft_history;
 pub mod player_drink;
 pub mod player_endurance;
 pub mod player_equipment;
+pub mod player_fidget;
 pub mod player_firearm;
 pub mod player_gravity;
 pub mod player_inventory;

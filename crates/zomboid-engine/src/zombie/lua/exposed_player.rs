@@ -627,14 +627,16 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 ret_bool(cf, dead)
             })
         },
-        // IsoPlayer.isDoingActionThatCanBeCancelled. NOT PORTED: the states that can be cancelled (opening, closing,
-        // forcing or smashing a window, an emote): the session's player has no state machine
+        // IsoPlayer.isDoingActionThatCanBeCancelled: a timed action or an emote. NOT PORTED: the other states that can be
+        // cancelled (opening, closing, forcing or smashing a window): the session's player has no state machine
         "isDoingActionThatCanBeCancelled" => |_, _, cf, n| {
             want_args(n, true, 0)?;
             player!(cf, p, {
                 let dead = p.health <= 0.0
                     || p.player.borrow().character.body_damage.overall_body_health <= 0.0;
-                ret_bool(cf, !dead && !p.character_actions.0.borrow().is_empty())
+                let emote = p.actions.is_true("EmotePlaying");
+                let busy = !p.character_actions.0.borrow().is_empty() || emote;
+                ret_bool(cf, !dead && busy)
             })
         },
         // IsoGameCharacter.isInventive: hasTrait(INVENTIVE, INVENTIVE_PROF)
@@ -769,11 +771,6 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             })
         },
         // IsoGameCharacter.isAsleep: `asleep`
-        // IsoGameCharacter.sitOnGround: sitting is NOT PORTED, so the character stands
-        "isSitOnGround" => |_, _, cf, n| {
-            want_args(n, true, 0)?;
-            ret_bool(cf, false)
-        },
         "setSitOnGround" => |_, _, cf, n| {
             want_args(n, true, 1)?;
             if super::exposed_methods::bool_arg(cf, 1)? {

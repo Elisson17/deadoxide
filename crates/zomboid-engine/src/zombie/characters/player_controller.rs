@@ -279,6 +279,9 @@ enum AiState {
     OnGround,
     HitReaction,
     Fitness,
+    SitOnGround,
+    /// SwipeStatePlayer as the root state: a click from standing or walking, before the aim began
+    Swipe,
 }
 
 impl AiState {
@@ -325,6 +328,13 @@ impl AiState {
     }
 }
 
+/// The shove's action states: each is SwipeStatePlayer (`IsoPlayer.registerAIStates`), over the walk as a sub-state.
+fn is_shove_state(name: &str) -> bool {
+    ["shove", "shoveAim", "shoveWithFirearm", "shoveWithHandgun"]
+        .iter()
+        .any(|s| s.eq_ignore_ascii_case(name))
+}
+
 fn ai_state_for(root: &str) -> Result<AiState, String> {
     match root.to_ascii_lowercase().as_str() {
         "idle" => Ok(AiState::Idle),
@@ -339,7 +349,8 @@ fn ai_state_for(root: &str) -> Result<AiState, String> {
         "closewindow" => Ok(AiState::CloseWindow),
         "climbwindow" => Ok(AiState::ClimbWindow),
         "smashwindow" => Ok(AiState::SmashWindow),
-        "shove" => Ok(AiState::Shove),
+        "shove" | "shovewithfirearm" | "shovewithhandgun" => Ok(AiState::Shove),
+        "melee" | "ranged" | "shoveaim" => Ok(AiState::Swipe),
         "stomp" => Ok(AiState::Stomp),
         "slowidleblend" => Ok(AiState::SlowIdleBlend),
         "bumped" | "bumped-bump" => Ok(AiState::Bumped),
@@ -350,6 +361,9 @@ fn ai_state_for(root: &str) -> Result<AiState, String> {
         "knockeddown" => Ok(AiState::KnockedDown),
         "onground" => Ok(AiState::OnGround),
         "fitness" => Ok(AiState::Fitness),
+        "sitonground" | "sitonground-sitting" | "sitonground-sitting-warmhands" => {
+            Ok(AiState::SitOnGround)
+        }
         "hitreaction"
         | "hitreaction-bite"
         | "hitreaction-bitegeneric"
@@ -546,6 +560,8 @@ struct WindowAction {
     aux_duration: f32,
     aux_sound_started: bool,
     climb_end: bool,
+    /// `ClimbWindowOutcome` back, fallback or fallfront: the climb went wrong
+    climb_failed: Option<&'static str>,
     // ISOpenCloseWindow duration is one timed-action unit; climb is zero.
     action_started: bool,
     action_progress: f32,
@@ -577,6 +593,7 @@ impl WindowAction {
             aux_duration: 0.0,
             aux_sound_started: false,
             climb_end: false,
+            climb_failed: None,
             action_started: false,
             action_progress: 0.0,
         }
@@ -588,13 +605,77 @@ impl WindowAction {
             WindowAttempt::Fail | WindowAttempt::BreakLock => Some("fail"),
         }
     }
+    /// The variable `ClimbWindowOutcome` ("fall", a window without a floor behind it: NOT PORTED, the scene refuses it).
+    fn climb_outcome(self) -> &'static str {
+        if let Some(failed) = self.climb_failed {
+            failed
+        } else if self.span.to_rope {
+            "rope"
+        } else if self.counter_landing.is_some() {
+            if self.counter_end {
+                "obstacleEnd"
+            } else {
+                "obstacle"
+            }
+        } else {
+            "success"
+        }
+    }
+
+    /// ClimbThroughWindowState.execute, the outcomes: a zombie on the other side pushes the player back, one that
+    /// bites from either side or a drunk's bad luck makes them fall.
+    fn check_climb_outcome(
+        &mut self,
+        player: &LocalPlayer,
+        zombies: &[ClimbZombie],
+        before: &'static str,
+        rand: &mut RandAbstract<Random>,
+    ) {
+        if self.climb_end || matches!(before, "fallfront" | "back" | "fallback") {
+            return;
+        }
+        let opposite = self.span.end;
+        // checkForFallingBack
+        for z in zombies.iter().filter(|z| z.square == opposite) {
+            self.climb_failed =
+                if !z.attack_success && rand.next(5 + player.perk_level("Fitness")) != 0 {
+                    Some("back")
+                } else {
+                    Some("fallback")
+                };
+        }
+        // checkForFallingFront; without a floor on the other side the outcome is the rope's
+        let own = player.current_square;
+        if own != Some(opposite)
+            && !self.span.to_rope
+            && zombies
+                .iter()
+                .any(|z| Some(z.square) == own && z.attack_success)
+        {
+            self.climb_failed = Some("fallfront");
+        }
+        if player.moodles.get_moodle_level(MoodleType::Drunk) > 1
+            && self.climb_outcome() == before
+            && (rand.next(2000) as f32) < player.stats.get(CharacterStat::Intoxication)
+        {
+            self.climb_failed = Some(if rand.next_bool(2) {
+                "fallback"
+            } else {
+                "fallfront"
+            });
+        }
+    }
+
     /// ClimbThroughWindowState.execute: center on the opening before
     /// Started; after Started slide along the traversal axis if necessary.
     fn execute_climb(
         &mut self,
         player: &mut LocalPlayer,
         multiplier: f32,
+        zombies: &[ClimbZombie],
+        rand: Option<&mut RandAbstract<Random>>,
     ) -> Result<([f32; 2], [f32; 2]), String> {
+        let before = self.climb_outcome();
         let f = self.span;
         player.base.set_forward_iso_direction(f.dir)?;
         let mut current = [player.base.moving.x, player.base.moving.y];
@@ -609,7 +690,7 @@ impl WindowAction {
         let step = 0.05 * multiplier;
         let axis_target = if !f.started {
             Some((across, start[across] + 0.5))
-        } else if self.counter_landing.is_some() {
+        } else if self.counter_landing.is_some() || matches!(before, "back" | "fallback") {
             None
         } else {
             let target = start[along]
@@ -638,6 +719,9 @@ impl WindowAction {
             if dx * dx + dy * dy < 0.5625 {
                 self.counter_end = true;
             }
+        }
+        if let Some(rand) = rand {
+            self.check_climb_outcome(player, zombies, before, rand);
         }
         Ok((current, next))
     }
@@ -679,6 +763,15 @@ struct ShoveAttack {
     critical: bool,
     anim: bool,
     slowing: bool,
+}
+
+/// A standing zombie on one of the two squares of a window, for ClimbThroughWindowState.checkForFallingBack and
+/// checkForFallingFront.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClimbZombie {
+    pub square: Square,
+    /// Its variable `AttackOutcome` is `success`
+    pub attack_success: bool,
 }
 
 /// A validated ordinary standing blunt attack from the world/inventory owner.
@@ -882,6 +975,32 @@ struct AnimState {
     /// The variables of FitnessState, and the animation events it had
     exercise: super::exercise::ExerciseVariables,
     exercise_events: Vec<(String, String)>,
+    /// Slots written by animation events that have no field of their own (KnifeCritStarted,
+    /// hideEquippedHandL...), by lower-case name
+    variables: std::collections::BTreeMap<String, SlotValue>,
+    /// the zombies at the window the player climbs through
+    climb_zombies: Vec<ClimbZombie>,
+    /// the models a timed action puts in the hands
+    hand_models: super::exercise::HandModels,
+    /// the models of the items attached to the body
+    attached_models: Vec<super::exercise::AttachedModel>,
+    /// the variables the session's Lua and timed actions set (`ExerciseRequest::others`)
+    session_variables: std::collections::BTreeMap<String, SlotValue>,
+    /// what the states below changed of them, for the session (`ExerciseNews::others`)
+    shared_news: Vec<(String, Option<SlotValue>)>,
+    /// PlayerSitOnGroundState called `StopAllActionQueue`
+    stop_actions: bool,
+    /// IsoGameCharacter.sitOnGround
+    sit_on_ground: bool,
+    /// PlayerEmoteState is on as a sub-state
+    emote: bool,
+    /// PlayerExtState is on as a sub-state, and how many times it was (its sounds are once each)
+    ext: bool,
+    ext_serial: u32,
+    /// IsoPlayer.extUpdateCount
+    ext_update_count: f32,
+    /// The layer of the `PlaySoundNoBlend` being handled blends
+    layer_blending: bool,
     ai: AiState,
     state_run: bool,
     state_sprint: bool,
@@ -920,6 +1039,12 @@ struct AnimState {
     floor_glass_pickup: Option<(Square, Square)>,
     requires_slow_idle_blend: Option<bool>,
     bump_side: Option<BumpSide>,
+    /// IsoGameCharacter.bumpFallType
+    bump_fall_type: &'static str,
+    /// IsoGameCharacter.lungeFallTimer
+    lunge_fall_timer: f32,
+    /// the session's first timed action is to be stopped (`ExerciseNews::force_stop`)
+    force_stop_action: bool,
     bump_done: bool,
     bump_fall: bool,
     bump_staggered: bool,
@@ -974,6 +1099,19 @@ impl Default for AnimState {
             inventory_action: None,
             exercise: Default::default(),
             exercise_events: Vec::new(),
+            variables: Default::default(),
+            climb_zombies: Vec::new(),
+            hand_models: None,
+            attached_models: Vec::new(),
+            session_variables: Default::default(),
+            shared_news: Vec::new(),
+            stop_actions: false,
+            sit_on_ground: false,
+            emote: false,
+            ext: false,
+            ext_serial: 0,
+            ext_update_count: 0.0,
+            layer_blending: false,
             ai: AiState::Idle,
             state_run: false,
             state_sprint: false,
@@ -1010,6 +1148,9 @@ impl Default for AnimState {
             floor_glass_pickup: None,
             requires_slow_idle_blend: None,
             bump_side: None,
+            bump_fall_type: "",
+            lunge_fall_timer: 0.0,
+            force_stop_action: false,
             bump_done: false,
             bump_fall: false,
             bump_staggered: false,
@@ -1039,6 +1180,41 @@ impl Default for AnimState {
 }
 
 impl AnimState {
+    /// IsoPlayer.isPerformingAnAction as the session's timed action set it.
+    fn session_action(&self) -> bool {
+        self.session_variables.get("isperforminganaction") == Some(&SlotValue::Bool(true))
+    }
+    /// setVariable and clearVariable of a variable the session's Lua reads and writes too (`name` in lower case).
+    fn set_shared(&mut self, name: &str, value: Option<SlotValue>) {
+        if self.session_variables.get(name) == value.as_ref() {
+            return;
+        }
+        match &value {
+            Some(v) => self.session_variables.insert(name.to_string(), v.clone()),
+            None => self.session_variables.remove(name),
+        };
+        self.shared_news.push((name.to_string(), value));
+    }
+    /// IsoGameCharacter.setSitOnGround
+    fn set_sit_on_ground(&mut self, sitting: bool) {
+        self.sit_on_ground = sitting;
+        self.set_shared("sitonground", sitting.then_some(SlotValue::Bool(true)));
+    }
+    /// PlayerSitOnGroundState.execute. NOT PORTED: a fire near the player (`checkFire`), so nobody warms their hands
+    /// and no draw is made.
+    fn sit_on_ground(&mut self, pressed_movement: bool) {
+        if pressed_movement {
+            self.stop_actions = true;
+            self.set_shared("forcegetup", Some(SlotValue::Bool(true)));
+        }
+        if self.session_variables.get("sitgroundstarted") == Some(&SlotValue::Bool(true)) {
+            self.set_shared("firenear", None);
+            self.set_shared(
+                "sitgroundanim",
+                Some(SlotValue::String(Some("Idle".into()))),
+            );
+        }
+    }
     /// IsoGameCharacter.updateMovementMomentum:9304; uses isPlayerMoving, not root displacement.
     fn update_momentum(&mut self, player: &LocalPlayer, dt: f32) {
         if player.player_moving && !player.aiming {
@@ -1105,6 +1281,13 @@ impl AnimState {
             self.wall_ready_to_run = false;
         }
         if self.ai.is_window() {
+            // ClimbThroughWindowState.exit: setHitReaction("") after a fall
+            if self
+                .window
+                .is_some_and(|w| matches!(w.climb_failed, Some("fallback" | "fallfront")))
+            {
+                self.hit_reaction = None;
+            }
             self.window = None;
             if !ai.is_rope() {
                 self.rope = None;
@@ -1114,6 +1297,7 @@ impl AnimState {
         }
         if self.ai == AiState::Bumped {
             self.bump_side = None;
+            self.bump_fall_type = "";
             self.bump_staggered = false;
             self.bump_fall = false;
             self.bump_fall_finished = None;
@@ -1186,6 +1370,18 @@ impl AnimState {
             }
             v.set("ExerciseEnded", Some(SlotValue::Bool(true)));
         }
+        if self.ai == AiState::GetUp {
+            // PlayerGetUpState.exit
+            self.set_sit_on_ground(false);
+        }
+        if self.ai == AiState::SitOnGround && self.hit_reaction.is_none() {
+            // PlayerSitOnGroundState.exit
+            self.set_shared("sitgroundstarted", None);
+            self.set_shared("forcegetup", None);
+            self.set_shared("sitgroundanim", None);
+            player.ignore_movement = false;
+        }
+        let previous = self.ai;
         self.ai = ai;
         if ai == AiState::Idle {
             player.aiming = false;
@@ -1223,6 +1419,15 @@ impl AnimState {
                 self.shove_candidate = None;
                 self.stomp = None;
                 self.stomp_request = None;
+            }
+            AiState::SitOnGround => {
+                // PlayerSitOnGroundState.enter
+                self.set_sit_on_ground(true);
+                if previous == AiState::Idle {
+                    self.set_shared("sitgroundstarted", None);
+                    self.set_shared("forcegetup", None);
+                    self.set_shared("sitgroundanim", None);
+                }
             }
             AiState::Fitness => {
                 // FitnessState.enter (ignoreMovement above)
@@ -1310,6 +1515,8 @@ impl AnimState {
             | AiState::KnockedDown
             | AiState::OnGround
             | AiState::Fitness
+            | AiState::SitOnGround
+            | AiState::Swipe
             | AiState::HitReaction => {}
             AiState::Movement => {
                 self.state_run = player.is_running();
@@ -1433,7 +1640,7 @@ impl AnimState {
             ),
             "bumpdone" => (SlotValue::Bool(self.bump_done), false),
             "bumpfall" => (SlotValue::Bool(self.bump_fall), false),
-            "bumpfalltype" => (SlotValue::String(Some(String::new())), false),
+            "bumpfalltype" => (SlotValue::String(Some(self.bump_fall_type.into())), false),
             "bumpstaggered" => (SlotValue::Bool(self.bump_staggered), false),
             "bumpfallanimfinished" => (SlotValue::Bool(self.bump_fall_finished?), false),
             "collidetype" => (
@@ -1446,7 +1653,8 @@ impl AnimState {
             "getupwalk" => (SlotValue::Bool(self.get_up_walk?), false),
             "getupquick" => (SlotValue::Bool(self.get_up_quick?), false),
             "bclient" => (SlotValue::Bool(false), true),
-            "onbed" | "sittingonfurniture" | "sitonground" => (SlotValue::Bool(false), true),
+            "onbed" | "sittingonfurniture" => (SlotValue::Bool(false), true),
+            "sitonground" => (SlotValue::Bool(self.sit_on_ground), true),
             "climbfencestarted" if self.ai == AiState::ClimbWall => {
                 (SlotValue::Bool(self.wall_climb.as_ref()?.started), false)
             }
@@ -1541,20 +1749,7 @@ impl AnimState {
                 (SlotValue::Bool(self.window?.span.finished), false)
             }
             "climbwindowoutcome" if self.ai == AiState::ClimbWindow => (
-                SlotValue::String(Some(
-                    if self.window?.span.to_rope {
-                        "rope"
-                    } else if self.window?.counter_landing.is_some() {
-                        if self.window?.counter_end {
-                            "obstacleEnd"
-                        } else {
-                            "obstacle"
-                        }
-                    } else {
-                        "success"
-                    }
-                    .into(),
-                )),
+                SlotValue::String(Some(self.window?.climb_outcome().into())),
                 false,
             ),
             "playervoicesound" if self.ai == AiState::ClimbWindow => {
@@ -1564,6 +1759,7 @@ impl AnimState {
                 SlotValue::Bool(
                     self.firearm_action.is_some_and(|a| !a.finishing)
                         || self.inventory_action.is_some()
+                        || self.session_action()
                         || self
                             .window
                             .is_some_and(|w| w.aux.is_some() && w.action_started),
@@ -1751,7 +1947,16 @@ impl AnimState {
             _ if super::exercise::ExerciseVariables::name(key.trim()).is_some() => {
                 (self.exercise.get(key.trim())?.clone(), false)
             }
-            _ => return player.get_variable(key),
+            _ => {
+                let known = player.get_variable(key);
+                let name = key.trim().to_ascii_lowercase();
+                // what the session's Lua set (`request_exercise`), else what an animation set
+                let set = self.session_variables.get(&name);
+                match set.or_else(|| self.variables.get(&name)) {
+                    Some(value) if known.is_none() => (value.clone(), false),
+                    _ => return known,
+                }
+            }
         };
         Some(AnimationVariableSlot {
             key: key.to_string(),
@@ -1787,6 +1992,16 @@ impl IAnimationVariableSource for Owner<'_> {
 }
 
 impl Owner<'_> {
+    /// AnimationVariableReference.setVariable for a variable without a typed field here: a name
+    /// that already answers through a callback keeps its own value (the slot is read-only),
+    /// any other becomes a plain slot.
+    fn set_plain_variable(&mut self, name: &str, value: SlotValue) {
+        let key = name.trim().to_ascii_lowercase();
+        if self.state.variables.contains_key(&key) || self.get_variable(&key).is_none() {
+            self.state.variables.insert(key, value);
+        }
+    }
+
     /// The sound part of an animation event: IsoGameCharacter.OnAnimEvent_PlaySound for every state, then the state's
     /// own handler (`param` as written).
     fn note_sound(&mut self, name: &str, param: &str, layer: Option<&str>) {
@@ -1796,12 +2011,13 @@ impl Owner<'_> {
         // SwipeStatePlayer's events come from the layers of its attacks
         let swipe = in_layer("melee")
             || in_layer("stomp")
-            || in_layer("shove")
-            || in_layer("shoveAim")
+            || layer.is_some_and(is_shove_state)
             || in_layer("ranged");
         let state = ai as u32;
         let key = if swipe {
             1000 + self.state.attack_serial
+        } else if in_layer("ext") || in_layer("sitext") {
+            u32::MAX - self.state.ext_serial
         } else {
             state
         };
@@ -1815,6 +2031,9 @@ impl Owner<'_> {
         let file = param.to_string();
         match name {
             "playsound" if !param.is_empty() => cues.push(SoundCue::Play(file)),
+            "playsoundnoblend" if !param.is_empty() && !self.state.layer_blending => {
+                cues.push(SoundCue::Play(file));
+            }
             "playervoicesound" => cues.voice(param, swipe),
             "playswingsound" if swipe => cues.swing(param),
             "playclicksound" | "weaponemptycheck" if swipe => cues.push(SoundCue::Click),
@@ -1944,6 +2163,10 @@ impl AnimatorOwner for Owner<'_> {
         true
     }
 
+    fn note_layer_blending(&mut self, blending: bool) {
+        self.state.layer_blending = blending;
+    }
+
     fn on_anim_event(
         &mut self,
         _layer_depth: i32,
@@ -1955,8 +2178,8 @@ impl AnimatorOwner for Owner<'_> {
         let Some(name) = event.event_name.as_deref().filter(|n| !n.trim().is_empty()) else {
             return Ok(());
         };
-        if self.state.ai == AiState::Fitness {
-            // IsoGameCharacter.OnAnimEvent also gives every event to the first timed action
+        if self.state.ai == AiState::Fitness || self.state.session_action() {
+            // IsoPlayer.OnAnimEvent also gives every event to the first timed action
             self.state.exercise_events.push((
                 name.to_string(),
                 event.parameter_value.clone().unwrap_or_default(),
@@ -2018,6 +2241,8 @@ impl AnimatorOwner for Owner<'_> {
                         "BodyLeft" => "BodyLeft",
                         "BodyRight" => "BodyRight",
                         "Floor" => "Floor",
+                        "Chainsaw" => "Chainsaw",
+                        "HitSpearDeath1" => "HitSpearDeath1",
                         _ => {
                             return Err(not_ported(&format!(
                                 "melee hit reaction {set_variable_value}"
@@ -2086,6 +2311,13 @@ impl AnimatorOwner for Owner<'_> {
             }
             if self.state.ai == AiState::ClimbWall
                 && matches!(set_variable_value.as_str(), "true" | "false")
+                && matches!(
+                    key.as_str(),
+                    "climbfencestarted"
+                        | "climbfencefinished"
+                        | "climbfencestruggle"
+                        | "climbfencereadytorun"
+                )
             {
                 let value = set_variable_value == "true";
                 let wall = self
@@ -2108,7 +2340,10 @@ impl AnimatorOwner for Owner<'_> {
                 self.ctx.report_event_for_state(layer_state_name, name);
                 return Ok(());
             }
-            if self.state.ai == AiState::ClimbFence && set_variable_value == "true" {
+            if self.state.ai == AiState::ClimbFence
+                && set_variable_value == "true"
+                && matches!(key.as_str(), "climbfencestarted" | "climbfencefinished")
+            {
                 let fence = self
                     .state
                     .fence
@@ -2127,7 +2362,13 @@ impl AnimatorOwner for Owner<'_> {
                 self.ctx.report_event_for_state(layer_state_name, name);
                 return Ok(());
             }
-            if self.state.ai == AiState::ClimbWindow && set_variable_value == "true" {
+            if self.state.ai == AiState::ClimbWindow
+                && set_variable_value == "true"
+                && matches!(
+                    key.as_str(),
+                    "climbwindowstarted" | "climbwindowend" | "climbwindowfinished"
+                )
+            {
                 let w = self
                     .state
                     .window
@@ -2147,6 +2388,30 @@ impl AnimatorOwner for Owner<'_> {
                 self.ctx.report_event_for_state(layer_state_name, name);
                 return Ok(());
             }
+            // Any other variable, and the ones above whose attack or climb is already over
+            // (the tail of a swing cut by a hit): the slot takes the value, nothing else happens.
+            if key == "attackanim" {
+                // IsoPlayer.setAttackAnim
+                let value = set_variable_value.eq_ignore_ascii_case("true");
+                if let Some(a) = self.state.melee_attack.as_mut() {
+                    a.anim = value;
+                }
+                if let Some(a) = self.state.firearm_attack.as_mut() {
+                    a.anim = value;
+                }
+            } else {
+                self.set_plain_variable(
+                    &variable_reference.name,
+                    SlotValue::String(Some(set_variable_value.clone())),
+                );
+            }
+            self.ctx.report_event_for_state(layer_state_name, name);
+            return Ok(());
+        }
+        if matches!(&event.kind, AnimEventKind::FlagWhileAlive { .. }) {
+            // The layer sets the flag (set_variable_bool); no state listens to the event itself.
+            self.ctx.report_event_for_state(layer_state_name, name);
+            return Ok(());
         }
         self.note_sound(
             &name.to_ascii_lowercase(),
@@ -2468,9 +2733,7 @@ impl AnimatorOwner for Owner<'_> {
                 }
             }
             "attackcollisioncheck" | "shoveanim" | "blockmovement" | "setmeleedelay"
-                if layer_state_name.is_some_and(|s| {
-                    s.eq_ignore_ascii_case("shove") || s.eq_ignore_ascii_case("shoveAim")
-                }) =>
+                if layer_state_name.is_some_and(is_shove_state) =>
             {
                 // ShoveDefault.xml and SwipeStatePlayer.animEvent.
                 let param = event.parameter_value.as_deref().unwrap_or("");
@@ -2712,6 +2975,29 @@ impl AnimatorOwner for Owner<'_> {
             {
                 // FitnessState.animEvent: the voice is a sound cue
             }
+            // PlayerSitOnGroundState.animEvent
+            "sitgroundstarted" => {
+                if self.state.ai == AiState::SitOnGround {
+                    let idle = SlotValue::String(Some("Idle".into()));
+                    self.state
+                        .set_shared("sitgroundstarted", Some(SlotValue::Bool(true)));
+                    self.state.set_shared("sitgroundanim", Some(idle));
+                }
+            }
+            // PlayerExtState.animEvent
+            "extfinishing" => {
+                if self.state.ext {
+                    let off = Some(SlotValue::Bool(false));
+                    self.state.set_shared("extplaying", off);
+                }
+            }
+            // PlayerEmoteState.OnAnimEvent_EmoteFinishing
+            "emotefinishing" => {
+                if self.state.emote {
+                    let off = Some(SlotValue::Bool(false));
+                    self.state.set_shared("emoteplaying", off);
+                }
+            }
             "playsound" if event.parameter_value.as_deref() == Some("ExerciseBurpees") => {
                 let _ = rand.next_long(i64::MAX);
             }
@@ -2748,14 +3034,55 @@ impl AnimatorOwner for Owner<'_> {
                 // The tail of a swing cut by a hit or death: only SwipeStatePlayer listens to these
                 // (StateMachine.stateAnimEvent gives them to the current state, which has no listener).
             }
-            _ => {
+            "playsound"
+                if event
+                    .parameter_value
+                    .as_deref()
+                    .is_some_and(|f| !f.is_empty()) =>
+            {
+                // IsoGameCharacter.OnAnimEvent_PlaySound listens in every state and layer
+                let _ = rand.next_long(i64::MAX);
+            }
+            "playsoundnoblend" => {
+                // IsoGameCharacter.OnAnimEvent_PlaySoundNoBlend
+                let file = event.parameter_value.as_deref();
+                if !self.state.layer_blending && file.is_some_and(|f| !f.is_empty()) {
+                    let _ = rand.next_long(i64::MAX);
+                }
+            }
+            "fallonfront" => {
+                // IsoGameCharacter.OnAnimEvent_FallOnFront, also in every state
+                self.state.fall_on_front = event
+                    .parameter_value
+                    .as_deref()
+                    .is_some_and(|s| s.eq_ignore_ascii_case("true"));
+            }
+            "setonfloor" => {
+                self.player.on_floor = event
+                    .parameter_value
+                    .as_deref()
+                    .is_some_and(|s| s.eq_ignore_ascii_case("true"));
+            }
+            "setknockeddown" => {
+                self.state.knocked_down = event
+                    .parameter_value
+                    .as_deref()
+                    .is_some_and(|s| s.eq_ignore_ascii_case("true"));
+            }
+            // GrapplerLetGo, SetSharedGrappleType, TurnAround, PlaySoundNoBlend: global listeners
+            // of states this controller does not enter (corpse dragging, emotes)
+            "grapplerletgo"
+            | "setsharedgrappletype"
+            | "turnaround"
+            | "turnaround_flipskeleton"
+            | "clearvariable" => {
                 return Err(not_ported(&format!(
                     "player locomotion animation event {name}"
                 )))
             }
-        }
-        if !matches!(&event.kind, AnimEventKind::Plain) {
-            return Err(not_ported("player locomotion non-plain animation event"));
+            // AnimEventBroadcaster and StateMachine.stateAnimEvent: an event nobody listens to
+            // does nothing. It must never stop the character.
+            _ => {}
         }
         self.ctx.report_event_for_state(layer_state_name, name);
         Ok(())
@@ -2773,10 +3100,8 @@ impl AnimatorOwner for Owner<'_> {
             }
             return Ok(());
         }
-        Err(not_ported(&format!(
-            "player locomotion animator flag {}",
-            reference.name
-        )))
+        self.set_plain_variable(&reference.name, SlotValue::Bool(value));
+        Ok(())
     }
 
     fn set_variable_float(&mut self, key: &str, value: f32) -> Result<(), String> {
@@ -2784,9 +3109,8 @@ impl AnimatorOwner for Owner<'_> {
             self.state.max_twist = value;
             Ok(())
         } else {
-            Err(not_ported(&format!(
-                "player locomotion animator variable {key}"
-            )))
+            self.set_plain_variable(key, SlotValue::Float(value));
+            Ok(())
         }
     }
 }
@@ -2886,6 +3210,9 @@ impl PlayerController {
         if self.state.last_collide_time > 0.0 {
             self.state.last_collide_time -= time.thirty_fps_multiplier;
         }
+        if self.state.lunge_fall_timer > 0.0 {
+            self.state.lunge_fall_timer -= time.thirty_fps_multiplier;
+        }
         let delta = if self.player.is_dead() || self.state.death_from_fall {
             self.player
                 .consume_deferred_movement(&mut self.animation_player)
@@ -2914,19 +3241,6 @@ impl PlayerController {
                 || self.player.grappling
                 || self.player.has_path
                 || self.player.asleep
-                || !matches!(
-                    self.state.ai,
-                    AiState::Idle
-                        | AiState::Movement
-                        | AiState::Aim
-                        | AiState::Strafe
-                        | AiState::Shove
-                        | AiState::Stomp
-                        | AiState::SlowIdleBlend
-                        | AiState::HitReaction
-                        | AiState::FallDown
-                        | AiState::OnGround
-                )
             {
                 return Err(not_ported(
                     "fatal injury outside local standing death graph",
@@ -2990,6 +3304,9 @@ impl PlayerController {
             self.input_prepared = true;
             return Ok(());
         }
+        self.update_ext(time.multiplier, rand.as_deref_mut());
+        // IsoPlayer.updateMovementRates: aiming needs an empty BumpFallType
+        input.aim_button &= self.state.bump_fall_type.is_empty();
         let reacting = self.hit_reaction_active();
         if reacting {
             // The request may have arrived after the last action-context
@@ -2997,6 +3314,14 @@ impl PlayerController {
             // Active reactions still use the original deferred root motion.
             input.attack_pressed = false;
             input.interact_pressed = false;
+            input.melee_pressed = false;
+            self.state.melee_request = None;
+            self.state.firearm_request = None;
+            self.state.stomp_request = None;
+            self.state.shove_candidate = None;
+        }
+        if self.state.sit_on_ground {
+            // IsoGameCharacter.DoAttack: nobody attacks from the ground
             input.melee_pressed = false;
             self.state.melee_request = None;
             self.state.firearm_request = None;
@@ -3110,6 +3435,7 @@ impl PlayerController {
             }
             let globals = &self.globals;
             let end_regen = self.end_regen;
+            let sit_on_ground = self.state.sit_on_ground;
             let severity = self
                 .sandbox
                 .get_int("InjurySeverity")
@@ -3158,7 +3484,7 @@ impl PlayerController {
                         player_moving: player.player_moving,
                         sneaking: player.sneaking,
                         dragging_corpse: false,
-                        sitting: false,
+                        sitting: sit_on_ground,
                         resting: false,
                         in_vehicle: player.in_vehicle,
                         is_animal: false,
@@ -3169,6 +3495,7 @@ impl PlayerController {
                         running_endurance_reduce: globals.field("runningEnduranceReduce"),
                         sprinting_endurance_reduce: globals.field("sprintingEnduranceReduce"),
                         imobile_endurance_reduce: globals.field("imobileEnduranceReduce"),
+                        sitting_endurance_multiplier: globals.sitting_endurance_multiplier,
                         end_regen,
                     };
                     update_endurance(
@@ -3183,10 +3510,20 @@ impl PlayerController {
             if self.player.tree_trip_pending && !self.player.is_falling() {
                 self.request_tree_trip()?;
             }
+            // pushed to another square while turning to it: IsoPlayer.climbOverFence and the window actions look at the
+            // player's own square, find nothing to climb there and do nothing
+            let at = self.player.current_square;
+            self.state.fence.take_if(|f| at != Some(f.start));
+            if self
+                .state
+                .window
+                .take_if(|w| at != Some(w.span.start))
+                .is_some()
+            {
+                self.state.rope = None;
+                self.state.rope_exit = None;
+            }
             if let Some(fence) = self.state.fence.as_mut() {
-                if self.player.current_square != Some(fence.start) {
-                    return Err("low fence start square changed during facing wait".into());
-                }
                 self.player.base.set_forward_iso_direction(fence.dir)?;
                 let dir = self.player.base.forward_direction;
                 self.animation_player.set_target_direction(dir.x, dir.y);
@@ -3204,9 +3541,6 @@ impl PlayerController {
                 }
             }
             if let Some(w) = self.state.window.as_mut() {
-                if self.player.current_square != Some(w.span.start) {
-                    return Err("window start square changed during facing wait".into());
-                }
                 // faceThisObject's BarricadeAble branch faces N/W from the
                 // object's square and S/E from its opposite; climb's Lua
                 // faceDirection yields the same cardinal direction.
@@ -3735,7 +4069,7 @@ impl PlayerController {
                     rates.rope_here,
                     floor.min_floor_z,
                     factor,
-                    rand.ok_or("rope requires original RNG")?,
+                    rand.as_deref_mut().ok_or("rope requires original RNG")?,
                 )?;
             if let RopeStep::FinishedUp(exit) = step {
                 let (start, end) = self.state.rope_exit.ok_or("missing validated rope exit")?;
@@ -3798,13 +4132,22 @@ impl PlayerController {
         if matches!(self.state.ai, AiState::KnockedDown | AiState::OnGround) {
             self.state.reanimate_timer -= time.thirty_fps_multiplier;
         }
+        if self.state.ai == AiState::SitOnGround {
+            self.state
+                .sit_on_ground(self.player.pressed_movement == Some(true));
+        }
         if self.state.ai == AiState::ClimbWindow {
             self.climb_correction = Some(
                 self.state
                     .window
                     .as_mut()
                     .ok_or("missing climb window params")?
-                    .execute_climb(&mut self.player, time.thirty_fps_multiplier)?,
+                    .execute_climb(
+                        &mut self.player,
+                        time.thirty_fps_multiplier,
+                        &self.state.climb_zombies,
+                        rand,
+                    )?,
             );
         }
         self.input_prepared = true;
@@ -4196,7 +4539,7 @@ impl PlayerController {
         // IsoPlayer.allowsTwist and getShoulderTwistWeight: aim takes
         // precedence over sneak; even stationary aiming allows twist.
         self.animation_player.set_target_direction(dir.x, dir.y);
-        let twisting = pz_math::rad_to_deg(self.animation_player.target_twist_angle).abs() > 1.0;
+        let allows_twist = self.allows_twist();
         let shoulder_weight = if self.player.aiming {
             1.0
         } else if self.player.sneaking {
@@ -4204,11 +4547,8 @@ impl PlayerController {
         } else {
             0.75
         };
-        self.animation_player.update_forward_direction(
-            dir,
-            self.player.aiming || (twisting && !self.player.sneaking),
-            shoulder_weight,
-        );
+        self.animation_player
+            .update_forward_direction(dir, allows_twist, shoulder_weight);
         self.state
             .update_turning(&self.player, &self.animation_player, ctx);
         if ctx.update(&View {
@@ -4256,6 +4596,7 @@ impl PlayerController {
                         | AiState::KnockedDown
                         | AiState::OnGround
                         | AiState::ClimbFence
+                        | AiState::SitOnGround
                 )
             {
                 return Err(not_ported("getup outside collision reaction"));
@@ -4289,14 +4630,24 @@ impl PlayerController {
                         | "melee"
                         | "ranged"
                         | "shoveaim"
+                        | "emote"
+                        | "ext"
+                        | "sitext"
+                        | "shove"
+                        | "shovewithfirearm"
+                        | "shovewithhandgun"
                 )
             }) {
                 return Err(not_ported(&format!(
                     "player animation sublayers {children:?}"
                 )));
             }
-            let melee_child = children.iter().any(|s| s.eq_ignore_ascii_case("melee"));
-            let ranged_child = children.iter().any(|s| s.eq_ignore_ascii_case("ranged"));
+            let root_or_child = |name: &str| {
+                root.eq_ignore_ascii_case(name)
+                    || children.iter().any(|s| s.eq_ignore_ascii_case(name))
+            };
+            let melee_child = root_or_child("melee");
+            let ranged_child = root_or_child("ranged");
             if ranged_child {
                 let a = self
                     .state
@@ -4326,13 +4677,36 @@ impl PlayerController {
             } else if self.state.melee_attack.is_some_and(|a| a.entered) {
                 self.state.melee_attack = None;
             }
-            let shove_child = children.iter().any(|s| s.eq_ignore_ascii_case("shoveAim"));
+            // PlayerEmoteState, a sub-state of standing and walking
+            let emote_child = children.iter().any(|s| s.eq_ignore_ascii_case("emote"));
+            if emote_child != self.state.emote {
+                self.state.emote = emote_child;
+                if emote_child {
+                    let on = Some(SlotValue::Bool(true));
+                    self.state.set_shared("emoteplaying", on);
+                } else {
+                    self.state.set_shared("emoteplaying", None);
+                    self.state.set_shared("emote", None);
+                }
+            }
+            // PlayerExtState, a sub-state of standing and sitting
+            let ext_child = children
+                .iter()
+                .any(|s| s.eq_ignore_ascii_case("ext") || s.eq_ignore_ascii_case("sitext"));
+            if ext_child != self.state.ext {
+                self.state.ext = ext_child;
+                self.state.ext_serial += u32::from(ext_child);
+                let playing = ext_child.then_some(SlotValue::Bool(true));
+                self.state.set_shared("extplaying", playing);
+            }
+            let shove_child =
+                children.iter().any(|s| is_shove_state(s)) || root.eq_ignore_ascii_case("shoveAim");
             if shove_child {
                 let a = self
                     .state
                     .shove
                     .as_mut()
-                    .ok_or("aimed shove child without validated attack")?;
+                    .ok_or("shove child without validated attack")?;
                 if !a.entered {
                     // SwipeStatePlayer.enter
                     self.state.sound_cues.play("AttackShove");
@@ -4356,6 +4730,8 @@ impl PlayerController {
             self.state.change_ai(&mut self.player, ai);
             if old != ai {
                 match ai {
+                    // PlayerHitReactionState.enter: characterActions.getFirst().forceStop()
+                    AiState::HitReaction => self.state.force_stop_action = true,
                     AiState::ClimbRope | AiState::ClimbDownRope => {
                         let facts = self.rope_inputs()?;
                         let multiplier =
@@ -4380,6 +4756,11 @@ impl PlayerController {
                                 &mut self.player,
                                 self.globals.field("runningEnduranceReduce"),
                             );
+                    }
+                    // ClimbThroughWindowState.enter: the get up of an earlier fall
+                    AiState::ClimbWindow => {
+                        self.state.variables.remove("climbwindowgetupback");
+                        self.state.variables.remove("climbwindowgetupfront");
                     }
                     AiState::ClimbFence => {
                         self.state
@@ -4495,7 +4876,7 @@ impl PlayerController {
         self.animation_player.angle_twist_delta = movement_turn * twist;
         self.animation_player.max_twist_angle =
             (std::f64::consts::PI / 180.0) as f32 * self.state.max_twist;
-        let twisting = pz_math::rad_to_deg(self.animation_player.target_twist_angle).abs() > 1.0;
+        let allows_twist = self.allows_twist();
         let shoulder_weight = if self.player.aiming {
             1.0
         } else if self.player.sneaking {
@@ -4505,7 +4886,7 @@ impl PlayerController {
         };
         self.animation_player.update_forward_direction(
             self.player.base.forward_direction,
-            self.player.aiming || (twisting && !self.player.sneaking),
+            allows_twist,
             shoulder_weight,
         );
         {
@@ -4554,6 +4935,32 @@ impl PlayerController {
         Ok(())
     }
 
+    /// zombie.characters.IsoPlayer.allowsTwist: 3940-3948
+    fn allows_twist(&self) -> bool {
+        // isAttacking: attackType != NONE, which bare hands and firearms never leave
+        let attacking = self.state.melee_attack.is_some();
+        let performing_an_action = View {
+            player: &self.player,
+            state: &self.state,
+        }
+        .get_variable("IsPerformingAnAction")
+        .is_some_and(|v| matches!(v.value, SlotValue::Bool(true)));
+        if attacking
+            || self.state.knocked_down
+            || self.state.ai == AiState::GetUp
+            || performing_an_action
+        {
+            false
+        } else if self.player.aiming {
+            true
+        } else if self.player.sneaking {
+            false
+        } else {
+            // IsoGameCharacter.isTwisting
+            pz_math::rad_to_deg(self.animation_player.target_twist_angle).abs() > 1.0
+        }
+    }
+
     fn apply_skeleton_flips(&mut self) -> Result<(), String> {
         for (track, bone) in std::mem::take(&mut self.state.skeleton_flips) {
             let dir = self.player.base.forward_direction;
@@ -4594,9 +5001,76 @@ impl PlayerController {
     /// What the session's Lua asked of the fitness state.
     pub fn request_exercise(&mut self, request: super::exercise::ExerciseRequest) {
         self.state.exercise.take(request.set);
+        // NOT PORTED: petting, milking and shearing an animal; entering those states would stop the player
+        let animal = ["petanimal", "milkanimal", "shearanimal"];
+        let mut others = request.others;
+        others.retain(|(name, _)| !animal.contains(&name.as_str()));
+        self.state.session_variables.extend(others);
+        if let Some(hands) = request.hands {
+            self.state.hand_models = hands;
+        }
+        if let Some(models) = request.attached {
+            self.state.attached_models = models;
+        }
         if request.start {
             self.player.action_context.report_event("EventFitness");
         }
+        for event in request.reported {
+            // NOT PORTED: the states of the others the player's graph listens to (EventFishing, EventGetOnBed,
+            // EventSitOnFurniture). Entering one would stop the player, so they are left out.
+            let known = ["EventSitOnGround", "EventEmote", "EventDoExt"];
+            if known.iter().any(|k| event.eq_ignore_ascii_case(k)) {
+                self.player.action_context.report_event(&event);
+            }
+        }
+    }
+
+    /// PlayerEmoteState.execute: IsoPlayer.pressedCancelAction
+    pub fn cancel_emote(&mut self) {
+        if self.state.emote {
+            let off = Some(SlotValue::Bool(false));
+            self.state.set_shared("emoteplaying", off);
+        }
+    }
+
+    /// IsoPlayer.updateExt. NOT PORTED: the zombies in sight (the counter stays 0 here) and those that chase, which keep
+    /// the character's hands still.
+    fn update_ext(&mut self, multiplier: f32, rand: Option<&mut RandAbstract<Random>>) {
+        if self.player.sneaking || self.player.grappling {
+            return;
+        }
+        let still = self.animator.contains_any_idle_nodes() || self.state.sit_on_ground;
+        self.state.ext_update_count += multiplier / 0.8;
+        if !still {
+            self.state.ext_update_count = 0.0;
+        }
+        if self.state.ext_update_count <= 5000.0 {
+            return;
+        }
+        self.state.ext_update_count = 0.0;
+        let Some(rand) = rand else { return };
+        if self.player.stats.num_visible_zombies == 0 && rand.next_bool(3) && still {
+            let ext = super::player_fidget::on_idle_perform_fidgets(
+                &self.player.moodles,
+                &self.player.body_damage.body_parts,
+                self.state.sit_on_ground,
+                self.state.equipment_weapon.is_empty(),
+                rand,
+            );
+            self.state
+                .set_shared("ext", Some(SlotValue::String(Some(ext))));
+            self.player.action_context.report_event("EventDoExt");
+        }
+    }
+
+    /// The items attached to the body.
+    pub fn attached_models(&self) -> &[super::exercise::AttachedModel] {
+        &self.state.attached_models
+    }
+
+    /// The models the timed action in progress puts in the hands, in place of what they hold.
+    pub fn hand_models(&self) -> &super::exercise::HandModels {
+        &self.state.hand_models
     }
 
     /// What the fitness state and its animation did since the last call.
@@ -4605,6 +5079,9 @@ impl PlayerController {
             set: self.state.exercise.give(),
             events: std::mem::take(&mut self.state.exercise_events),
             state: self.player.action_context.get_current_state_name(),
+            force_stop: std::mem::take(&mut self.state.force_stop_action),
+            stop_actions: std::mem::take(&mut self.state.stop_actions),
+            others: std::mem::take(&mut self.state.shared_news),
         }
     }
 
@@ -4836,9 +5313,6 @@ impl PlayerController {
                 return Err("unsupported rope descent entry".into());
             }
             if exit == RopeExit::OpenWindow {
-                if self.player.stats.get(CharacterStat::Intoxication) > 0.0 {
-                    return Err(not_ported("intoxicated rope window traversal"));
-                }
                 let mut w = WindowAction::new(start, top, AiState::ClimbWindow)?;
                 w.span.to_rope = true;
                 self.state.window = Some(w);
@@ -4896,17 +5370,6 @@ impl PlayerController {
         {
             return Ok(false);
         }
-        if self.state.ai.is_collision_reaction()
-            || self.state.ai.is_window()
-            || self.state.fence.is_some()
-            || self.state.wall_climb.is_some()
-            || self.state.window.is_some()
-            || self.state.rope.is_some()
-        {
-            return Err(not_ported(
-                "sprint wall impact concurrent with active reaction/traversal",
-            ));
-        }
         self.state.collide_wall = true;
         self.state.last_collide_time = 70.0;
         self.player.action_context.report_event("collideWithWall");
@@ -4946,16 +5409,6 @@ impl PlayerController {
             || state.bumped_character == Some(facts.id)
         {
             return Ok(None);
-        }
-        if state.ai.is_window()
-            || state.window.is_some()
-            || state.fence.is_some()
-            || state.wall_climb.is_some()
-            || matches!(state.ai, AiState::CollideWall | AiState::GetUp)
-        {
-            return Err(not_ported(
-                "character bump concurrent with active traversal or other collision reaction",
-            ));
         }
         let was_bumped = !player.on_floor
             && (state.bumped_character.is_some() || facts.recent_bump || player.is_sprinting())
@@ -5020,15 +5473,6 @@ impl PlayerController {
         self.state.trip_tree = true;
         if self.frame_time.is_none() {
             return Err("tree trip outside movement frame".into());
-        }
-        if self.state.ai.is_collision_reaction()
-            || self.state.ai.is_window()
-            || self.state.window.is_some()
-            || self.state.fence.is_some()
-        {
-            return Err(not_ported(
-                "tree trip concurrent with active reaction/traversal",
-            ));
         }
         self.player.force_sprint = false;
         if self.state.bump_side.is_none() {
@@ -5239,10 +5683,6 @@ impl PlayerController {
         if self.state.window_mutation.is_some() || self.state.floor_glass_pickup.is_some() {
             return Err("previous adjacent action mutation not consumed".into());
         }
-        if kind == AiState::ClimbWindow && self.player.stats.get(CharacterStat::Intoxication) > 0.0
-        {
-            return Err(not_ported("intoxicated window traversal"));
-        }
         // Same stationary admission as the bounded fence path, without
         // installing a fence or changing its state machine.
         self.request_low_fence_climb(start, end)?;
@@ -5253,6 +5693,15 @@ impl PlayerController {
     /// The animation variable ClimbFenceStarted or ClimbWindowStarted: the climb owns the player.
     pub fn climbing_fence_or_window(&self) -> bool {
         matches!(self.state.ai, AiState::ClimbFence | AiState::ClimbWindow)
+    }
+    /// The two squares of the window the player is climbing through.
+    pub fn climb_window_squares(&self) -> Option<(Square, Square)> {
+        let w = self.state.window?;
+        (self.state.ai == AiState::ClimbWindow).then_some((w.span.start, w.span.end))
+    }
+    /// The zombies standing on those squares, in the order of the world's list.
+    pub fn set_climb_zombies(&mut self, zombies: Vec<ClimbZombie>) {
+        self.state.climb_zombies = zombies;
     }
     pub fn window_action_pending_or_active(&self) -> bool {
         self.state.window.is_some()
@@ -5324,28 +5773,13 @@ impl PlayerController {
         reaction: PlayerHitReaction,
         from_behind: bool,
     ) -> Result<(), String> {
-        if self.player.is_dead()
-            || self.player.on_floor
-            || self.player.is_falling()
-            || self.player.in_vehicle
-            || self.player.grappling
-            || self.player.asleep
-            || !matches!(
-                self.state.ai,
-                AiState::Idle
-                    | AiState::Movement
-                    | AiState::Aim
-                    | AiState::Strafe
-                    | AiState::Shove
-                    | AiState::Stomp
-                    | AiState::SlowIdleBlend
-                    | AiState::HitReaction
-            )
-        {
+        if self.player.in_vehicle || self.player.grappling || self.player.asleep {
             return Err(not_ported(
-                "zombie hit reaction outside ordinary living standing player",
+                "zombie hit reaction of a sleeping, driving or grappling player",
             ));
         }
+        // setHitReaction only sets the variable; each action state's own to_hitreaction transition decides when (an
+        // exercise, a get up, an open window: at once; a climb: after it)
         let reaction = if self.state.death_drag_down {
             PlayerHitReaction::EndDeath
         } else {
@@ -5358,15 +5792,82 @@ impl PlayerController {
         });
         // Cancel pending, not yet entered, timed adjacent operations. Their
         // scene owner must cancel the associated job before further mutation.
-        self.state.fence = None;
-        self.state.wall_climb = None;
-        self.state.rope = None;
-        self.state.rope_exit = None;
-        self.state.window = None;
+        // An entered one keeps its parameters until its state is left.
+        if self.state.ai != AiState::ClimbFence {
+            self.state.fence = None;
+        }
+        if self.state.ai != AiState::ClimbWall {
+            self.state.wall_climb = None;
+        }
+        if !self.state.ai.is_rope() {
+            self.state.rope = None;
+            self.state.rope_exit = None;
+        }
+        if !self.state.ai.is_window() {
+            self.state.window = None;
+        }
         self.state.inventory_action = None;
         self.state.firearm_request = None;
         self.state.firearm_action = None;
         Ok(())
+    }
+    /// zombie.characters.IsoGameCharacter.attackFromWindowsLunge(zombie), from the hit on (the caller tested the squares
+    /// and the zombie's hand): the player staggers or falls. `false` while the last lunge's timer runs.
+    pub fn receive_window_lunge(
+        &mut self,
+        from_behind: bool,
+        rand: &mut RandAbstract<Random>,
+    ) -> bool {
+        if self.state.lunge_fall_timer > 0.0 || self.player.in_vehicle {
+            return false;
+        }
+        self.state.lunge_fall_timer = 200.0;
+        self.player.aiming = false;
+        let p = &self.player;
+        let mut fall_chance = 30;
+        fall_chance += p.moodles.get_moodle_level(MoodleType::Drunk) * 3;
+        fall_chance += p.moodles.get_moodle_level(MoodleType::Endurance) * 3;
+        fall_chance += p.moodles.get_moodle_level(MoodleType::HeavyLoad) * 5;
+        fall_chance -= p.perk_level("Fitness") * 2;
+        fall_chance -= p.perk_level("Nimble");
+        let pain = p.body_damage.body_parts[7].get_additional_pain(true);
+        if pain > 20.0 {
+            fall_chance = (fall_chance as f32 + (pain - 20.0) / 10.0) as i32;
+        }
+        if p.has_trait("Clumsy") {
+            fall_chance += 10;
+        }
+        if p.has_trait("Graceful") {
+            fall_chance -= 10;
+        }
+        // the original tests VERY_UNDERWEIGHT twice
+        if p.has_trait("Very Underweight") {
+            fall_chance += 20;
+        }
+        if p.has_trait("Very Underweight") {
+            fall_chance += 10;
+        }
+        if p.has_trait("Obese") {
+            fall_chance -= 10;
+        }
+        if p.has_trait("Overweight") {
+            fall_chance -= 5;
+        }
+        fall_chance = fall_chance.max(5);
+        if self.state.bump_side.is_none() {
+            self.state.bump_staggered = true;
+        }
+        self.state.bump_side = Some(BumpSide::Stagger);
+        let fall = rand.next(100) < fall_chance;
+        self.state.bump_done = false;
+        self.state.bump_fall = fall;
+        self.state.bump_fall_type = if from_behind {
+            "pushedBehind"
+        } else {
+            "pushedFront"
+        };
+        self.player.action_context.report_event("wasBumped");
+        true
     }
     /// BodyDamage.AddRandomDamageFromZombie: replace the admitted reaction
     /// with EndDeath after the original crowd threshold is resolved. The
@@ -6083,11 +6584,11 @@ mod tests {
         p.set_resolved_position(10.8, 20.4, 0.0, Some(w.span.start));
         p.next_x = 10.9;
         p.next_y = 20.3;
-        let (current, next) = w.execute_climb(&mut p, 1.0).unwrap();
+        let (current, next) = w.execute_climb(&mut p, 1.0, &[], None).unwrap();
         assert!((current[0] - 10.75).abs() < 0.00001);
         assert_eq!(next, [current[0], 20.3]);
         w.span.started = true;
-        let (current, next) = w.execute_climb(&mut p, 1.0).unwrap();
+        let (current, next) = w.execute_climb(&mut p, 1.0, &[], None).unwrap();
         assert!((current[1] - 20.35).abs() < 0.00001);
         assert_eq!(current, next);
     }
@@ -6207,6 +6708,7 @@ mod tests {
                     ("FitnessSpeed", Some(SlotValue::Float(1.0))),
                 ],
                 start: true,
+                ..Default::default()
             });
             let (mut loops, mut clips) = (0, std::collections::BTreeSet::new());
             for _ in 0..450 {
@@ -6228,12 +6730,755 @@ mod tests {
                     ("ExerciseEnded", Some(SlotValue::Bool(true))),
                 ],
                 start: false,
+                ..Default::default()
             });
             for _ in 0..5 {
                 step(&mut c);
             }
             assert_eq!(c.exercise_news().state, "idle", "{exercise}");
             assert!(!c.player.ignore_movement);
+        }
+    }
+
+    /// Every timed action's animation of the installed game: what the session's Lua sets must play a clip of the
+    /// `actions` state over the body, tell the action its events, and stop with the action.
+    #[test]
+    #[ignore = "requires original game assets (PZ_ROOT)"]
+    fn real_player_asset_timed_actions() {
+        use crate::zombie::characters::exercise::ExerciseRequest;
+        let root = std::env::var_os("PZ_ROOT").expect("PZ_ROOT");
+        let root = std::path::Path::new(&root);
+        let fs = ZomboidFileSystem::init(root).unwrap();
+        let assets = PlayerLocomotionAssets::load(&fs).unwrap();
+        let time = PlayerFrameTime {
+            multiplier: 1.6,
+            thirty_fps_multiplier: 1.0,
+            real_seconds: 1.0 / 30.0,
+            animation_delta: 1.0 / 30.0,
+            delta_minutes_per_day: 1.0,
+            world_seconds: 0.0,
+        };
+        // every node that asks for a PerformingAction and for plain values only, with what it asks for
+        let mut nodes = Vec::new();
+        for file in std::fs::read_dir(root.join("media/AnimSets/player/actions")).unwrap() {
+            let path = file.unwrap().path();
+            let text = std::fs::read_to_string(&path).unwrap();
+            let field = |part: &str, tag: &str| {
+                let v = part.split(&format!("<{tag}>")).nth(1)?;
+                Some(v.split("</").next()?.trim().to_string())
+            };
+            let conditions: Option<Vec<_>> = text
+                .split("<m_Conditions")
+                .skip(1)
+                .map(|c| {
+                    let name = field(c, "m_Name")?.to_ascii_lowercase();
+                    let value = field(c, "m_Value");
+                    match field(c, "m_Type")?.as_str() {
+                        "STRING" => Some((name, SlotValue::String(value))),
+                        "BOOL" => Some((name, SlotValue::Bool(value? == "true"))),
+                        _ => None,
+                    }
+                })
+                .collect();
+            let wanted = conditions.unwrap_or_default();
+            if field(&text, "m_AnimName").is_some_and(|n| !n.is_empty())
+                && wanted.iter().any(|c| c.0 == "performingaction")
+            {
+                nodes.push((path.file_stem().unwrap().to_owned(), wanted));
+            }
+        }
+        assert!(nodes.len() > 100, "{}", nodes.len());
+        let mut rand = RandAbstract::new(Random::new(42));
+        let mut p = test_player(&mut rand);
+        p.set_resolved_position(10.5, 20.5, 0.0, Some((10, 20, 0)));
+        let mut c = PlayerController::new(p, &assets).unwrap();
+        let mut step = |c: &mut PlayerController| {
+            let rates = MovementRateInputs::default();
+            c.begin_tick(LocalPlayerInput::default(), &rates, time)
+                .unwrap();
+            c.finish_tick(time, false, &mut rand).unwrap();
+        };
+        let (mut still, mut events, mut clips) = (Vec::new(), 0, 0);
+        for (node, wanted) in &nodes {
+            let on = ("isperforminganaction".to_string(), SlotValue::Bool(true));
+            let mut others = wanted.clone();
+            others.push(on);
+            c.request_exercise(ExerciseRequest {
+                others: others.clone(),
+                ..Default::default()
+            });
+            let mut played = std::collections::BTreeSet::new();
+            for _ in 0..60 {
+                step(&mut c);
+                played.extend(c.active_window_aux_animations());
+                events += c.exercise_news().events.len();
+            }
+            clips += played.len();
+            if played.is_empty() {
+                still.push((node, wanted));
+            }
+            // BaseAction.stopTimedActionAnim: every variable is cleared
+            for (_, value) in &mut others {
+                *value = match value {
+                    SlotValue::Bool(_) => SlotValue::Bool(false),
+                    _ => SlotValue::String(Some(String::new())),
+                };
+            }
+            c.request_exercise(ExerciseRequest {
+                others,
+                ..Default::default()
+            });
+            for _ in 0..30 {
+                step(&mut c);
+            }
+            assert!(
+                c.active_window_aux_animations().is_empty(),
+                "{node:?} never ends"
+            );
+            assert_eq!(c.exercise_news().state, "idle", "{node:?}");
+        }
+        println!(
+            "{} nodes, {clips} clips, {events} events; still: {still:#?}",
+            nodes.len()
+        );
+        assert!(events > 0 && still.is_empty(), "{still:?}");
+    }
+
+    /// A fight with everything a player can do in it, at random: the controller must never give an error, because the
+    /// client stops the player for good on one (the original ignores an animation event no state listens to).
+    #[test]
+    #[ignore = "requires original game assets (PZ_ROOT)"]
+    fn real_player_asset_fight_never_stops() {
+        use crate::zombie::characters::exercise::ExerciseRequest;
+        let root = std::env::var_os("PZ_ROOT").expect("PZ_ROOT");
+        let fs = ZomboidFileSystem::init(std::path::Path::new(&root)).unwrap();
+        let assets = PlayerLocomotionAssets::load(&fs).unwrap();
+        let time = PlayerFrameTime {
+            multiplier: 1.6,
+            thirty_fps_multiplier: 1.0,
+            real_seconds: 1.0 / 30.0,
+            animation_delta: 1.0 / 30.0,
+            delta_minutes_per_day: 1.0,
+            world_seconds: 0.0,
+        };
+        let text = |v: &str| Some(SlotValue::String(Some(v.into())));
+        let mut errors = std::collections::BTreeMap::<String, (usize, u64, usize)>::new();
+        let mut states = std::collections::BTreeMap::<String, usize>::new();
+        for seed in 0..120u64 {
+            let mut dice = RandAbstract::new(Random::new(1000 + seed as i64));
+            let mut rand = RandAbstract::new(Random::new(seed as i64));
+            let mut p = test_player(&mut rand);
+            p.set_resolved_position(10.5, 20.5, 0.0, Some((10, 20, 0)));
+            let mut c = PlayerController::new(p, &assets).unwrap();
+            let mut input = LocalPlayerInput::default();
+            let mut exercising = 0;
+            let mut vault = false;
+            // a third of the players die of their wounds halfway, whatever they are doing
+            let die_at = if seed % 3 == 0 { 600 } else { usize::MAX };
+            for tick in 0..900usize {
+                if dice.next(25) == 0 {
+                    let mut way = || dice.next(3) as f32 - 1.0;
+                    input.move_vector = Vector2::new(way(), way());
+                    input.move_vector.normalize();
+                    input.run_button = dice.next(3) == 0;
+                    input.sprint_button = dice.next(6) == 0;
+                    input.crouch_button = dice.next(8) == 0;
+                    input.aim_button = dice.next(2) == 0;
+                    let a = dice.next(628) as f32 / 100.0;
+                    input.aim_vector = Vector2::new(a.cos(), a.sin());
+                }
+                if dice.next(60) == 0 && c.state.melee_attack.is_none() {
+                    c.state.equipment_weapon =
+                        ["", "1handed", "2handed", "knife", "handgun", "firearm"]
+                            [dice.next(6) as usize];
+                }
+                let floor_target = (dice.next(3) == 0).then_some(7);
+                if dice.next(12) == 0 {
+                    c.set_melee_request(Some(MeleeRequest {
+                        floor_target,
+                        item: 7,
+                        native_id: 123,
+                        base_speed: 1.0,
+                        skill: 0,
+                        speed_multiplier: 1.0,
+                        critical_chance: [None, Some(0.0), Some(100.0)][dice.next(3) as usize],
+                    }));
+                }
+                input.melee_pressed = dice.next(15) == 0;
+                if input.melee_pressed && dice.next(3) == 0 {
+                    c.set_stomp_request(Some(3));
+                }
+                if dice.next(80) == 0 {
+                    use PlayerHitReaction as R;
+                    let kinds = [
+                        R::Bite,
+                        R::BiteLeft,
+                        R::BiteRight,
+                        R::BiteDefended,
+                        R::CrawlerBite,
+                        R::CrawlerBiteLeft,
+                        R::CrawlerBiteRight,
+                    ];
+                    let from_behind = dice.next(3) == 0;
+                    let _ = c.request_hit_reaction(1, kinds[dice.next(7) as usize], from_behind);
+                }
+                if dice.next(150) == 0 {
+                    let actions = [
+                        "Eat",
+                        "Drink",
+                        "TakePills",
+                        "WearClothing",
+                        "EquipItem",
+                        "Loot",
+                        "Bandage",
+                        "Craft",
+                        "Reading",
+                        "Smoke",
+                        "AttachItem",
+                    ];
+                    c.set_inventory_action(Some((actions[dice.next(11) as usize], "Jacket")));
+                } else if dice.next(60) == 0 {
+                    c.set_inventory_action(None);
+                }
+                if dice.next(40) == 0 {
+                    let names = ["Eat", "Loot", "Read", "Bandage", "WearClothing", "Craft"];
+                    let name = names[dice.next(6) as usize].to_string();
+                    c.request_exercise(ExerciseRequest {
+                        others: vec![
+                            (
+                                "isperforminganaction".into(),
+                                SlotValue::Bool(dice.next(2) == 0),
+                            ),
+                            ("performingaction".into(), SlotValue::String(Some(name))),
+                        ],
+                        ..Default::default()
+                    });
+                }
+                if dice.next(80) == 0 {
+                    let event = ["EventSitOnGround", "EventEmote"][dice.next(2) as usize];
+                    let emote = ["shout", "wavehi", "surrender"][dice.next(3) as usize];
+                    c.request_exercise(ExerciseRequest {
+                        others: vec![
+                            ("emote".into(), SlotValue::String(Some(emote.into()))),
+                            ("emoteplaying".into(), SlotValue::Bool(true)),
+                        ],
+                        reported: vec![event.into()],
+                        ..Default::default()
+                    });
+                }
+                if dice.next(200) == 0 {
+                    let _ = c.receive_window_lunge(dice.next(2) == 0, &mut rand);
+                }
+                // traversals start as in the client, from a standstill or a run; the way there is the scene's
+                if let (Some(at), 0) = (c.player.current_square, dice.next(40)) {
+                    let to = (at.0, at.1 - 1, at.2);
+                    let _ = match dice.next(5) {
+                        0 => c.request_low_fence_climb(at, to),
+                        1 => c.request_window_toggle(at, to, dice.next(2) == 0),
+                        2 | 4 => c.request_open_window_climb(at, to),
+                        3 => c.request_window_smash(at, to),
+                        _ => Ok(()),
+                    };
+                    vault = true;
+                }
+                let _ = c.take_window_mutation();
+                if tick == die_at {
+                    c.player.base.health = 0.0;
+                    c.player.body_damage.overall_body_health = 0.0;
+                }
+                if exercising == 0 && dice.next(200) == 0 {
+                    let kinds = [
+                        "squats",
+                        "pushups",
+                        "situp",
+                        "burpees",
+                        "barbellcurl",
+                        "dumbbellpress",
+                        "bicepscurl",
+                    ];
+                    c.request_exercise(ExerciseRequest {
+                        set: vec![
+                            ("ExerciseType", text(kinds[dice.next(7) as usize])),
+                            ("FitnessSpeed", Some(SlotValue::Float(1.0))),
+                            ("FitnessStruggle", Some(SlotValue::Bool(dice.next(2) == 0))),
+                        ],
+                        start: true,
+                        ..Default::default()
+                    });
+                    exercising = 60 + dice.next(120);
+                } else if exercising > 0 {
+                    exercising -= 1;
+                    if exercising == 0 {
+                        c.request_exercise(ExerciseRequest {
+                            set: vec![
+                                ("FitnessFinished", text("true")),
+                                ("ExerciseEnded", Some(SlotValue::Bool(true))),
+                            ],
+                            start: false,
+                            ..Default::default()
+                        });
+                    }
+                }
+                let contact = (dice.next(20) == 0).then(|| {
+                    let m = &c.player.base.moving;
+                    CharacterContact {
+                        id: dice.next(5) as u64,
+                        x: m.x + 0.2,
+                        y: m.y + 0.1,
+                        from_behind: dice.next(2) == 0,
+                        npc_player: false,
+                        reanimated_grapple_only: false,
+                        recent_bump: dice.next(2) == 0,
+                    }
+                });
+                if dice.next(400) == 0 {
+                    let drunk = dice.next(2) as f32 * 90.0;
+                    c.player.stats.set(CharacterStat::Intoxication, drunk);
+                }
+                c.set_climb_zombies(
+                    c.climb_window_squares()
+                        .filter(|_| dice.next(30) == 0)
+                        .map(|(a, b)| ClimbZombie {
+                            square: [a, b][dice.next(2) as usize],
+                            attack_success: dice.next(2) == 0,
+                        })
+                        .into_iter()
+                        .collect(),
+                );
+                let tree = dice.next(30) == 0;
+                let wall = (dice.next(15) == 0).then(|| WallContact {
+                    north: true,
+                    south: true,
+                    east: true,
+                    west: true,
+                    wall_type: 15,
+                    ..Default::default()
+                });
+                let rates = MovementRateInputs {
+                    in_trees: tree,
+                    in_trees_no_bush: tree,
+                    ..Default::default()
+                };
+                let ticked = c
+                    .begin_tick_with_contacts(
+                        input,
+                        &rates,
+                        time,
+                        &mut rand,
+                        |_| Ok(()),
+                        |_, root| Ok((root, contact.into_iter().collect())),
+                    )
+                    .and_then(|(d, _)| {
+                        if let (true, Some(at)) =
+                            (std::mem::take(&mut vault), c.player.current_square)
+                        {
+                            c.request_auto_vault(at, (at.0, at.1 - 1, at.2))?;
+                        }
+                        c.apply_wall_contact(wall.unwrap_or_default())?;
+                        let m = &c.player.base.moving;
+                        let (x, y) = (m.x + d.x, m.y + d.y);
+                        c.player.set_resolved_position(
+                            x,
+                            y,
+                            0.0,
+                            Some((x.floor() as i32, y.floor() as i32, 0)),
+                        );
+                        c.finish_tick(time, false, &mut rand)
+                    });
+                if let Err(e) = ticked {
+                    let e = match (e.find(" tracks="), e.find("]: ")) {
+                        (Some(a), Some(b)) => {
+                            format!("{}{}", &e[..a], &e[e.rfind("]: ").unwrap_or(b) + 1..])
+                        }
+                        _ => e,
+                    };
+                    errors.entry(e).or_insert((0, seed, tick)).0 += 1;
+                    break;
+                }
+                *states.entry(c.action_state()).or_default() += 1;
+            }
+        }
+        println!("states {states:?}");
+        for (e, (n, seed, tick)) in &errors {
+            println!("{n} x (seed {seed}, tick {tick}) {e}");
+        }
+        assert!(
+            errors.is_empty(),
+            "{} kinds of error stop the player",
+            errors.len()
+        );
+    }
+
+    /// Sitting on the ground, eating there, getting up, and every gesture of the emote menu.
+    #[test]
+    #[ignore = "requires original game assets (PZ_ROOT)"]
+    fn real_player_asset_sitting_and_emotes() {
+        use crate::zombie::characters::exercise::ExerciseRequest;
+        let root = std::env::var_os("PZ_ROOT").expect("PZ_ROOT");
+        let fs = ZomboidFileSystem::init(std::path::Path::new(&root)).unwrap();
+        let assets = PlayerLocomotionAssets::load(&fs).unwrap();
+        let time = PlayerFrameTime {
+            multiplier: 1.6,
+            thirty_fps_multiplier: 1.0,
+            real_seconds: 1.0 / 30.0,
+            animation_delta: 1.0 / 30.0,
+            delta_minutes_per_day: 1.0,
+            world_seconds: 0.0,
+        };
+        let mut rand = RandAbstract::new(Random::new(42));
+        let mut p = test_player(&mut rand);
+        p.set_resolved_position(10.5, 20.5, 0.0, Some((10, 20, 0)));
+        let mut c = PlayerController::new(p, &assets).unwrap();
+        // the states and clips of `ticks` steps, and what the session was told
+        let mut run = |c: &mut PlayerController, ticks: usize, walk: bool| {
+            let (mut states, mut clips) = (Vec::<String>::new(), Vec::<String>::new());
+            let mut news = crate::zombie::characters::exercise::ExerciseNews::default();
+            for _ in 0..ticks {
+                let input = LocalPlayerInput {
+                    move_vector: Vector2::new(if walk { 1.0 } else { 0.0 }, 0.0),
+                    ..Default::default()
+                };
+                let d = c
+                    .begin_tick(input, &MovementRateInputs::default(), time)
+                    .unwrap();
+                let m = &c.player.base.moving;
+                let (x, y) = (m.x + d.x, m.y + d.y);
+                let at = Some((x.floor() as i32, y.floor() as i32, 0));
+                c.player.set_resolved_position(x, y, 0.0, at);
+                c.finish_tick(time, false, &mut rand).unwrap();
+                let state = c.action_state();
+                if states.last() != Some(&state) {
+                    states.push(state);
+                }
+                for track in c.animator.tracks() {
+                    if !clips.contains(&track.name) {
+                        clips.push(track.name.clone());
+                    }
+                }
+                let n = c.exercise_news();
+                news.stop_actions |= n.stop_actions;
+                news.others.extend(n.others);
+            }
+            (states, clips, news)
+        };
+        let text = |v: &str| SlotValue::String(Some(v.to_string()));
+        let on = Some(SlotValue::Bool(true));
+        run(&mut c, 10, false);
+        // the states without a port are not entered: the player goes on
+        for event in ["EventFishing", "EventGetOnBed", "EventSitOnFurniture"] {
+            c.request_exercise(ExerciseRequest {
+                reported: vec![event.into()],
+                ..Default::default()
+            });
+            assert_eq!(run(&mut c, 5, false).0, ["idle"], "{event}");
+        }
+        c.request_exercise(ExerciseRequest {
+            others: vec![("petanimal".into(), SlotValue::Bool(true))],
+            ..Default::default()
+        });
+        assert_eq!(run(&mut c, 5, false).0, ["idle"]);
+        c.request_exercise(ExerciseRequest {
+            reported: vec!["EventSitOnGround".into()],
+            ..Default::default()
+        });
+        let (states, clips, news) = run(&mut c, 120, false);
+        assert_eq!(states, ["sitonground", "sitonground-sitting"]);
+        assert!(clips.contains(&"Bob_SitGround_In".to_string()), "{clips:?}");
+        assert!(news.others.contains(&("sitonground".into(), on.clone())));
+        assert!(news.others.contains(&("sitgroundstarted".into(), on)));
+        // an action on the ground does not get the player up
+        let eat = |value: bool, name: &str| ExerciseRequest {
+            others: vec![
+                ("isperforminganaction".into(), SlotValue::Bool(value)),
+                ("performingaction".into(), text(name)),
+            ],
+            ..Default::default()
+        };
+        c.request_exercise(eat(true, "Eat"));
+        let (states, clips, _) = run(&mut c, 60, false);
+        assert_eq!(states, ["sitonground-sitting"], "{clips:?}");
+        c.request_exercise(eat(false, ""));
+        run(&mut c, 30, false);
+        // walking does, and drops the actions
+        let (states, clips, news) = run(&mut c, 120, true);
+        assert_eq!(states, ["getup", "movement"]);
+        assert!(
+            clips.iter().any(|c| c.starts_with("Bob_SitGround_Out")),
+            "{clips:?}"
+        );
+        assert!(news.stop_actions && news.others.contains(&("sitonground".into(), None)));
+        run(&mut c, 60, false);
+        // the gestures: each has a clip of its own over the standing body, and ends alone but the looped ones
+        for emote in [
+            "insult",
+            "stop",
+            "surrender",
+            "thumbsdown",
+            "followme",
+            "comehere",
+            "yes",
+            "no",
+            "shrug",
+            "undecided",
+            "ceasefire",
+            "signalok",
+            "moveout",
+            "freeze",
+            "followbehind",
+            "signalfire",
+            "comefront",
+            "saluteformal",
+            "salutecasual",
+            "shout",
+            "wavehi",
+            "wavehi02",
+            "wavebye",
+            "clap",
+            "clap02",
+            "thumbsup",
+            "thankyou",
+        ] {
+            c.request_exercise(ExerciseRequest {
+                others: vec![
+                    ("emote".into(), text(emote)),
+                    ("emoteplaying".into(), SlotValue::Bool(true)),
+                ],
+                reported: vec!["EventEmote".into()],
+                ..Default::default()
+            });
+            let (states, clips, news) = run(&mut c, 240, false);
+            assert_eq!(states, ["idle"], "{emote}");
+            assert!(
+                clips.iter().any(|c| !c.contains("Idle")),
+                "{emote}: {clips:?}"
+            );
+            let ended = news.others.contains(&("emoteplaying".into(), None));
+            let looped = matches!(emote, "surrender" | "clap" | "clap02");
+            assert_eq!(ended, !looped, "{emote}");
+            if looped {
+                c.cancel_emote();
+                let (_, _, news) = run(&mut c, 60, false);
+                let ended = news.others.contains(&("emoteplaying".into(), None));
+                assert!(ended, "{emote} cancelled");
+            }
+        }
+    }
+
+    /// Standing or sitting still for minutes, unarmed and with weapons: every fidget plays and ends.
+    #[test]
+    #[ignore = "requires original game assets (PZ_ROOT)"]
+    fn real_player_asset_idle_fidgets() {
+        use crate::zombie::characters::exercise::ExerciseRequest;
+        let root = std::env::var_os("PZ_ROOT").expect("PZ_ROOT");
+        let fs = ZomboidFileSystem::init(std::path::Path::new(&root)).unwrap();
+        let assets = PlayerLocomotionAssets::load(&fs).unwrap();
+        let time = PlayerFrameTime {
+            multiplier: 1.6,
+            thirty_fps_multiplier: 1.0,
+            real_seconds: 1.0 / 30.0,
+            animation_delta: 1.0 / 30.0,
+            delta_minutes_per_day: 1.0,
+            world_seconds: 0.0,
+        };
+        let mut rand = RandAbstract::new(Random::new(7));
+        for (weapon, sit) in [
+            ("", false),
+            ("", true),
+            ("1handed", false),
+            ("firearm", true),
+        ] {
+            let mut p = test_player(&mut rand);
+            p.set_resolved_position(10.5, 20.5, 0.0, Some((10, 20, 0)));
+            let mut c = PlayerController::new(p, &assets).unwrap();
+            c.state.equipment_weapon = weapon;
+            if sit {
+                c.request_exercise(ExerciseRequest {
+                    reported: vec!["EventSitOnGround".into()],
+                    ..Default::default()
+                });
+            }
+            let (mut started, mut ended, mut clips) = (0, 0, std::collections::BTreeSet::new());
+            for tick in 0..12000 {
+                if tick % 400 == 399 {
+                    // the wait of minutes, cut short
+                    c.state.ext_update_count = 5000.0;
+                }
+                let was = c.state.ext;
+                let rates = MovementRateInputs::default();
+                c.begin_tick_with_rng_and_auto_drink(
+                    LocalPlayerInput::default(),
+                    &rates,
+                    time,
+                    &mut rand,
+                    |_| Ok(()),
+                )
+                .unwrap();
+                c.finish_tick(time, false, &mut rand).unwrap();
+                started += usize::from(c.state.ext && !was);
+                ended += usize::from(!c.state.ext && was);
+                if c.state.ext {
+                    let id = *c.animator.sub_layer_ids().last().unwrap();
+                    let nodes = c.animator.layer(id).unwrap().get_live_anim_nodes().iter();
+                    clips.extend(nodes.map(|n| c.animator.node_anim_name(n)));
+                }
+            }
+            println!("{weapon:?} sitting={sit}: {started} started, {ended} ended, {clips:?}");
+            assert!(started >= 5 && started - ended <= 1 && clips.len() >= 2);
+        }
+    }
+
+    /// Climbing through a window: with nobody there the player lands on the other side; a zombie there pushes them back,
+    /// one that bites makes them fall, and a drunk can fall alone. The clips are those of AnimSets/player/climbwindow.
+    #[test]
+    #[ignore = "requires original game assets (PZ_ROOT)"]
+    fn real_player_asset_window_climb_outcomes() {
+        let root = std::env::var_os("PZ_ROOT").expect("PZ_ROOT");
+        let fs = ZomboidFileSystem::init(std::path::Path::new(&root)).unwrap();
+        let assets = PlayerLocomotionAssets::load(&fs).unwrap();
+        let time = PlayerFrameTime {
+            multiplier: 1.6,
+            thirty_fps_multiplier: 1.0,
+            real_seconds: 1.0 / 30.0,
+            animation_delta: 1.0 / 30.0,
+            delta_minutes_per_day: 1.0,
+            world_seconds: 0.0,
+        };
+        let (start, end) = ((10, 20, 0), (10, 19, 0));
+        let mut seen = std::collections::BTreeMap::<&str, usize>::new();
+        // (zombie: its square and whether it bites; drunk; the outcomes that can come of it)
+        for (zombie, drunk, outcomes) in [
+            (None, false, &["success"][..]),
+            (Some((end, false)), false, &["back", "fallback"][..]),
+            (Some((end, true)), false, &["fallback"][..]),
+            (Some((start, true)), false, &["fallfront"][..]),
+            (None, true, &["success", "fallback", "fallfront"][..]),
+        ] {
+            for seed in 0..20 {
+                let mut rand = RandAbstract::new(Random::new(seed));
+                let mut p = test_player(&mut rand);
+                p.set_resolved_position(10.5, 20.3, 0.0, Some(start));
+                if drunk {
+                    p.stats.set(CharacterStat::Intoxication, 100.0);
+                }
+                let mut c = PlayerController::new(p, &assets).unwrap();
+                let (mut outcome, mut clips, mut climbed) = ("", Vec::new(), false);
+                for tick in 0..400 {
+                    if tick == 5 {
+                        c.request_open_window_climb(start, end).unwrap();
+                    }
+                    c.set_climb_zombies(
+                        zombie
+                            .iter()
+                            .map(|&(square, attack_success)| ClimbZombie {
+                                square,
+                                attack_success,
+                            })
+                            .collect(),
+                    );
+                    let (d, _) = c
+                        .begin_tick_with_contacts(
+                            LocalPlayerInput::default(),
+                            &MovementRateInputs::default(),
+                            time,
+                            &mut rand,
+                            |_| Ok(()),
+                            |_, root| Ok((root, Vec::new())),
+                        )
+                        .unwrap();
+                    let (mut x, mut y) =
+                        (c.player.base.moving.x + d.x, c.player.base.moving.y + d.y);
+                    if let Some((_, next)) = c.climb_movement_correction() {
+                        (x, y) = (next[0], next[1]);
+                    }
+                    let at = Some((x.floor() as i32, y.floor() as i32, 0));
+                    c.player.set_resolved_position(x, y, 0.0, at);
+                    c.finish_tick(time, false, &mut rand).unwrap();
+                    if c.action_state() == "climbwindow" {
+                        climbed = true;
+                        if let Some(w) = c.state.window {
+                            outcome = w.climb_outcome();
+                        }
+                        for track in c.animator.tracks() {
+                            if !clips.contains(&track.name) {
+                                clips.push(track.name.clone());
+                            }
+                        }
+                    }
+                }
+                assert!(climbed && outcomes.contains(&outcome), "{outcome}");
+                *seen.entry(outcome).or_default() += 1;
+                assert_eq!(c.action_state(), "idle", "{outcome} never ends");
+                let clip = |name: &str| clips.iter().any(|c| c.eq_ignore_ascii_case(name));
+                for (name, of) in [
+                    ("Bob_ClimbWindowEnd", "success"),
+                    ("Bob_ClimbWindowBack", "back"),
+                    ("Bob_ClimbWindowBackFall", "fallback"),
+                    ("Bob_ClimbWindowBackFall_GetUp", "fallback"),
+                    ("Bob_ClimbWindowEnd_Fall", "fallfront"),
+                    ("Bob_GetUp_Front", "fallfront"),
+                ] {
+                    assert_eq!(clip(name), of == outcome, "{name} in {outcome}: {clips:?}");
+                }
+                let other_side = matches!(outcome, "success" | "fallfront");
+                // the window is the edge y = 20; a fall back can roll further than the start square
+                let y = c.player.base.moving.y;
+                assert_eq!(y < 20.0, other_side, "{outcome} ends at {y}");
+            }
+        }
+        println!("{seen:?}");
+        assert_eq!(seen.len(), 4, "{seen:?}");
+    }
+
+    /// The torso twist left after aiming to a side and letting the aim key go, standing still. The expected numbers were
+    /// printed by the original classes (tests/original_probe/LeftoverTwistProbe.java): up to 15 degrees the twist stays
+    /// and is still applied to the spine, and the head past the vertical in Bob_Burpees then turns the spine around for
+    /// some frames, in the original too (oracle case `exercisepose`).
+    #[test]
+    #[ignore = "requires original game assets (PZ_ROOT)"]
+    fn real_player_asset_leftover_twist() {
+        let root = std::env::var_os("PZ_ROOT").expect("PZ_ROOT");
+        let fs = ZomboidFileSystem::init(std::path::Path::new(&root)).unwrap();
+        let assets = PlayerLocomotionAssets::load(&fs).unwrap();
+        let time = PlayerFrameTime {
+            multiplier: 1.6,
+            thirty_fps_multiplier: 1.0,
+            real_seconds: 1.0 / 30.0,
+            animation_delta: 1.0 / 30.0,
+            delta_minutes_per_day: 1.0,
+            world_seconds: 0.0,
+        };
+        for (degrees, released) in [
+            (5.0f32, 5.0f32),
+            (10.0, 10.0),
+            (15.0, 15.0),
+            (20.0, 0.0),
+            (40.0, 0.0),
+        ] {
+            let mut rand = RandAbstract::new(Random::new(42));
+            let mut p = test_player(&mut rand);
+            p.set_resolved_position(10.5, 20.5, 0.0, Some((10, 20, 0)));
+            let mut c = PlayerController::new(p, &assets).unwrap();
+            let a = c.animation_player.angle + degrees.to_radians();
+            let aim = Vector2::new(a.cos(), a.sin());
+            for (aim, twist) in [(Some(aim), degrees), (None, released)] {
+                let input = LocalPlayerInput {
+                    aim_vector: aim.unwrap_or_default(),
+                    aim_button: aim.is_some(),
+                    ..Default::default()
+                };
+                for _ in 0..60 {
+                    c.begin_tick(input, &MovementRateInputs::default(), time)
+                        .unwrap();
+                    c.finish_tick(time, false, &mut rand).unwrap();
+                }
+                // the probe runs no action graph, whose turning state brings the body round while the aim is far off
+                if aim.is_some() && degrees > 15.0 {
+                    continue;
+                }
+                let now = c.animation_player.target_twist_angle.to_degrees();
+                assert!((now - twist).abs() < 0.01, "{degrees} {aim:?}: {now}");
+                assert_eq!(c.allows_twist(), twist != 0.0, "{degrees} {aim:?}");
+            }
         }
     }
 

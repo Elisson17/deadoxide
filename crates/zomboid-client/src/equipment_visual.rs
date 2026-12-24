@@ -356,19 +356,40 @@ impl EquipmentAssetLoader {
             .get(item.script)
             .ok_or("held item script missing")?;
         let name = held_model_name(script, item.model_index)?;
-        let module = scripts
-            .get_module(&script.module)
-            .ok_or("weapon module missing")?;
+        self.load_named_held(scripts, &script.module, name, hand)
+    }
+
+    /// The model script `name` as `module` sees it, in a hand.
+    pub fn load_named_held(
+        &self,
+        scripts: &ScriptManager,
+        module: &str,
+        name: &str,
+        hand: Hand,
+    ) -> Result<EquipmentVisual, String> {
+        self.load_named_attached(scripts, module, name, hand.bone())
+    }
+
+    /// The model script `name` as `module` sees it, at an attachment of the body (`rifle_back`, `belt_left`) or at a
+    /// hand's bone.
+    pub fn load_named_attached(
+        &self,
+        scripts: &ScriptManager,
+        module: &str,
+        name: &str,
+        place: &str,
+    ) -> Result<EquipmentVisual, String> {
+        let at = scripts.get_module(module).ok_or("weapon module missing")?;
         let full = scripts
-            .resolve_model_script(module, Some(name))
-            .ok_or_else(|| format!("{}: weapon model {name} unresolved", script.full_name()))?;
+            .resolve_model_script(at, Some(name))
+            .ok_or_else(|| format!("{module}: held model {name} unresolved"))?;
         let model = scripts
             .models
             .iter()
             .flatten()
             .find(|m| m.get_full_type() == full)
-            .ok_or_else(|| format!("{}: model script {full} unavailable", script.full_name()))?;
-        self.load_held(model, hand)
+            .ok_or_else(|| format!("{module}: model script {full} unavailable"))?;
+        self.load_held(model, place)
     }
 
     fn model_scripts(root: &Path) -> Result<Arc<ModelScripts>, String> {
@@ -472,7 +493,7 @@ impl EquipmentAssetLoader {
 
     /// The caller must supply the resolved original ModelScript, not a UI
     /// icon or WorldStaticModel. Only the ordinary basicEffect static path.
-    pub fn load_held(&self, model: &ModelScript, hand: Hand) -> Result<EquipmentVisual, String> {
+    pub fn load_held(&self, model: &ModelScript, place: &str) -> Result<EquipmentVisual, String> {
         if !model.enabled
             || !model.is_static
             || !model.scale.is_finite()
@@ -511,12 +532,12 @@ impl EquipmentAssetLoader {
         // Body attachment overrides the implicit Prop bone. The held item's
         // self attachment (if present) is multiplied, not inverted: original
         // invertAttachmentSelfTransform defaults to false.
-        let parent = self.named_attachment(&self.body, hand.bone())?;
-        let self_attachment = self.named_attachment(&model.get_full_type(), hand.bone())?;
+        let parent = self.named_attachment(&self.body, place)?;
+        let self_attachment = self.named_attachment(&model.get_full_type(), place)?;
         let bone = parent
             .as_ref()
             .and_then(|a| a.bone.clone())
-            .unwrap_or_else(|| hand.bone().to_owned());
+            .unwrap_or_else(|| place.to_owned());
         let mut local = parent.map_or_else(Matrix4f::new, |a| a.matrix);
         if let Some(a) = self_attachment {
             local = compose(&local, &a.matrix);
@@ -839,6 +860,61 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The food, books and tools the timed actions put in the hands: how many of the game's items with a static model
+    /// can be drawn.
+    #[test]
+    #[ignore = "requires installed original game assets"]
+    fn actual_static_models_in_the_hand() {
+        let root = PathBuf::from(std::env::var("PZ_ROOT").expect("game root"));
+        let loader = EquipmentAssetLoader::new(&root, false).unwrap();
+        let manager = ScriptManager::load(&root).unwrap();
+        let mut names = std::collections::BTreeSet::new();
+        for script in &manager.items {
+            if let Some(Value::Str(Some(name))) = script.get("staticModel") {
+                names.insert(name.clone());
+            }
+        }
+        for name in ["PaintBrush", "MapInHand", "GunMagazine", "BleachBottle"] {
+            names.insert(name.to_string());
+        }
+        let mut bad = std::collections::BTreeMap::<String, Vec<String>>::new();
+        for name in &names {
+            if let Err(e) = loader.load_named_held(&manager, "Base", name, Hand::Secondary) {
+                let short = e.split([':', '/']).next().unwrap_or("").replace(name, "*");
+                bad.entry(short).or_default().push(format!("{name}: {e}"));
+            }
+        }
+        for (why, list) in &bad {
+            println!("{} x {why}: {:?}", list.len(), &list[..list.len().min(4)]);
+        }
+        let failed: usize = bad.values().map(Vec::len).sum();
+        println!("{} models, {failed} not drawn", names.len());
+        assert!(names.len() > 500 && failed * 50 < names.len(), "{failed}");
+        // every place of the hotbar is on the body: the bone of its attachment, not a bone of its own name
+        let text =
+            std::fs::read_to_string(root.join("media/lua/shared/NPCs/AttachedLocations.lua"));
+        let text = text.unwrap();
+        let places: Vec<&str> = text
+            .lines()
+            .skip_while(|l| !l.contains("getGroup(\"Human\")"))
+            .filter(|l| !l.trim_start().starts_with("--"))
+            .filter_map(|l| l.split("setAttachmentName(\"").nth(1)?.split('"').next())
+            .collect();
+        let mut missing = Vec::new();
+        for place in &places {
+            let v = loader.load_named_attached(&manager, "Base", "BaseballBat", place);
+            match v.map(|v| v.binding) {
+                Ok(EquipmentBinding::Rigid(b)) if b.bone != *place => {}
+                _ => missing.push(*place),
+            }
+        }
+        println!(
+            "{} places, without one on the body: {missing:?}",
+            places.len()
+        );
+        assert!(places.len() > 40 && missing.is_empty());
     }
 
     #[test]

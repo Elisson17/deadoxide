@@ -21,7 +21,7 @@ pub fn playerendurance(root: &Path) -> Result<String, String> {
     let idle = globals.field("imobileEnduranceReduce");
     let mut out = String::new();
     let _ = writeln!(out, "GLOBALS {:x} {:x} {:x}", run.to_bits(), sprint.to_bits(), idle.to_bits());
-    for n in 0..92 {
+    for n in 0..97 {
         let (mut fitness, mut mask, mut heavy, mut end, mut hyper, mut regen) = (5,0,0,0,0,3);
         let (mut moving, mut running, mut sprinting, mut sneaking) = (false,false,false,false);
         let (mut fatigue, mut lipids, mut proteins, mut multiplier, mut before) = (0.25f32,0.0f32,0.0f32,1.0f32,0.5f32);
@@ -52,6 +52,12 @@ pub fn playerendurance(root: &Path) -> Result<String, String> {
             89 => running = true,
             90 => moving = true,
             91 => { moving = true; sprinting = true; sneaking = true; heavy=4; hyper=4; mask=5; }
+            // sitting on the ground
+            92 => {}
+            93 => fatigue=0.9,
+            94 => { heavy=4; multiplier=3.; }
+            95 => { mask=5; regen=1; }
+            96 => before=0.99999,
             _ => unreachable!(),
         }
         let speed = if moving && n!=90 { 0.05 } else { 0.0 };
@@ -73,9 +79,9 @@ pub fn playerendurance(root: &Path) -> Result<String, String> {
         sprinting &= end<2;
         let facts=EnduranceInputs {
             current_speed:speed, running, sprinting, player_moving:moving, sneaking,
-            dragging_corpse:false, sitting:false, resting:false, in_vehicle:false,
+            dragging_corpse:false, sitting:n>=92, resting:false, in_vehicle:false,
             is_animal:false,game_client:false,game_server:false,fitness_level:fitness,multiplier,
-            running_endurance_reduce:run,sprinting_endurance_reduce:sprint,imobile_endurance_reduce:idle,end_regen:regen,
+            running_endurance_reduce:run,sprinting_endurance_reduce:sprint,imobile_endurance_reduce:idle,sitting_endurance_multiplier:globals.sitting_endurance_multiplier,end_regen:regen,
         };
         let input=format!("END {n} {fitness} {mask} {heavy} {end} {hyper} {regen} {} {} {} {} {} {} {} {} {} {} {} {} {}",
             moving as u8,running as u8,sprinting as u8,sneaking as u8,f(speed),

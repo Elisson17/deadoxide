@@ -2047,6 +2047,9 @@ fn the_mouse_opens_doors_and_drags_items() {
     let mut now = 200;
     let mut state = String::from("idle");
     let mut requests = Vec::new();
+    // the animation variables of the timed actions, as the simulated player is told them
+    let told = std::cell::RefCell::new(std::collections::BTreeMap::new());
+    let hands = std::cell::RefCell::new(None);
     // `n` frames with the mouse at MX, MY of the script
     let mut frames = |s: &mut MenuSession, n: i32, down: bool| {
         let at =
@@ -2060,6 +2063,10 @@ fn the_mouse_opens_doors_and_drags_items() {
             now += 33;
             s.make_speed_controls();
             let asked = s.take_exercise().unwrap_or_default();
+            told.borrow_mut().extend(asked.others);
+            if let Some(h) = asked.hands {
+                *hands.borrow_mut() = h;
+            }
             if asked.start {
                 state = "fitness".into();
             }
@@ -2073,6 +2080,8 @@ fn the_mouse_opens_doors_and_drags_items() {
                     .into_iter()
                     .collect(),
                 set: Vec::new(),
+                force_stop: false,
+                ..Default::default()
             };
             s.follow_exercise(news).expect("the exercise");
             let buttons = [down, false, false, false, false, false, false, false];
@@ -2210,5 +2219,71 @@ fn the_mouse_opens_doors_and_drags_items() {
         "assert(first() == nil and p:getFitness():getCurrentExe() == nil, 'still exercising')",
     )
     .expect("the exercise stops");
+    // a zombie's hit stops it as well (PlayerHitReactionState.enter), without the player asking
+    s.run_lua("UI.selectedExe = 'pushups' UI:selectedNewExercise() UI:onClick(UI.ok)")
+        .expect("push-ups again");
+    frames(&mut s, 20, false);
+    s.run_lua("assert(first().Type == 'ISFitnessAction')")
+        .expect("exercising again");
+    s.follow_exercise(ExerciseNews {
+        state: "hitreaction".into(),
+        force_stop: true,
+        ..Default::default()
+    })
+    .expect("the hit");
+    frames(&mut s, 6, false);
+    s.run_lua(
+        "assert(first() == nil and p:getFitness():getCurrentExe() == nil, 'still exercising')",
+    )
+    .expect("the hit stops the exercise");
+
+    // eating: its animation reaches the simulated player, and ends with it
+    s.run_lua(
+        "local a = instanceItem('Base.Apple') p:getInventory():AddItem(a)
+         ISTimedActionQueue.add(ISEatFoodAction:new(p, a, 1))",
+    )
+    .expect("an apple");
+    frames(&mut s, 20, false);
+    let text = |k: &str| told.borrow().get(k).map(|v| format!("{v:?}"));
+    assert_eq!(
+        text("isperforminganaction").as_deref(),
+        Some("Bool(true)"),
+        "{told:?}"
+    );
+    assert_eq!(
+        text("performingaction").as_deref(),
+        Some("String(Some(\"Eat\"))")
+    );
+    let apple = Some([None, Some("Base.Apple_Ground".to_string())]);
+    assert_eq!(*hands.borrow(), apple, "the apple is in the hand");
+    s.run_lua("ISTimedActionQueue.clear(p)")
+        .expect("stop eating");
+    frames(&mut s, 6, false);
+    assert_eq!(text("isperforminganaction").as_deref(), Some("Bool(false)"));
+    assert_eq!(*hands.borrow(), None, "the hands are the player's again");
+    // an item on the back reaches the simulated player once
+    s.run_lua("local a = p:getInventory():AddItem('Base.BaseballBat') p:setAttachedItem('Big Weapon On Back', a)")
+        .expect("attach");
+    let on_back = vec![("BaseballBat".to_string(), "big_w_back".to_string())];
+    let told = s.take_exercise().and_then(|r| r.attached);
+    assert_eq!(told, Some(on_back));
+    assert_eq!(s.take_exercise().and_then(|r| r.attached), None);
+    // a gesture and sitting down reach the simulated player, whose state tells the session back
+    s.run_lua(
+        "p:playEmote('shout') p:reportEvent('EventSitOnGround') assert(not p:isSitOnGround())",
+    )
+    .expect("emote");
+    let asked = s.take_exercise().expect("asked");
+    assert_eq!(asked.reported, ["EventEmote", "EventSitOnGround"]);
+    for sitting in [true, false] {
+        let on = sitting.then_some(zomboid_engine::zombie::core::skinnedmodel::advancedanimation::animation_variable_source::SlotValue::Bool(true));
+        s.follow_exercise(ExerciseNews {
+            others: vec![("sitonground".into(), on)],
+            ..Default::default()
+        })
+        .expect("news");
+        s.run_lua(&format!("assert(p:isSitOnGround() == {sitting})"))
+            .expect("sitting");
+    }
     let _ = std::fs::remove_dir_all(&cache);
 }

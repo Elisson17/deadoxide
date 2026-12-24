@@ -1260,6 +1260,33 @@ impl DesktopPlayer {
         }
     }
 
+    /// The standing zombies on the two squares of the window the player climbs through.
+    pub(super) fn climb_zombies(
+        &self,
+    ) -> Vec<zomboid_engine::zombie::characters::player_controller::ClimbZombie> {
+        let Some((start, end)) = self.controller.climb_window_squares() else {
+            return Vec::new();
+        };
+        let mut found = Vec::new();
+        for a in self.combat.actors.iter().flatten() {
+            let m = &a.character.moving;
+            let square = (m.x.floor() as i32, m.y.floor() as i32, m.z.floor() as i32);
+            if (square == start || square == end)
+                && !a.on_floor
+                && !a.sp.sit_against_wall
+                && !a.is_dead()
+            {
+                found.push(
+                    zomboid_engine::zombie::characters::player_controller::ClimbZombie {
+                        square,
+                        attack_success: a.sp.attack_outcome == "success",
+                    },
+                );
+            }
+        }
+        found
+    }
+
     fn surrounding_attackers(&self, include_crawlers: bool) -> i32 {
         let p = self.collision.position();
         self.combat
@@ -1281,6 +1308,39 @@ impl DesktopPlayer {
             .count() as i32
     }
 
+    /// IsoGameCharacter.attackFromWindowsLunge: a zombie landing from a fence or window knocks the player
+    fn receive_window_lunge(
+        &mut self,
+        id: usize,
+        c: &zomboid_engine::zombie::ai::states::attack_state::ZombieAttackContact,
+    ) -> Result<(), String> {
+        let behind = self.contact_is_behind(c);
+        if self.controller.receive_window_lunge(behind, &mut self.rng) {
+            if let (Some(actor), Some(world)) = (
+                self.combat.actors.get_mut(id).and_then(Option::as_mut),
+                self.combat.world.as_mut(),
+            ) {
+                actor.play_live_sound(world, "ZombieCrawlLungeHit")?;
+            }
+        }
+        Ok(())
+    }
+
+    /// IsoMovingObject.isBehind(player) of the zombie at the contact's position
+    fn contact_is_behind(
+        &self,
+        c: &zomboid_engine::zombie::ai::states::attack_state::ZombieAttackContact,
+    ) -> bool {
+        let pos = self.collision.position();
+        let forward = self.controller.player.base.forward_direction;
+        let mut d = zomboid_engine::zombie::iso::vector2::Vector2::new(
+            pos.x - c.position[0],
+            pos.y - c.position[1],
+        );
+        d.normalize();
+        d.x * forward.x + d.y * forward.y > 0.6
+    }
+
     fn receive_zombie_contact(
         &mut self,
         scene: &Scene,
@@ -1297,14 +1357,7 @@ impl DesktopPlayer {
             [forward.x, forward.y],
             [c.position[0], c.position[1]],
         );
-        let behind = {
-            let mut d = zomboid_engine::zombie::iso::vector2::Vector2::new(
-                pos.x - c.position[0],
-                pos.y - c.position[1],
-            );
-            d.normalize();
-            d.x * forward.x + d.y * forward.y > 0.6
-        };
+        let behind = self.contact_is_behind(&c);
         let skill = self
             .equipped_melee(scene)
             .map_or(0, |(_, _, _, _, w)| p.perk_level(w.skill_perk()));
@@ -2583,6 +2636,7 @@ impl DesktopPlayer {
         let mut could_seen = false;
         let mut contacts = Vec::new();
         let mut defenses = Vec::new();
+        let mut lunges = Vec::new();
         self.combat.sim_profile.combat_setup_ms =
             elapsed(setup_start) - self.combat.sim_profile.path_service_ms;
         for (id, (slot, marker)) in self
@@ -2822,6 +2876,12 @@ impl DesktopPlayer {
                         .into_iter()
                         .map(|c| (id, c)),
                 );
+                lunges.extend(
+                    actor
+                        .take_player_lunge_contacts()
+                        .into_iter()
+                        .map(|c| (id, c)),
+                );
                 contacts.extend(
                     actor
                         .take_player_attack_contacts()
@@ -2884,6 +2944,9 @@ impl DesktopPlayer {
         self.combat.sim_profile.los_queries = los_queries.get();
         self.combat.sim_profile.los_hits = los_hits.get();
         let contacts_start = timer();
+        for (id, c) in lunges {
+            self.receive_window_lunge(id, &c)?;
+        }
         for (defense, events) in [(true, defenses), (false, contacts)] {
             for (id, c) in events {
                 if self.combat.suspended.contains(&id) {
@@ -3192,6 +3255,152 @@ mod live_tests {
         Err(format!(
             "no admitted sound path after real footstep events (emitted={emitted})"
         ))
+    }
+
+    /// Fights against six zombies with everything the player can do in one. Whatever happens, no zombie may stop for
+    /// good (`suspended`: its animation freezes) and the player's own tick may not fail (the player freezes).
+    #[test]
+    #[ignore = "requires the installed game (PZ_ROOT)"]
+    fn real_live_fight_never_freezes_anyone() -> Result<(), String> {
+        fight_never_freezes(8282.5, 11670.5, 0..12, |i| {
+            let a = i as f32 * 1.047;
+            (3.0 * a.cos(), 3.0 * a.sin())
+        })
+        .map(|_| ())
+    }
+
+    /// The same with the zombies behind a fence: they climb it, are hit on it and land on the player.
+    #[test]
+    #[ignore = "requires the installed game (PZ_ROOT)"]
+    fn real_live_fight_over_a_fence_never_freezes_anyone() -> Result<(), String> {
+        let states = fight_never_freezes(8280.5, 11683.6, 0..8, |i| (0.6 * i as f32 - 1.5, 1.9))?;
+        assert!(states.contains_key("Some(ClimbFence)"), "{states:?}");
+        assert!(states.contains_key("bumped"), "{states:?}");
+        Ok(())
+    }
+
+    fn fight_never_freezes(
+        x: f32,
+        y: f32,
+        rounds: std::ops::Range<u64>,
+        place: fn(i32) -> (f32, f32),
+    ) -> Result<std::collections::BTreeMap<String, usize>, String> {
+        use zomboid_engine::{
+            java::Random,
+            zombie::{
+                characters::exercise::ExerciseRequest,
+                core::{
+                    random::rand_abstract::RandAbstract,
+                    skinnedmodel::advancedanimation::animation_variable_source::SlotValue,
+                },
+                iso::vector2::Vector2,
+            },
+        };
+        let _ = env_logger::builder()
+            .is_test(true)
+            .filter_level(log::LevelFilter::Warn)
+            .try_init();
+        let root = std::path::PathBuf::from(std::env::var_os("PZ_ROOT").ok_or("PZ_ROOT")?);
+        let mut scene = zomboid_scene::scene::load_streaming(&root, None, x, y, 2, false)
+            .map_err(|e| e.to_string())?;
+        let mut frozen = Vec::new();
+        let mut states = std::collections::BTreeMap::<String, usize>::new();
+        let mut bites = 0;
+        for round in rounds {
+            let mut dice = RandAbstract::new(Random::new(round as i64));
+            let spawn = Player { x, y, z: 0 };
+            let mut p = DesktopPlayer::new(&root, &scene, spawn, None)?;
+            let mut clock = p.fresh_world_clock()?;
+            if round % 3 != 0 {
+                p.configure_combat_demo(&scene, Some(&clock), round % 3 == 1, true)?;
+            }
+            let mut zombies: Vec<_> = (0..6)
+                .map(|i| {
+                    let (dx, dy) = place(i);
+                    Zombie::new(x + dx, y + dy, 0, i as f32)
+                })
+                .filter(|z| scene.current_square(z.x, z.y, 0.0).is_some())
+                .collect();
+            p.init_live_zombies(&scene, &mut zombies, Some(&clock), None)?;
+            let (mut plan, mut keys) = (0, [false; 4]);
+            for tick in 0..900 {
+                clock.advance(false);
+                let player = &mut p.controller.player;
+                if player.is_dead() {
+                    break;
+                }
+                if player.body_damage.overall_body_health < 60.0 {
+                    for part in &mut player.body_damage.body_parts {
+                        part.restore_to_full_health();
+                    }
+                    player.body_damage.overall_body_health = 100.0;
+                }
+                if tick % 25 == 0 {
+                    plan = dice.next(6);
+                    keys = [false; 4];
+                    if plan < 2 {
+                        keys[dice.next(4) as usize] = true;
+                    }
+                    if plan == 5 && dice.next(3) == 0 {
+                        let burpees = SlotValue::String(Some("burpees".into()));
+                        p.controller.request_exercise(ExerciseRequest {
+                            set: vec![("ExerciseType", Some(burpees))],
+                            start: true,
+                            ..Default::default()
+                        });
+                    }
+                }
+                let pos = p.position();
+                let aim = p
+                    .live_zombie_actors()
+                    .filter(|(_, a)| !a.is_dead())
+                    .map(|(_, a)| {
+                        let m = &a.character.moving;
+                        Vector2::new(m.x - pos.x, m.y - pos.y)
+                    })
+                    .min_by(|a, b| a.get_length().total_cmp(&b.get_length()))
+                    .filter(|d| (2..5).contains(&plan) && d.get_length() > 0.01)
+                    .map(|mut d| {
+                        d.normalize();
+                        d
+                    });
+                let act = tick % 12 == 0;
+                if let Err(e) = p.tick_with_combat(
+                    &scene,
+                    keys,
+                    plan == 1,
+                    false,
+                    false,
+                    aim,
+                    plan == 4 && act,
+                    (2..4).contains(&plan) && act,
+                    Some(&clock),
+                    &mut zombies,
+                    |_, _| {},
+                ) {
+                    frozen.push(format!("round {round} tick {tick}: the player: {e}"));
+                    break;
+                }
+                p.take_corpses();
+                if let Some(batch) = p.take_zombie_thump_batch() {
+                    scene.apply_zombie_thump_batch(&batch)?;
+                    p.acknowledge_zombie_thump()?;
+                }
+                bites += usize::from(p.controller.hit_reaction_active());
+                *states.entry(p.controller.action_state()).or_default() += 1;
+                for (_, a) in p.live_zombie_actors() {
+                    *states.entry(format!("{:?}", a.current_state)).or_default() += 1;
+                }
+            }
+            for id in &p.combat.suspended {
+                let state = p.combat.actors[*id].as_ref().map(|a| a.current_state);
+                frozen.push(format!("round {round}: zombie {id} in {state:?}"));
+            }
+        }
+        println!("bitten ticks {bites}; {states:?}");
+        assert!(bites > 0, "nobody was bitten: the fight did not happen");
+        assert!(frozen.is_empty(), "{frozen:#?}");
+        Ok(states)
     }
 
     #[test]

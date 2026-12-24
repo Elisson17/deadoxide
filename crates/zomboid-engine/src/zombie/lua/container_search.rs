@@ -54,7 +54,7 @@ pub(super) fn compare_type(ty: &str, item: &InventoryItem) -> bool {
 }
 
 /// `InventoryItem.hasTag(itemTag)`.
-fn item_has_tag(s: &Rc<JavaStatics>, u: &Item, tag: &str) -> Result<bool, Fail> {
+pub(super) fn item_has_tag(s: &Rc<JavaStatics>, u: &Item, tag: &str) -> Result<bool, Fail> {
     let client = s.state.client.borrow().clone();
     let shared = client
         .as_ref()

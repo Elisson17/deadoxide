@@ -280,7 +280,7 @@ impl MovementRateInputs {
 }
 
 /// zombie.characters.BodyDamage.BodyPart.HasInjury:520-531.
-fn has_injury(p: &BodyPart) -> bool {
+pub(super) fn has_injury(p: &BodyPart) -> bool {
     p.bitten
         || p.scratched
         || p.deep_wounded

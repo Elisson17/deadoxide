@@ -22,7 +22,7 @@ use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, TableRef, Userdata};
 use crate::zombie::characters::exercise::{
-    ExerciseRequest, ExerciseVariables, VariableChanges, VARIABLES,
+    AttachedModel, ExerciseRequest, ExerciseVariables, HandModels, VariableChanges, VARIABLES,
 };
 use crate::zombie::core::skinnedmodel::advancedanimation::animation_variable_source::{
     AnimationVariableHandlePool, AnimationVariableSource, SlotValue,
@@ -48,6 +48,12 @@ pub struct ActionFields {
     /// What the simulated player was told of the exercise's variables, and `reportEvent("EventFitness")`
     exercise: RefCell<ExerciseVariables>,
     exercise_start: Cell<bool>,
+    /// `reportEvent` of anything else
+    reported: RefCell<Vec<String>>,
+    /// The same of every other variable (`ExerciseRequest::others`)
+    told: RefCell<std::collections::BTreeMap<String, SlotValue>>,
+    told_hands: RefCell<HandModels>,
+    told_attached: RefCell<Vec<AttachedModel>>,
     pub(super) sounds: RefCell<std::collections::HashMap<i64, String>>,
     /// IsoGameCharacter.effectiveEdibleBuffTimer and depressDelta
     pub(super) edible_buff_timer: Cell<f32>,
@@ -65,6 +71,11 @@ impl ActionFields {
         source.set_variable_float(pool, key, value);
     }
 
+    pub(super) fn is_true(&self, key: &str) -> bool {
+        let source = &self.variables.borrow().1;
+        source.get_variable(key).is_some_and(|v| v.get_value_bool())
+    }
+
     pub(super) fn clear(&self, key: &str) {
         self.variables.borrow_mut().1.clear_variable(key);
     }
@@ -75,9 +86,60 @@ impl ActionFields {
         for name in VARIABLES {
             mine.set(name, source.get_variable(name).map(|v| v.value.clone()));
         }
+        let mut told = self.told.borrow_mut();
+        let mut others = Vec::new();
+        for slot in source.get_game_variables() {
+            let key = slot.key.to_ascii_lowercase();
+            if ExerciseVariables::name(&key).is_none() && told.get(&key) != Some(&slot.value) {
+                told.insert(key.clone(), slot.value.clone());
+                others.push((key, slot.value.clone()));
+            }
+        }
         ExerciseRequest {
             set: mine.give(),
             start: self.exercise_start.take(),
+            reported: self.reported.take(),
+            others,
+            hands: None,
+            attached: None,
+        }
+    }
+
+    /// `models` when the simulated player has not been told of them.
+    pub(super) fn changed_attached(
+        &self,
+        models: Vec<AttachedModel>,
+    ) -> Option<Vec<AttachedModel>> {
+        let mut told = self.told_attached.borrow_mut();
+        (*told != models).then(|| {
+            told.clone_from(&models);
+            models
+        })
+    }
+
+    /// `hands` when the simulated player has not been told of them.
+    pub(super) fn changed_hands(&self, hands: HandModels) -> Option<HandModels> {
+        let mut told = self.told_hands.borrow_mut();
+        (*told != hands).then(|| {
+            told.clone_from(&hands);
+            hands
+        })
+    }
+
+    /// The other variables the simulated player's states set or cleared.
+    pub(super) fn follow_others(&self, others: Vec<(String, Option<SlotValue>)>) {
+        for (name, value) in others {
+            match &value {
+                Some(SlotValue::Bool(b)) => self.set_bool(&name, *b),
+                Some(SlotValue::Float(v)) => self.set_float(&name, *v),
+                Some(SlotValue::String(Some(v))) => self.set_string(&name, v),
+                _ => self.clear(&name),
+            }
+            let mut told = self.told.borrow_mut();
+            match value {
+                Some(v) => told.insert(name, v),
+                None => told.remove(&name),
+            };
         }
     }
 
@@ -467,6 +529,142 @@ fn action(u: &Rc<dyn Userdata>) -> Result<&TimedActionObject, Fail> {
         .ok_or_else(npe)
 }
 
+/// `if (!getCharacterActions().isEmpty()) getCharacterActions().getFirst().forceStop()` (PlayerHitReactionState.enter)
+pub(super) fn force_stop_first(p: &IsoPlayerObject) -> Result<(), Fail> {
+    if let Some(u) = first(p) {
+        action(&u)?.a.borrow_mut().force_stop = true;
+    }
+    Ok(())
+}
+
+/// zombie.characters.IsoGameCharacter.StopAllActionQueue
+pub(super) fn stop_all_actions(thread: &mut KahluaThread, p: &IsoPlayerObject) -> Result<(), Fail> {
+    stop_all(thread, p, Interrupt::Always)
+}
+
+/// InventoryItem.getWorldStaticItem, but for a flat pack
+fn world_static_item(s: &Rc<JavaStatics>, item: &Rc<dyn Userdata>) -> Result<Option<String>, Fail> {
+    use crate::zombie::inventory::item_picker_roll::{script_complex, script_str};
+    super::container_items::with_script_and_all(s, item, |i, script, _| {
+        if let Some(v) = super::item_tooltip::mod_text_of(i, "worldStaticModel") {
+            return Some(v.to_string());
+        }
+        // tryGetWorldStaticModelByIndex
+        let by_index = usize::try_from(i.model_index).ok().and_then(|at| {
+            let list = script_complex(script, "worldstaticmodelsbyindex")?;
+            let of = crate::java::split_char(list, ';');
+            of.get(at).map(|v| crate::java::trim(v).to_string())
+        });
+        by_index.or_else(|| script_str(script, "worldStaticModel").map(str::to_string))
+    })
+}
+
+/// zombie.core.skinnedmodel.ModelManager.DoCharacterModelEquipped, the action's part: the models `overrideHandModels` puts
+/// in the hands, an item's by addEquippedModelInstance (the `_Fluid` model of a vessel over half full). NOT PORTED: an
+/// ItemReplacement's mask (its item shows its static model), the smart textures (a dish's colour, dirt).
+pub(super) fn hand_models(s: &Rc<JavaStatics>, p: &IsoPlayerObject) -> Result<HandModels, Fail> {
+    let Some(u) = first(p) else {
+        return Ok(None);
+    };
+    let (primary, secondary) = {
+        let a = action(&u)?.a.borrow();
+        if !a.override_hand_models {
+            return Ok(None);
+        }
+        (a.primary_hand.clone(), a.secondary_hand.clone())
+    };
+    let model = |o: &Object| -> Result<Option<String>, Fail> {
+        let item = match o {
+            Object::Userdata(u) => u,
+            Object::String(_) => return Ok(Some(o.java_to_string())),
+            _ => return Ok(None),
+        };
+        let own = super::crafting::manager::static_model(s, item)?;
+        let Some(own) = own.filter(|m| !crate::java::trim(m).is_empty()) else {
+            return Ok(None);
+        };
+        let filled = super::item_place::read_item(item, |i| {
+            Ok(super::fluid_container::fluid_of(i).map_or(0.0, |f| f.filled_ratio()))
+        })?;
+        if filled > 0.5 {
+            let world = world_static_item(s, item)?;
+            let fluid = format!("{}_Fluid", world.as_deref().unwrap_or("null"));
+            let has = super::container_items::with_script_and_all(s, item, |_, _, scripts| {
+                let base = scripts.get_module("Base")?;
+                let full = scripts.resolve_model_script(base, Some(&fluid))?;
+                let mut models = scripts.models.iter().flatten();
+                models.find(|m| m.get_full_type() == full).map(|_| ())
+            })?;
+            if has.is_some() {
+                return Ok(Some(fluid));
+            }
+        }
+        Ok(Some(own))
+    };
+    let primary_model = model(&primary)?;
+    // the same item in both hands is drawn once
+    let both = match (&primary, &secondary) {
+        (Object::Userdata(a), Object::Userdata(b)) => Rc::ptr_eq(a, b),
+        _ => false,
+    };
+    let secondary_model = if both { None } else { model(&secondary)? };
+    Ok(Some([primary_model, secondary_model]))
+}
+
+/// zombie.core.skinnedmodel.ModelManager.DoCharacterModelEquipped, the attached items: each one's model
+/// (InventoryItem.getStaticModelException) and the attachment of its place on the body, but for those a worn item hides
+/// (shouldHideModel: a holster under a jacket). NOT PORTED: the weapon parts and the smart textures.
+pub(super) fn attached_models(
+    s: &Rc<JavaStatics>,
+    p: &IsoPlayerObject,
+) -> Result<Vec<AttachedModel>, Fail> {
+    use super::exposed_boot::body_location_object;
+    use crate::zombie::scripting::objects::resource_location::ResourceLocation;
+    let attached = p.actions.attached.borrow().clone();
+    if attached.is_empty() {
+        return Ok(Vec::new());
+    }
+    let group = s.state.attached_locations.borrow_mut().get_group("Human")?;
+    let body = s.state.body_locations.borrow_mut().get_group("Human")?;
+    let mut worn: Vec<ResourceLocation> = Vec::new();
+    worn.extend(
+        p.player
+            .borrow()
+            .worn_items
+            .iter()
+            .map(|(at, _)| at.clone()),
+    );
+    worn.extend(p.away.borrow().worn.iter().map(|(at, _)| at.clone()));
+    let mut out = Vec::new();
+    for (location, item) in attached {
+        let model = if super::container_search::item_has_tag(s, &item, "base:useworldstaticmodel")?
+        {
+            world_static_item(s, &item)?
+        } else {
+            super::crafting::manager::static_model(s, &item)?
+        };
+        let Some(model) = model.filter(|m| !crate::java::trim(m).is_empty()) else {
+            continue;
+        };
+        let at = group.get_location(&location).ok_or_else(npe)?;
+        let at = at.attachment_name.borrow().clone();
+        let at = at.ok_or_else(npe)?;
+        let place = ResourceLocation::of(&at).map_err(|_| npe())?;
+        let place = body_location_object(s, &place);
+        let mut hidden = false;
+        if body.get_location(&place).is_some() {
+            for w in &worn {
+                let w = body_location_object(s, w);
+                hidden |= body.get_location(&w).is_some() && body.is_hide_model(&w, &place)?;
+            }
+        }
+        if !hidden {
+            out.push((model, at));
+        }
+    }
+    Ok(out)
+}
+
 /// What makes the character drop the action in hand.
 #[derive(Clone, Copy)]
 enum Interrupt {
@@ -578,7 +776,7 @@ pub(super) fn on_anim_event(
 impl MenuSession {
     /// The timed action of players[0] in IsoWorld.update: IsoPlayer.update drops it when the character walks or runs,
     /// then IsoGameCharacter.update runs it. (The rest of the player's update is the simulated player's.) The
-    /// original also needs `currentSpeed > 0`: here it is `isPlayerMoving`. Aiming is NOT PORTED.
+    /// original also needs `currentSpeed > 0`: here it is `isPlayerMoving`.
     pub(super) fn update_character_actions(&mut self) -> Result<(), String> {
         let Some(p) = self.world_load.player0.clone() else {
             return Ok(());
@@ -586,6 +784,10 @@ impl MenuSession {
         self.update_fitness();
         let s = self.lm.statics.clone();
         let thread = &mut self.lm.thread;
+        if p.is_aiming.get() {
+            stop_all(thread, &p, Interrupt::Aiming)
+                .map_err(|e| format!("StopAllActionQueueAiming: {e:?}"))?;
+        }
         let (moving, running, sprinting) = p.motion.get();
         let r = if moving && (running || sprinting) {
             stop_all(thread, &p, Interrupt::Running)
@@ -1293,10 +1495,32 @@ pub(super) fn player_method(name: &str) -> Option<Imp> {
         "reportEvent" => |_, _, cf, n| {
             want_args(n, true, 1)?;
             let p = player(cf)?;
-            if string_arg(cf, 1)?.is_some_and(|e| e.eq_ignore_ascii_case("EventFitness")) {
-                p.actions.exercise_start.set(true);
+            match string_arg(cf, 1)? {
+                Some(e) if e.eq_ignore_ascii_case("EventFitness") => {
+                    p.actions.exercise_start.set(true);
+                }
+                Some(e) => p.actions.reported.borrow_mut().push(e),
+                None => {}
             }
             Ok(0)
+        },
+        // IsoGameCharacter.playEmote
+        "playEmote" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let p = player(cf)?;
+            match string_arg(cf, 1)? {
+                Some(emote) => p.actions.set_string("emote", &emote),
+                None => p.actions.clear("emote"),
+            }
+            p.actions.set_bool("EmotePlaying", true);
+            p.actions.reported.borrow_mut().push("EventEmote".into());
+            Ok(0)
+        },
+        // IsoGameCharacter.sitOnGround: the simulated player's state gives it to the variable `sitonground`
+        "isSitOnGround" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = variable(&*player(cf)?, "sitonground", |v| v.get_value_bool());
+            ret_bool(cf, v.unwrap_or(false))
         },
         "resetModel" | "resetModelNextFrame" | "resetEquippedHandsModels" => |_, _, cf, n| {
             want_args(n, true, 0)?;
