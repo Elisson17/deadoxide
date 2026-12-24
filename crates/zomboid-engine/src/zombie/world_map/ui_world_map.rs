@@ -112,8 +112,8 @@ impl WorldMapRenderer {
     }
 
     /// zombie.worldMap.WorldMapRenderer.getBoolean: the option's value, false for any other name.
-    pub fn get_boolean(&mut self, name: &str) -> bool {
-        self.get_option_by_name(name).is_some_and(|o| o.value)
+    pub fn get_boolean(&self, name: &str) -> bool {
+        self.options.iter().any(|o| o.name == name && o.value)
     }
 }
 

@@ -10,6 +10,9 @@
 //! blend factors ZERO / ONE / SRC_ALPHA / ONE_MINUS_SRC_ALPHA (others as SRC_ALPHA / ONE_MINUS_SRC_ALPHA), no depth.
 use std::collections::HashMap;
 
+use zomboid_engine::zombie::core::opengl::vbo_renderer::{
+    Mode, Run, RunShader, RunTexture, RunVertex,
+};
 use zomboid_engine::zombie::core::sprite_renderer::GenericSpriteRenderState;
 use zomboid_engine::zombie::core::textures::texture_draw::Type;
 use zomboid_scene::ui_raster::ImageCache;
@@ -21,17 +24,24 @@ struct V {
     @location(1) col: vec4<f32>,
     @location(2) @interpolate(flat) afunc: u32,
     @location(3) @interpolate(flat) aref: f32,
+    @location(4) @interpolate(flat) kind: u32,
+    @location(5) @interpolate(flat) params: vec3<f32>,
+    @location(6) @interpolate(flat) outline: vec4<f32>,
 };
 
 @vertex
 fn vs(@location(0) p: vec2<f32>, @location(1) uv: vec2<f32>, @location(2) col: vec4<f32>,
-      @location(3) afunc: u32, @location(4) aref: f32) -> V {
+      @location(3) afunc: u32, @location(4) aref: f32, @location(5) kind: u32,
+      @location(6) params: vec3<f32>, @location(7) outline: vec4<f32>) -> V {
     var o: V;
     o.pos = vec4<f32>(p, 0.0, 1.0);
     o.uv = uv;
     o.col = col;
     o.afunc = afunc;
     o.aref = aref;
+    o.kind = kind;
+    o.params = params;
+    o.outline = outline;
     return o;
 }
 
@@ -52,9 +62,53 @@ fn alpha_pass(f: u32, a: f32, r: f32) -> bool {
     }
 }
 
+// media/shaders/sdf.frag (vboRenderer_SDF.frag is the same): params = threshold, shadow, outlineThick
+fn sdf(v: V) -> vec4<f32> {
+    let threshold = v.params.x;
+    let distance = textureSampleLevel(tex, samp, v.uv, 0.0).a;
+    let fill = smoothstep(0.5 - threshold, 0.5 + threshold, distance);
+    var text = vec4<f32>(v.col.rgb, v.col.a * fill);
+    if (v.params.z != 0.5) {
+        let color = mix(v.outline, v.col, fill);
+        text = vec4<f32>(color.rgb, color.a * smoothstep(v.params.z - threshold, v.params.z + threshold, distance));
+    }
+    if (v.params.y == 1.0) {
+        let d = textureSampleLevel(tex, samp, v.uv - vec2<f32>(-0.002, 0.002), 0.0).a;
+        return mix(vec4<f32>(0.0, 0.0, 0.0, smoothstep(0.15, 0.85, d)), text, text.a);
+    }
+    return text;
+}
+
+// vboRenderer_PositionColorUV, sdf, worldMapVisited and worldMapGrid (params.xy = UVOffset) of media/shaders
+fn run_color(v: V) -> vec4<f32> {
+    let texel = textureSampleLevel(tex, samp, v.uv, 0.0);
+    switch v.kind {
+        case 1u: {
+            if (texel.a < 0.01) {
+                discard;
+            }
+            return v.col * texel;
+        }
+        case 2u: { return sdf(v); }
+        case 3u: {
+            let hidden = vec4<f32>(v.col.rgb, texel.g * texel.r);
+            return mix(hidden, vec4<f32>(0.5, 0.5, 0.5, 0.5 * texel.g), 1.0 - texel.r);
+        }
+        default: {
+            let a = textureSampleLevel(tex, samp, v.uv - v.params.xy, 0.0);
+            let b = textureSampleLevel(tex, samp, v.uv + v.params.xy, 0.0);
+            return vec4<f32>(v.col.rgb, v.col.a * max(a.g * a.r, b.g * b.r));
+        }
+    }
+}
+
 @fragment
 fn fs(v: V) -> @location(0) vec4<f32> {
-    let c = v.col * textureSample(tex, samp, v.uv);
+    let plain = v.col * textureSample(tex, samp, v.uv);
+    var c = plain;
+    if (v.kind != 0u) {
+        c = run_color(v);
+    }
     if (!alpha_pass(v.afunc, c.a, v.aref)) {
         discard;
     }
@@ -70,6 +124,16 @@ struct Vertex {
     col: [u8; 4],
     afunc: u32,
     aref: f32,
+    /// The fragment of a generic draw's run (0: the sprites' own) and its uniforms
+    kind: u32,
+    params: [f32; 3],
+    outline: [f32; 4],
+}
+
+impl Default for Vertex {
+    fn default() -> Self {
+        bytemuck::Zeroable::zeroed()
+    }
 }
 
 /// The pipeline state a draw needs (what GL keeps as current state).
@@ -87,11 +151,14 @@ struct Key {
         u8,
     )>,
     write_mask: u8,
+    /// GL_LINES instead of triangles
+    lines: bool,
 }
 
 /// One draw call of the frame: its vertices, pipeline, texture and stencil reference.
 struct Call {
     first: u32,
+    count: u32,
     key: Key,
     tex: TexRef,
     reference: u32,
@@ -101,7 +168,18 @@ struct Call {
 enum TexRef {
     White,
     Path(String),
+    /// A texture under one of the other samplers (`Wrap`)
+    Wrapped(String, Wrap),
     Overlay(usize),
+}
+
+/// A run's glTexParameteri: GL_NEAREST minification and magnification, GL_REPEAT of s and t
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
+struct Wrap {
+    min_nearest: bool,
+    mag_nearest: bool,
+    repeat_s: bool,
+    repeat_t: bool,
 }
 
 struct GpuTex {
@@ -132,6 +210,8 @@ pub struct UiGpu {
     sampler: wgpu::Sampler,
     pipelines: HashMap<Key, wgpu::RenderPipeline>,
     textures: HashMap<String, GpuTex>,
+    /// The textures' bindings under the samplers other than linear and clamped
+    wrapped: HashMap<Wrap, (wgpu::Sampler, HashMap<String, wgpu::BindGroup>)>,
     /// Textures larger than the GPU allows, already logged
     too_big: std::collections::HashSet<String>,
     white: GpuTex,
@@ -226,6 +306,7 @@ impl GlState {
                 )
             }),
             write_mask: self.write_mask,
+            lines: false,
         }
     }
 }
@@ -277,6 +358,7 @@ impl UiGpu {
             sampler,
             pipelines: HashMap::new(),
             textures: HashMap::new(),
+            wrapped: HashMap::new(),
             too_big: Default::default(),
             white,
             transparent: false,
@@ -326,8 +408,23 @@ impl UiGpu {
         size: (usize, usize),
         version: u64,
     ) -> GpuTex {
+        let bind = Self::bind_group(device, bgl, sampler, &tex);
+        GpuTex {
+            bind,
+            version,
+            size,
+            _tex: tex,
+        }
+    }
+
+    fn bind_group(
+        device: &wgpu::Device,
+        bgl: &wgpu::BindGroupLayout,
+        sampler: &wgpu::Sampler,
+        tex: &wgpu::Texture,
+    ) -> wgpu::BindGroup {
         let view = tex.create_view(&Default::default());
-        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("ui texture"),
             layout: bgl,
             entries: &[
@@ -340,13 +437,7 @@ impl UiGpu {
                     resource: wgpu::BindingResource::Sampler(sampler),
                 },
             ],
-        });
-        GpuTex {
-            bind,
-            version,
-            size,
-            _tex: tex,
-        }
+        })
     }
 
     fn write(queue: &wgpu::Queue, tex: &wgpu::Texture, rgba: &[u8], w: usize, h: usize) {
@@ -413,10 +504,107 @@ impl UiGpu {
                     im.hhw,
                     im.version,
                 );
-                self.textures.insert(path.to_string(), t);
+                self.insert_texture(path, t);
             }
         }
         true
+    }
+
+    fn insert_texture(&mut self, path: &str, t: GpuTex) {
+        self.textures.insert(path.to_string(), t);
+        for (_, binds) in self.wrapped.values_mut() {
+            binds.remove(path);
+        }
+    }
+
+    /// The texture of a generic draw's run, ready to bind: a TextureID's, or the run's own pixels.
+    fn run_texture(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        cache: &mut ImageCache,
+        run: &Run,
+    ) -> Option<TexRef> {
+        let name = match &run.texture {
+            None => return Some(TexRef::White),
+            Some(RunTexture::Path(p)) => {
+                if !self.texture(device, queue, cache, p) {
+                    return None;
+                }
+                p.clone()
+            }
+            Some(RunTexture::Pixels {
+                rgba,
+                serial,
+                width,
+                height,
+            }) => {
+                let name = "WorldMapVisited".to_string();
+                let (w, h) = ((*width).max(0) as usize, (*height).max(0) as usize);
+                let max = device.limits().max_texture_dimension_2d as usize;
+                if w == 0 || h == 0 || w > max || h > max || rgba.len() < w * h * 4 {
+                    return None;
+                }
+                match self.textures.get_mut(&name) {
+                    Some(t) if t.size == (w, h) => {
+                        if t.version != *serial {
+                            Self::write(queue, &t._tex, rgba, w, h);
+                            t.version = *serial;
+                        }
+                    }
+                    _ => {
+                        let t = Self::make_texture(
+                            device,
+                            queue,
+                            &self.bgl,
+                            &self.sampler,
+                            rgba,
+                            w,
+                            h,
+                            w,
+                            h,
+                            *serial,
+                        );
+                        self.insert_texture(&name, t);
+                    }
+                }
+                name
+            }
+        };
+        let wrap = Wrap {
+            min_nearest: run.min_filter == 9728,
+            mag_nearest: run.mag_filter == 9728,
+            repeat_s: run.clamp_s == 10497,
+            repeat_t: run.clamp_t == 10497,
+        };
+        if wrap == Wrap::default() {
+            return Some(TexRef::Path(name));
+        }
+        let (sampler, binds) = self.wrapped.entry(wrap).or_insert_with(|| {
+            let filter = |nearest| match nearest {
+                true => wgpu::FilterMode::Nearest,
+                false => wgpu::FilterMode::Linear,
+            };
+            let address = |repeat| match repeat {
+                true => wgpu::AddressMode::Repeat,
+                false => wgpu::AddressMode::ClampToEdge,
+            };
+            let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("ui run"),
+                mag_filter: filter(wrap.mag_nearest),
+                min_filter: filter(wrap.min_nearest),
+                address_mode_u: address(wrap.repeat_s),
+                address_mode_v: address(wrap.repeat_t),
+                ..Default::default()
+            });
+            (sampler, HashMap::new())
+        });
+        if !binds.contains_key(&name) {
+            let t = self.textures.get(&name)?;
+            let bind = Self::bind_group(device, &self.bgl, sampler, &t._tex);
+            binds.insert(name.clone(), bind);
+        }
+        Some(TexRef::Wrapped(name, wrap))
     }
 
     fn pipeline(&mut self, device: &wgpu::Device, key: Key) {
@@ -439,7 +627,7 @@ impl UiGpu {
             // GL_STENCIL_TEST off: every fragment passes and the stencil buffer is left as it is
             None => (wgpu::StencilFaceState::IGNORE, 0xff, 0),
         };
-        let attrs = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Unorm8x4, 3 => Uint32, 4 => Float32];
+        let attrs = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Unorm8x4, 3 => Uint32, 4 => Float32, 5 => Uint32, 6 => Float32x3, 7 => Float32x4];
         let p = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("ui"),
             layout: Some(&self.layout),
@@ -480,7 +668,14 @@ impl UiGpu {
                     write_mask: wgpu::ColorWrites::from_bits_truncate(key.write),
                 })],
             }),
-            primitive: wgpu::PrimitiveState::default(),
+            primitive: wgpu::PrimitiveState {
+                topology: if key.lines {
+                    wgpu::PrimitiveTopology::LineList
+                } else {
+                    wgpu::PrimitiveTopology::TriangleList
+                },
+                ..Default::default()
+            },
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: wgpu::TextureFormat::Stencil8,
                 depth_write_enabled: Some(false),
@@ -531,6 +726,7 @@ impl UiGpu {
                 col,
                 afunc,
                 aref: alpha.1,
+                ..Default::default()
             };
             verts.extend_from_slice(&[
                 v(x0, y0, u0, v0),
@@ -560,6 +756,7 @@ impl UiGpu {
             write: wgpu::ColorWrites::COLOR.bits(),
             stencil: None,
             write_mask: 0,
+            lines: false,
         };
         let add_overlay = |verts: &mut Vec<Vertex>, calls: &mut Vec<Call>, i: usize| {
             let [x, y, w, h] = overlays[i].rect;
@@ -576,6 +773,7 @@ impl UiGpu {
             );
             calls.push(Call {
                 first,
+                count: 6,
                 key: overlay_key,
                 tex: TexRef::Overlay(i),
                 reference: 0,
@@ -610,6 +808,7 @@ impl UiGpu {
                             quad(&mut verts, [0.0, 0.0, fw, fh], [0.0; 4], [0; 4], (519, 0.0));
                         calls.push(Call {
                             first,
+                            count: 6,
                             key: Key {
                                 blend: None,
                                 write: 0,
@@ -620,9 +819,29 @@ impl UiGpu {
                                     0xff,
                                 )),
                                 write_mask: gl.write_mask,
+                                lines: false,
                             },
                             tex: TexRef::White,
                             reference: 0,
+                        });
+                    }
+                }
+                Type::DrawModel => {
+                    for run in d.drawer.iter().flat_map(|runs| runs.iter()) {
+                        let Some(tex) = self.run_texture(device, queue, cache, run) else {
+                            continue;
+                        };
+                        let first = verts.len() as u32;
+                        run_vertices(run, &ndc, &mut verts);
+                        calls.push(Call {
+                            first,
+                            count: verts.len() as u32 - first,
+                            key: Key {
+                                lines: run.mode == Mode::Lines,
+                                ..gl.key()
+                            },
+                            tex,
+                            reference: gl.func[1].clamp(0, 255) as u32,
                         });
                     }
                 }
@@ -648,6 +867,7 @@ impl UiGpu {
                             col: (c as u32).to_le_bytes(),
                             afunc,
                             aref: alpha.1,
+                            ..Default::default()
                         };
                         let p = [
                             corner(d.x0, d.y0, d.col0),
@@ -659,6 +879,7 @@ impl UiGpu {
                         verts.extend_from_slice(&[p[0], p[1], p[3], p[1], p[2], p[3]]);
                         calls.push(Call {
                             first,
+                            count: 6,
                             key: gl.key(),
                             tex: TexRef::White,
                             reference: gl.func[1].clamp(0, 255) as u32,
@@ -692,6 +913,7 @@ impl UiGpu {
                     );
                     calls.push(Call {
                         first,
+                        count: 6,
                         key: gl.key(),
                         tex,
                         reference: gl.func[1].clamp(0, 255) as u32,
@@ -803,15 +1025,14 @@ impl UiGpu {
                 // sprites that share all state follow each other in the buffer: one draw
                 let mut runs = calls.iter().peekable();
                 while let Some(c) = runs.next() {
-                    let mut end = c.first + 6;
+                    let mut end = c.first + c.count;
                     while runs.peek().is_some_and(|n| {
                         n.first == end
                             && n.key == c.key
                             && n.reference == c.reference
                             && n.tex == c.tex
                     }) {
-                        runs.next();
-                        end += 6;
+                        end += runs.next().map_or(0, |n| n.count);
                     }
                     let bind = match &c.tex {
                         TexRef::White => &self.white.bind,
@@ -819,6 +1040,12 @@ impl UiGpu {
                             Some(t) => &t.bind,
                             None => continue,
                         },
+                        TexRef::Wrapped(p, wrap) => {
+                            match self.wrapped.get(wrap).and_then(|(_, binds)| binds.get(p)) {
+                                Some(bind) => bind,
+                                None => continue,
+                            }
+                        }
                         TexRef::Overlay(i) => match &overlay_tex[*i] {
                             Some(t) => &t.bind,
                             None => continue,
@@ -835,6 +1062,40 @@ impl UiGpu {
             }
         }
         queue.submit([enc.finish()]);
+    }
+}
+
+/// A run's vertices as a triangle list (GL_QUADS as 0-1-2 and 0-2-3) or a line list.
+/// shortcut: GL_LINE_SMOOTH is not modelled (a line is one aliased pixel), antialias them when a shot shows it.
+fn run_vertices(run: &Run, ndc: &impl Fn(f32, f32) -> [f32; 2], verts: &mut Vec<Vertex>) {
+    let (kind, params, outline) = match run.shader {
+        RunShader::Default => (u32::from(run.texture.is_some()), [0.0; 3], [0.0; 4]),
+        RunShader::Sdf {
+            threshold,
+            shadow,
+            outline_thick,
+            outline_color,
+        } => (2, [threshold, shadow, outline_thick], outline_color),
+        RunShader::WorldMapVisited => (3, [0.0; 3], [0.0; 4]),
+        RunShader::WorldMapGrid { uv_offset: [u, v] } => (4, [u, v, 0.0], [0.0; 4]),
+    };
+    let vertex = |v: &RunVertex| Vertex {
+        pos: ndc(v.xy[0], v.xy[1]),
+        uv: v.uv,
+        col: v.rgba.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8),
+        afunc: 7,
+        kind,
+        params,
+        outline,
+        ..Default::default()
+    };
+    match run.mode {
+        Mode::Quads => verts.extend(
+            run.vertices
+                .chunks_exact(4)
+                .flat_map(|q| [0, 1, 2, 0, 2, 3].map(|i| vertex(&q[i]))),
+        ),
+        Mode::Triangles | Mode::Lines => verts.extend(run.vertices.iter().map(vertex)),
     }
 }
 

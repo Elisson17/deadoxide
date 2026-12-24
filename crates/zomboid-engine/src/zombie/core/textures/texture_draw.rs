@@ -4,6 +4,10 @@
 //! entries GLState and UIElement's stencil methods emit. The other types, the second and third textures, `flipped` from the texture (`Texture.flip`
 //! is not in the port's Texture: false), the z/chunkDepth statics (always 0 here) and `postRender` are not ported.
 
+use std::rc::Rc;
+
+use crate::zombie::core::opengl::vbo_renderer::Run;
+
 /// zombie.core.textures.TextureDraw.Type (the constants the port queues; the enum has many more).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Type {
@@ -18,6 +22,8 @@ pub enum Type {
     GlStencilOp,
     GlColorMask,
     GlAlphaFunc,
+    /// A GenericDrawer's own draws (`TextureDraw.drawer`)
+    DrawModel,
 }
 
 impl Type {
@@ -34,6 +40,7 @@ impl Type {
             Type::GlStencilOp => "glStencilOp",
             Type::GlColorMask => "glColorMask",
             Type::GlAlphaFunc => "glAlphaFunc",
+            Type::DrawModel => "DrawModel",
         }
     }
 }
@@ -70,6 +77,8 @@ pub struct TextureDraw {
     pub v3: f32,
     pub single_col: bool,
     pub f1: f32,
+    /// The runs of a GenericDrawer (`drawer`), in window pixels
+    pub drawer: Option<Rc<Vec<Run>>>,
 }
 
 impl TextureDraw {
@@ -78,6 +87,7 @@ impl TextureDraw {
         self.r#type = Type::GlDraw;
         self.flipped = false;
         self.tex = None;
+        self.drawer = None;
         self.col0 = -1;
         self.col1 = -1;
         self.col2 = -1;

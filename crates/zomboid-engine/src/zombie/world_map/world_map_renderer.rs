@@ -717,7 +717,7 @@ impl Drawer {
     }
 
     /// A scene point (the model-view's plane) in the map's UI pixels: sceneToUI, then y down.
-    fn to_ui(&self, r: &WorldMapRenderer, x: f32, y: f32) -> [f32; 2] {
+    pub fn to_ui(&self, r: &WorldMapRenderer, x: f32, y: f32) -> [f32; 2] {
         let p = r.scene_to_ui(x, y, 0.0, &self.model_view_projection);
         [p[0], self.height as f32 - p[1]]
     }
