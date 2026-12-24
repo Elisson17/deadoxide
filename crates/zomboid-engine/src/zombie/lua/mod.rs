@@ -1,8 +1,9 @@
 //! Package `zombie.Lua`: the game's Lua state, its loading of `media/lua`, events and the exposed Java API.
 pub mod container_follow;
-pub mod context_menu_logic;
 mod container_items;
 mod container_search;
+pub mod context_menu_logic;
+pub mod corpse_object;
 mod crafting;
 pub mod event;
 pub mod exercise;
@@ -88,8 +89,8 @@ mod transfer;
 pub mod ui_input;
 pub mod ui_runtime;
 mod world_click;
-pub mod world_object;
 pub mod world_init_host;
+pub mod world_object;
 pub mod world_start;
 pub mod world_state;
 pub mod world_systems;

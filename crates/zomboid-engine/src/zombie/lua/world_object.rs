@@ -1855,8 +1855,8 @@ pub(super) fn square_method(name: &str) -> Option<Imp> {
         "getFloor" => {
             |s, _, cf, n| first(s, cf, n, |o, t| o.has_property(&t.sprites, F::solidfloor))
         }
-        // The tracks of an animal, and bodies on the ground, are not in the session's squares: NOT PORTED, none.
-        "getAnimalTrack" | "getDeadBody" => |_, _, cf, n| {
+        // The tracks of an animal are not in the session's squares: NOT PORTED, none.
+        "getAnimalTrack" => |_, _, cf, n| {
             want_args(n, true, 0)?;
             square_arg(cf, 0)?;
             ret(cf, Object::Nil)

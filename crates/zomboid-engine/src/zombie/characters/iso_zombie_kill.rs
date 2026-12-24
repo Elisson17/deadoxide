@@ -264,6 +264,7 @@ impl IsoZombie {
             object_id: (0, 0),
             server: false,
             persistent_outfit_id: 0,
+            outfit: None,
             desc: self.character.descriptor.clone(),
             zombie_rot_stage_at_death: human_visual.zombie_rot_stage,
             human_visual,

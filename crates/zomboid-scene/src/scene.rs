@@ -5736,6 +5736,12 @@ impl Scene {
         if let R::AddFloorItem { at, .. } | R::RemoveFloorItem { at, .. } = r {
             return self.change_floor_item(*at, r);
         }
+        if let R::Corpse { at, body } = r {
+            return self.set_corpse(*at, body);
+        }
+        if let R::FillCorpse { at, place } = r {
+            return self.explore_corpse(*at, *place);
+        }
         if let R::Light { at, index, active } = r {
             return self.switch_light(*at, *index, *active);
         }

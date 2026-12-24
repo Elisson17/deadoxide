@@ -174,6 +174,8 @@ impl DesktopPlayer {
             | WorldRequest::Container { .. }
             | WorldRequest::Overlay { .. }
             | WorldRequest::Fluid { .. }
+            | WorldRequest::Corpse { .. }
+            | WorldRequest::FillCorpse { .. }
             | WorldRequest::AddFloorItem { .. }
             | WorldRequest::RemoveFloorItem { .. } => match worker {
                 Some(w) => w.set_object(r.clone()).map(|()| false),

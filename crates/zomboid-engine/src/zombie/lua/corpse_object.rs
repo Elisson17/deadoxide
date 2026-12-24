@@ -1,0 +1,277 @@
+//! zombie.iso.objects.IsoDeadBody as a Lua value of the menu session. The world scene owns the corpses (it makes, saves
+//! and loads them with their chunks) and tells the session those near the player; what Lua takes from one goes back as
+//! `WorldRequest::Corpse`. Ownership restructured: in the original both are the one IsoWorld.
+//! NOT PORTED: animals, the corpse as an item (carrying, burying, burning it), Say, and the mod data's way back.
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use super::client_boot::MenuSession;
+use super::exposed_doors::{map_object, WorldRequest};
+use super::exposed_item_container::{parent_object, MapContainerObject};
+use super::exposed_methods::{
+    float_arg, npe, ret, ret_bool, ret_float, ret_int, ret_str, want_args, ArrayListObject,
+};
+use super::exposed_player::{square_xyz, IsoPlayerObject, MapObjectObject};
+use super::exposer::{Fail, Imp, JavaStatics, Ret};
+use super::floor_items::with_factory;
+use crate::se::krka::kahlua::vm::coroutine::FrameRef;
+use crate::se::krka::kahlua::vm::object::Object;
+use crate::zombie::iso::objects::iso_dead_body::{IsoDeadBody, ItemPlace};
+
+/// The corpses near the player, by chunk, in the order of their squares' `staticMovingObjects`.
+pub type NearCorpses = std::collections::HashMap<(i32, i32), Vec<Rc<MapObjectObject>>>;
+
+pub struct CorpseFields {
+    /// As the world scene has it; its container is the object's own
+    body: IsoDeadBody,
+    /// `wornItems` and `attachedItems`: the item by its id
+    worn: Vec<ItemPlace>,
+    attached: Vec<ItemPlace>,
+    /// The world scene was asked for the loot: the items there were
+    asked: RefCell<Option<Vec<i32>>>,
+}
+
+fn ids(c: &MapContainerObject) -> Vec<i32> {
+    c.c.borrow().items.iter().map(|i| i.id).collect()
+}
+
+impl CorpseFields {
+    pub(super) fn body(&self) -> &IsoDeadBody {
+        &self.body
+    }
+    /// Nothing of the corpse goes to the world scene while that makes its loot.
+    pub(super) fn waits(&self) -> bool {
+        self.asked.borrow().is_some()
+    }
+    /// The corpse with `c` as its container (IsoDeadBody.checkClothing: what was worn and left it is worn no more).
+    pub(super) fn request(
+        &self,
+        s: &JavaStatics,
+        at: (i32, i32, i32),
+        c: &MapContainerObject,
+        not_written: &mut Vec<String>,
+    ) -> Result<WorldRequest, Fail> {
+        let mut body = self.body.clone();
+        with_factory(s, |factory| {
+            let c = c.c.borrow();
+            body.set_container(&c, &self.worn, &self.attached, factory, not_written)
+        })?;
+        Ok(WorldRequest::Corpse {
+            at,
+            body: Box::new(body),
+        })
+    }
+    /// The world scene's corpse holds the loot asked for. What Lua took meanwhile stays taken.
+    fn take_loot(&self, mine: &MapContainerObject, now: &IsoDeadBody) -> bool {
+        let Some(from) = now.container.as_ref().filter(|c| c.explored) else {
+            return false;
+        };
+        let Some(before) = self.asked.borrow_mut().take() else {
+            return false;
+        };
+        let left = ids(mine);
+        let mut c = from.clone();
+        c.items
+            .retain(|i| left.contains(&i.id) || !before.contains(&i.id));
+        mine.changed.set(c.items.len() != from.items.len());
+        *mine.c.borrow_mut() = c;
+        mine.lists.borrow_mut().clear();
+        true
+    }
+}
+
+fn floor(v: f32) -> i32 {
+    v.floor() as i32
+}
+
+fn made(body: IsoDeadBody) -> Rc<MapObjectObject> {
+    let m = &body.moving;
+    let at = (floor(m.x), floor(m.y), floor(m.z));
+    MapObjectObject::corpse(
+        at,
+        CorpseFields {
+            worn: body.places(&body.worn_items),
+            attached: body.places(&body.attached_items),
+            body,
+            asked: RefCell::new(None),
+        },
+    )
+}
+
+/// `staticMovingObjects` of a square.
+fn on_square(s: &JavaStatics, at: (i32, i32, i32)) -> Vec<Rc<MapObjectObject>> {
+    let key = (at.0.div_euclid(8), at.1.div_euclid(8));
+    let near = s.state.corpses.borrow();
+    let here = near.get(&key).into_iter().flatten();
+    here.filter(|o| o.at == at).cloned().collect()
+}
+
+impl MenuSession {
+    /// The corpses of the chunks near the player that changed, as the world scene has them. An object Lua knows stays the
+    /// same one, with what Lua did to its container.
+    pub fn follow_corpses(&self, chunks: Vec<((i32, i32), Vec<IsoDeadBody>)>) {
+        let s = &self.lm.statics;
+        let mut dirty = false;
+        for (chunk, bodies) in chunks {
+            let mut near = s.state.corpses.borrow_mut();
+            let mut before = near.remove(&chunk).unwrap_or_default();
+            let mut now = Vec::new();
+            for body in bodies {
+                let same = |o: &Rc<MapObjectObject>| {
+                    (o.corpse.as_ref()).is_some_and(|c| c.body.place() == body.place())
+                };
+                let Some(i) = before.iter().position(same) else {
+                    dirty = true;
+                    now.push(made(body));
+                    continue;
+                };
+                let o = before.remove(i);
+                if let (Some(c), Ok(own)) = (&o.corpse, o.containers(s)) {
+                    dirty |= own.first().is_some_and(|m| c.take_loot(m, &body));
+                }
+                now.push(o);
+            }
+            dirty |= !before.is_empty();
+            near.insert(chunk, now);
+        }
+        if let Some(p) = self.world_load.player0.as_ref().filter(|_| dirty) {
+            p.inv_page_dirty.set(true);
+        }
+    }
+}
+
+/// ItemPickerJava.fillContainer of a corpse's container: the loot tables and the draws are the world scene's, whose
+/// corpse comes back filled. NOT PORTED: the other containers, which are filled before their chunk is saved.
+pub(super) fn fill_container(s: &JavaStatics, container: &Object) -> Result<(), Fail> {
+    let Object::Userdata(u) = container else {
+        return Ok(());
+    };
+    let Some(o) = parent_object(u) else {
+        return Ok(());
+    };
+    let (Some(corpse), Some(m)) = (&o.corpse, u.as_any().downcast_ref::<MapContainerObject>())
+    else {
+        return Ok(());
+    };
+    if corpse.body.was_skeleton || m.c.borrow().explored || corpse.waits() {
+        return Ok(());
+    }
+    *corpse.asked.borrow_mut() = Some(ids(m));
+    s.state
+        .world_requests
+        .borrow_mut()
+        .push(WorldRequest::FillCorpse {
+            at: o.at,
+            place: corpse.body.place(),
+        });
+    Ok(())
+}
+
+/// The corpse a method is called on.
+fn receiver<R>(
+    cf: &FrameRef,
+    f: impl FnOnce(&MapObjectObject, &IsoDeadBody) -> R,
+) -> Result<R, Fail> {
+    let Object::Userdata(u) = cf.get(0) else {
+        return Err(npe());
+    };
+    let o = map_object(&u)?;
+    Ok(f(o, &o.corpse.as_ref().ok_or_else(npe)?.body))
+}
+
+macro_rules! getter {
+    ($ret:ident, $f:expr) => {
+        |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = receiver(cf, |_, b| $f(b))?;
+            $ret(cf, v)
+        }
+    };
+}
+
+/// zombie.iso.IsoMovingObject.DistToSquared(IsoMovingObject) and (float, float)
+fn dist_to_squared(cf: &FrameRef, n: i32) -> Ret {
+    let (x, y) = if n == 2 {
+        let Object::Userdata(u) = cf.get(1) else {
+            return Err(npe());
+        };
+        if let Some(p) = u.as_any().downcast_ref::<IsoPlayerObject>() {
+            let p = p.player.borrow();
+            (p.character.moving.x, p.character.moving.y)
+        } else {
+            let o = map_object(&u)?;
+            let m = &o.corpse.as_ref().ok_or_else(npe)?.body.moving;
+            (m.x, m.y)
+        }
+    } else {
+        want_args(n, true, 2)?;
+        (float_arg(cf, 1)?, float_arg(cf, 2)?)
+    };
+    let (dx, dy) = receiver(cf, |_, b| (b.moving.x - x, b.moving.y - y))?;
+    ret_float(cf, dx * dx + dy * dy)
+}
+
+pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
+    if class == "zombie.iso.IsoGridSquare" {
+        return square_method(name);
+    }
+    if class != "zombie.iso.objects.IsoDeadBody" {
+        return None;
+    }
+    Some(match name {
+        // IsoMovingObject.getX / getY / getZ
+        "getX" => getter!(ret_float, |b: &IsoDeadBody| b.moving.x),
+        "getY" => getter!(ret_float, |b: &IsoDeadBody| b.moving.y),
+        "getZ" => getter!(ret_float, |b: &IsoDeadBody| b.moving.z),
+        "isFemale" => getter!(ret_bool, |b: &IsoDeadBody| b.female),
+        // IsoDeadBody.isSkeleton of no animal: `wasSkeleton`
+        "isSkeleton" => getter!(ret_bool, |b: &IsoDeadBody| b.was_skeleton),
+        // IsoDeadBody.isZombie: `wasZombie`
+        "isZombie" => getter!(ret_bool, |b: &IsoDeadBody| b.was_zombie),
+        "isCrawling" => getter!(ret_bool, |b: &IsoDeadBody| b.crawling),
+        "isFakeDead" => getter!(ret_bool, |b: &IsoDeadBody| b.fake_dead),
+        "isFallOnFront" => getter!(ret_bool, |b: &IsoDeadBody| b.fall_on_front),
+        "getDeathTime" => getter!(ret_float, |b: &IsoDeadBody| b.death_time),
+        "getAngle" => getter!(ret_float, |b: &IsoDeadBody| b.angle),
+        // IsoDeadBody.isAnimal: `animalType != null`, no save of which is loaded
+        "isAnimal" => getter!(ret_bool, |_: &IsoDeadBody| false),
+        "getOutfitName" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = receiver(cf, |_, b| b.outfit.clone())?;
+            ret_str(cf, v.as_deref())
+        },
+        // IsoMovingObject.getStaticMovingObjectIndex: its place in the square's list, -1 once it is gone
+        "getStaticMovingObjectIndex" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let i = receiver(cf, |o, _| {
+                let all = on_square(s, o.at);
+                all.iter().position(|v| std::ptr::eq(v.as_ref(), o))
+            })?;
+            ret_int(cf, i.map_or(-1, |i| i as i32))
+        },
+        "DistToSquared" => |_, _, cf, n| dist_to_squared(cf, n),
+        _ => return None,
+    })
+}
+
+fn square_method(name: &str) -> Option<Imp> {
+    Some(match name {
+        // IsoGridSquare.getStaticMovingObjects
+        // shortcut: a new list per call where Java returns the square's own; one list per square once a caller keeps it
+        "getStaticMovingObjects" | "getDeadBodys" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let all = on_square(s, square_xyz(cf)?);
+            let l = ArrayListObject::default();
+            l.0.borrow_mut()
+                .extend(all.into_iter().map(|o| Object::Userdata(o)));
+            ret(cf, Object::Userdata(Rc::new(l)))
+        },
+        // IsoGridSquare.getDeadBody: the first
+        "getDeadBody" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let first = on_square(s, square_xyz(cf)?).into_iter().next();
+            ret(cf, first.map_or(Object::Nil, |o| Object::Userdata(o)))
+        },
+        _ => return None,
+    })
+}

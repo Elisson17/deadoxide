@@ -72,6 +72,13 @@ pub enum WorldRequest {
         index: usize,
         name: Option<String>,
     },
+    /// The corpse of that `place` on the square, with its container and what it wears as they are now.
+    Corpse {
+        at: At,
+        body: Box<crate::zombie::iso::objects::iso_dead_body::IsoDeadBody>,
+    },
+    /// ItemPickerJava.fillContainer of that corpse's container.
+    FillCorpse { at: At, place: [f32; 4] },
     /// An item put on the ground, last of the square's `objects`.
     AddFloorItem {
         at: At,
@@ -175,6 +182,11 @@ pub(super) fn receiver(cf: &FrameRef) -> Result<Rc<dyn Userdata>, Fail> {
     this::<MapObjectObject>(cf)
 }
 
+/// What the loaded squares' `objects` do not hold, a corpse, is as an IsoObject: one without a sprite.
+pub(super) fn no_sprite() -> IsoObject {
+    IsoObject::new(ObjectKind::IsoObject, None)
+}
+
 pub(super) fn map_object(u: &Rc<dyn Userdata>) -> Result<&MapObjectObject, Fail> {
     u.as_any().downcast_ref::<MapObjectObject>().ok_or_else(npe)
 }
@@ -187,6 +199,9 @@ pub(super) fn on<R>(
 ) -> Result<R, Fail> {
     with_tables(s, |g, t| {
         let q = g.get_grid_square(o.at.0, o.at.1, o.at.2).ok_or_else(npe)?;
+        if o.corpse.is_some() {
+            return f(q, &no_sprite(), g, t);
+        }
         f(q, q.objects.get(o.index.get()).ok_or_else(npe)?, g, t)
     })
 }
@@ -1216,6 +1231,17 @@ fn face_object(s: &JavaStatics, cf: &FrameRef, alt: bool) -> super::exposer::Ret
         o => return Err(type_error("zombie.iso.IsoObject", &o)),
     };
     let o = map_object(&u)?;
+    if let Some(corpse) = &o.corpse {
+        let b = &corpse.body().moving;
+        let v = {
+            let m = &p.player.borrow().character.moving;
+            Vector2::new(b.x - m.x, b.y - m.y)
+        };
+        if v.get_length() > 0.0 {
+            set_forward(s, p, v.x, v.y)?;
+        }
+        return Ok(0);
+    }
     // BarricadeAble: a character on one of its two squares faces the edge itself
     let (north, to) = on(s, o, |q, o, _, t| {
         let barricade_able = !matches!(o.kind, ObjectKind::IsoCurtain(_));

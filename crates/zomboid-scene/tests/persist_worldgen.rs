@@ -276,3 +276,98 @@ fn the_worker_of_a_new_world_fills_and_saves_it() {
     assert_eq!(containers(&again), made);
     remove(&save);
 }
+
+/// A corpse's loot is rolled once, what Lua takes from it leaves it, and the save keeps both.
+#[test]
+fn a_looted_corpse_is_saved() {
+    use zomboid_engine::zombie::iso::iso_moving_object::IsoMovingObject;
+    use zomboid_engine::zombie::iso::objects::iso_dead_body::IsoDeadBody;
+    use zomboid_engine::zombie::lua::exposed_doors::WorldRequest;
+    let Some((root, save)) = new_world("persist-corpse") else {
+        return;
+    };
+    let mut scene = load(&root, &save);
+    let cache = save.to_string_lossy().into_owned();
+    let mut loot = NewChunkLoot::load(&root, &cache, SandboxOptions::new()).expect("distributions");
+    let clock = GameTime::default();
+    let square = (PLAYER.0 as i32, PLAYER.1 as i32, 0);
+    let chunk = (square.0.div_euclid(8), square.1.div_euclid(8));
+    let dead = |i: usize| IsoDeadBody {
+        moving: IsoMovingObject::at(PLAYER.0, PLAYER.1, 0.0),
+        female: i % 2 == 0,
+        was_zombie: true,
+        object_id: (-1, 4),
+        server: false,
+        persistent_outfit_id: 0,
+        outfit: Some("Police".into()),
+        desc: None,
+        zombie_rot_stage_at_death: 1,
+        human_visual: Default::default(),
+        container: None,
+        worn_items: Vec::new(),
+        attached_items: Vec::new(),
+        death_time: 1.0,
+        reanimate_time: 0.0,
+        fall_on_front: true,
+        killed_by_fall: false,
+        was_skeleton: false,
+        angle: i as f32 * 0.25,
+        animal_rot_stage_at_death: 0,
+        rotten_texture: None,
+        skel_inv_icon: None,
+        crawling: false,
+        fake_dead: false,
+        ragdoll_fall: false,
+        died_bone_transforms: Vec::new(),
+    };
+    for i in 0..8 {
+        let drop = scene::corpses::CorpseDrop {
+            at: square,
+            body: dead(i),
+            garments: Vec::new(),
+            seed: 1,
+        };
+        scene.add_corpse_unrebuilt(&drop).expect("a corpse");
+    }
+    let ids = |scene: &Scene| -> Vec<(bool, Vec<i32>)> {
+        let items = |b: &IsoDeadBody| {
+            let c = b.container.as_ref().expect("its container");
+            (c.explored, c.items.iter().map(|i| i.id).collect())
+        };
+        scene.corpses(chunk).map(items).collect()
+    };
+    assert_eq!(ids(&scene), vec![(false, Vec::new()); 8]);
+    let bodies: Vec<_> = scene.corpses(chunk).cloned().collect();
+    for b in &bodies {
+        scene
+            .fill_corpse(square, b.place(), &mut loot, &clock)
+            .expect("loot");
+    }
+    let filled = ids(&scene);
+    assert!(filled.iter().all(|(explored, _)| *explored));
+    let of = filled.iter().position(|(_, i)| i.len() > 1);
+    let of = of.expect("a policeman with two things on him");
+    // a second look rolls nothing
+    let place = bodies[of].place();
+    scene
+        .fill_corpse(square, place, &mut loot, &clock)
+        .expect("again");
+    assert_eq!(ids(&scene), filled);
+
+    // the session tells what is left in it: here, what another one has
+    let other = filled.iter().position(|(_, i)| *i != filled[of].1);
+    let other = other.expect("one with other things");
+    let mut now = scene.corpses(chunk).nth(of).expect("the corpse").clone();
+    let from = scene.corpses(chunk).nth(other).expect("the other");
+    now.container.clone_from(&from.container);
+    let body = Box::new(now);
+    let request = WorldRequest::Corpse { at: square, body };
+    scene.set_object_unrebuilt(&request).expect("the change");
+    let mut left = filled;
+    left[of] = left[other].clone();
+    assert_eq!(ids(&scene), left);
+    assert!(scene.save_changed_chunks(true).expect("save") > 0);
+    drop(scene);
+    assert_eq!(ids(&load(&root, &save)), left);
+    remove(&save);
+}

@@ -2932,6 +2932,7 @@ struct App {
     adopt_window: Option<Arc<Window>>,
     /// The menu session's UI frames (`--menu`: IngameState's UIManager.render over the world)
     session_ui: Option<session_ui::SessionUiSlot>,
+    told_corpses: session_ui::ToldCorpses,
     /// `--capture-frames <dir> <first> <count>`: presented frames `first..first+count` written as PNGs (a diagnostic)
     capture: Option<(std::path::PathBuf, u64, u64)>,
     /// Frames presented so far
@@ -5696,6 +5697,14 @@ impl ApplicationHandler for App {
                         let pressed_movement = ["Forward", "Backward", "Left", "Right"]
                             .iter()
                             .any(|n| self.held.contains_key(n));
+                        if let Some(p) = &self.real_player {
+                            let at = p.position();
+                            session_ui::push_corpses(
+                                &self.scene,
+                                (at.x, at.y),
+                                &mut self.told_corpses,
+                            );
+                        }
                         session_ui::set_player(self.real_player.as_ref().map(|p| {
                             zomboid_engine::zombie::lua::session_player::SimulatedPlayerState {
                                 pressed_movement,
@@ -9372,6 +9381,7 @@ fn run_main_with_character(
         submitted_frames: 0,
         adopt_window: None,
         session_ui: None,
+        told_corpses: Default::default(),
         capture: a
             .iter()
             .position(|s| s == "--capture-frames")

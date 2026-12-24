@@ -155,6 +155,8 @@ pub struct MapObjectObject {
     pub(super) floor_item: RefCell<Option<Rc<dyn Userdata>>>,
     /// The FluidContainer component as a Lua value
     fluid: RefCell<Option<Weak<super::fluid_container::FluidContainerObject>>>,
+    /// An IsoDeadBody: none of the square's `objects`, `index` is past their end
+    pub(super) corpse: Option<super::corpse_object::CorpseFields>,
     /// IsoObject.table as Lua has it (made by the first getModData)
     mod_data: RefCell<Option<crate::se::krka::kahlua::vm::object::TableRef>>,
     me: Weak<MapObjectObject>,
@@ -177,7 +179,23 @@ impl Userdata for ChunkObject {
 
 impl MapObjectObject {
     fn new(at: (i32, i32, i32), index: usize, class: &'static JavaClass) -> Rc<MapObjectObject> {
+        MapObjectObject::with_corpse(at, index, class, None)
+    }
+    pub(super) fn corpse(
+        at: (i32, i32, i32),
+        fields: super::corpse_object::CorpseFields,
+    ) -> Rc<MapObjectObject> {
+        let class = class_named("zombie.iso.objects.IsoDeadBody");
+        MapObjectObject::with_corpse(at, usize::MAX, class, Some(fields))
+    }
+    fn with_corpse(
+        at: (i32, i32, i32),
+        index: usize,
+        class: &'static JavaClass,
+        corpse: Option<super::corpse_object::CorpseFields>,
+    ) -> Rc<MapObjectObject> {
         Rc::new_cyclic(|me| MapObjectObject {
+            corpse,
             at,
             index: std::cell::Cell::new(index),
             class,
@@ -210,6 +228,9 @@ impl MapObjectObject {
         f: impl FnOnce(&IsoObject, &ChunkTables) -> Result<R, Fail>,
     ) -> Result<R, Fail> {
         with_tables(s, |g, t| {
+            if self.corpse.is_some() {
+                return f(&super::exposed_doors::no_sprite(), t);
+            }
             let sq = g
                 .get_grid_square(self.at.0, self.at.1, self.at.2)
                 .ok_or_else(npe)?;
@@ -299,6 +320,9 @@ impl MapObjectObject {
             return Ok(c.clone());
         }
         let loaded = self.with(s, |o, _| {
+            if let Some(corpse) = &self.corpse {
+                return Ok(corpse.body().container.iter().cloned().collect());
+            }
             let mut v = o.save.as_ref().map_or(Vec::new(), |v| v.containers.clone());
             v.extend(o.containers.iter().map(|c| ItemContainer {
                 r#type: c.type_name.clone(),
@@ -1808,7 +1832,9 @@ fn square_method(name: &str) -> Option<Imp> {
         "HasTree" => |s, _, cf, n| {
             want_args(n, true, 0)?;
             let (x, y, z) = square_xyz(cf)?;
-            let tree = with_world(s, |g, _| Ok(g.get_grid_square(x, y, z).is_some_and(|q| q.has_tree)))?;
+            let tree = with_world(s, |g, _| {
+                Ok(g.get_grid_square(x, y, z).is_some_and(|q| q.has_tree))
+            })?;
             ret_bool(cf, tree)
         },
         // IsoGridSquare.isCanSee / getCanSee, isCouldSee (int playerIndex): LightingJNI's `vis` bits 2 and 4, from the world window's lighting; nothing is seen before its first light
@@ -1858,13 +1884,6 @@ fn square_method(name: &str) -> Option<Imp> {
                 .cloned()
                 .collect();
             let l = super::exposed_methods::ArrayListObject(RefCell::new(v));
-            ret(cf, Object::Userdata(Rc::new(l)))
-        },
-        // IsoGridSquare.getStaticMovingObjects. PLACEHOLDER: an empty list, so a corpse's container is not listed
-        "getStaticMovingObjects" => |_, _, cf, n| {
-            want_args(n, true, 0)?;
-            square_at(cf)?;
-            let l = super::exposed_methods::ArrayListObject::default();
             ret(cf, Object::Userdata(Rc::new(l)))
         },
         // IsoGridSquare.getObjects: `objects`, one list per square (each object's Lua value of its own class)
@@ -2063,7 +2082,7 @@ fn map_object_method(name: &str) -> Option<Imp> {
         "getChunk" => |_, _, cf, n| {
             want_args(n, true, 0)?;
             map_object!(cf, o);
-            if o.index.get() == usize::MAX {
+            if o.index.get() == usize::MAX && o.corpse.is_none() {
                 return ret(cf, Object::Nil);
             }
             let (x, y) = (o.at.0.div_euclid(8), o.at.1.div_euclid(8));

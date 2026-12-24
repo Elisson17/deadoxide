@@ -1385,10 +1385,12 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
             int_arg(cf, 0)?;
             Ok(0)
         }),
-        // ItemPickerJava.fillContainer(ItemContainer, IsoPlayer), for a container not explored yet. PLACEHOLDER: nothing;
-        // the world scene rolls the loot of a chunk before it is saved, and session_world reads it from there
-        ("zombie.inventory.ItemPickerJava", "fillContainer") => Some(|_, _, _, n| {
+        // ItemPickerJava.fillContainer(ItemContainer, IsoPlayer), for a container not explored yet: a corpse's (see
+        // corpse_object). PLACEHOLDER: nothing for the others; the world scene rolls the loot of a chunk before it is
+        // saved, and session_world reads it from there
+        ("zombie.inventory.ItemPickerJava", "fillContainer") => Some(|s, _, cf, n| {
             want_args(n, false, 2)?;
+            super::corpse_object::fill_container(s, &cf.get(0))?;
             Ok(0)
         }),
         _ => None,

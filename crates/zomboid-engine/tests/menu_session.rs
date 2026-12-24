@@ -1433,6 +1433,130 @@ fn dress(
     }
 }
 
+/// A corpse the world scene tells of is in the game's own loot window, asks for its loot once, and what is taken from it
+/// goes back to the scene.
+fn loot_a_corpse(
+    s: &mut MenuSession,
+    frames: &mut impl FnMut(
+        &mut MenuSession,
+        i32,
+        bool,
+    ) -> Vec<zomboid_engine::zombie::lua::exposed_doors::WorldRequest>,
+) {
+    use zomboid_engine::zombie::inventory::item_container::ItemContainer;
+    use zomboid_engine::zombie::iso::iso_moving_object::IsoMovingObject;
+    use zomboid_engine::zombie::iso::objects::iso_dead_body::IsoDeadBody;
+    use zomboid_engine::zombie::lua::exposed_doors::WorldRequest as R;
+    // two items made by the game's factory: one it wears, and one the loot tables will give
+    s.run_lua("for _, t in ipairs({'Base.Tshirt_WhiteTINT', 'Base.Apple'}) do p:getInventory():AddItem(t) end")
+        .expect("items");
+    let player = s.world_load.player0.clone().expect("players[0]");
+    let (at, mut items) = {
+        let c = &player.player.borrow().character;
+        let all = &c.inventory.items;
+        (
+            (c.moving.x, c.moving.y, c.moving.z),
+            all[all.len() - 2..].to_vec(),
+        )
+    };
+    for (i, item) in items.iter_mut().enumerate() {
+        item.id = 910_000 + i as i32;
+    }
+    let loot = items.pop().expect("the apple");
+    let mut body = IsoDeadBody {
+        moving: IsoMovingObject::at(at.0, at.1, at.2),
+        female: false,
+        was_zombie: true,
+        object_id: (-1, 4),
+        server: false,
+        persistent_outfit_id: 0,
+        outfit: Some("Generic01".into()),
+        desc: None,
+        zombie_rot_stage_at_death: 1,
+        human_visual: Default::default(),
+        container: Some(ItemContainer {
+            r#type: "inventorymale".into(),
+            capacity: 12,
+            items,
+            ..ItemContainer::default()
+        }),
+        worn_items: vec![("base:tshirt".into(), 0)],
+        attached_items: Vec::new(),
+        death_time: 1.0,
+        reanimate_time: 0.0,
+        fall_on_front: true,
+        killed_by_fall: false,
+        was_skeleton: false,
+        angle: 0.5,
+        animal_rot_stage_at_death: 0,
+        rotten_texture: None,
+        skel_inv_icon: None,
+        crawling: false,
+        fake_dead: false,
+        ragdoll_fall: false,
+        died_bone_transforms: Vec::new(),
+    };
+    let chunk = ((at.0 / 8.0).floor() as i32, (at.1 / 8.0).floor() as i32);
+    s.follow_corpses(vec![(chunk, vec![body.clone()])]);
+    s.run_lua(
+        "local q = p:getCurrentSquare() dead = q:getDeadBody()
+         assert(instanceof(dead, 'IsoDeadBody') and q:getStaticMovingObjects():get(0) == dead)
+         assert(dead:getStaticMovingObjectIndex() == 0 and dead:getOutfitName() == 'Generic01' and not dead:isAnimal())
+         function shown() for _, b in ipairs(getPlayerLoot(0).backpacks) do
+           if b.inventory == dead:getContainer() then return b end end end",
+    )
+    .expect("the corpse on its square");
+    let asked = frames(s, 60, false);
+    s.run_lua(
+        "assert(shown(), 'not in the loot window') getPlayerLoot(0):selectContainer(shown())",
+    )
+    .expect("in the loot window");
+    let asked: Vec<_> = asked.into_iter().chain(frames(s, 60, false)).collect();
+    let fills = asked
+        .iter()
+        .filter(|r| matches!(r, R::FillCorpse { place, .. } if *place == body.place()));
+    assert_eq!(fills.count(), 1, "{asked:?}");
+    assert!(
+        !asked.iter().any(|r| matches!(r, R::Corpse { .. })),
+        "{asked:?}"
+    );
+
+    // the scene answers with the loot; the object Lua holds stays the same
+    let c = body.container.as_mut().expect("its container");
+    c.items.push(loot);
+    c.explored = true;
+    s.follow_corpses(vec![(chunk, vec![body.clone()])]);
+    frames(s, 20, false);
+    s.run_lua(
+        "assert(p:getCurrentSquare():getDeadBody() == dead and dead:getContainer():getItems():size() == 2)
+         before, shirt = count(), dead:getContainer():getItems():get(0)
+         ISTimedActionQueue.add(ISInventoryTransferAction:new(p, shirt, dead:getContainer(), p:getInventory()))",
+    )
+    .expect("the loot");
+    let sent = frames(s, 300, false);
+    s.run_lua(
+        "assert(count() == before + 1 and dead:getContainer():getItems():size() == 1, 'not taken')",
+    )
+    .expect("the shirt is taken");
+    let last = sent.iter().rev().find_map(|r| match r {
+        R::Corpse { body, .. } => Some(body),
+        _ => None,
+    });
+    let last = last.expect("the scene is told");
+    let left = last.container.as_ref().expect("its container");
+    assert_eq!(
+        left.items.iter().map(|i| i.id).collect::<Vec<_>>(),
+        [910_001]
+    );
+    assert!(last.worn_items.is_empty(), "the shirt is worn no more");
+
+    // gone from the scene (its chunk left): gone from the square and the window
+    s.follow_corpses(vec![(chunk, Vec::new())]);
+    s.run_lua("assert(p:getCurrentSquare():getDeadBody() == nil and dead:getStaticMovingObjectIndex() == -1)")
+        .expect("gone");
+    frames(s, 20, false);
+}
+
 /// The state the world scene would hand over for the session's own player.
 fn simulated(s: &MenuSession) -> zomboid_engine::zombie::lua::session_player::SimulatedPlayerState {
     use zomboid_engine::zombie::lua::session_player::SimulatedPlayerState;
@@ -2198,6 +2322,8 @@ fn the_mouse_opens_doors_and_drags_items() {
          assert(b:getFluidContainer():getAmount() == 0.25, 'back')",
     )
     .expect("a bottle on the ground");
+
+    loot_a_corpse(&mut s, &mut frames);
 
     s.run_lua(
         "UI = ISFitnessUI:new(100, 100, 600, 350, p, p:getCurrentSquare()) UI:initialise() UI:addToUIManager()

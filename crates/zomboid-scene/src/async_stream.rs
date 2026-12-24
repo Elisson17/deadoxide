@@ -929,6 +929,23 @@ impl Filler {
     }
 }
 
+/// The loot of a corpse Lua looks into; `Command::Object` then marks it explored and shows it.
+fn fill_corpse(filler: &mut Option<Filler>, scene: &mut Scene, cmd: &Command) {
+    let Command::Object(WorldRequest::FillCorpse { at, place }) = cmd else {
+        return;
+    };
+    let filler = filler
+        .as_mut()
+        .and_then(|f| Some((f.loot.as_mut()?, &f.clock)));
+    let Some((loot, clock)) = filler else {
+        log::warn!("no loot tables: the corpse at {at:?} has only what it wore");
+        return;
+    };
+    if let Err(e) = scene.fill_corpse(*at, *place, loot, clock) {
+        log::error!("the loot of the corpse at {at:?}: {e}");
+    }
+}
+
 #[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
 fn run_worker(
     root: PathBuf,
@@ -1003,6 +1020,7 @@ fn run_worker(
             if let (Some(f), Command::Clock { clock }) = (&mut filler, &cmd) {
                 f.clock = (**clock).clone();
             }
+            fill_corpse(&mut filler, &mut scene, &cmd);
             if !handle_command(
                 &mut scene,
                 &mut cache,
@@ -1021,6 +1039,7 @@ fn run_worker(
             if let (Some(f), Command::Clock { clock }) = (&mut filler, &cmd) {
                 f.clock = (**clock).clone();
             }
+            fill_corpse(&mut filler, &mut scene, &cmd);
             if !handle_command(
                 &mut scene,
                 &mut cache,

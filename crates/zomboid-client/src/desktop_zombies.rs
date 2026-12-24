@@ -504,7 +504,7 @@ impl VisualKey {
             items,
         }
     }
-    fn same_look(&self, other: &Self) -> bool {
+    pub(crate) fn same_look(&self, other: &Self) -> bool {
         self.female == other.female && self.human == other.human && self.items == other.items
     }
     fn matches(&self, actor: &IsoZombie) -> bool {

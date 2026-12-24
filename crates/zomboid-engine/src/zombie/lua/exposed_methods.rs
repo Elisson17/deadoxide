@@ -86,6 +86,8 @@ pub struct State {
     /// handed to Lua (one per square, as Lua compares them by identity)
     pub world_grid: RefCell<Option<Rc<RefCell<super::world_init_host::WorldGrid>>>>,
     pub squares: RefCell<HashMap<(i32, i32, i32), Rc<super::exposed_player::GridSquareObject>>>,
+    /// `IsoGridSquare.staticMovingObjects` of the squares near the player
+    pub corpses: RefCell<super::corpse_object::NearCorpses>,
     /// The chunks (wx, wy) with a vehicle row the World Streamer loaded (`IsoChunk.vehicles` is NOT PORTED)
     pub vehicle_chunks: RefCell<Vec<(i32, i32)>>,
     /// The systems of zombie.globalObjects, their objects and messages
@@ -116,10 +118,14 @@ pub struct State {
     /// The Lua value of each room (exposed_doors)
     pub rooms: RefCell<HashMap<usize, Rc<super::exposed_doors::RoomObject>>>,
     /// The Lua value of each IsoSpriteGrid
-    pub sprite_grids: RefCell<HashMap<crate::zombie::iso::sprite::iso_sprite_manager::GridRef, Rc<super::world_object::SpriteGridObject>>>,
+    pub sprite_grids: RefCell<
+        HashMap<
+            crate::zombie::iso::sprite::iso_sprite_manager::GridRef,
+            Rc<super::world_object::SpriteGridObject>,
+        >,
+    >,
     /// The Lua value of each building and of its definition
-    pub buildings:
-        RefCell<HashMap<(usize, &'static str), Rc<super::world_object::BuildingObject>>>,
+    pub buildings: RefCell<HashMap<(usize, &'static str), Rc<super::world_object::BuildingObject>>>,
     /// What Lua changed in the world, until the host gives it to the world scene
     pub world_requests: RefCell<Vec<super::exposed_doors::WorldRequest>>,
     /// The items whose changes could not be written, each told once (`container_follow`)
@@ -1450,6 +1456,9 @@ fn location_arg(cf: &FrameRef, i: i32) -> Object {
 }
 
 fn instance_method(class: &str, name: &str) -> Option<Imp> {
+    if let Some(f) = super::corpse_object::instance_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::crafting::instance_method(class, name) {
         return Some(f);
     }
