@@ -505,6 +505,17 @@ pub fn item_method(name: &str) -> Option<Imp> {
     }
     Some(match name {
         "hasSharpness" => get!(ret_bool, |_s, u| has_sharpness(u)?),
+        // InventoryItem.damageCheck: (), (skill), (skill, multiplier), .. (.., maintenance), .. (.., isEquipped)
+        "damageCheck" => |s, t, cf, n| {
+            use super::super::exposed_methods::{bool_arg, float_arg, int_arg};
+            let u = item_arg(cf, 0)?;
+            let skill = if n > 1 { int_arg(cf, 1)? } else { 0 };
+            let multiplier = if n > 2 { float_arg(cf, 2)? } else { 1.0 };
+            let maintenance = n <= 3 || bool_arg(cf, 3)?;
+            let is_equipped = n <= 4 || bool_arg(cf, 4)?;
+            let v = damage_check(s, t, &u, skill, multiplier, maintenance, is_equipped)?;
+            ret_bool(cf, v)
+        },
         "getSharpness" => get!(ret_float, |_s, u| sharpness(u)?),
         "getMaxSharpness" => get!(ret_float, |_s, u| max_sharpness(u)?),
         "isDull" => get!(ret_bool, |_s, u| is_dull(u)?),

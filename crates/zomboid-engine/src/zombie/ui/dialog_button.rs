@@ -44,6 +44,7 @@ impl DialogButton {
         self.mouse_over = false;
     }
     /// zombie.ui.DialogButton.onMouseUp
+    #[allow(clippy::type_complexity)]
     pub fn on_mouse_up(
         &mut self,
         x: f64,

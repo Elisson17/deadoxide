@@ -1095,6 +1095,9 @@ pub fn ui_manager_update(
     if !consumed_click {
         if mouse.is_button_pressed(0) {
             fire_picked(thread, "OnObjectLeftMouseButtonDown")?;
+            if super::object_picker::picked(s)?.is_some() {
+                super::building::do_building(s, thread, false)?;
+            }
         } else if mouse.is_button_released(0) {
             fire_picked(thread, "OnObjectLeftMouseButtonUp")?;
         }
@@ -1164,6 +1167,7 @@ pub fn ui_manager_update(
         s.state.pick.borrow_mut().picked = picked;
         // mxw, myw: Mouse.getX / getY, `(int) (x * getZoom(0))`
         let zoom = s.state.offscreen_buffer.borrow().zoom();
+        super::building::pick_tile(s, mx as f32 * zoom, my as f32 * zoom);
         let [wx, wy] = [mx, my].map(|v| Object::Number(f64::from((v as f32 * zoom) as i32)));
         fire(thread, "OnMouseMove", &[fx.clone(), fy.clone(), wx, wy])?;
     }

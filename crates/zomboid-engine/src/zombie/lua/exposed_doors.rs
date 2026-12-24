@@ -23,6 +23,7 @@ use super::exposed_sprites::{key_arg, Key};
 use super::exposer::{class_named, Fail, Imp, JavaStatics};
 use super::item_place::not_ported;
 use super::world_init_host::{ChunkTables, SessionRoom};
+use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, Throwable, Userdata};
@@ -79,6 +80,22 @@ pub enum WorldRequest {
     },
     /// ItemPickerJava.fillContainer of that corpse's container.
     FillCorpse { at: At, place: [f32; 4] },
+    /// An object a script put in the square's `objects` at `index`.
+    AddObject {
+        at: At,
+        index: usize,
+        object: Box<super::building::PlacedObject>,
+    },
+    /// The object at `objects[index]`, changed by a script.
+    SetObject {
+        at: At,
+        index: usize,
+        object: Box<super::building::PlacedObject>,
+    },
+    /// Zone.setHaveConstruction(true) of the square's zone.
+    HaveConstruction { at: At },
+    /// The object at `objects[index]` is gone from the square.
+    RemoveObject { at: At, index: usize },
     /// An item put on the ground, last of the square's `objects`.
     AddFloorItem {
         at: At,
@@ -90,6 +107,8 @@ pub enum WorldRequest {
     Face(f32, f32),
     /// PathFindBehavior2.pathToLocation, or `None` for cancel(); the number names the walk.
     Walk(u32, Option<At>),
+    /// A walk to the nearest of these squares.
+    WalkNearest(u32, Vec<At>),
     /// Core.doZoomScroll
     Zoom(i32),
     /// IsoPlayer.nullifyAiming
@@ -201,6 +220,9 @@ pub(super) fn on<R>(
         let q = g.get_grid_square(o.at.0, o.at.1, o.at.2).ok_or_else(npe)?;
         if o.corpse.is_some() {
             return f(q, &no_sprite(), g, t);
+        }
+        if let Some(o) = o.loose.object.borrow().as_deref() {
+            return f(q, o, g, t);
         }
         f(q, q.objects.get(o.index.get()).ok_or_else(npe)?, g, t)
     })
@@ -1414,6 +1436,42 @@ fn path_method(name: &str) -> Option<Imp> {
             w.number.set(w.number.get().wrapping_add(1));
             w.result.set(BehaviorResult::Working);
             request(s, WorldRequest::Walk(w.number.get(), Some(to)));
+            Ok(0)
+        },
+        // PathFindBehavior2.pathToNearestTable. PLACEHOLDER: to the locations' squares, not to the points in them
+        "pathToNearestTable" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let bad = |why: &str| {
+                let why = format!("java.lang.IllegalArgumentException: {why}");
+                Fail::Lua(Throwable::runtime(why))
+            };
+            let Object::Table(t) = cf.get(1) else {
+                return Err(bad("locations table is null or empty"));
+            };
+            let mut all = Vec::new();
+            for i in 1.. {
+                match KahluaTableImpl::rawget(&t, &Object::Number(f64::from(i)))? {
+                    Object::Number(v) => all.push((v as f32).floor() as i32),
+                    Object::Nil => break,
+                    _ => return Err(bad("locations table should be multiples of x,y,z")),
+                }
+            }
+            if all.is_empty() {
+                return Err(bad("locations table is null or empty"));
+            }
+            if all.len() % 3 != 0 {
+                return Err(bad("locations table should be multiples of x,y,z"));
+            }
+            let all = all
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(|p| (p[0], p[1], p[2]))
+                .collect();
+            let w = &path_owner(cf)?.walk;
+            w.number.set(w.number.get().wrapping_add(1));
+            w.result.set(BehaviorResult::Working);
+            request(s, WorldRequest::WalkNearest(w.number.get(), all));
             Ok(0)
         },
         "cancel" => |s, _, cf, n| {

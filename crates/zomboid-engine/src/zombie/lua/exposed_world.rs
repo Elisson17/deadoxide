@@ -225,12 +225,7 @@ fn rotate_direction(s: &Rc<JavaStatics>, cf: &FrameRef, n: i32, left: bool) -> R
         int_arg(cf, 1)?
     };
     let class = "zombie.iso.IsoDirections";
-    let direction = enum_arg(cf, 0, class, "IsoDirections")?
-        .and_then(|value| {
-            let value = value.as_any().downcast_ref::<JavaEnum>()?;
-            crate::zombie::iso::iso_directions::IsoDirections::from_string(value.name)
-        })
-        .ok_or_else(npe)?;
+    let direction = direction_arg(cf)?;
     let direction = if left {
         direction.rot_left_times(times)
     } else {
@@ -239,12 +234,36 @@ fn rotate_direction(s: &Rc<JavaStatics>, cf: &FrameRef, n: i32, left: bool) -> R
     ret(cf, s.field(class, direction.name()))
 }
 
+/// The receiver, an IsoDirections.
+fn direction_arg(cf: &FrameRef) -> Result<crate::zombie::iso::iso_directions::IsoDirections, Fail> {
+    enum_arg(cf, 0, "zombie.iso.IsoDirections", "IsoDirections")?
+        .and_then(|value| {
+            let value = value.as_any().downcast_ref::<JavaEnum>()?;
+            crate::zombie::iso::iso_directions::IsoDirections::from_string(value.name)
+        })
+        .ok_or_else(npe)
+}
+
 /// The instance methods this module owns.
 pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     if class == "zombie.randomizedWorld.RandomizedWorldBase" {
         return super::exposed_table::randomized_world_base_list(name);
     }
     Some(match (class, name) {
+        ("zombie.iso.IsoDirections", "isDiagonal") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let d = direction_arg(cf)?;
+            super::exposed_methods::ret_bool(cf, d.dx() != 0 && d.dy() != 0)
+        },
+        // IsoDirections.ToVector: a new Vector2
+        ("zombie.iso.IsoDirections", "ToVector") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let d = direction_arg(cf)?;
+            let (x, y) = d.to_vector();
+            let v = crate::zombie::iso::vector2::Vector2 { x, y };
+            let v = super::exposed_methods::Vector2Object(std::cell::RefCell::new(v));
+            ret(cf, super::exposed_methods::ud(Rc::new(v)))
+        },
         ("zombie.iso.IsoDirections", "RotLeft") => |s, _, cf, n| rotate_direction(s, cf, n, true),
         ("zombie.iso.IsoDirections", "RotRight") => |s, _, cf, n| rotate_direction(s, cf, n, false),
         ("zombie.iso.TileOverlays", "addOverlays") => |_, _, cf, n| {

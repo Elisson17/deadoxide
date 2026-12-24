@@ -194,6 +194,7 @@ fn test_on_mouse_move_outside() {
 
 impl GenericButton {
     /// zombie.ui.GenericButton.onMouseUp
+    #[allow(clippy::type_complexity)]
     pub fn on_mouse_up(
         &mut self,
         x: f64,

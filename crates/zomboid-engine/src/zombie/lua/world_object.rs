@@ -2434,7 +2434,7 @@ fn soaps(
         if full == "Base.Soap2" {
             result.0.borrow_mut().push(me.clone());
         } else if liquid {
-            let fc = call(s, t, class, "getFluidContainer", &[me.clone()])?;
+            let fc = call(s, t, class, "getFluidContainer", std::slice::from_ref(&me))?;
             if !fc.is_nil() {
                 let cleaning = super::fluid_container::static_field(s, "CleaningLiquid");
                 let ratio = call(s, t, FLUIDS, "getRatioForFluid", &[fc.clone(), cleaning])?;
@@ -2446,7 +2446,7 @@ fn soaps(
             }
         }
         if class == "zombie.inventory.types.InventoryContainer"
-            && is_true(&call(s, t, class, "isEquipped", &[me.clone()])?)
+            && is_true(&call(s, t, class, "isEquipped", std::slice::from_ref(&me))?)
         {
             if let Object::Userdata(bag) = call(s, t, class, "getInventory", &[me])? {
                 soaps(s, t, &bag, liquid, result)?;

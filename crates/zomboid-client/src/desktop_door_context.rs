@@ -176,6 +176,10 @@ impl DesktopPlayer {
             | WorldRequest::Fluid { .. }
             | WorldRequest::Corpse { .. }
             | WorldRequest::FillCorpse { .. }
+            | WorldRequest::AddObject { .. }
+            | WorldRequest::SetObject { .. }
+            | WorldRequest::RemoveObject { .. }
+            | WorldRequest::HaveConstruction { .. }
             | WorldRequest::AddFloorItem { .. }
             | WorldRequest::RemoveFloorItem { .. } => match worker {
                 Some(w) => w.set_object(r.clone()).map(|()| false),
@@ -240,43 +244,55 @@ impl DesktopPlayer {
                 Ok(false)
             }
             WorldRequest::Walk(number, Some(goal)) => {
-                let route = if self.context_action_available() {
-                    let start = self.controller.player.current_square;
-                    start
-                        .ok_or("no square to walk from".to_string())
-                        .and_then(|s| {
-                            Ok((
-                                s,
-                                scene.walk_path(
-                                    s,
-                                    *goal,
-                                    &self.controller.player.inventory.key_ids(),
-                                )?,
-                            ))
-                        })
-                } else {
-                    Err("player busy or unable to walk".into())
-                };
-                match route {
-                    Ok((start, route)) => {
-                        self.lua_walk = Some((*number, BehaviorResult::Working));
-                        self.door_context_job = Some(DoorContextJob {
-                            action: Action::Walk(*number),
-                            goal: *goal,
-                            previous: start,
-                            route: route.into(),
-                            ticks: 0,
-                            step_ticks: 0,
-                            replans: 0,
-                            item: None,
-                        });
-                    }
-                    Err(e) => {
-                        log::info!("a script's walk to {goal:?}: {e}");
-                        self.lua_walk = Some((*number, BehaviorResult::Failed));
+                self.walk_to_nearest(scene, *number, std::slice::from_ref(goal));
+                Ok(false)
+            }
+            WorldRequest::WalkNearest(number, goals) => {
+                self.walk_to_nearest(scene, *number, goals);
+                Ok(false)
+            }
+        }
+    }
+    /// A script's walk: the shortest of the ways to `goals`.
+    fn walk_to_nearest(&mut self, scene: &Scene, number: u32, goals: &[(i32, i32, i32)]) {
+        let route = if self.context_action_available() {
+            let start = self.controller.player.current_square;
+            let start = start.ok_or("no square to walk from".to_string());
+            start.and_then(|s| {
+                let keys = self.controller.player.inventory.key_ids();
+                let mut best = Err("no way there".to_string());
+                for goal in goals {
+                    match scene.walk_path(s, *goal, &keys) {
+                        Ok(r) => match &best {
+                            Ok((_, _, b)) if Vec::len(b) <= r.len() => {}
+                            _ => best = Ok((s, *goal, r)),
+                        },
+                        Err(e) if best.is_err() => best = Err(e),
+                        Err(_) => {}
                     }
                 }
-                Ok(false)
+                best
+            })
+        } else {
+            Err("player busy or unable to walk".into())
+        };
+        match route {
+            Ok((start, goal, route)) => {
+                self.lua_walk = Some((number, BehaviorResult::Working));
+                self.door_context_job = Some(DoorContextJob {
+                    action: Action::Walk(number),
+                    goal,
+                    previous: start,
+                    route: route.into(),
+                    ticks: 0,
+                    step_ticks: 0,
+                    replans: 0,
+                    item: None,
+                });
+            }
+            Err(e) => {
+                log::info!("a script's walk to {goals:?}: {e}");
+                self.lua_walk = Some((number, BehaviorResult::Failed));
             }
         }
     }

@@ -52,7 +52,12 @@ fn logic(s: &Rc<JavaStatics>, thread: &mut KahluaThread) -> Result<TableRef, Fai
         KahluaTableImpl::rawset(&helpers, Object::str(name), Object::Function(Rc::new(f)));
     }
     let helpers = Object::Table(helpers);
-    let wrapper = run(thread, WRAPPER_SOURCE, "ISUIWrapper", &[helpers.clone()])?;
+    let wrapper = run(
+        thread,
+        WRAPPER_SOURCE,
+        "ISUIWrapper",
+        std::slice::from_ref(&helpers),
+    )?;
     let table = run(
         thread,
         LOGIC_SOURCE,

@@ -238,10 +238,17 @@ fn remove_floor_object(
     let Some(index) = found else {
         return Ok(-1);
     };
-    if obj.class().name != WORLD_OBJECT {
-        return Err(not_ported(
-            "IsoGridSquare.RemoveTileObject of an object that is not a ground item",
-        ));
+    let ground = obj.class().name == WORLD_OBJECT;
+    if !ground
+        && !matches!(
+            obj.class().name,
+            "zombie.iso.IsoObject" | "zombie.iso.objects.IsoThumpable"
+        )
+    {
+        return Err(not_ported(&format!(
+            "IsoGridSquare.RemoveTileObject of a {}",
+            obj.class().name
+        )));
     }
     let at = (q.x, q.y, q.z);
     let (id, fluid) = {
@@ -251,16 +258,27 @@ fn remove_floor_object(
         sq.objects.get(index).ok_or_else(npe)?;
         let gone = sq.remove_object(index);
         let mut components = gone.save.as_ref().map(|v| v.components.clone());
-        (gone.floor_item_id(), take_fluid(&mut components))
-    };
-    list.0.borrow_mut().remove(index);
-    for (i, o) in list.0.borrow().iter().enumerate().skip(index) {
-        if let Object::Userdata(u) = o {
-            if let Some(m) = u.as_any().downcast_ref::<MapObjectObject>() {
-                m.index.set(i);
+        let what = (gone.floor_item_id(), take_fluid(&mut components));
+        if let Some(m) = obj.as_any().downcast_ref::<MapObjectObject>() {
+            if !ground {
+                *m.loose.object.borrow_mut() = Some(Box::new(gone));
             }
         }
+        what
+    };
+    if !ground {
+        super::exposed_doors::request(s, WorldRequest::RemoveObject { at, index });
+        super::exposed_sprites::with_sprites(s, |t| {
+            let grid = s.state.world_grid.borrow().clone().ok_or_else(npe)?;
+            let mut grid = grid.borrow_mut();
+            grid.square_mut(at)
+                .ok_or_else(npe)?
+                .recalc_properties(&t.sprites);
+            Ok(())
+        })?;
     }
+    list.0.borrow_mut().remove(index);
+    super::building::renumber(&list, index);
     if let Some(m) = obj.as_any().downcast_ref::<MapObjectObject>() {
         m.index.set(usize::MAX);
         if let Some(item) = m.floor_item.borrow().as_ref() {

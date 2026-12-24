@@ -1557,6 +1557,98 @@ fn loot_a_corpse(
     frames(s, 20, false);
 }
 
+/// A crate placed with the mouse on the square beside the player, through the game's own cursor, action and recipe: the
+/// materials are used up, the square has it with its container, and the world scene is told of the finished object.
+fn build_a_crate(
+    s: &mut MenuSession,
+    frames: &mut impl FnMut(
+        &mut MenuSession,
+        i32,
+        bool,
+    ) -> Vec<zomboid_engine::zombie::lua::exposed_doors::WorldRequest>,
+) {
+    use zomboid_engine::zombie::lua::exposed_doors::WorldRequest as R;
+    // two free squares side by side: the player goes to the first
+    let at = s.run_lua(
+        "for d = 0, 30 do for dx = -d, d do for dy = -d, d do
+           local a = getCell():getGridSquare(p:getX() + dx, p:getY() + dy, p:getZ())
+           local b = getCell():getGridSquare(p:getX() + dx + 1, p:getY() + dy, p:getZ())
+           if a and b and a:isFree(true) and b:isFree(true) and a:canReachTo(b) then place = b
+             error('GO ' .. a:getX() .. ' ' .. a:getY() .. ' GO') end end end end",
+    );
+    let at = at.expect_err("the square");
+    let at: Vec<f32> = (at.split("GO").nth(1).expect("two free squares"))
+        .split_whitespace()
+        .map(|v| v.parse().expect("a number"))
+        .collect();
+    let mut live = simulated(s);
+    live.position = (at[0] + 0.5, at[1] + 0.5, live.position.2);
+    (live.player_moving, live.running) = (false, false);
+    s.sync_player(&live).expect("sync");
+    // the world scene's camera, over that player
+    let mut camera = zomboid_engine::zombie::iso::player_camera::PlayerCamera::default();
+    camera.zoom = 1.0;
+    camera.center(live.position, (1280, 720), 1.0);
+    s.follow_view(Default::default(), camera);
+    s.run_lua(
+        "getPlayerInventory(0):setVisible(false) getPlayerLoot(0):setVisible(false)
+         p:getInventory():AddItem('Base.Hammer') p:getInventory():AddItem('Base.Saw')
+         for i = 1, 6 do p:getInventory():AddItem('Base.Plank') p:getInventory():AddItem('Base.Nails') end
+         for i = 1, 6 do p:LevelPerk(Perks.Woodwork) end
+         local info = SpriteConfigManager.GetObjectInfo('Wood_Crate_Lvl1')
+         drag = ISBuildIsoEntity:new(p, info, 1, ISInventoryPaneContextMenu.getContainers(p))
+         objects = place:getObjects():size()
+         planks = p:getInventory():getItemCountRecurse('Base.Plank')
+         getCell():setDrag(drag, 0)
+         MX = isoToScreenX(0, place:getX() + 0.5, place:getY() + 0.5, place:getZ())
+         MY = isoToScreenY(0, place:getX() + 0.5, place:getY() + 0.5, place:getZ())",
+    )
+    .expect("the cursor");
+    frames(s, 9, false);
+    s.run_lua(
+        "local at, q = UIManager.getPickedTile(), drag.square
+         assert(q == place, 'the cursor is elsewhere ' .. tostring(MX) .. ' ' .. tostring(MY) .. ' tile ' .. tostring(at and at:getX()) .. ' ' .. tostring(at and at:getY())
+           .. ' square ' .. tostring(q and q:getX()) .. ' ' .. tostring(q and q:getY()) .. ' for ' .. place:getX() .. ' ' .. place:getY())
+         local l, r = drag.buildPanelLogic, drag.craftRecipe
+         assert(drag.canBeBuild, 'it cannot be built here: material ' .. tostring(drag:haveMaterial(place)) .. ' recipe ' .. tostring(l:canPerformCurrentRecipe())
+           .. ' skill ' .. tostring(p:getPerkLevel(Perks.Woodwork)) .. ' floor ' .. tostring(place:hasFloor()) .. ' planks ' .. tostring(planks)
+           .. ' free ' .. tostring(place:isFree(true)) .. ' tile ' .. tostring(drag:isValidPerSquare(place, drag:getFace():getTileInfo(0, 0, 0), true, false, false)))",
+    )
+    .expect("the cursor on the square");
+    let mut sent = frames(s, 6, true);
+    sent.extend(frames(s, 6, false));
+    s.run_lua("assert(ISTimedActionQueue.getTimedActionQueue(p).queue[1], 'nothing to do')")
+        .expect("the action");
+    sent.extend(frames(s, 1500, false));
+    s.run_lua(
+        "assert(place:getObjects():size() == objects + 1, 'not built')
+         local o = place:getObjects():get(objects)
+         assert(instanceof(o, 'IsoThumpable') and place:getSpecialObjects():get(place:getSpecialObjects():size() - 1) == o)
+         assert(o:getContainer() and o:getHealth() == o:getMaxHealth() and o:getHealth() > 0, 'its state')
+         assert(p:getInventory():getItemCountRecurse('Base.Plank') < planks, 'the planks')
+         p:getInventory():AddItem('Base.Apple') local a = p:getInventory():getItems():get(p:getInventory():getItems():size() - 1)
+         o:getContainer():AddItem(a) assert(o:getContainer():getItems():size() == 1, 'an item in it')",
+    )
+    .expect("the crate");
+    let built: Vec<_> = (sent.iter())
+        .filter(|r| matches!(r, R::AddObject { .. } | R::SetObject { .. }))
+        .collect();
+    let Some(R::AddObject { object, .. }) = built.first() else {
+        panic!("the scene is told first of a new object: {sent:?}");
+    };
+    let text = format!("{object:?}");
+    for part in [
+        "IsoThumpable",
+        "carpentry",
+        "components: [(3",
+        "special: true",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    s.run_lua("getCell():setDrag(nil, 0) getPlayerInventory(0):setVisible(true) getPlayerLoot(0):setVisible(true)")
+        .expect("the windows again");
+}
+
 /// The state the world scene would hand over for the session's own player.
 fn simulated(s: &MenuSession) -> zomboid_engine::zombie::lua::session_player::SimulatedPlayerState {
     use zomboid_engine::zombie::lua::session_player::SimulatedPlayerState;
@@ -2324,6 +2416,7 @@ fn the_mouse_opens_doors_and_drags_items() {
     .expect("a bottle on the ground");
 
     loot_a_corpse(&mut s, &mut frames);
+    build_a_crate(&mut s, &mut frames);
 
     s.run_lua(
         "UI = ISFitnessUI:new(100, 100, 600, 350, p, p:getCurrentSquare()) UI:initialise() UI:addToUIManager()

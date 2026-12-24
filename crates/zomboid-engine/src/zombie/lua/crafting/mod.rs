@@ -179,6 +179,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         .or_else(|| skin::method(class, name))
 }
 
+pub(super) use build::entity_components;
 pub(super) use logic::call_lua_bool;
 
 pub fn static_method(class: &str, name: &str) -> Option<Imp> {

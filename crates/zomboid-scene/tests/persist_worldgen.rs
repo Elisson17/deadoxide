@@ -294,7 +294,7 @@ fn a_looted_corpse_is_saved() {
     let chunk = (square.0.div_euclid(8), square.1.div_euclid(8));
     let dead = |i: usize| IsoDeadBody {
         moving: IsoMovingObject::at(PLAYER.0, PLAYER.1, 0.0),
-        female: i % 2 == 0,
+        female: i.is_multiple_of(2),
         was_zombie: true,
         object_id: (-1, 4),
         server: false,
@@ -369,5 +369,81 @@ fn a_looted_corpse_is_saved() {
     assert!(scene.save_changed_chunks(true).expect("save") > 0);
     drop(scene);
     assert_eq!(ids(&load(&root, &save)), left);
+    remove(&save);
+}
+
+/// What a script builds stands on its square, on one that did not exist too, and the save keeps it with its state; what
+/// it takes away is gone from the save.
+#[test]
+fn a_built_object_is_saved() {
+    use zomboid_engine::zombie::iso::chunk_save::ObjectSave;
+    use zomboid_engine::zombie::iso::iso_object::{IsoObject, IsoThumpable, ObjectKind};
+    use zomboid_engine::zombie::lua::building::PlacedObject;
+    use zomboid_engine::zombie::lua::exposed_doors::WorldRequest as R;
+    let Some((root, save)) = new_world("persist-built") else {
+        return;
+    };
+    let mut scene = load(&root, &save);
+    let name = "carpentry_01_19";
+    let crate_of = |health: i32| {
+        let kind = ObjectKind::IsoThumpable(Box::new(IsoThumpable {
+            is_thumpable: true,
+            health,
+            max_health: 500,
+            ..IsoThumpable::default()
+        }));
+        let mut object = IsoObject::new(kind, None);
+        object.special = true;
+        object.save = Some(Box::new(ObjectSave {
+            containers: vec![ItemContainer {
+                r#type: "crate".into(),
+                capacity: 50,
+                explored: true,
+                ..ItemContainer::default()
+            }],
+            ..ObjectSave::default()
+        }));
+        Box::new(PlacedObject {
+            object,
+            sprite: Some(name.into()),
+            closed: Some(name.into()),
+            open: None,
+        })
+    };
+    let ground = (PLAYER.0 as i32, PLAYER.1 as i32, 0);
+    // above the houses: no square there yet
+    let air = (ground.0, ground.1, 5);
+    assert!(scene.square(air).is_none());
+    let before = scene.square(ground).expect("the ground").objects.len();
+    for (at, index) in [(ground, before), (ground, before + 1), (air, 0)] {
+        let object = crate_of(100);
+        let add = R::AddObject { at, index, object };
+        scene.set_object_unrebuilt(&add).expect("added");
+    }
+    let (at, index) = (ground, before);
+    let object = crate_of(321);
+    let set = R::SetObject { at, index, object };
+    scene.set_object_unrebuilt(&set).expect("changed");
+    let index = before + 1;
+    scene
+        .set_object_unrebuilt(&R::RemoveObject { at, index })
+        .expect("taken away");
+    assert!(scene.save_changed_chunks(true).expect("save") > 0);
+    let state = |scene: &Scene, at| {
+        let all = &scene.square(at).expect("the square").objects;
+        let of = |o: &IsoObject| match &o.kind {
+            ObjectKind::IsoThumpable(t) => {
+                let c = &o.save.as_ref().expect("its save").containers;
+                Some((t.health, t.max_health, o.special, c.len(), c[0].capacity))
+            }
+            _ => None,
+        };
+        all.iter().filter_map(of).collect::<Vec<_>>()
+    };
+    for scene in [scene, load(&root, &save)] {
+        assert_eq!(state(&scene, ground), [(321, 500, true, 1, 50)]);
+        assert_eq!(state(&scene, air), [(100, 500, true, 1, 50)]);
+        assert_eq!(scene.square(ground).expect("it").objects.len(), before + 1);
+    }
     remove(&save);
 }

@@ -88,6 +88,8 @@ pub struct State {
     pub squares: RefCell<HashMap<(i32, i32, i32), Rc<super::exposed_player::GridSquareObject>>>,
     /// `IsoGridSquare.staticMovingObjects` of the squares near the player
     pub corpses: RefCell<super::corpse_object::NearCorpses>,
+    /// UIManager.PickedTile and the player's build button
+    pub build: super::building::BuildState,
     /// The chunks (wx, wy) with a vehicle row the World Streamer loaded (`IsoChunk.vehicles` is NOT PORTED)
     pub vehicle_chunks: RefCell<Vec<(i32, i32)>>,
     /// The systems of zombie.globalObjects, their objects and messages
@@ -863,6 +865,9 @@ pub fn global(name: &str) -> Option<Imp> {
     if let Some(f) = super::world_click::global(name) {
         return Some(f);
     }
+    if let Some(f) = super::building::global_method(name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_boot::global(name) {
         return Some(f);
     }
@@ -1246,6 +1251,9 @@ pub(super) fn registry_id(cf: &FrameRef) -> Result<&'static str, Fail> {
 }
 
 fn static_method(class: &str, name: &str) -> Option<Imp> {
+    if let Some(f) = super::building::static_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::crafting::static_method(class, name) {
         return Some(f);
     }
@@ -1456,6 +1464,9 @@ fn location_arg(cf: &FrameRef, i: i32) -> Object {
 }
 
 fn instance_method(class: &str, name: &str) -> Option<Imp> {
+    if let Some(f) = super::building::instance_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::corpse_object::instance_method(class, name) {
         return Some(f);
     }

@@ -4,3 +4,4 @@ zombie.scripting.entity.components.crafting.CraftRecipeComponentScript
 zombie.scripting.entity.components.spriteconfig.SpriteConfigScript
 zombie.scripting.entity.components.spriteconfig.SpriteConfigScript$FaceScript
 zombie.scripting.objects.WallCoveringType
+zombie.entity.GameEntityFactory
