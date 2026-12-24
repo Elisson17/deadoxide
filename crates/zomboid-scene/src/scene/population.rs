@@ -166,6 +166,7 @@ impl PopulationLifecycle {
                     self.enqueue(state, r);
                 }
             }
+            state.population_visit_building(player_square);
             for room in state.population_check_seen_rooms(player_square) {
                 self.enqueue(state, room);
             }
@@ -348,6 +349,18 @@ impl SceneState {
         let grid = &self.world.meta_grid;
         let id = grid.room_defs.get(room.0 as usize)?.id;
         grid.iso_room_by_id.get(&id).copied()
+    }
+
+    /// IsoPlayer.updateInternal2: the building the player stands in has been visited (BuildingDef.setHasBeenVisited; its
+    /// stashes leave the session's list when the game is saved). An invisible player does not exist here.
+    fn population_visit_building(&mut self, player_square: [i32; 3]) {
+        let grid = &self.world.meta_grid;
+        let building = self
+            .population_room_at(player_square)
+            .and_then(|room| grid.room(room).building);
+        if let Some(building) = building {
+            self.world.meta_grid.building_defs[building.0 as usize].has_been_visited = true;
+        }
     }
 
     /// FBORenderCell.checkSeenRooms: the player's actual current building,

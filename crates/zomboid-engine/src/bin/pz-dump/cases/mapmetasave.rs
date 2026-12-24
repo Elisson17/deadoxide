@@ -41,6 +41,27 @@ fn mapmetasave(root: &Path, save: &Path, cases: &Path) -> Result<String, String>
         return Err("save_keeping_world_lists changed the file".into());
     }
 
+    // BuildingDef.setHasBeenVisited(true) for every second building of each cell
+    let mut stash = meta.stash_system.clone().ok_or("no stash system")?;
+    for x in grid.min_x..=grid.max_x {
+        for y in grid.min_y..=grid.max_y {
+            let cell = grid
+                .get_cell_data(x, y)
+                .filter(|c| c.info_priority.is_some());
+            for &b in cell.into_iter().flat_map(|c| c.buildings.iter().step_by(2)) {
+                let def = grid.building(b);
+                if !def.has_been_visited {
+                    stash.visited_building(def);
+                }
+            }
+        }
+    }
+    let visited = MapMeta {
+        stash_system: Some(stash),
+        ..meta
+    };
+    let _ = writeln!(out, "visited {}", lists(&visited));
+
     let mut last = MapMeta::default();
     for line in String::from_utf8_lossy(&read(cases)?).lines() {
         let (version, file) = line.split_once(' ').ok_or("bad case line")?;

@@ -1275,6 +1275,14 @@ fn new_game_enters_rosewood_with_the_customized_character() {
     ] {
         assert!(save.join(name).is_file(), "{name}");
     }
+    // IsoBuilding.setAllExplored: no zombies come out of the rooms the character starts in
+    let (x, y, z) = session.world_load.spawn_square.expect("spawn square");
+    let grid = session.world_load.meta_grid.as_ref().expect("grid");
+    let room = grid.get_room_at(x, y, z).expect("spawn room");
+    let building = grid.room(room).building.expect("spawn building");
+    for &room in &grid.building(building).rooms {
+        assert!(grid.room(room).explored, "a room of the spawn building");
+    }
     assert!(!session.world_load.basement_placements.is_empty());
     session
         .run_lua(

@@ -66,6 +66,17 @@ impl StashSystem {
         }
     }
 
+    /// zombie.core.stash.StashSystem.visitedBuilding, in single player: the stashes strictly inside the building's bounds
+    /// can no longer be chosen.
+    pub fn visited_building(&mut self, def: &crate::zombie::iso::building_def::BuildingDef) {
+        self.possible_stashes.retain(|stash| {
+            !(stash.building_x > def.x
+                && stash.building_x < def.x2
+                && stash.building_y > def.y
+                && stash.building_y < def.y2)
+        });
+    }
+
     /// zombie.core.stash.StashSystem.isStashBuilding: a stash of possibleStashes, then of buildingsToDo, lies strictly
     /// inside the building's bounds.
     pub fn is_stash_building(&self, def: &crate::zombie::iso::building_def::BuildingDef) -> bool {

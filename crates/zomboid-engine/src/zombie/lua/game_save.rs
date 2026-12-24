@@ -4,10 +4,12 @@ use std::path::{Path, PathBuf};
 
 use super::client_boot::MenuSession;
 use super::exposed_global_objects::saved_table;
-use crate::java_nio::ByteBufferWriter;
+use crate::java::Random;
+use crate::java_nio::{ByteBuffer, ByteBufferWriter};
+use crate::zombie::core::random::rand_abstract::RandAbstract;
 use crate::zombie::game_states::game_loading_state::GameLoadingHost;
 use crate::zombie::iso::instance_tracker::{self, Format, Sort};
-use crate::zombie::iso::map_meta::world_lists_start;
+use crate::zombie::iso::map_meta::{world_lists_start, MapMeta, MetaSide};
 use crate::zombie::iso::meta_tracker;
 
 #[cfg(windows)]
@@ -129,7 +131,27 @@ impl MenuSession {
         let mut w = ByteBufferWriter::new();
         let file = GameLoadingHost::file_in_current_save(self, "map_meta.bin");
         let existing = std::fs::read(file).unwrap_or_default();
-        match (world_lists_start(&existing), &l.meta_grid) {
+        let start = world_lists_start(&existing);
+        let l = &mut self.world_load;
+        // BuildingDef.setHasBeenVisited's StashSystem.visitedBuilding, for the visits the scene has just written.
+        // shortcut: the running session keeps offering those stashes until its next load; tell it at the visit once
+        // reading an annotated map is ported.
+        if let (Ok((253, start)), Some(grid), Some(stash)) =
+            (&start, &mut l.meta_grid, &mut meta.stash_system)
+        {
+            let mut scene = ByteBufferWriter::new();
+            scene.put_bytes(&existing[..*start]);
+            MapMeta::default().save_world_lists(&mut scene);
+            let rand = &mut RandAbstract::new(Random::new(0));
+            let mut scene = ByteBuffer::wrap(scene.bytes());
+            grid.load(&mut scene, MetaSide::SinglePlayer, rand)
+                .map(|_| ())
+                .unwrap_or_else(|e| l.logged.push(e));
+            for def in grid.building_defs.iter().filter(|d| d.has_been_visited) {
+                stash.visited_building(def);
+            }
+        }
+        match (start, &l.meta_grid) {
             (Ok((253, start)), _) => w.put_bytes(&existing[..start]),
             (_, Some(grid)) => grid.save_rooms_and_buildings(&mut w),
             (_, None) => return,

@@ -4449,14 +4449,14 @@ understand as it found it.
 | `map_animals.bin`, `metagrid/metacell_*` | every save | read, not written: kept. The zones' junctions (`AnimalZones`) are not ported, so a rewrite would lose them |
 | `reanimated.bin` | every save | written when empty; one with bodies is kept unread |
 | `vehicles.db` | as vehicles change | kept; `VehiclesDB2.loadVehiclesInMeta` not ported |
-| `apop/`, `zpop/`, `chunkdata/` | the native libraries | kept |
+| `zpop/`, `chunkdata/` | the native libraries | written when the game closes (seen in the run below); `apop/` kept |
 | `player_buildings.bin` | the buildings players defined | read, not applied, kept |
 | `important_area_data.bin` | server only | not applicable |
 | `thumb.png`, `InGameMap.ini` | the picture of the save, the map screen's options | not written, kept |
 | `mods.txt`, `z_outfits.bin`, `erosion.ini`, `isoregiondata/` | read and written | `mods.txt`, `z_outfits.bin` and `erosion.ini` read and written; `isoregiondata` read (its folder is made), not written |
 | `map_t.bin`, `map.bin`, `gos_*`, `radio`, `global_mod_data`, `map_symbols`, `map_visited`, `players.db`, chunks and the rest of `GameWindow.save` | every save | written (cases `gamesave`, `newgamesave`, `newworldstate` and the chunk cases) |
 
-- `map_meta.bin` (`IsoMetaGrid.savePart`, both parts). Case `mapmetasave` (34 lines identical): the whole file of an original save loaded and written back by both
+- `map_meta.bin` (`IsoMetaGrid.savePart`, both parts). Case `mapmetasave` (35 lines identical): the whole file of an original save loaded and written back by both
   gives the same bytes, and so do made lists (safehouse, zones, factions, pens, treasure maps) read in versions 253, 223, 222 and 215.
   In a session (`tests/save_map_meta.rs`): a copy of the original's save, continued and saved, keeps its world lists byte for byte, and
   continued once more keeps the whole file. (That save is of an older map: the first rewrite changes rooms and buildings, in the original too;
@@ -4475,3 +4475,19 @@ understand as it found it.
 - NOT PORTED: the original refuses to load an old world without a `WorldDictionary.bin`; the port makes a new one.
 - Not modelled: the replacements `SafeHouse.load` makes for a zero creation date or an empty location (multiplayer). The animal pens of a save are
   kept and written back but the Lua zone panel does not list them. The port never starts a unique story, so that list only comes from the file.
+- A building is marked visited when the player stands in it (`IsoPlayer.updateInternal2`), and the treasure maps' stashes inside it leave the list
+  (`StashSystem.visitedBuilding`; case `mapmetasave`, every second building visited). Before, the port never marked one. The list is brought up to date
+  when the game is saved, so a running session could still offer such a stash; nothing in the port chooses one yet.
+- One game carried through both (2026-12-24, no mods, original 42.23 with `-nosound`, a Rosewood house, windows): a new game made by the port
+  (`--new-game-trace`), continued and closed in the port, then continued by the ORIGINAL, played about a minute and closed, then continued and closed by the
+  port. The original reached the world and saved with no error but the four `invalid room metaID` lines it also prints for its own saves; the
+  character, house, inventory and clothes were there, and `WorldDictionary.bin`, `map_sand.bin`, `map_ver.bin`, `map_basements.bin`, `map_visited.bin`,
+  `global_mod_data.bin` and the object id files came back byte-identical. The port read the original's save back: all 9976 buildings, all 91707
+  rooms but three (an id twice in cell 25,33, which the original flips too), the lists, the time, and the character's hunger, thirst, fatigue and infection.
+  Not compared: the chunk files, vehicles and animals object by object. `metadata.bin` was 2 bytes shorter from the original only because of `-nosound`.
+- In that run zombies stood in the character's own house: only the trace does that. The session marks the start's rooms explored
+  (`IsoBuilding.setAllExplored`; `tests/menu_session.rs`; 147 rooms in the file), but the headless scene of the traces is built without the menu's grid, reads only the
+  building keys and writes the rooms back blank. The same save opened through `--menu` and closed keeps them (150 afterwards). A new game clicked
+  through the menu's window was not taken to the original.
+- Of the character the original had saved, the port drops modData `customName` of items with their script's own name (`InventoryItem::custom_name_entry`);
+  the original makes it again at every load (`setCustomName`), so nothing is lost.

@@ -14,8 +14,8 @@ import zombie.network.GameServer;
 
 // IsoMetaGrid.load, then IsoMetaGrid.save, both of the ORIGINAL in a single-player state (GameServer.server false during
 // the calls) inside the booted server (ServerHarness), whose save folder was seeded with the save's map_basements.bin.
-// Prints the bytes written: for the save's own map_meta.bin (its hash and the lists after the rooms and buildings), and
-// for the made-up files of <cases> ("<version> <hex>" per line; no cell, filled lists), with the drawn tag colours, the
+// Prints the bytes written: for the save's own map_meta.bin (its hash and the lists after the rooms and buildings), the
+// lists again once every second building of each cell was visited (BuildingDef.setHasBeenVisited), and for the made-up files of <cases> ("<version> <hex>" per line; no cell, filled lists), with the drawn tag colours, the
 // draws made and the animal zones. SafeHouse.load replaces a zero creation time with the clock and an empty location
 // with a spawn region: the cases have neither, and the version 222 and 215 files, which lack both, print from the
 // factions on.
@@ -55,6 +55,12 @@ public class MapMetaSaveProbe {
             byte[] lists = part(g, 1);
             out.println("save " + all.length + " " + sha(all));
             out.println("save lists " + HexFormat.of().formatHex(lists));
+            for (int x = g.minX; x <= g.maxX; x++) for (int y = g.minY; y <= g.maxY; y++) {
+                IsoMetaCell cell = g.getCellData(x, y);
+                if (cell == null || cell.info == null) continue;
+                for (int i = 0; i < cell.buildings.size(); i += 2) cell.buildings.get(i).setHasBeenVisited(true);
+            }
+            out.println("visited " + HexFormat.of().formatHex(part(g, 1)));
             for (String line : Files.readAllLines(new File(a[2]).toPath())) {
                 String[] c = line.split(" ");
                 int version = Integer.parseInt(c[0]);
