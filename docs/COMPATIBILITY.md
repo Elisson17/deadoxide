@@ -4273,7 +4273,7 @@ mask, front to back), `UIManager`/`IngameState` give the click to Lua (`OnObject
   does the door, the drags both ways, the bottle and push-ups in a real save, without a window.
 - PLACEHOLDER: the calendar is in UTC, the original's is in the computer's time zone, so a saved exercise timer is off by the zone's hours.
 - NOT PORTED: the menu of a right click in the world (`ISWorldObjectContextMenuLogic`): it does not open; the 0.15 s delay of the right
-  button; a click on a jukebox; `IsoDoor.toggleCurtain`; the animation of a timed action on the character, but for the exercises'.
+  button; a click on a jukebox; `IsoDoor.toggleCurtain`. (The animation of a timed action on the character came on 2026-12-24, below.)
   A container whose chunk is read again while several items are being moved can go stale.
 - Seen in the real window (1280x720, zoom 1, a kitchen of an isolated save, 2026-12-23): a click on the door opens it, an item goes from the
   inventory to the ground, back and to the ground again, the crafting and building windows open.
@@ -4323,3 +4323,43 @@ world's own `zpop/` and `chunkdata/`.
 - NOT PORTED, corpses: attached items, `itemsToSpawnAtDeath`, the owner's name on items, exclusive body locations, garments with a fluid
   container (`Base.Bag_HydrationBackpack`, left out with a warning), the corpse atlas and shadow, skeletons and later rot stages, flies, eating
   a corpse, looting it from the UI.
+
+## Animation faults in a fight, the exercises and the timed actions (2026-12-24, Windows, 42.23)
+
+What froze in a fight. The client stops the player for good when their tick gives an error, and stops a zombie for good (`suspended`) when
+its tick or its contact with the player gives one. The port gave errors where the original goes on:
+
+- A bite was refused unless the player stood, walked or aimed; the zombie that bit then never moved again. In the original
+  `setHitReaction` only sets a variable and the player's action graph decides: `to_hitreaction.xml` is in the exercise, bump, get-up, window
+  and collision states too, and a climb is finished first.
+- The player stopped on an animation event or variable with no field in the port (the original ignores an event no state listens to), on a
+  hit on a zombie climbing a fence or window, on a bump while climbing, getting up or at a window, on dying in one of those states, and on
+  being pushed to another square while turning to a fence or window.
+- Ported for it: `IsoZombie.checkClimbOverFenceHit`, `checkClimbThroughWindowHit` and `climbFenceWindowHit` (the zombie falls on the far side),
+  `attackFromWindowsLunge` on the real player (the bump, `BumpFallType`, `lungeFallTimer`), `forceStop` of the first timed action in
+  `PlayerHitReactionState.enter` (a bite ends an exercise or a meal).
+- Measured: `sh tools/oracle.sh zombieclimbhit` (eight hits on climbing zombies: before the climb, during it, after the fall, four
+  directions, fence and window), identical. `real_player_asset_fight_never_stops` (120 random fights of 900 ticks on the player's graph) gave
+  13 kinds of errors before and none now; `real_live_fight_never_freezes_anyone` (12 fights with six zombies in the client's own tick) left
+  zombies suspended in `Attack` with the old rule and none now. Both need the installed game.
+
+The burpee that breaks the spine is the ORIGINAL's. A torso twist of up to 15 degrees stays after aiming (`IsoPlayer.allowsTwist`, `maxTwist`
+of the state), and `Bob_Burpees` takes the head past the vertical: the twist of the spine then turns over for two frames. Measured:
+`sh tools/oracle.sh exercisepose` (the bones of every exercise clip, with a twist of 0 and 10 degrees): identical; with 10 degrees the spine
+bones turn 34, 68, 101, 135 and 169 degrees in one frame in both, with 0 the largest step is about 14. `LeftoverTwistProbe` ran the original
+`IsoPlayer`: after aiming at 5, 10 or 15 degrees and letting go the twist stays, after 20 or 40 it goes to 0. The port keeps it so.
+
+The character stood still while eating, drinking, reading, dressing, crafting or searching: the variables the timed actions set
+(`PerformingAction`, `IsPerformingAnAction`, `LootPosition`, `FoodType`...) did not reach the simulated player. They do now
+(`ExerciseRequest::others`), the animation's events go back to the action (`IsoPlayer.OnAnimEvent`), and aiming ends an action that says so
+(`StopAllActionQueueAiming`). Checks: `real_player_asset_timed_actions` plays the `actions` nodes of the installed game whose conditions are
+plain values, and `the_mouse_opens_doors_and_drags_items` eats an apple in a session and is bitten out of push-ups.
+
+- NOT PORTED: ragdolls (the original can use one for a shot zombie, a fall and a death; the port plays the clips); the item an action puts in
+  the hands (`overrideHandModels`: the food, the book); `SharedSkeleAnimationTrack` (far zombies share a pose); the clothing's defence of the
+  live player's starting outfit; a lunge onto the headless stand-in; the `DoDeath`, `PlayDeathSound` and `SplatBlood` events, only in the
+  close-kill and chainsaw deaths the port never starts; `ModelManager.execRuntimeAnimationScripts` (the game's only script makes two test
+  clips no animation uses); the live reload of `AdvancedAnimator.checkModifiedFiles`; the vehicle lights of `ModelManager.update`.
+- UNKNOWN: whether the original player's bone poses during a timed action's sub-layer equal the port's (each clip and the masked blend have
+  their own oracles, `bonepose` and `maskedpose`; the whole is not compared); the prop bones turn 50 to 174 degrees in a tick when push-ups,
+  sit-ups and barbell curls end, not compared with the original.

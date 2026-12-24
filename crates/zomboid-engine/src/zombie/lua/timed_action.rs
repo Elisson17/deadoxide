@@ -48,6 +48,8 @@ pub struct ActionFields {
     /// What the simulated player was told of the exercise's variables, and `reportEvent("EventFitness")`
     exercise: RefCell<ExerciseVariables>,
     exercise_start: Cell<bool>,
+    /// The same of every other variable (`ExerciseRequest::others`)
+    told: RefCell<std::collections::BTreeMap<String, SlotValue>>,
     pub(super) sounds: RefCell<std::collections::HashMap<i64, String>>,
     /// IsoGameCharacter.effectiveEdibleBuffTimer and depressDelta
     pub(super) edible_buff_timer: Cell<f32>,
@@ -75,9 +77,19 @@ impl ActionFields {
         for name in VARIABLES {
             mine.set(name, source.get_variable(name).map(|v| v.value.clone()));
         }
+        let mut told = self.told.borrow_mut();
+        let mut others = Vec::new();
+        for slot in source.get_game_variables() {
+            let key = slot.key.to_ascii_lowercase();
+            if ExerciseVariables::name(&key).is_none() && told.get(&key) != Some(&slot.value) {
+                told.insert(key.clone(), slot.value.clone());
+                others.push((key, slot.value.clone()));
+            }
+        }
         ExerciseRequest {
             set: mine.give(),
             start: self.exercise_start.take(),
+            others,
         }
     }
 
@@ -467,6 +479,14 @@ fn action(u: &Rc<dyn Userdata>) -> Result<&TimedActionObject, Fail> {
         .ok_or_else(npe)
 }
 
+/// `if (!getCharacterActions().isEmpty()) getCharacterActions().getFirst().forceStop()` (PlayerHitReactionState.enter)
+pub(super) fn force_stop_first(p: &IsoPlayerObject) -> Result<(), Fail> {
+    if let Some(u) = first(p) {
+        action(&u)?.a.borrow_mut().force_stop = true;
+    }
+    Ok(())
+}
+
 /// What makes the character drop the action in hand.
 #[derive(Clone, Copy)]
 enum Interrupt {
@@ -578,7 +598,7 @@ pub(super) fn on_anim_event(
 impl MenuSession {
     /// The timed action of players[0] in IsoWorld.update: IsoPlayer.update drops it when the character walks or runs,
     /// then IsoGameCharacter.update runs it. (The rest of the player's update is the simulated player's.) The
-    /// original also needs `currentSpeed > 0`: here it is `isPlayerMoving`. Aiming is NOT PORTED.
+    /// original also needs `currentSpeed > 0`: here it is `isPlayerMoving`.
     pub(super) fn update_character_actions(&mut self) -> Result<(), String> {
         let Some(p) = self.world_load.player0.clone() else {
             return Ok(());
@@ -586,6 +606,10 @@ impl MenuSession {
         self.update_fitness();
         let s = self.lm.statics.clone();
         let thread = &mut self.lm.thread;
+        if p.is_aiming.get() {
+            stop_all(thread, &p, Interrupt::Aiming)
+                .map_err(|e| format!("StopAllActionQueueAiming: {e:?}"))?;
+        }
         let (moving, running, sprinting) = p.motion.get();
         let r = if moving && (running || sprinting) {
             stop_all(thread, &p, Interrupt::Running)

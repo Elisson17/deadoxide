@@ -47,6 +47,7 @@ cases! {
     entitysprites,
     erosion,
     erosionini,
+    exercise_pose,
     fdlibm,
     fmod,
     fonts,

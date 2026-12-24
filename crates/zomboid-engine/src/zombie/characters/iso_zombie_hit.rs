@@ -13,6 +13,7 @@
 //! (`IsoWallBloodSplat` objects: their random draws are reproduced, the objects are not kept).
 use super::iso_zombie::{IsoZombie, ZombieState, ZombieWorld};
 use super::iso_zombie_sp::{SpRead, Sq};
+use crate::java;
 use crate::zombie::core::math::pz_math;
 use crate::zombie::iso::iso_directions::IsoDirections;
 use crate::zombie::iso::iso_grid_square::IsoGridSquare;
@@ -278,13 +279,6 @@ impl IsoZombie {
         damage_split: f32,
         modifiers: HitModifiers,
     ) -> Result<f32, String> {
-        // `checkClimbOverFenceHit` / `checkClimbThroughWindowHit` knock a climbing zombie down
-        if matches!(
-            self.current_state,
-            Some(ZombieState::ClimbFence) | Some(ZombieState::ClimbWindow)
-        ) {
-            return Err("IsoZombie.Hit: a hit on a climbing zombie is not ported".into());
-        }
         let mut body_part = world
             .rand
             .next_range(BODY_PART_TORSO_UPPER, BODY_PART_TORSO_LOWER + 1);
@@ -666,13 +660,84 @@ impl IsoZombie {
         self.sp.target = true;
         // `!GameServer.server && !GameClient.client`: setKnockedDown(crit || onFloor || alwaysKnockedDown), the zombie is never always knocked down
         self.sp.knocked_down = reaction_critical || self.on_floor;
-        // checkClimbOverFenceHit / checkClimbThroughWindowHit: the zombie is in neither state
+        self.check_climb_over_fence_hit(rd);
+        self.check_climb_through_window_hit(rd);
         // Standing shove is not a crawler-conversion attack.
         if !modifiers.ignore_damage && self.should_become_crawler(world, rd, modifiers.floor_stomp)
         {
             self.sp.become_crawler = true;
         }
         Ok(())
+    }
+
+    /// `getVariableBoolean(key)` / `isVariable(key, value)` of a climbing state's variable
+    fn climb_variable(&self, rd: &SpRead, key: &str, value: &str) -> bool {
+        self.sp_get_variable(key, rd)
+            .and_then(|v| v.get_value_string())
+            .is_some_and(|v| java::equals_ignore_case(&v, value))
+    }
+
+    /// zombie.characters.IsoZombie.checkClimbOverFenceHit
+    fn check_climb_over_fence_hit(&mut self, rd: &SpRead) {
+        if !self.on_floor
+            && self.current_state == Some(ZombieState::ClimbFence)
+            && self.climb_variable(rd, "ClimbFenceStarted", "true")
+            && !self.climb_variable(rd, "ClimbFenceOutcome", "fall")
+            && !self.climb_variable(rd, "ClimbFenceFlopped", "true")
+        {
+            if let Some(p) = self.sp.climb.fence {
+                self.climb_fence_window_hit(p.end.0, p.end.1);
+            }
+        }
+    }
+
+    /// zombie.characters.IsoZombie.checkClimbThroughWindowHit
+    fn check_climb_through_window_hit(&mut self, rd: &SpRead) {
+        if !self.on_floor
+            && self.current_state == Some(ZombieState::ClimbWindow)
+            && self.climb_variable(rd, "ClimbWindowStarted", "true")
+            && !self.climb_variable(rd, "ClimbWindowOutcome", "fall")
+            && !self.climb_variable(rd, "ClimbWindowFlopped", "true")
+        {
+            if let Some(p) = self.sp.climb.window {
+                self.climb_fence_window_hit(p.end.0, p.end.1);
+            }
+        }
+    }
+
+    /// zombie.characters.IsoZombie.climbFenceWindowHit: onto the far square, down on the front
+    fn climb_fence_window_hit(&mut self, end_x: i32, end_y: i32) {
+        use crate::zombie::iso::iso_directions::IsoDirections;
+        let dir = self.character.forward_iso_direction();
+        let m = &mut self.character.moving;
+        match dir {
+            IsoDirections::W => {
+                m.x = end_x as f32 + 0.9f32;
+                self.sp.next_x = m.x;
+                self.sp.last_x = m.x;
+            }
+            IsoDirections::E => {
+                m.x = end_x as f32 + 0.1f32;
+                self.sp.next_x = m.x;
+                self.sp.last_x = m.x;
+            }
+            IsoDirections::N => {
+                m.y = end_y as f32 + 0.9f32;
+                self.sp.next_y = m.y;
+                self.sp.last_y = m.y;
+            }
+            IsoDirections::S => {
+                m.y = end_y as f32 + 0.1f32;
+                self.sp.next_y = m.y;
+                self.sp.last_y = m.y;
+            }
+            _ => {}
+        }
+        self.sp.stagger_back = false;
+        self.sp.knocked_down = true;
+        self.on_floor = true;
+        self.sp.fall_on_front = true;
+        self.sp.hit_reaction = "FenceWindow".into();
     }
 
     /// IsoZombie.shouldBecomeCrawler(attacker): the player stand-in, neither shoving nor aiming at the floor.
@@ -710,9 +775,12 @@ impl IsoZombie {
         player_fwd: (f32, f32),
     ) -> Result<(), String> {
         // HitReaction.fromString(wielder.getVariableString("ZombieHitReaction")): unset -> NONE
-        // setUsePhysicHitReaction: `canRagdoll()` (the zombie has a state and its animation player), then
+        // setUsePhysicHitReaction: `canRagdoll()` (the zombie has its animation player and a state that allows it: not
+        // while it climbs), then
         // RagdollSettingsManager.usePhysicHitReaction: `Rand.Next(0.0F, 100.0F)`; only a ranged weapon uses it
-        let can_ragdoll = self.sp.anim_player.is_some() && self.current_state.is_some();
+        let can_ragdoll = self.sp.anim_player.is_some()
+            && self.current_state.is_some()
+            && self.can_current_state_ragdoll();
         if !can_ragdoll {
             self.sp.use_physic_hit_reaction = false;
         } else {

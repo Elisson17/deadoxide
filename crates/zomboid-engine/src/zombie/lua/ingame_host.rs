@@ -186,6 +186,19 @@ impl IngameHost for MenuSession {
                 }
                 return Ok(());
             }
+            // both modification times stay -1, "nothing to refresh": the live reload of edited AnimSets and action groups
+            // (their DebugFileWatcher entries) is NOT PORTED
+            "core.skinnedmodel.advancedanimation.AdvancedAnimator.checkModifiedFiles" => {
+                return Ok(());
+            }
+            // the client builds each model from the character's current state every frame, so the reset and remove queues
+            // of the first half do not exist; the second half is not there
+            "core.skinnedmodel.ModelManager.update" => {
+                self.not_ported(
+                    "core.skinnedmodel.ModelManager.update: the lights of the vehicle models",
+                );
+                return Ok(());
+            }
             "characters.animals.AnimalDefinitions.Reset" => {
                 super::exposed_animals::reset(&self.lm.statics);
                 return Ok(());

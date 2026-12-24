@@ -72,18 +72,21 @@ pub struct CharacterContact {
 pub enum BumpSide {
     Left,
     Right,
+    /// `setBumpType("stagger")`: a zombie lunging over a fence or through a window hit the player
+    Stagger,
 }
 impl BumpSide {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Left => "left",
             Self::Right => "right",
+            Self::Stagger => "stagger",
         }
     }
     pub fn opposite(self) -> Self {
         match self {
             Self::Left => Self::Right,
-            Self::Right => Self::Left,
+            Self::Right | Self::Stagger => Self::Left,
         }
     }
 }

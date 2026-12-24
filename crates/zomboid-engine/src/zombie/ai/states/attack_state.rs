@@ -54,6 +54,10 @@ impl IsoZombie {
     pub fn take_player_attack_contacts(&mut self) -> Vec<ZombieAttackContact> {
         std::mem::take(&mut self.sp.player_attack_contacts)
     }
+    /// The hands that reached the player in a lunge over a fence or through a window (`attackFromWindowsLunge`)
+    pub fn take_player_lunge_contacts(&mut self) -> Vec<ZombieAttackContact> {
+        std::mem::take(&mut self.sp.player_lunge_contacts)
+    }
     pub fn take_player_defense_contacts(&mut self) -> Vec<ZombieAttackContact> {
         std::mem::take(&mut self.sp.player_defense_contacts)
     }

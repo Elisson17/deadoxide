@@ -25,16 +25,21 @@ pub struct ExerciseRequest {
     pub set: VariableChanges,
     /// `reportEvent("EventFitness")`
     pub start: bool,
+    /// The other variables Lua and the timed actions changed (`PerformingAction`, `IsPerformingAnAction`,
+    /// `LootPosition`...), by their lower-case name: the animation of eating, reading, searching.
+    pub others: Vec<(String, SlotValue)>,
 }
 
 /// What the simulated player's animation did in a frame.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ExerciseNews {
     pub set: VariableChanges,
-    /// the animation events of the fitness state, with their parameters
+    /// the animation events while the session has a timed action's animation or an exercise, with their parameters
     pub events: Vec<(String, String)>,
     /// the root action state's name
     pub state: String,
+    /// `characterActions.getFirst().forceStop()`: a zombie's hit interrupts whatever the character is doing
+    pub force_stop: bool,
 }
 
 /// The variables as one side has them, and what the other side has not been told.

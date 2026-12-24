@@ -1557,7 +1557,7 @@ impl IsoZombie {
 
     /// IsoGameCharacter.canCurrentStateRagdoll: `IStateFlagsSource.canRagdoll` is true, the two climbing states
     /// refuse a climb that is under way (their variable) and a zombie on the floor.
-    fn can_current_state_ragdoll(&self) -> bool {
+    pub(super) fn can_current_state_ragdoll(&self) -> bool {
         let under_way = match self.current_state {
             None => return false,
             Some(ZombieState::ClimbFence) => "ClimbingFence",
@@ -2172,6 +2172,13 @@ pub(crate) fn play_sound_impl(
 }
 
 impl IsoZombie {
+    /// zombie.characters.IsoGameCharacter.playSound(file), asked for by the live player's side
+    pub fn play_live_sound(&mut self, world: &mut ZombieWorld, file: &str) -> Result<(), String> {
+        let sounds = world.sp.as_ref().and_then(|sp| sp.game_sounds.clone());
+        self.note_sound(Some(file));
+        play_sound_impl(sounds.as_ref(), Some(file), &mut world.rand)
+    }
+
     /// The sound of a `play_sound_impl` on the zombie's emitter, for the host
     pub(crate) fn note_sound(&mut self, file: Option<&str>) {
         if let Some(f) = file.filter(|f| !f.is_empty()) {

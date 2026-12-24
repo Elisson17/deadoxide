@@ -320,8 +320,14 @@ pub(super) fn live_entries(
             }
         }
         if total == 0.0 && first_layer != 0 {
-            // Original's zero layer-zero count produces 1/0. Such a graph has no base layer.
-            return Err("UNPORTED pose: no active root-layer track on first frame".into());
+            // No live track in layer zero: 1.0F / layerTrackCount is 1.0F / 0, so the top track of
+            // the lowest live layer takes the whole pose.
+            for entry in entries
+                .iter_mut()
+                .take_while(|e| e.0.layer_depth == first_layer)
+            {
+                entry.1 = f32::INFINITY;
+            }
         }
     }
     Ok(entries)

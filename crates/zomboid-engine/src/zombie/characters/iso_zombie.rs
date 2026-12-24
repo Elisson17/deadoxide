@@ -471,6 +471,7 @@ pub struct SpState {
     pub live_outfit:
         Option<crate::zombie::core::skinnedmodel::population::zombie_outfits::DressedZombie>,
     pub player_attack_contacts: Vec<crate::zombie::ai::states::attack_state::ZombieAttackContact>,
+    pub player_lunge_contacts: Vec<crate::zombie::ai::states::attack_state::ZombieAttackContact>,
     pub player_defense_contacts: Vec<crate::zombie::ai::states::attack_state::ZombieAttackContact>,
     pub skip_test_defence: bool,
     /// the AI states' TICK_COUNT params
@@ -583,6 +584,7 @@ impl Default for SpState {
             live_player_forward: None,
             live_outfit: None,
             player_attack_contacts: Vec::new(),
+            player_lunge_contacts: Vec::new(),
             player_defense_contacts: Vec::new(),
             skip_test_defence: false,
             path_find_tick_count: 0,
@@ -632,7 +634,10 @@ impl IsoZombie {
 
     /// zombie.characters.IsoZombie(IsoCell cell) with an explicit `GameTime.isZombieInactivityPhase()` result
     /// so callers with a live `GameTime` / `ErosionSeason` can construct zombies for `ActiveOnly != 1`.
-    pub fn new_with_inactivity<R: JavaRandom>(world: &mut ZombieWorld<R>, inactive: bool) -> Result<Self, String> {
+    pub fn new_with_inactivity<R: JavaRandom>(
+        world: &mut ZombieWorld<R>,
+        inactive: bool,
+    ) -> Result<Self, String> {
         // super(cell, 0.0F, 0.0F, 0.0F): IsoGameCharacter(...) draws the patience
         let mut character = IsoGameCharacterBase::new(&mut world.rand, 0.0, 0.0, 0.0);
         character.health = 1.8 + world.rand.next_float(0.0, 0.3);
@@ -750,7 +755,10 @@ impl IsoZombie {
     }
 
     /// zombie.characters.IsoZombie.DoZombieStats
-    pub fn do_zombie_stats<R: JavaRandom>(&mut self, world: &mut ZombieWorld<R>) -> Result<(), String> {
+    pub fn do_zombie_stats<R: JavaRandom>(
+        &mut self,
+        world: &mut ZombieWorld<R>,
+    ) -> Result<(), String> {
         let lore = world.lore;
         let rand = &mut world.rand;
         if lore.cognition == 1 {
@@ -819,7 +827,11 @@ impl IsoZombie {
     }
 
     /// zombie.characters.IsoZombie.doZombieSpeedInternal
-    fn do_zombie_speed_internal<R: JavaRandom>(&mut self, world: &mut ZombieWorld<R>, zombie_speed: i32) {
+    fn do_zombie_speed_internal<R: JavaRandom>(
+        &mut self,
+        world: &mut ZombieWorld<R>,
+        zombie_speed: i32,
+    ) {
         let zombie_speed = self.determine_zombie_speed(world, zombie_speed);
         let lore_speed = world.lore.speed;
         if self.crawling {
@@ -838,7 +850,11 @@ impl IsoZombie {
     }
 
     /// zombie.characters.IsoZombie.determineZombieSpeed
-    fn determine_zombie_speed<R: JavaRandom>(&self, world: &mut ZombieWorld<R>, zombie_speed: i32) -> i32 {
+    fn determine_zombie_speed<R: JavaRandom>(
+        &self,
+        world: &mut ZombieWorld<R>,
+        zombie_speed: i32,
+    ) -> i32 {
         if zombie_speed != -1 {
             return zombie_speed;
         }
@@ -901,7 +917,11 @@ impl IsoZombie {
     }
 
     /// zombie.characters.IsoZombie.doZombieSpeedInternal2(int): the walk type, `slow1..3`, `1..5` or `sprint1..5`.
-    fn do_zombie_speed_internal2<R: JavaRandom>(&mut self, world: &mut ZombieWorld<R>, zombie_speed: i32) {
+    fn do_zombie_speed_internal2<R: JavaRandom>(
+        &mut self,
+        world: &mut ZombieWorld<R>,
+        zombie_speed: i32,
+    ) {
         let mut walk_type = if zombie_speed == 3 {
             format!("slow{}", world.rand.next(3) + 1)
         } else {

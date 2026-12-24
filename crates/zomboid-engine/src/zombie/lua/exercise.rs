@@ -324,6 +324,9 @@ impl MenuSession {
             super::timed_action::on_anim_event(&mut self.lm.thread, &p, &name, &parameter)
                 .map_err(|e| format!("{name}: {e:?}"))?;
         }
+        if news.force_stop {
+            super::timed_action::force_stop_first(&p).map_err(|e| format!("forceStop: {e:?}"))?;
+        }
         Ok(())
     }
 

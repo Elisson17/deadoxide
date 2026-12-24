@@ -363,6 +363,7 @@ pub fn ask_exercise(r: zomboid_engine::zombie::characters::exercise::ExerciseReq
         let asked = &mut g.get_or_insert_default().asked;
         asked.set.extend(r.set);
         asked.start |= r.start;
+        asked.others.extend(r.others);
     }
 }
 
@@ -378,6 +379,7 @@ pub fn tell_exercise(n: zomboid_engine::zombie::characters::exercise::ExerciseNe
         news.set.extend(n.set);
         news.events.extend(n.events);
         news.state = n.state;
+        news.force_stop |= n.force_stop;
     }
 }
 

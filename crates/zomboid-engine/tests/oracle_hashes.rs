@@ -331,6 +331,11 @@ fn adjustedpose_matches_original() {
 }
 
 #[test]
+fn exercisepose_matches_original() {
+    check("exercisepose", &[]);
+}
+
+#[test]
 fn maskedpose_matches_original() {
     check("maskedpose", &[]);
 }
@@ -967,6 +972,24 @@ fn zombieclimb_matches_original() {
             "zai:333:600:5.0:-2.0:force:at=8285.5,11667.5:open=1:thump=100000,8285,11669:move=12,8285.5,11671.5,100,8285.5,11673.5",
             "zai:300:3300:-6.0:3.0:force:at=8285.5,11669.4:thump=5,8285,11669:move=2645,8285.5,11672.0,2660,8285.5,11666.5,2900,8285.5,11664.5",
             "zai:340:400:2.0:-0.5:force:at=8285.5,11669.4:bump=20,left,120,right",
+        ],
+    );
+}
+
+#[test]
+fn zombieclimbhit_matches_original() {
+    // keep in step with tools/oracle.d/2260-zombieclimbhit.sh
+    check(
+        "zombieclimbhit",
+        &[
+            "zai:320:700:0.0:14.9:hit150@Base.BaseballBat@1.0:chunks=1034,1460:at=8280.5,11687.6:move=12,8280.5,11683.6,125,8280.5,11680.5",
+            "zai:320:500:0.0:14.9:hit121@Base.LeadPipe@1.0:chunks=1034,1460:at=8280.5,11687.6:move=12,8280.5,11683.6,125,8280.5,11680.5",
+            "zai:321:600:0.0:14.9:hit170,260@Base.BareHands@1.0:chunks=1034,1460:at=8280.5,11687.6:move=12,8280.5,11683.6,100,8280.5,11677.5",
+            "zai:325:500:0.0:14.0:hit190@Base.LeadPipe@1.0@c:chunks=1034,1460:at=8280.5,11681.0:move=12,8280.5,11686.5,125,8280.5,11690.0",
+            "zai:350:500:-22.0:0.0:hit130@Base.BaseballBat@1.0:chunks=1032,1458:at=8256.5,11670.5:move=12,8261.5,11670.5,125,8265.5,11670.5",
+            "zai:351:500:-21.0:0.0:hit190@Base.BaseballBat@1.0:chunks=1032,1458:at=8261.5,11670.5:move=12,8256.5,11670.5,125,8252.5,11670.5",
+            "zai:330:400:5.0:-1.0:hit100@Base.BaseballBat@1.0:at=8285.5,11670.5:open=1:thump=100000,8285,11669:move=12,8285.5,11667.5",
+            "zai:333:500:5.0:-2.0:hit110,300@Base.LeadPipe@1.0:at=8285.5,11667.5:open=1:thump=100000,8285,11669:move=12,8285.5,11671.5,100,8285.5,11673.5",
         ],
     );
 }
