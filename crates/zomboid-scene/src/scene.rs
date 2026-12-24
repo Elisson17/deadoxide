@@ -1450,6 +1450,37 @@ fn changed_worldgen_stamps<'a>(
 }
 
 impl WorldStreamState {
+    /// Puts sprites no chunk had yet into the atlas; `pending` keeps them for the drawing side. True when it grew.
+    fn append_sprites(
+        &mut self,
+        atlas: &mut Atlas,
+        pending: &mut AtlasDelta,
+        missing: &HashSet<String>,
+    ) -> Result<bool> {
+        if missing.is_empty() {
+            return Ok(false);
+        }
+        if self.texture_catalog.is_none() {
+            self.texture_catalog = Some(
+                TextureCatalog::open(&self.root).map_err(|e| anyhow!("texture catalog: {e}"))?,
+            );
+        }
+        let delta = self
+            .texture_catalog
+            .as_mut()
+            .expect("texture catalog initialized")
+            .append_missing(atlas, missing)
+            .map_err(|e| anyhow!("append texture atlas: {e}"))?;
+        if delta.patches.is_empty() {
+            return Ok(false);
+        }
+        pending.patches.extend(delta.patches);
+        pending.sprites.extend(delta.sprites);
+        pending.layers = delta.layers;
+        pending.cursor = delta.cursor;
+        Ok(true)
+    }
+
     const CLEAN_CACHE_LIMIT: usize = 256;
 
     fn park(&mut self, chunk: IsoChunk) {
@@ -2989,28 +3020,11 @@ impl Scene {
                     }
                 }
             }
-            let mut atlas_changed = false;
-            if !missing_sprites.is_empty() {
-                if stream.texture_catalog.is_none() {
-                    stream.texture_catalog = Some(
-                        TextureCatalog::open(&stream.root)
-                            .map_err(|e| anyhow!("texture catalog: {e}"))?,
-                    );
-                }
-                let delta = stream
-                    .texture_catalog
-                    .as_mut()
-                    .expect("texture catalog initialized")
-                    .append_missing(&mut self.atlas, &missing_sprites)
-                    .map_err(|e| anyhow!("append texture atlas: {e}"))?;
-                atlas_changed = !delta.patches.is_empty();
-                if atlas_changed {
-                    self.pending_atlas_delta.patches.extend(delta.patches);
-                    self.pending_atlas_delta.sprites.extend(delta.sprites);
-                    self.pending_atlas_delta.layers = delta.layers;
-                    self.pending_atlas_delta.cursor = delta.cursor;
-                }
-            }
+            let atlas_changed = stream.append_sprites(
+                &mut self.atlas,
+                &mut self.pending_atlas_delta,
+                &missing_sprites,
+            )?;
             log::debug!("World Streamer phases: load {:.1}ms postprocess {:.1}ms atlas {:.1}ms total {:.1}ms new {}",
                 load_ms, postprocess_ms, atlas_started.elapsed().as_secs_f64() * 1000.0,
                 started.elapsed().as_secs_f64() * 1000.0, count);
@@ -5996,6 +6010,21 @@ impl Scene {
             _ => return Err("not a change of a built object".into()),
         }
         sq.recalc_properties(sprites);
+        // its pictures: no chunk may have had this sprite yet
+        if let (R::AddObject { object, .. } | R::SetObject { object, .. }, Some(stream)) =
+            (r, st.stream.as_mut())
+        {
+            let names = [&object.sprite, &object.closed, &object.open];
+            let missing = names.into_iter().flatten();
+            let missing = missing
+                .filter(|n| !self.atlas.sprites.contains_key(*n))
+                .cloned()
+                .collect();
+            stream
+                .append_sprites(&mut self.atlas, &mut self.pending_atlas_delta, &missing)
+                .map_err(|e| e.to_string())?;
+        }
+        st.levels = (st.levels.0.min(z), st.levels.1.max(z));
         for key in touched {
             if let Some(stream) = st.stream.as_mut() {
                 stream.dirty.insert(key);

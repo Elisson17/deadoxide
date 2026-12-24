@@ -429,6 +429,17 @@ pub fn is_equipped(p: &IsoPlayerObject, cf: &FrameRef, i: i32) -> Result<bool, F
 }
 
 /// The registry id of a JavaObject argument of class `class`.
+/// zombie.inventory.InventoryItem.hasTag, `id` an ItemTag
+pub(super) fn item_has_tag(s: &Rc<JavaStatics>, i: &InventoryItem, id: &str) -> Result<bool, Fail> {
+    let client = s.state.client.borrow().clone();
+    let shared = client
+        .as_ref()
+        .and_then(|c| c.shared.get())
+        .ok_or_else(|| not_ported("ScriptManager"))?;
+    let script = script_of(&shared.scripts, i).map_err(|e| not_ported(&e))?;
+    Ok(has_tag(script, id))
+}
+
 pub(super) fn registry_arg(cf: &FrameRef, i: i32, class: &str) -> Result<&'static str, Fail> {
     match cf.get(i) {
         Object::Userdata(u) => u
@@ -1625,15 +1636,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 return ret_bool(cf, false);
             }
             let id = registry_arg(cf, 1, "zombie.scripting.objects.ItemTag")?;
-            let client = s.state.client.borrow().clone();
-            let shared = client
-                .as_ref()
-                .and_then(|c| c.shared.get())
-                .ok_or_else(|| not_ported("ScriptManager"))?;
-            let has = with_item(cf, |i, _| {
-                let script = script_of(&shared.scripts, i).map_err(|e| not_ported(&e))?;
-                Ok(has_tag(script, id))
-            })?;
+            let has = with_item(cf, |i, _| item_has_tag(s, i, id))?;
             ret_bool(cf, has)
         },
         // InventoryItem.getAttachedSlot / getAttachedSlotType / getAttachedToModel and their setters: the fields

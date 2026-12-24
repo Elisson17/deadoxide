@@ -1644,7 +1644,7 @@ fn grid_method(name: &str) -> Option<Imp> {
 }
 
 /// zombie.iso.sprite.IsoSpriteInstance of an attached sprite: its parent sprite. The rest is NOT PORTED.
-struct SpriteInstance(Object);
+pub(super) struct SpriteInstance(pub(super) Object);
 
 impl Userdata for SpriteInstance {
     fn class(&self) -> &'static JavaClass {
@@ -2517,14 +2517,6 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 .split_icon(&t.ok_or_else(npe)?.0);
             ret(cf, texture_object(s, &icon))
         }),
-        "zombie.iso.sprite.IsoSpriteInstance" if name == "getParentSprite" => {
-            Some(|_, _, cf, n| {
-                want_args(n, true, 0)?;
-                let u = this::<SpriteInstance>(cf)?;
-                let i = u.as_any().downcast_ref::<SpriteInstance>();
-                ret(cf, i.ok_or_else(npe)?.0.clone())
-            })
-        }
         // IsoDirections.Rot180
         "zombie.iso.IsoDirections" if name == "Rot180" => Some(|s, _, cf, n| {
             want_args(n, true, 0)?;

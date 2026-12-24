@@ -1645,7 +1645,27 @@ fn build_a_crate(
     ] {
         assert!(text.contains(part), "{part}: {text}");
     }
-    s.run_lua("getCell():setDrag(nil, 0) getPlayerInventory(0):setVisible(true) getPlayerLoot(0):setVisible(true)")
+    // and taken apart again: the menu's Disassemble
+    s.run_lua(
+        "getCell():setDrag(nil, 0)
+         crate = place:getObjects():get(objects)
+         assert(crate:hasBuildMaterials() == false or crate:getBuildMaterials())
+         assert(p:getSquare():isAdjacentTo(place) and place:isAdjacentTo(place))
+         local c = crate:getContainer() c:Remove(c:getItems():get(0))
+         local props = ISMoveableSpriteProps.fromObject(crate)
+         assert(props:canScrapObject(p).canScrap, 'the crate comes apart')
+         ISDisassembleMenu.disassemble(p, { moveProps = props, square = place, object = crate })
+         assert(ISTimedActionQueue.getTimedActionQueue(p).queue[1], 'nothing to do')",
+    )
+    .expect("the disassembly");
+    let sent = frames(s, 2500, false);
+    s.run_lua(
+        "assert(place:getObjects():size() >= objects, 'too much is gone')
+         for i = 0, place:getObjects():size() - 1 do assert(place:getObjects():get(i) ~= crate, 'the crate stands') end",
+    )
+    .expect("the crate is gone");
+    assert!(sent.iter().any(|r| matches!(r, R::RemoveObject { .. })));
+    s.run_lua("p:setPrimaryHandItem(nil) p:setSecondaryHandItem(nil) getPlayerInventory(0):setVisible(true) getPlayerLoot(0):setVisible(true)")
         .expect("the windows again");
 }
 

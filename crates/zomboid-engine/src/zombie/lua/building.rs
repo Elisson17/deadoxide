@@ -790,8 +790,97 @@ fn sprite_method(name: &str) -> Option<Imp> {
     })
 }
 
+/// zombie.iso.IsoObjectUtils.isObjectMultiSquare; the entity's own `isValidMultiSquare` is its sprite grid here
+pub(super) fn is_multi_square(s: &Rc<JavaStatics>, u: &Rc<dyn Userdata>) -> Result<bool, Fail> {
+    on(s, map_object(u)?, |_, o, _, t| {
+        let Some(sprite) = o.sprite.map(|r| t.sprites.sprite(r)) else {
+            return Ok(false);
+        };
+        let has = |p| sprite.properties.has_str(&t.alias, p);
+        Ok(sprite.sprite_grid.is_some() || has(pt::DOUBLE_DOOR) || has(pt::GARAGE_DOOR))
+    })
+}
+
+/// zombie.iso.objects.IsoThumpable.GetBreakFurnitureSound of the object's sprite
+fn break_furniture_sound(s: &Rc<JavaStatics>, u: &Rc<dyn Userdata>) -> Result<String, Fail> {
+    const METAL: &str = "BreakFurnitureMetal";
+    const CERAMIC: &str = "BreakFurnitureCeramic";
+    let sound = on(s, map_object(u)?, |_, o, _, t| {
+        let Some(sprite) = o.sprite.map(|r| t.sprites.sprite(r)) else {
+            return Ok("BreakFurniture");
+        };
+        let get = |p| sprite.properties.get(&t.alias, p);
+        if get(pt::MOVE_TYPE) == Some("Vegitation") {
+            return Ok("BreakPlant");
+        }
+        if let Some(sink) = get(pt::SINK_TYPE) {
+            return Ok(match sink {
+                "Ceramic" => CERAMIC,
+                "Metal" => METAL,
+                _ => "BreakFurniture",
+            });
+        }
+        if let Some(low) = get(pt::FENCE_TYPE_LOW) {
+            return Ok(match low {
+                "Barbwire" | "Metal" | "MetalGate" => METAL,
+                _ => "BreakFurniture",
+            });
+        }
+        if let Some(high) = get(pt::FENCE_TYPE_HIGH) {
+            return Ok(match high {
+                "Metal" | "MetalGate" => METAL,
+                _ => "BreakFurniture",
+            });
+        }
+        Ok(match get(pt::MATERIAL_TYPE) {
+            Some("Ceramic") => CERAMIC,
+            Some("Metal" | "Metal_Large" | "Metal_Light" | "Metal_Solid") => METAL,
+            _ => "BreakFurniture",
+        })
+    })?;
+    Ok(sound.to_owned())
+}
+
+/// `this` player's hands, the primary first
+fn hands(
+    cf: &crate::se::krka::kahlua::vm::coroutine::FrameRef,
+) -> Result<[Option<Rc<dyn Userdata>>; 2], Fail> {
+    let u = super::exposed_methods::this::<IsoPlayerObject>(cf)?;
+    let p = u.as_any().downcast_ref::<IsoPlayerObject>();
+    let owner = p.ok_or_else(npe)?.inventory.owner.upgrade();
+    let owner = owner.ok_or_else(npe)?;
+    let hand = |primary| super::item_place::hand(&owner, primary);
+    Ok([hand(true)?, hand(false)?])
+}
+
 fn player_method(name: &str) -> Option<Imp> {
     Some(match name {
+        // IsoGameCharacter.getPrimaryHandType: the item's `type`
+        "getPrimaryHandType" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let [primary, _] = hands(cf)?;
+            let kind = match primary {
+                Some(u) => read_item(&u, |i| {
+                    Ok(i.full_type.rsplit('.').next().map(str::to_owned))
+                })?,
+                None => None,
+            };
+            ret(cf, kind.map_or(Object::Nil, |k| Object::str(&k)))
+        },
+        // IsoGameCharacter.hasEquippedTag
+        "hasEquippedTag" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let tag = "zombie.scripting.objects.ItemTag";
+            let id = super::exposed_inventory_item::registry_arg(cf, 1, tag)?;
+            for u in hands(cf)?.into_iter().flatten() {
+                if read_item(&u, |i| {
+                    super::exposed_inventory_item::item_has_tag(s, i, id)
+                })? {
+                    return ret_bool(cf, true);
+                }
+            }
+            ret_bool(cf, false)
+        },
         // IsoGameCharacter.isPrimaryEquipped: by the type or the full type
         "isPrimaryEquipped" => |_, _, cf, n| {
             want_args(n, true, 1)?;
@@ -876,6 +965,18 @@ fn square_method(name: &str) -> Option<Imp> {
             want_args(n, true, 0)?;
             ensure_surround(s, square_xyz(cf)?)?;
             Ok(0)
+        },
+        // IsoGridSquare.isAdjacentTo: the square itself or one of its eight neighbours on the level
+        "isAdjacentTo" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let (x, y, z) = square_xyz(cf)?;
+            let Object::Userdata(_) = cf.get(1) else {
+                return ret_bool(cf, false);
+            };
+            let u = square_arg(cf, 1)?;
+            let q = u.as_any().downcast_ref::<GridSquareObject>();
+            let q = q.ok_or_else(npe)?;
+            ret_bool(cf, q.z == z && (q.x - x).abs() <= 1 && (q.y - y).abs() <= 1)
         },
         "getChunk" => |_, _, cf, n| {
             want_args(n, true, 0)?;
@@ -1121,6 +1222,19 @@ fn object_method(name: &str) -> Option<Imp> {
         }),
         "setRenderYOffset" => set!(float_arg, |o, v| o.render_y_offset = v),
         "setSpecialTooltip" => set!(bool_arg, |o, v| save(o).special_tooltip = v),
+        // IsoThumpable.getBreakSound. shortcut: a `setBreakSound` is forgotten, keep it when a script gives its own
+        "getBreakSound" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let sound = break_furniture_sound(s, &receiver(cf)?)?;
+            ret(cf, Object::str(&sound))
+        },
+        "hasBuildMaterials" => ask!(ret_bool, |t| {
+            (t.build_materials.as_ref()).is_some_and(|m| !m.entries.is_empty())
+        }),
+        // IsoThumpable.getBuildMaterials: a copy, which no script writes to
+        "getBuildMaterials" => ask!(ret, |t| {
+            Object::Table(t.build_materials.clone().unwrap_or_default().to_live())
+        }),
         // `breakSound`: not saved, and heard only when the object breaks (the world scene's)
         "setBreakSound" => |_, _, cf, n| {
             want_args(n, true, 1)?;

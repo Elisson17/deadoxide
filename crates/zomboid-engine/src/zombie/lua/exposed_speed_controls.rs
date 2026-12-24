@@ -61,6 +61,18 @@ fn set_current_game_speed(s: &Rc<JavaStatics>, o: &SpeedControlsObject, new_spee
     set_correct_icon_states(s, o);
 }
 
+/// `UIManager.getSpeedControls().SetCurrentGameSpeed(1)`, without the controls nothing
+pub(super) fn normal_speed(s: &Rc<JavaStatics>) -> Result<(), Fail> {
+    let c = super::exposed_ui::ui_manager(s)
+        .borrow()
+        .speed_controls
+        .clone();
+    if let Some(u) = c {
+        set_current_game_speed(s, controls(&u)?, 1);
+    }
+    Ok(())
+}
+
 /// zombie.ui.SpeedControls.ButtonClicked: GameTime's multiplier to 1, then the speed (and multiplier) of the button.
 fn button_clicked(s: &Rc<JavaStatics>, o: &SpeedControlsObject, name: &str) {
     let set_multiplier = |m: f32| super::exposed_game_time::set_multiplier(s, m);

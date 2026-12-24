@@ -321,6 +321,26 @@ fn transmit_remove_from(
     remove_floor_object(s, q, obj)
 }
 
+/// zombie.iso.IsoGridSquare.RemoveTileObject(obj). NOT PORTED: an object of more than one square
+/// (IsoObjectUtils.safelyRemoveTileObjectFromSquare) is refused, and what is on a removed table keeps its height
+pub(super) fn remove_tile_object(
+    s: &Rc<JavaStatics>,
+    t: &mut KahluaThread,
+    q: &GridSquareObject,
+    obj: &Rc<dyn Userdata>,
+) -> Result<i32, Fail> {
+    if super::building::is_multi_square(s, obj)? {
+        return Err(not_ported(
+            "IsoGridSquare.RemoveTileObject of an object on several squares",
+        ));
+    }
+    let index = transmit_remove_from(s, t, q, obj)?;
+    let env = s.env()?;
+    let args = [Object::Userdata(obj.clone())];
+    s.events.trigger_event("OnTileRemoved", &env, t, &args)?;
+    Ok(index)
+}
+
 /// `worldObj.getSquare().transmitRemoveItemFromSquare(worldObj)`
 pub(super) fn transmit_remove(
     s: &Rc<JavaStatics>,
@@ -387,6 +407,15 @@ pub(super) fn square_method(name: &str) -> Option<Imp> {
             let u = square(cf)?;
             let q = grid_square(&u)?;
             let index = transmit_remove_from(s, t, q, &obj)?;
+            ret_int(cf, index)
+        },
+        "RemoveTileObject" => |s, t, cf, n| {
+            want_args(n, true, 1)?;
+            let Object::Userdata(obj) = cf.get(1) else {
+                return Err(npe());
+            };
+            let u = square(cf)?;
+            let index = remove_tile_object(s, t, grid_square(&u)?, &obj)?;
             ret_int(cf, index)
         },
         // IsoGridSquare.removeWorldObject: removeFromWorld, removeFromSquare

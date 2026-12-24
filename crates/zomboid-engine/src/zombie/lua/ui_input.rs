@@ -1080,6 +1080,18 @@ pub fn ui_manager_update(
             fire(thread, "OnRightMouseDown", &[fx.clone(), fy.clone()])?;
             fire_picked(thread, "OnObjectRightMouseButtonDown")?;
         }
+        // then `onMouseRightClick` of the picked object, which only a moving object has (NOT PORTED: setDragObject)
+        let free = match &s.state.iso_players.borrow()[0] {
+            Some(Object::Userdata(u)) => (u
+                .as_any()
+                .downcast_ref::<super::exposed_player::IsoPlayerObject>())
+            .is_some_and(|p| !p.is_aiming.get() && !p.player.borrow().character.asleep),
+            _ => false,
+        };
+        let paused = ui_manager(s).borrow().speed.is_game_paused();
+        if free && !paused && super::object_picker::picked(s)?.is_some() {
+            super::exposed_speed_controls::normal_speed(s)?;
+        }
     } else if mouse.is_button_released(1) {
         if !consumed_right {
             fire(thread, "OnRightMouseUp", &[fx.clone(), fy.clone()])?;

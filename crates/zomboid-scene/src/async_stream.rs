@@ -799,7 +799,8 @@ fn handle_command(
             }
         }
         Command::Object(r) => match scene.set_object_unrebuilt(&r) {
-            Ok(()) => publish(scene, cache, tx, StreamReport::default(), false),
+            // with the pictures of what was built, if they are new
+            Ok(()) => publish(scene, cache, tx, StreamReport::default(), true),
             Err(e) => {
                 log::error!("a script's change of the world, {r:?}: {e}");
                 true
