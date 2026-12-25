@@ -392,7 +392,7 @@ pub fn load_entity(b: &mut ByteBuffer) -> Result<Vec<(i16, Vec<u8>)>, String> {
 
 /// zombie.iso.objects.IsoWindow.load (sprite part): the closed sprite gets the window flags of its side and lends its
 /// properties and type to the smashed, open and glass-removed sprites.
-fn window_sprites(
+pub(crate) fn window_sprites(
     sm: &mut IsoSpriteManager,
     north: bool,
     closed: Option<SpriteRef>,

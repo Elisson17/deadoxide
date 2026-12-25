@@ -48,7 +48,7 @@ pub struct Overhead {
     halo_disp_time: f32,
     pub last_spoken_line: Option<String>,
     /// ChatElement.backdropTexture
-    backdrop: Option<Rc<NineGridTexture>>,
+    pub(super) backdrop: Option<Rc<NineGridTexture>>,
     /// The halo note's TextDrawObject.RenderBatch: x, y, alpha
     halo_batch: Option<(i32, i32, f32)>,
     /// `chatElement` is in ChatElement.renderBatch
@@ -73,7 +73,7 @@ impl Default for Overhead {
 }
 
 /// Runs `f` with the overhead state, TextManager.instance and Texture.getSharedTexture; None without a client's startup.
-fn with_overhead<T>(
+pub(super) fn with_overhead<T>(
     s: &Rc<JavaStatics>,
     f: impl FnOnce(&mut Overhead, &TextManager, SharedTexture<'_>) -> T,
 ) -> Option<T> {
@@ -112,7 +112,7 @@ fn chat<'a>(
 }
 
 /// zombie.characters.IsoGameCharacter.setHaloNote(String, int, int, int, float)
-fn set_halo_note(
+pub(super) fn set_halo_note(
     s: &Rc<JavaStatics>,
     str: Option<&str>,
     [r, g, b]: [i32; 3],

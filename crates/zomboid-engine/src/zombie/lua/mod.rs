@@ -87,6 +87,7 @@ pub mod lua_event_manager;
 pub mod lua_events_table;
 pub mod lua_manager;
 pub mod map_objects;
+pub mod moveables;
 pub mod new_game_player;
 mod object_picker;
 mod object_power;
