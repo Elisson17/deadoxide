@@ -1037,6 +1037,14 @@ fn load_region_from_save_internal(
                                 log::warn!("chunk {wx},{wy}: {e}");
                             }
                             ch.population_new = true;
+                            #[cfg(not(target_arch = "wasm32"))]
+                            if persist_worldgen {
+                                crate::new_chunk_loot::make_unexplored(
+                                    &mut ch,
+                                    ctx.sprites,
+                                    ctx.alias,
+                                )?;
+                            }
                             ch
                         }
                     };
@@ -1409,7 +1417,7 @@ struct WorldStreamState {
     // Fresh generated chunks cannot be persisted until their neighbour handshakes
     // finish. Keep them in memory if they leave a partially loaded window.
     pending_save: HashSet<(i32, i32)>,
-    // `--persist-worldgen`: the chunks this session made, whose containers it fills.
+    // `--persist-worldgen`: the chunks this session made.
     own_chunks: HashSet<(i32, i32)>,
     // `--persist-worldgen`: the chunks of the save the port cannot read or write back whole
     // (`IsoChunk::writes_back`). They do not change and their files are never written.
@@ -2893,6 +2901,14 @@ impl Scene {
                             log::warn!("stream chunk {wx},{wy}: {e}");
                         }
                         generated_chunk.population_new = true;
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if stream.persist_worldgen {
+                            crate::new_chunk_loot::make_unexplored(
+                                &mut generated_chunk,
+                                ctx.sprites,
+                                ctx.alias,
+                            )?;
+                        }
                         generated_chunk
                     };
                     // WorldStreamer.DoChunkAlways, as in `load_region_from_save_internal`
@@ -3206,7 +3222,8 @@ impl Scene {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Scene {
-    /// Fills the containers of the chunks this session made (`--persist-worldgen`) whose eight neighbours are loaded.
+    /// Fills the containers of the chunks whose eight neighbours are loaded (`--persist-worldgen`): those this session
+    /// made and those an earlier one left unfilled at the edge of its map (`isOverlayDone` of their squares).
     /// They then differ from their files: `save_changed_chunks` writes them. Returns how many chunks were done.
     pub fn fill_new_chunks(
         &mut self,
@@ -3231,13 +3248,23 @@ impl Scene {
             .chunks
             .iter()
             .map(|c| (c.wx, c.wy))
-            .filter(|k| stream.own_chunks.contains(k) && !loot.filled.contains(k))
+            .filter(|k| !loot.filled.contains(k) && !stream.kept_files.contains(k))
             .filter(|k| {
                 around(*k).all(|n| {
                     st.chunk_index.contains_key(&n) || !st.world.meta_grid.is_valid_chunk(n.0, n.1)
                 })
             })
             .collect();
+        // a chunk of the save that is done is not looked at again
+        ready.retain(|k| {
+            let unfilled = stream.own_chunks.contains(k)
+                || (st.chunk_index.get(k))
+                    .is_some_and(|i| crate::new_chunk_loot::is_unfilled(&st.chunks[*i]));
+            if !unfilled {
+                loot.filled.insert(*k);
+            }
+            unfilled
+        });
         if ready.is_empty() {
             return Ok(0);
         }

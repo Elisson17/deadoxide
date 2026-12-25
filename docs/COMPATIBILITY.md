@@ -3471,7 +3471,7 @@ NOT PORTED:
   attachments on the live item, the dirt and blood of clothing, the channels of radio presets, stash maps.
 - A freezer stays unexplored and empty (the game fills it from the Lua UI).
 - `AddWorldInventoryItem` for corpses, generators, animals and fluid items: refused.
-- "Continue" fills the chunks it makes; the ones at the edge that an earlier session saved unfilled stay without loot.
+- Corrected 2026-12-24: chunks an earlier session saved unfilled at the edge are now filled (see "The loot at the edge of the map").
 
 ## Differences seen against the original's screens (main, 2026-12-20, Windows)
 
@@ -4550,13 +4550,29 @@ looted, dropped, moved, opened or killed there is in the save. The menu starts a
   floor blood splats, as `IsoChunk.Save` does.
 - Differences from the original: it writes every chunk that leaves the map, the port only the changed ones; its hot saves
   (`ChunkSaveWorker.AddHotSave`) are NOT PORTED, so a crash loses what changed in the chunks still loaded, as it loses the player.
-- NOT PORTED: `isoregiondata` is not rewritten after building. A mannequin's container cannot be changed. The chunks a session makes at the edge of the
-  window are written without loot and no later session fills them.
+- NOT PORTED: `isoregiondata` is not rewritten after building. A mannequin's container cannot be changed.
 - Checks: `chunkload`, `chunksave`, `corpsesave`, `gamesave`, `newworldstate`, `newgamesave`, `mannequin` identical; the tests of scene, client and engine pass
   but `luagame` and `msstartup`, whose hashes hold in the main checkout only (`msstartup` is identical to the original in the worktree;
   `luagame` differed there in the last digit of a few lines, the known difference between runs). `corpsesave` on a save that has the original's chunks too
   differs in one line: the id of a padlock saved with key id -1, which both draw anew at each load.
 - Not checked: a continued game in the window, and in the running original.
+
+### The loot at the edge of the map (feat/edge-loot, 2026-12-24)
+
+- The original does not ask whether a chunk is new. `CellLoader` gives each object of the map its empty, unexplored container, and
+  `LoadGridsquarePerformanceWorkaround.LoadGridsquare` fills, in any chunk that joins the map, the first container of the objects on squares
+  without `overlayDone`, if it is not `explored`. Both flags are in the chunk file, so a chunk saved before that is filled by the next load.
+- The port now does the same: chunks made from the map are saved with those empty containers, and `Scene::fill_new_chunks` looks at every chunk
+  it may write, not only at those of this session. Chunks the port saved without any container before this change get theirs then too.
+- Difference: the original fills a chunk when it joins the map; the port waits for its eight neighbours, so the outer ring is saved unfilled.
+- Not as the original: an unexplored container that already holds something, or whose object has another container that does, is left as it is; the
+  original adds loot to it.
+- Test (`persist_worldgen.rs`, `a_continued_game_fills_the_edge_of_the_last_one`): a world is made and left, continued two chunks further east, and the
+  containers of the old edge have loot; those filled before, one emptied by the player among them, keep their bytes; a third load finds the same.
+- Checks: the tests of scene and client pass (run 2026-12-24).
+- NÃO RODADO with this change: `sh tools/oracle.sh chunksave` and `sh tools/oracle.sh chunkresave` (the engine is untouched), and whether the original
+  reads a save whose edge the port filled: `PZ_EDGE_OUT=<new folder> cargo test --release -p zomboid-scene --test persist_worldgen edge_of`, then
+  `PZ_RESAVE_SAVE=<that folder> sh tools/oracle.sh chunkresave`.
 
 ## Java functions the Lua calls: roles, item fields, the map's styles (2026-12-24, branch `feat/lua-api`)
 
