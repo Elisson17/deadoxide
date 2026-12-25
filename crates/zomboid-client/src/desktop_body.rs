@@ -58,7 +58,7 @@ impl DesktopPlayer {
 
     /// The world around the body for this step. The clock is the session's, which goes on at its own pace: the step takes
     /// all the time that passed since the last one, and None when none did. Without a session a step lasts `time`.
-    /// NOT PORTED: the sounds that stress (the scene's have no `stresshumans`), toxic buildings, puddles and mud.
+    /// NOT PORTED: the sounds that stress (the scene's have no `stresshumans`), puddles and mud.
     pub(super) fn body_facts(
         &mut self,
         scene: &Scene,
@@ -67,8 +67,10 @@ impl DesktopPlayer {
         zombies: &[Zombie],
     ) -> Option<BodyFacts> {
         let minutes_per_day = 30.0 / time.delta_minutes_per_day;
+        let mut toxic_air = false;
         let (climate, multiplier) = match crate::session_ui::world_time() {
             Some((_, t)) => {
+                toxic_air = t.toxic_air;
                 let last = self.body.hours.replace(t.hours_survived);
                 let passed = t.hours_survived - last.unwrap_or(t.hours_survived);
                 self.combat.hours_survived = t.hours_survived;
@@ -95,6 +97,7 @@ impl DesktopPlayer {
         let mut facts = BodyFacts::outdoors(game_time, 1.0 / time.real_seconds, climate);
         facts.hours_survived = self.combat.hours_survived;
         facts.hydro_power_on = self.combat.power_grid;
+        facts.in_toxic_building = toxic_air;
         let p = &self.controller.player;
         let at = p.current_square?;
         facts.square = scene.body_square(at);

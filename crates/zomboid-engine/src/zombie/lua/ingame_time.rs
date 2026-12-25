@@ -31,6 +31,8 @@ pub struct WorldTime {
     pub asleep: bool,
     pub force_wake_up_time: f32,
     pub last_hour_sleeped: i32,
+    /// The player breathes the air of a building with a running generator, without protection.
+    pub toxic_air: bool,
 }
 
 /// zombie.characters.IsoGameCharacter.isDead
@@ -314,6 +316,10 @@ impl MenuSession {
             .borrow()
             .speed
             .current_speed;
+        let multiplier = self.game_multiplier();
+        let toxic_air = self.world_load.player0.clone().is_some_and(|p| {
+            super::generator::toxic_air(&self.lm.statics, &p, multiplier).unwrap_or(false)
+        });
         let player = self.world_load.player0.as_ref().map(|p| p.player.borrow());
         let sleeper = player.as_ref().map(|p| &p.character);
         Some(WorldTime {
@@ -324,6 +330,7 @@ impl MenuSession {
             asleep: sleeper.is_some_and(|c| c.asleep),
             force_wake_up_time: sleeper.map_or(-1.0, |c| c.force_wake_up_time),
             last_hour_sleeped: sleeper.map_or(0, |c| c.last_hour_sleeped),
+            toxic_air,
         })
     }
 

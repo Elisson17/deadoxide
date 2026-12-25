@@ -3,18 +3,21 @@
 //! what Lua asks and changes.
 //!
 //! NOT PORTED: the fire and the explosion of a worn generator (it stops with condition 0 as in the original, without
-//! the fire), the poisoned air of a generator indoors (IsoBuilding.setToxic), the noise zombies hear
-//! (WorldSoundManager), IsoStackedWasherDryer, IsoCarBatteryCharger and fuel pumps as consumers.
+//! the fire), IsoStackedWasherDryer, IsoCarBatteryCharger and fuel pumps as consumers. The animals' share of the noise.
 //! `itemsPowered` is a HashMap in the original: here the first of two names that begin alike is the oldest.
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use super::appliances::{told, world_age_hours};
-use super::exposed_doors::{change_at, map_object, object_at, on, receiver, request, WorldRequest};
+use super::exposed_doors::{
+    change_at, map_object, object_at, on, receiver, request, room_index, with_room, WorldRequest,
+};
+use super::exposed_inventory_item::saved_item_object;
 use super::exposed_methods::{
     bool_arg, float_arg, int_arg, npe, ret, ret_bool, ret_float, ret_int, ret_str, want_args,
 };
-use super::exposed_player::{with_tables, GridSquareObject, MapObjectObject};
+use super::exposed_player::{with_tables, GridSquareObject, IsoPlayerObject, MapObjectObject};
 use super::exposer::{Fail, Imp, JavaStatics};
 use super::item_place::{not_ported, read_item, values_of};
 use super::object_power::is_object_powered;
@@ -22,6 +25,7 @@ use crate::se::krka::kahlua::j2se::kahlua_table_impl::LuaValue;
 use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
 use crate::se::krka::kahlua::vm::object::{Object, Userdata};
 use crate::zombie::audio::audio_system::EmitterOwner;
+use crate::zombie::core::math::pz_math::fastfloor;
 use crate::zombie::iso::chunk_save::{ClassSave, GeneratorSave};
 use crate::zombie::iso::iso_chunk::GeneratorRange;
 use crate::zombie::iso::iso_grid_square::GetSquare;
@@ -44,9 +48,13 @@ pub struct Generator {
     emitter: EmitterOwner,
 }
 
-/// IsoGenerator.AllGenerators
+/// IsoGenerator.AllGenerators, and IsoBuilding.isToxic of the buildings (by their index in the meta grid), which no
+/// save holds.
 #[derive(Default)]
-pub struct Generators(RefCell<Vec<Rc<Generator>>>);
+pub struct Generators {
+    all: RefCell<Vec<Rc<Generator>>>,
+    toxic: RefCell<HashSet<usize>>,
+}
 
 // ---- the sandbox options ----
 
@@ -112,7 +120,7 @@ fn set_state(s: &Js, o: &MapObjectObject, v: GeneratorSave) -> Result<(), Fail> 
 /// The running generator of the object, which is in `AllGenerators` from its square's load on.
 fn generator_of(s: &Js, o: &MapObjectObject) -> Result<Rc<Generator>, Fail> {
     let me = o.weak().upgrade().ok_or_else(npe)?;
-    let mut all = s.state.generators.0.borrow_mut();
+    let mut all = s.state.generators.all.borrow_mut();
     if let Some(v) = all.iter().find(|v| Rc::ptr_eq(&v.object, &me)) {
         return Ok(v.clone());
     }
@@ -165,15 +173,141 @@ fn item_type(s: &Js, o: &MapObjectObject) -> Result<String, Fail> {
     Ok(found.unwrap_or_else(|| DEFAULT_TYPE.to_string()))
 }
 
-/// `getConditionLowerChance()` of its item's script
-fn condition_lower_chance(s: &Js, o: &MapObjectObject) -> Result<i32, Fail> {
+/// `getConditionLowerChance()`, `getSoundRadius()` and `getSoundVolume()` of its item's script, with what
+/// `IsoGenerator.update` takes without one
+fn script_numbers(s: &Js, o: &MapObjectObject) -> Result<(i32, i32, i32), Fail> {
     let ty = item_type(s, o)?;
     let scripts = super::crafting::scripts(s)?;
     let mut all = scripts.all_items().into_iter().map(|i| &scripts.items[i]);
     let item = all.find(|i| i.full_name() == ty);
-    Ok(item.map_or(30, |i| {
-        crate::zombie::inventory::item_picker_roll::script_int(i, "conditionLowerChance")
+    Ok(item.map_or((30, 20, 20), |i| {
+        let v = |name| crate::zombie::inventory::item_picker_roll::script_int(i, name);
+        let or_20 = |n: i32| if n > 0 { n } else { 20 };
+        (
+            v("conditionLowerChance"),
+            or_20(v("soundRadius")),
+            or_20(v("soundVolume")),
+        )
     }))
+}
+
+// ---- its building ----
+
+/// Whether the square at `at` is outdoors, in a room, and its building (`getRoom().building`).
+fn square_building(s: &Js, at: At) -> Result<(bool, bool, Option<usize>), Fail> {
+    let (exterior, room) = with_tables(s, |g, _| {
+        let q = g.get_grid_square(at.0, at.1, at.2);
+        Ok((
+            q.is_some_and(|q| q.has(IsoFlagType::exterior)),
+            q.and_then(room_index),
+        ))
+    })?;
+    let building = match room {
+        Some(r) => Some(with_room(s, r, |r| r.building)?),
+        None => None,
+    };
+    Ok((exterior, room.is_some(), building))
+}
+
+/// `if (!square.has(exterior) && square.getBuilding() != null) square.getBuilding().setToxic(toxic)`
+fn set_toxic(s: &Js, at: At, toxic: bool) -> Result<(), Fail> {
+    if let (false, _, Some(b)) = square_building(s, at)? {
+        let mut all = s.state.generators.toxic.borrow_mut();
+        if toxic {
+            all.insert(b);
+        } else {
+            all.remove(&b);
+        }
+    }
+    Ok(())
+}
+
+/// zombie.characters.IsoGameCharacter.updateInternal's condition for the poisoned air: the player's building
+/// (`getCurrentBuilding()`) is toxic and `isProtectedFromToxic(true)` is not, which draws from a gas mask's filter.
+pub(super) fn toxic_air(s: &Js, p: &Rc<IsoPlayerObject>, multiplier: f32) -> Result<bool, Fail> {
+    if s.state.generators.toxic.borrow().is_empty() {
+        return Ok(false);
+    }
+    let at = {
+        let ip = p.player.borrow();
+        let m = &ip.character.moving;
+        (fastfloor(m.x), fastfloor(m.y), fastfloor(m.z))
+    };
+    let toxic = match square_building(s, at)?.2 {
+        Some(b) => s.state.generators.toxic.borrow().contains(&b),
+        None => false,
+    };
+    Ok(toxic && !is_protected_from_toxic(s, p, multiplier)?)
+}
+
+/// zombie.characters.IsoGameCharacter.isProtectedFromToxic(true), with Clothing.hasFilter, hasTank, getUsedDelta and
+/// drainGasMask(0.01F)
+fn is_protected_from_toxic(s: &Js, p: &Rc<IsoPlayerObject>, multiplier: f32) -> Result<bool, Fail> {
+    let worn: Vec<usize> = p
+        .player
+        .borrow()
+        .worn_items
+        .iter()
+        .map(|(_, i)| *i)
+        .collect();
+    for saved in worn {
+        let Object::Userdata(item) = saved_item_object(p, saved)? else {
+            continue;
+        };
+        super::exposed_inventory_item::flush_mod_data(s)?;
+        let found = super::container_items::with_script_and_all(s, &item, |i, script, scripts| {
+            let tag = |t| crate::zombie::inventory::item_picker_roll::has_tag(script, t);
+            let entries = || i.table.iter().flat_map(|t| t.entries.iter());
+            let get = |key: &str| {
+                let is = |k: &LuaValue| matches!(k, LuaValue::String(k) if k == key);
+                entries().find(|(k, _)| is(k)).map(|(_, v)| v)
+            };
+            let text = |key| match get(key) {
+                Some(LuaValue::String(v)) if v != "none" => Some(v.clone()),
+                _ => None,
+            };
+            let used = match get("usedDelta") {
+                Some(LuaValue::Number(v)) => *v as f32,
+                _ => 0.0,
+            };
+            if tag("base:scba") && i.activated && text("tankType").is_some() && used > 0.0 {
+                return (true, None);
+            }
+            let mask =
+                tag("base:gasmask") || tag("base:respirator") || tag("base:improvisedgasmask");
+            let filter = text("filterType").filter(|_| mask && used > 0.0);
+            let Some(filter) = filter else {
+                return (false, None);
+            };
+            let delta = scripts
+                .all_items()
+                .into_iter()
+                .map(|n| &scripts.items[n])
+                .find(|n| n.full_name() == filter)
+                .map_or(0.0, |n| {
+                    crate::zombie::inventory::item_picker_roll::script_float(n, "useDelta")
+                });
+            (true, Some((used - 0.01 * delta * multiplier).max(0.0)))
+        })?;
+        match found {
+            (false, _) => {}
+            (true, drained) => {
+                if let Some(used) = drained {
+                    let at = super::item_place::item_of(&item)?.place();
+                    super::exposed_inventory_item::write_item(&at, |i| {
+                        let t = i.table.get_or_insert_default();
+                        let is =
+                            |k: &LuaValue| matches!(k, LuaValue::String(k) if k == "usedDelta");
+                        if let Some(e) = t.entries.iter_mut().find(|(k, _)| is(k)) {
+                            e.1 = LuaValue::Number(f64::from(used));
+                        }
+                    })?;
+                }
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// zombie.iso.objects.IsoGenerator.getSoundPrefix
@@ -470,6 +604,7 @@ fn set_activated(s: &Js, t: &mut KahluaThread, g: &Generator, activated: bool) -
     }
     // the food was cooled, or not, until now
     update_fridge_freezer_items(s, t, o.at)?;
+    set_toxic(s, o.at, activated)?;
     now.activated = activated;
     set_state(s, o, now)?;
     set_surrounding_electricity(s, g)?;
@@ -493,9 +628,15 @@ fn update(s: &Js, t: &mut KahluaThread, g: &Generator) -> Result<(), Fail> {
         if !playing {
             play_sound(s, g, "Loop")?;
         }
-        told(s, "the noise and the poisoned air of a generator");
+        let (_, mut radius, volume) = script_numbers(s, o)?;
+        if square_building(s, o.at)?.1 {
+            radius /= 2;
+        }
+        let (x, y, z) = o.at;
+        s.state.vehicles.add_world_sound([x, y, z], radius, volume);
         let hour = world_age_hours(s) as i32;
         if hour != now.last_hour {
+            set_toxic(s, o.at, true)?;
             an_hour(s, t, g, hour)?;
         }
     }
@@ -515,7 +656,7 @@ fn an_hour(s: &Js, t: &mut KahluaThread, g: &Generator, hour: i32) -> Result<(),
     let elapsed_hours = hour - now.last_hour;
     let mut subtract_fuel = 0.0f32;
     let mut subtract_condition = 0;
-    let lower_chance = condition_lower_chance(s, o)?;
+    let lower_chance = script_numbers(s, o)?.0;
     let consumption = fuel_consumption(s)?;
     for _ in 0..elapsed_hours {
         subtract_fuel += (f64::from(now.total_power_using) * consumption) as f32;
@@ -552,6 +693,8 @@ fn an_hour(s: &Js, t: &mut KahluaThread, g: &Generator, hour: i32) -> Result<(),
     };
     if backfire {
         play_sound(s, g, "Backfire")?;
+        let (x, y, z) = o.at;
+        s.state.vehicles.add_world_sound([x, y, z], 40, 60);
     }
     if now.condition <= 20 {
         let fire = next(10) == 0;
@@ -571,7 +714,7 @@ fn an_hour(s: &Js, t: &mut KahluaThread, g: &Generator, hour: i32) -> Result<(),
 
 /// `update` of every generator in the world. One off its square leaves (removeFromWorld).
 pub(super) fn update_all(s: &Js, t: &mut KahluaThread) -> Result<(), Fail> {
-    let all = s.state.generators.0.borrow().clone();
+    let all = s.state.generators.all.borrow().clone();
     let mut first = Ok(());
     for g in all {
         if state(s, &g.object).is_err() {
@@ -589,14 +732,14 @@ fn remove_from_world(state: &super::exposed_methods::State, g: &Rc<Generator>) {
     g.emitter.set(None);
     state
         .generators
-        .0
+        .all
         .borrow_mut()
         .retain(|o| !Rc::ptr_eq(o, g));
 }
 
 /// The generators of a chunk that is gone or replaced leave.
 pub(super) fn chunk_gone(state: &super::exposed_methods::State, (wx, wy): (i32, i32)) {
-    let all = state.generators.0.borrow().clone();
+    let all = state.generators.all.borrow().clone();
     for g in all {
         if (g.object.at.0.div_euclid(8), g.object.at.1.div_euclid(8)) == (wx, wy) {
             remove_from_world(state, &g);
@@ -663,7 +806,7 @@ pub(super) fn chunk_loaded(
             },
         );
     }
-    for g in s.state.generators.0.borrow().iter() {
+    for g in s.state.generators.all.borrow().iter() {
         if r.touches_chunk(g.object.at, (wx, wy)) {
             g.update_surrounding.set(true);
         }
@@ -674,7 +817,7 @@ pub(super) fn chunk_loaded(
 /// zombie.iso.objects.IsoGenerator.updateGenerator
 pub(super) fn update_generator(s: &JavaStatics, (x, y, _): At) -> Result<(), Fail> {
     let r = range(s)?;
-    for g in s.state.generators.0.borrow().iter() {
+    for g in s.state.generators.all.borrow().iter() {
         let at = g.object.at;
         if r.reaches(at, (x, y, at.2)) {
             g.update_surrounding.set(true);
@@ -735,6 +878,72 @@ pub(super) fn new_generator(
     Ok(o)
 }
 
+/// zombie.Lua.MapObjects.newGridSquare, for the generators the map or its loot places (MOGenerator.lua): the plain
+/// objects of the chunk with one of their sprites are handed to the functions of `OnNewWithSprite`.
+///
+/// shortcut: the original runs every registered sprite when the chunk is new; the session does not know that a chunk it
+/// reads is new, so only the generators, whose function leaves an IsoGenerator behind and cannot run twice. The other
+/// MapObjects files need `doLoadGridsquare` in the session.
+pub(super) fn new_grid_squares(
+    s: &Js,
+    t: &mut KahluaThread,
+    (wx, wy): (i32, i32),
+) -> Result<(), Fail> {
+    let found: Vec<(At, usize, String)> = with_tables(s, |g, tables| {
+        let mut found = Vec::new();
+        for z in -32..32 {
+            for (x, y) in (0..64).map(|i| (wx * 8 + i % 8, wy * 8 + i / 8)) {
+                let Some(q) = g.get_grid_square(x, y, z) else {
+                    continue;
+                };
+                for (i, o) in q.objects.iter().enumerate() {
+                    if !matches!(o.kind, ObjectKind::IsoObject) {
+                        continue;
+                    }
+                    let name = o
+                        .sprite
+                        .and_then(|r| tables.sprites.sprite(r).name.as_deref());
+                    if let Some(name) = name.filter(|n| is_generator_sprite(n)) {
+                        found.push(((x, y, z), i, name.to_string()));
+                    }
+                }
+            }
+        }
+        Ok(found)
+    })?;
+    for (at, index, name) in found {
+        let functions = match s.state.map_objects.borrow().on_new.get(&name) {
+            Some(c) => c.functions.clone(),
+            None => continue,
+        };
+        let obj = object_at(s, at, Some(index))?;
+        for f in functions {
+            let r = t
+                .pcall_args(&f, std::slice::from_ref(&obj))
+                .map_err(Fail::Lua)?;
+            if !matches!(r.first(), Some(Object::Boolean(true))) {
+                let why = r.get(1).map(Object::java_to_string).unwrap_or_default();
+                return Err(Fail::Lua(
+                    crate::se::krka::kahlua::vm::object::Throwable::runtime(why),
+                ));
+            }
+            // the function replaced the object
+            let now = object_at(s, at, Some(index))?;
+            if !matches!((&now, &obj), (Object::Userdata(a), Object::Userdata(b)) if Rc::ptr_eq(a, b))
+            {
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn is_generator_sprite(name: &str) -> bool {
+    name.strip_prefix("appliances_misc_01_")
+        .and_then(|n| n.parse::<u32>().ok())
+        .is_some_and(|n| n < 16)
+}
+
 // ---- what Lua calls ----
 
 /// Static methods of IsoGenerator.
@@ -766,7 +975,7 @@ pub(super) fn static_method(name: &str) -> Option<Imp> {
         },
         "updateSurroundingNow" => |s, _, _, n| {
             want_args(n, false, 0)?;
-            let all = s.state.generators.0.borrow().clone();
+            let all = s.state.generators.all.borrow().clone();
             for g in all {
                 if g.update_surrounding.replace(false) {
                     set_surrounding_electricity(s, &g)?;
@@ -901,6 +1110,15 @@ pub(super) fn generator_method(name: &str) -> Option<Imp> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// the sprites of MOGenerator.lua
+    #[test]
+    fn generator_sprites() {
+        assert!(is_generator_sprite("appliances_misc_01_0"));
+        assert!(is_generator_sprite("appliances_misc_01_15"));
+        assert!(!is_generator_sprite("appliances_misc_01_16"));
+        assert!(!is_generator_sprite("appliances_cooking_01_0"));
+    }
 
     /// DecimalFormat("#.####") of the values its window shows
     #[test]
