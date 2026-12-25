@@ -87,6 +87,7 @@ cases! {
     mapclipper,
     mapmeta,
     mapmetasave,
+    mapstreets,
     mapver,
     mapzone,
     mapzones,

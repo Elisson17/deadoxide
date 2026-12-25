@@ -114,6 +114,11 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         (UI_WORLD_MAP_V3, "getStyleAPI") => {
             |_, _, cf, n| super::exposed_map_style::style_api(cf, n)
         }
+        (UI_WORLD_MAP_V3, "getStreetsAPI") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let api = super::exposed_map_streets::streets_api(&api_ui(cf)?);
+            ret(cf, api)
+        },
         // zombie.worldMap.UIWorldMapV1.setBackgroundRGBA / setDropShadowWidth
         (UI_WORLD_MAP_V3, "setBackgroundRGBA") => |_, _, cf, n| {
             let c = rgba_args(cf, n)?;

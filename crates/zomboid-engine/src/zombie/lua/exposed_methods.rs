@@ -1622,6 +1622,7 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
     }
     if let Some(f) = super::exposed_world_map::instance_method(class, name)
         .or_else(|| super::exposed_map_style::instance_method(class, name))
+        .or_else(|| super::exposed_map_streets::instance_method(class, name))
     {
         return Some(f);
     }
