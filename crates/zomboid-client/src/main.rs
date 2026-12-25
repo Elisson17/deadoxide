@@ -2926,6 +2926,8 @@ struct App {
     root: std::path::PathBuf,
     save_dir: Option<std::path::PathBuf>,
     new_game_save: bool,
+    /// `--persist-worldgen`
+    writes_chunks: bool,
     hud_opts: hud_bridge::HudOptions,
     scene: Scene,
     async_stream: Option<AsyncWorldStreamer>,
@@ -9389,6 +9391,7 @@ fn run_main_with_character(
         root,
         save_dir,
         new_game_save: selected_character.is_some(),
+        writes_chunks: persist_worldgen,
         hud_opts,
         scene,
         async_stream,

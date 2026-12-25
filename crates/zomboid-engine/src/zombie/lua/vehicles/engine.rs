@@ -256,6 +256,13 @@ impl VehicleObject {
             self.engine_do(cx, EngineState::RetryingStarting, None)
         }
     }
+    /// zombie.vehicles.BaseVehicle.resumeRunningAfterLoad
+    pub fn resume_running_after_load(&self, cx: &mut Cx) -> Result<(), Fail> {
+        if self.is_engine_working(cx)? {
+            self.engine_do(cx, EngineState::StartingSuccess, None)?;
+        }
+        Ok(())
+    }
     /// zombie.vehicles.VehicleEngine.shouldFailToStartDueToCold
     fn should_fail_to_start_due_to_cold(&self, cx: &mut Cx) -> Result<bool, Fail> {
         let quality = self.engine.quality.get();

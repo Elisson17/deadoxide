@@ -12,6 +12,7 @@ use super::objects::base_script_object::ScriptObject;
 use super::objects::game_sound_script::GameSoundScript;
 use super::objects::sound_timeline_script::SoundTimelineScript;
 use super::objects::timed_action_script::TimedActionScript;
+use super::objects::fixing::Fixing;
 use super::objects::vehicle_script::VehicleScript;
 use super::objects::vehicle_template::{TemplateContext, VehicleTemplate};
 use super::objects::xui_colors_script::XuiColorsScript;
@@ -148,6 +149,8 @@ pub struct ScriptManager {
     /// zombie.scripting.ScriptManager.getAllVehicleTemplates, in module order then first-seen order of the names
     /// (the original's HashMap order is not reproduced); their scripts as the vehicles' loading built them.
     pub vehicle_templates: Vec<VehicleTemplate>,
+    /// zombie.scripting.ScriptManager.getAllFixing: per module, the HashMap order of the names kept.
+    pub fixings: Vec<std::sync::Arc<Fixing>>,
     /// zombie.scripting.ScriptManager.getAllVehicleScripts: per module, the HashMap order of the names kept.
     pub vehicles: Vec<VehicleScript>,
     /// Vehicle scripts the original drops: a body that threw (`RemoveLoadError`) or `Loaded` that threw (from
@@ -312,6 +315,7 @@ impl ScriptManager {
         m.load_entities();
         m.load_models();
         m.load_items();
+        m.load_fixings();
         // ScriptManager.bucketCollectionList order: VehicleTemplate (filled while parsing) first, Item before Vehicle.
         m.load_vehicles();
         // ScriptManager.bucketCollectionList order: Item before CraftRecipe before TimedAction. CraftRecipe.Load only
@@ -1144,6 +1148,33 @@ impl ScriptManager {
                 .iter()
                 .filter_map(|t| Some((module_of(&t.module)?, t.name.as_str()))),
         )
+    }
+
+    /// ScriptBucket.LoadScripts for the fixing buckets, then ScriptBucketCollection.getAllScripts: in the HashMap order
+    /// of the names every body is loaded in file order into the same script (Fixing keeps BaseScriptObject's empty
+    /// `reset`); a body that throws removes the fixing (`RemoveLoadError`).
+    fn load_fixings(&mut self) {
+        let tag = "fixing".to_string();
+        let mut all = Vec::new();
+        for module in &self.module_list {
+            let names = module.names.get(&tag).map(Vec::as_slice).unwrap_or_default();
+            let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+            let mut kept: Vec<Fixing> = Vec::new();
+            for k in java::hash_map_order(&refs) {
+                let name = &names[k];
+                let mut script = Fixing::new(&module.name);
+                let bodies = module.bodies.get(&(tag.clone(), name.clone()));
+                let mut bodies = bodies.into_iter().flatten();
+                if bodies.all(|body| script.load(name, body).is_ok()) {
+                    kept.push(script);
+                }
+            }
+            let kept_names: Vec<&str> = kept.iter().map(|f| f.name.as_str()).collect();
+            let order = java::hash_map_order(&kept_names);
+            let mut slots: Vec<Option<Fixing>> = kept.into_iter().map(Some).collect();
+            all.extend(order.into_iter().filter_map(|i| slots[i].take()));
+        }
+        self.fixings = all.into_iter().map(std::sync::Arc::new).collect();
     }
 
     /// ScriptBucket.LoadScripts for the vehicle buckets, then ScriptBucketCollection.getAllScripts. Every body found

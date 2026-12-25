@@ -7,6 +7,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 
 use winit::application::ApplicationHandler;
 use zomboid_engine::org::joml::vector3f::Vector3f;
+use zomboid_engine::zombie::characters::iso_player::SavedVehicle;
 use zomboid_engine::zombie::game_states::game_loading_state::GameLoadingHost;
 use zomboid_engine::zombie::iso::chunk_physics::update_physics_for_level;
 use zomboid_engine::zombie::iso::vector2::Vector2;
@@ -28,6 +29,8 @@ use crate::vehicle_renderer::VehicleRenderer;
 pub trait WorldScene: ApplicationHandler {
     /// The chunks for the session's frame, with what is new in them. None: the vehicles wait.
     fn lend(&mut self, seen: &mut SeenChunks) -> Option<(SceneState, VehicleFrame)>;
+    /// Whether the chunks are written to the save.
+    fn writes_chunks(&self) -> bool;
     /// The loot of a new vehicle, drawn where the tables are.
     fn vehicle_loot(&mut self, loot: VehicleLoot) -> Option<Receiver<FilledContainers>>;
     /// The chunks come back, with what the vehicles did.
@@ -45,6 +48,8 @@ pub struct SeenChunks {
 /// The vehicle the player sits in.
 #[derive(Clone, Copy, Debug)]
 pub struct SeatView {
+    /// What IsoPlayer.save writes of the vehicle
+    pub saved: SavedVehicle,
     /// BaseVehicle.getForwardVector, getCurrentSpeedKmHour
     pub forward: Vector3f,
     pub speed_km_hour: f32,
@@ -75,6 +80,8 @@ pub struct DesktopVehicles {
     ground: Rc<SceneGround>,
     seen: SeenChunks,
     frame: Option<VehicleFrame>,
+    /// The scene writes its chunks, so the vehicles are written too
+    writes: bool,
     /// The new vehicles whose loot is being drawn
     waiting: Vec<(LootRequest, Option<Receiver<FilledContainers>>)>,
     /// The host's lines already printed
@@ -87,7 +94,14 @@ impl DesktopVehicles {
         if let Some((state, frame)) = w.lend(&mut self.seen) {
             *self.ground.0.borrow_mut() = Some(state);
             self.frame = Some(frame);
+            self.writes = w.writes_chunks();
         }
+    }
+
+    /// The vehicles written as the game is left: what was not is given back.
+    pub fn save(&mut self, session: &mut MenuSession) -> Vec<String> {
+        let host = self.host.as_mut();
+        host.map(|h| h.save(session)).unwrap_or_default()
     }
 
     /// The vehicles' step inside the session's frame.
@@ -123,9 +137,10 @@ impl DesktopVehicles {
             cruise_control: down("CruiseControl"),
         };
         f.interact = down("Interact");
+        let writes = self.writes;
         let host = self.host.get_or_insert_with(|| {
             let save = GameLoadingHost::current_save_dir(session);
-            VehicleHost::new(root, Path::new(&save))
+            VehicleHost::new(root, Path::new(&save), writes)
         });
         host.step(session, f);
         // an answer that will not come any more is an empty one
@@ -163,6 +178,15 @@ impl DesktopVehicles {
         let vehicle = world.player_vehicle.borrow().clone();
         let news = VehicleNews {
             seat: vehicle.map(|v| SeatView {
+                saved: SavedVehicle {
+                    x: v.xyz().0,
+                    y: v.xyz().1,
+                    // the one character there is: the session's player
+                    seat: (0..v.get_max_passengers())
+                        .find(|i| v.get_character(*i).is_some())
+                        .unwrap_or(-1) as i8,
+                    running: v.is_engine_running(),
+                },
                 forward: v.get_forward_vector(),
                 speed_km_hour: v.get_current_speed_km_hour(),
                 camera_z: v.jni_transform.get().origin.y / 2.44949,
@@ -256,6 +280,10 @@ impl WorldScene for crate::App {
             }
         }
         Some((st, f))
+    }
+
+    fn writes_chunks(&self) -> bool {
+        self.writes_chunks
     }
 
     fn vehicle_loot(&mut self, loot: VehicleLoot) -> Option<Receiver<FilledContainers>> {

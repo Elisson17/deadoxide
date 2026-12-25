@@ -24,3 +24,4 @@ zombie.inventory.FixingManager
 zombie.scripting.objects.Fixing
 zombie.scripting.objects.Fixing$Fixer
 zombie.scripting.objects.Fixing$FixerSkill
+zombie.scripting.objects.ScriptModule

@@ -1265,6 +1265,9 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::vehicles::exposed_player::static_method(class, name) {
         return Some(f);
     }
+    if let Some(f) = super::vehicles::fixing::static_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::building::static_method(class, name) {
         return Some(f);
     }
@@ -1485,6 +1488,9 @@ fn location_arg(cf: &FrameRef, i: i32) -> Object {
 
 fn instance_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::vehicles::exposed::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::vehicles::fixing::instance_method(class, name) {
         return Some(f);
     }
     if let Some(f) = super::building::instance_method(class, name) {

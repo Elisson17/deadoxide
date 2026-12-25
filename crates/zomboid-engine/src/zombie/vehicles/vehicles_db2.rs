@@ -1,11 +1,10 @@
 //! zombie.vehicles.VehiclesDB2: the save's vehicle store (`vehicles.db`, one row per vehicle with its chunk, position
-//! and the bytes `BaseVehicle.save` wrote). `init` makes and repairs the file; the port writes no vehicle row.
+//! and the bytes `BaseVehicle.save` wrote). `init` makes and repairs the file.
 #[cfg(not(target_arch = "wasm32"))]
 use std::collections::BTreeSet;
 
 use super::base_vehicle::BaseVehicle;
 use crate::java_nio::ByteBuffer;
-#[cfg(not(target_arch = "wasm32"))]
 use crate::zombie::core::math::pz_math::fastfloor;
 use crate::zombie::inventory::inventory_item::ItemFactory;
 use crate::zombie::iso::iso_chunk::IsoChunk;
@@ -33,6 +32,28 @@ impl VehicleBuffer {
         let mut b = ByteBuffer::wrap(&self.bb);
         b.set_position(2)?;
         BaseVehicle::load(&mut b, self.world_version, factory)
+    }
+
+    /// zombie.vehicles.VehiclesDB2.VehicleBuffer.set: `vehicle` as the row `id`. The original only logs a position off
+    /// the map.
+    pub fn of(
+        id: i32,
+        vehicle: &BaseVehicle,
+        in_meta: bool,
+        factory: &dyn ItemFactory,
+        not_written: &mut Vec<String>,
+    ) -> Result<Self, String> {
+        let (x, y) = (vehicle.moving.x, vehicle.moving.y);
+        Ok(VehicleBuffer {
+            id,
+            wx: fastfloor(x / 8.0),
+            wy: fastfloor(y / 8.0),
+            x,
+            y,
+            world_version: crate::zombie::iso::chunk_save::WORLD_VERSION,
+            in_meta,
+            bb: vehicle.save(factory, not_written)?,
+        })
     }
 }
 
@@ -147,6 +168,53 @@ impl SqlStore {
         Ok(())
     }
 
+    /// zombie.vehicles.VehiclesDB2.SQLStore.updateVehicle: `isInDB`, then `updateDB` or `addToDB`, each committed.
+    pub fn update_vehicle(&self, v: &VehicleBuffer) -> Result<(), String> {
+        let write = || -> rusqlite::Result<()> {
+            let in_db = self
+                .conn
+                .prepare_cached("SELECT 1 FROM vehicles WHERE id=?")?
+                .exists([v.id])?;
+            let sql = if in_db {
+                "UPDATE vehicles SET wx = ?, wy = ?, x = ?, y = ?, worldversion = ?, inMeta = ?, data = ? WHERE id=?"
+            } else {
+                "INSERT INTO vehicles(wx,wy,x,y,worldversion,inMeta,data,id) VALUES(?,?,?,?,?,?,?,?)"
+            };
+            let (x, y) = (f64::from(v.x), f64::from(v.y));
+            self.conn.prepare_cached(sql)?.execute(rusqlite::params![
+                v.wx,
+                v.wy,
+                x,
+                y,
+                v.world_version,
+                v.in_meta,
+                v.bb,
+                v.id
+            ])?;
+            Ok(())
+        };
+        write().map_err(|e| format!("java.sql.SQLException: {e}"))
+    }
+
+    /// zombie.vehicles.VehiclesDB2.SQLStore.removeVehicle
+    pub fn remove_vehicle(&self, id: i32) -> Result<(), String> {
+        if id < 1 {
+            return Ok(());
+        }
+        self.conn
+            .execute("DELETE FROM vehicles WHERE id=?", [id])
+            .map(|_| ())
+            .map_err(|e| format!("java.sql.SQLException: {e}"))
+    }
+
+    /// The ids of every row (`initUsedIDs`).
+    pub fn used_ids(&self) -> Result<BTreeSet<i32>, String> {
+        let mut ids = BTreeSet::new();
+        self.init_used_ids(&mut ids, &mut BTreeSet::new())
+            .map_err(|e| format!("java.sql.SQLException: {e}"))?;
+        Ok(ids)
+    }
+
     /// zombie.vehicles.VehiclesDB2.SQLStore.initUsedIDs: every row's chunk (`wy << 16 | wx`) and id.
     fn init_used_ids(
         &self,
@@ -206,7 +274,8 @@ impl SqlStore {
             let v = row.map_err(|e| e.to_string())?;
             let serialise = v.bb.first().is_some_and(|&s| s != 0);
             let class_id = v.bb.get(1).map(|&c| c as i8);
-            if class_id == Some(FACTORY_VEHICLE_CLASS_ID) && serialise {
+            let finite = v.x.is_finite() && v.y.is_finite();
+            if finite && class_id == Some(FACTORY_VEHICLE_CLASS_ID) && serialise {
                 out.push(v);
             }
         }
@@ -252,6 +321,9 @@ impl SqlStore {
                 Ok(row) => row,
                 Err(e) => return (out, Some(format!("java.sql.SQLException: {e}"))),
             };
+            if !x.is_finite() || !y.is_finite() {
+                continue;
+            }
             // getBinaryStream of NULL is null: setBytes(InputStream) calls read on it
             let Some(bb) = data else {
                 return (out, Some("java.lang.NullPointerException".into()));
@@ -323,7 +395,8 @@ impl SqlStore {
             let v = row.map_err(|e| e.to_string())?;
             let serialise = v.bb.first().is_some_and(|&s| s != 0);
             let class_id = v.bb.get(1).map(|&c| c as i8);
-            if class_id == Some(FACTORY_VEHICLE_CLASS_ID) && serialise {
+            let finite = v.x.is_finite() && v.y.is_finite();
+            if finite && class_id == Some(FACTORY_VEHICLE_CLASS_ID) && serialise {
                 out.push(v);
             }
         }

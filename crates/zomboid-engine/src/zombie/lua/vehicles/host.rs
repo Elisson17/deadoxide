@@ -8,8 +8,9 @@ use std::thread::JoinHandle;
 
 use super::car_controller::DrivingKeys;
 use super::draw::{draw_all, VehicleDraw};
-use super::stats::LootRequest;
 use super::player::PlayerVehicleUse;
+use super::stats::LootRequest;
+use super::store::{put_in_vehicle, VehicleStore};
 use super::vehicle::{Chr, VehicleObject};
 use super::world_simulation::WorldSimulation;
 use super::Cx;
@@ -75,8 +76,12 @@ pub struct VehicleHost {
     shapes: HashMap<(i32, i32), Vec<ChunkShape>>,
     changed: HashSet<(i32, i32)>,
     window: Option<[i32; 3]>,
-    /// `vehicles.db` of the save, as it was when the game started
+    /// `vehicles.db` of the save, to read
     db: Option<SqlStore>,
+    /// and to write
+    store: VehicleStore,
+    /// IsoCell.putInVehicle is done
+    seated: bool,
     /// The ids already taken from the database, and the chunks already read
     taken: HashSet<i32>,
     read: HashSet<(i32, i32)>,
@@ -97,19 +102,26 @@ fn inside([x, y, w]: [i32; 3], (wx, wy): (i32, i32)) -> bool {
 }
 
 impl VehicleHost {
-    /// `game_root`: the installation, `save`: the save's folder
-    pub fn new(game_root: &Path, save: &Path) -> Self {
+    /// `game_root`: the installation, `save`: the save's folder, `writes`: the game writes its save
+    pub fn new(game_root: &Path, save: &Path, writes: bool) -> Self {
         let root: PathBuf = game_root.into();
         let start = std::thread::spawn(move || BulletBridge::start(&root));
+        let mut log = Vec::new();
+        let store = VehicleStore::new(save, writes, &mut log);
         let file = save.join("vehicles.db");
         let db = file.exists().then(|| SqlStore::open(&file));
         let db = db.and_then(|r| r.map_err(|e| eprintln!("vehicles: {e}")).ok());
+        for line in log {
+            eprintln!("vehicles: {line}");
+        }
         VehicleHost {
             physics: Physics::Starting(start),
             shapes: HashMap::new(),
             changed: HashSet::new(),
             window: None,
             db,
+            store,
+            seated: false,
             taken: HashSet::new(),
             read: HashSet::new(),
             stored: HashMap::new(),
@@ -167,10 +179,21 @@ impl VehicleHost {
         for (at, new) in f.spawned {
             for sv in new {
                 let name = sv.vehicle.script_name.clone();
-                if let Err(e) = spawn(cx, at, sv) {
+                // IsoChunk.AddVehicles ends with VehiclesDB2.addVehicle
+                let made = spawn(cx, at, sv).and_then(|v| self.store.update(cx, &v));
+                if let Err(e) = made {
                     log(cx, format!("vehicle {name}: {e:?}"));
                 }
             }
+        }
+        for id in cx.world().deleted.take() {
+            self.store.remove(id);
+        }
+        if let (false, Some(p)) = (self.seated, &player) {
+            self.seated = put_in_vehicle(cx, p).unwrap_or_else(|e| {
+                log(cx, format!("IsoCell.putInVehicle: {e:?}"));
+                true
+            });
         }
         if f.paused {
             return;
@@ -328,7 +351,8 @@ impl VehicleHost {
             if v.chunk.get() != Some(at) || v.is_player_inside() {
                 continue;
             }
-            match v.to_saved() {
+            let saved = self.store.update(cx, &v).and_then(|()| v.to_saved());
+            match saved {
                 Ok(data) => {
                     let (x, y, _) = v.xyz();
                     let stored = self.stored.entry(chunk_of(x, y)).or_default();
@@ -357,8 +381,9 @@ impl VehicleHost {
                 None => Vec::new(),
             };
             for row in rows {
-                // a vehicle in use elsewhere (isVehicleLoaded)
-                if !self.taken.insert(row.id) || row.in_meta {
+                // a vehicle in use elsewhere (isVehicleLoaded). NOT PORTED: VirtualVehicleManager, which runs those in
+                // the meta (`in_meta`) away from the player; here they wait like the others
+                if !self.taken.insert(row.id) {
                     continue;
                 }
                 let made = with_factory(cx.s, |factory| row.load_vehicle(factory));
@@ -384,17 +409,28 @@ impl VehicleHost {
         }
     }
 
-    /// Every vehicle there is, for `VehiclesDB2` to write: the loaded ones and those of the chunks that went. The
-    /// ones without a database id have -1.
-    pub fn all_saved(&self, m: &MenuSession) -> Result<Vec<Stored>, String> {
-        let w = &m.lm.statics.state.vehicles;
-        let mut out = Vec::new();
-        for v in w.vehicles.borrow().iter().chain(w.add_vehicles.borrow().iter()) {
-            let data = v.to_saved().map_err(|e| format!("{e:?}"))?;
-            out.push((v.sql_id.get(), Box::new(data)));
+    /// The loaded vehicles written as the game is left (ChunkSaveWorker.saveChunk, for each `chunk.vehicles`); those of
+    /// the chunks that went already are. What was not written is given back.
+    pub fn save(&mut self, m: &mut MenuSession) -> Vec<String> {
+        let s = Rc::clone(&m.lm.statics);
+        let cx = &mut Cx {
+            s: &s,
+            t: &mut m.lm.thread,
+        };
+        for id in cx.world().deleted.take() {
+            self.store.remove(id);
         }
-        out.extend(self.stored.values().flatten().cloned());
-        Ok(out)
+        let mut all = cx.world().vehicles.borrow().clone();
+        all.extend(cx.world().add_vehicles.borrow().iter().cloned());
+        let mut errors = Vec::new();
+        for v in all {
+            if let Err(e) = self.store.update(cx, &v) {
+                errors.push(format!("vehicle {}: {e:?}", v.sql_id.get()));
+            }
+        }
+        errors.extend(cx.world().log.take());
+        errors.extend(self.store.close());
+        errors
     }
 }
 
@@ -413,7 +449,11 @@ fn init_types(cx: &Cx) -> Result<(), Fail> {
 }
 
 /// A vehicle of IsoChunk.AddVehicles, then BaseVehicle.addToWorld
-fn spawn(cx: &mut Cx, at: (i32, i32), sv: SpawnedVehicle) -> Result<(), Fail> {
+fn spawn(
+    cx: &mut Cx,
+    at: (i32, i32),
+    sv: SpawnedVehicle,
+) -> Result<Rc<VehicleObject>, Fail> {
     let v = VehicleObject::from_saved(cx, &sv.vehicle, false)?;
     *v.zone.borrow_mut() = sv.zone;
     *v.vehicle_type.borrow_mut() = sv.vehicle_type.unwrap_or_default();
@@ -421,5 +461,6 @@ fn spawn(cx: &mut Cx, at: (i32, i32), sv: SpawnedVehicle) -> Result<(), Fail> {
     v.jni_transform.set(sv.jni_transform);
     v.saved_rot.set(sv.jni_transform.get_rotation());
     v.chunk.set(Some(at));
-    v.add_to_world(cx, false)
+    v.add_to_world(cx, false)?;
+    Ok(v)
 }

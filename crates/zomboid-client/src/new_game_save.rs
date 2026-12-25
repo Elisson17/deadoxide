@@ -171,6 +171,7 @@ fn copy_live_state(player: &mut IsoPlayer, live: &DesktopPlayer) {
     player.character.xp = live.controller.player.xp.clone();
     player.nutrition = live.controller.player.nutrition;
     player.fitness = live.controller.player.fitness.clone();
+    player.saved_vehicle = live.vehicle.map(|v| v.saved);
     if let Some((_, t)) = crate::session_ui::world_time() {
         player.hours_survived = t.hours_survived;
     }

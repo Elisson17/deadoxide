@@ -1215,7 +1215,10 @@ impl Flow<'_, '_> {
     }
 }
 
-fn save_session(session: &mut MenuSession) {
+fn save_session(session: &mut MenuSession, vehicles: &mut DesktopVehicles) {
+    for e in vehicles.save(session) {
+        eprintln!("ingame: saving the vehicles: {e}");
+    }
     if crate::PLAYER_NOT_SAVED.take() {
         eprintln!(
             "ingame: the player was not saved, so the world's clock and state stay as they were"
@@ -1317,7 +1320,7 @@ impl ApplicationHandler for Flow<'_, '_> {
             }
             // GameWindow.save: the files whose state the session keeps, once the scene closed
             if el.exiting() {
-                save_session(&mut menu.session);
+                save_session(&mut menu.session, &mut menu.vehicles);
             }
             if self.auto_quit == Some(self.ticks) {
                 self.auto_quit = None;
@@ -1330,7 +1333,7 @@ impl ApplicationHandler for Flow<'_, '_> {
                 // still set: the scene kept the session (a rejected save)
                 if !crate::TO_MENU.replace(false) {
                     w.exiting(el);
-                    save_session(&mut menu.session);
+                    save_session(&mut menu.session, &mut menu.vehicles);
                     if let Err(e) = menu.session.run_lua("triggerEvent('OnPostSave')") {
                         eprintln!("ingame: OnPostSave: {e}");
                     }

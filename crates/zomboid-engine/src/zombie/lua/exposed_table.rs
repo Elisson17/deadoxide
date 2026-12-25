@@ -80,7 +80,7 @@ use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 459] = [
+pub static JAVA_CLASSES: [JavaClass; 460] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -542,10 +542,11 @@ pub static JAVA_CLASSES: [JavaClass; 459] = [
     JavaClass { name: "zombie.scripting.objects.Fixing", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.scripting.objects.Fixing$Fixer", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.scripting.objects.Fixing$FixerSkill", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.scripting.objects.ScriptModule", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 418] = [
+pub static CLASSES: [Exposed; 419] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -3471,6 +3472,13 @@ pub static CLASSES: [Exposed; 418] = [
         has_metatable: true,
         statics: &[("class", S::Class), ("new", S::Method(1))],
         methods: &[("getSkillName", 1), ("getSkillLevel", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 459,
+        global: Some("ScriptModule"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("getName", 1), ("getCharacterProfessionScript", 1), ("getPhysicsHitReactionScript", 1), ("getMannequinScript", 1), ("Load", 1), ("getItem", 1), ("getVehicle", 1), ("getGameEntityTemplate", 1), ("getAnimation", 1), ("getItemConfig", 1), ("getXuiConfigScript", 1), ("getUniqueRecipe", 1), ("getGameSound", 1), ("getVehicleEngineRPM", 1), ("getXuiLayout", 1), ("getXuiStyle", 1), ("ParseScriptPP", 1), ("getVehicleTemplate", 1), ("getXuiDefaultStyle", 1), ("getXuiGlobalColors", 1), ("getXuiSkinScript", 1), ("getStringList", 1), ("getEnergyDefinitionScript", 1), ("getFluidDefinitionScript", 1), ("getRagdollScript", 1), ("getCharacterTraitScript", 1), ("CheckExitPoints", 1), ("getPhysicsShape", 1), ("getSoundTimeline", 1), ("getGameEntityScript", 1), ("getEvolvedRecipe", 1), ("getCraftRecipe", 1), ("getTimedActionScript", 1), ("getItemFilter", 1), ("Reset", 1), ("getFixing", 1), ("getFluidFilter", 1), ("getAnimationsMesh", 1), ("getModelScript", 1), ("getRecipe", 1), ("getSpriteModel", 1), ("getClockScript", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
     },
 ];
 

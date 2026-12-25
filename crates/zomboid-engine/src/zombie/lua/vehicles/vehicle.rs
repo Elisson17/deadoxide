@@ -287,7 +287,7 @@ impl VehicleObject {
             current_rear_end_durability: Cell::new(v.current_rear_end_durability),
             key_id: Cell::new(v.key_id),
             key_spawned: Cell::new(v.key_spawned),
-            attempted_key_drop: Cell::new(false),
+            attempted_key_drop: Cell::new(v.attempted_key_drop),
             key_is_on_door: Cell::new(v.key_is_on_door),
             hotwired: Cell::new(v.hotwired),
             hotwired_broken: Cell::new(v.hotwired_broken),
@@ -336,7 +336,7 @@ impl VehicleObject {
             towing: RefCell::new(Weak::new()),
             towed_by: RefCell::new(Weak::new()),
             vehicle_towing_id: Cell::new(v.vehicle_towing_id),
-            vehicle_towed_by_id: Cell::new(-1),
+            vehicle_towed_by_id: Cell::new(v.vehicle_towed_by_id),
             tow_attachment_self: RefCell::new(v.tow_attachment_self.clone()),
             tow_attachment_other: RefCell::new(v.tow_attachment_other.clone()),
             row_constraint_z_offset: Cell::new(v.row_constraint_z_offset),
@@ -1245,6 +1245,9 @@ impl VehicleObject {
             previously_entered: self.previously_entered.get(),
             previously_moved: self.previously_moved.get(),
             do_damage_overlay: self.do_damage_overlay.get(),
+            vehicle_id: self.vehicle_id.get(),
+            vehicle_towed_by_id: self.vehicle_towed_by_id.get(),
+            attempted_key_drop: self.attempted_key_drop.get(),
         })
     }
 }
