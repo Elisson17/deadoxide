@@ -37,6 +37,7 @@ import zombie.ui.UIManager;
 // (stateBeginUpdate / updatePlayer / stateEndFrame / updateChunk of every chunk / stateEndUpdate) for a few frames, then
 // getSquareLighting of the squares around the player: `A x y z <43 ints>` (vis, colour, darkMulti x 100000, target x 100000,
 // light level, 8 corner colours, the lights that reach the square).
+// A part `T x y z r g b angleX angleY dist strength cone dot focusing` of a scenario is a LightingJNI.updateTorch (lightingtorch).
 //   LightingColorProbe <scratch> <save dir> <worldXa> <worldYa> <chunkGridWidth> <minX> <minY> <maxX> <maxY> <walk file> <scenario file>
 public class LightingColorProbe {
     static int b(boolean v) { return v ? 1 : 0; }
@@ -162,6 +163,11 @@ public class LightingColorProbe {
                         LightingJNI.addRoomLight(lightId + i, 7L, 100L + i, Integer.parseInt(l[1]), Integer.parseInt(l[2]), Integer.parseInt(l[3]) + 32,
                             Integer.parseInt(l[4]), Integer.parseInt(l[5]), l[6].equals("1"));
                     }
+                    if (l[0].equals("T")) {
+                        float[] t = new float[14];
+                        for (int k = 1; k < 14; k++) t[k] = Float.parseFloat(l[k]);
+                        LightingJNI.updateTorch(lightId + i, t[1], t[2], t[3] + 32.0F, t[4], t[5], t[6], t[7], t[8], t[9], t[10], l[11].equals("1"), t[12], (int) t[13]);
+                    }
                 }
                 out.println("S\t" + w[0] + "\t" + pos.name() + "\t" + line.substring(line.indexOf(w[2])));
                 for (int frame = 0; frame < frames; frame++) {
@@ -197,6 +203,7 @@ public class LightingColorProbe {
                     String[] l = parts[i].trim().split("\\s+");
                     if (l[0].equals("L")) LightingJNI.removeLight(lightId + i);
                     if (l[0].equals("R")) LightingJNI.removeRoomLight(lightId + i);
+                    if (l[0].equals("T")) LightingJNI.removeTorch(lightId + i);
                 }
             }
         }, true);

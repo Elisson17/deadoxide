@@ -188,6 +188,31 @@ fn lightingcolor_matches_original() {
     );
 }
 
+/// The torches of the lighting library (tools/oracle.d/7520-lightingtorch.sh: the same save and window as lightingcolor).
+#[test]
+fn lightingtorch_matches_original() {
+    let Some(save) = profile_save() else {
+        eprintln!("SKIPPED lightingtorch: the isolated profile's save is not present");
+        return;
+    };
+    let tests = format!("{}/../../tests", env!("CARGO_MANIFEST_DIR"));
+    check(
+        "lightingtorch",
+        &[
+            &save,
+            "8036",
+            "11561",
+            "19",
+            "0",
+            "0",
+            "77",
+            "62",
+            &format!("{tests}/cutaway_walk.txt"),
+            &format!("{tests}/lighting_torch_scenarios.txt"),
+        ],
+    );
+}
+
 /// The explored-area memory of the lighting library over a walk that turns away (tools/oracle.sh lightingmemory).
 #[test]
 fn lightingmemory_matches_original() {
