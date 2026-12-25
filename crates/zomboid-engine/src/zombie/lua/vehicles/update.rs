@@ -5,11 +5,16 @@ use std::rc::Rc;
 
 use super::engine::EngineState;
 use super::object_hits::ObjectHit;
+use super::sounds::play_world_sound;
 use super::vehicle::{place_character, VehicleObject};
 use super::{BulletCall, Cx, HitObject};
 use crate::org::joml::vector3f::Vector3f;
+use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
+use crate::se::krka::kahlua::vm::object::Object;
 use crate::zombie::core::math::pz_math;
 use crate::zombie::iso::vector2::Vector2;
+use crate::zombie::lua::exposed_global_objects::farming_plant;
+use crate::zombie::lua::exposed_player::square_object;
 use crate::zombie::lua::exposer::Fail;
 
 pub(super) fn dot(a: Vector3f, b: Vector3f) -> f32 {
@@ -118,6 +123,12 @@ impl VehicleObject {
                 tank.set_container_content_amount(cx, capacity as f32, false, false)?;
             }
         }
+        if !self.need_script()?.not_kill_crops {
+            let (x, y, z) = self.square_at();
+            for (dx, dy) in [(-1, -1), (-1, 0), (0, -1), (0, 0)] {
+                self.check_for_intersecting_crops(cx, x + dx, y + dy, z)?;
+            }
+        }
         if self.physics.get() {
             let mass = self.get_fudged_mass();
             cx.world()
@@ -127,6 +138,31 @@ impl VehicleObject {
         self.check_trailer_vertical_alignment(cx);
         self.check_trailer_attach_time(cx);
         Ok(())
+    }
+
+    /// zombie.iso.IsoGridSquare.checkForIntersectingCrops, destroyFarmingPlant and
+    /// zombie.globalObjects.GlobalObject.destroyThisObject (farming)
+    fn check_for_intersecting_crops(
+        &self,
+        cx: &mut Cx,
+        x: i32,
+        y: i32,
+        z: i32,
+    ) -> Result<(), Fail> {
+        let Some(plant) = farming_plant(cx.s, x, y, z) else {
+            return Ok(());
+        };
+        if !self.is_intersecting_square(cx, x, y, z) {
+            return Ok(());
+        }
+        let state = KahluaTableImpl::rawget(&plant, &Object::str("state")).map_err(Fail::Lua)?;
+        if state.key_eq(&Object::str("destroyed")) {
+            return Ok(());
+        }
+        let at = [x as f32 + 0.5, y as f32 + 0.5, z as f32];
+        play_world_sound(cx, "RemovePlant", at, None);
+        let square: Object = Object::Userdata(square_object(&cx.s.state, x, y, z));
+        cx.call_void("SFarmingSystem.destroyPlant", &[square])
     }
 
     /// The `physics != null` part of update

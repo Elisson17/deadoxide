@@ -155,6 +155,12 @@ fn system_by_name(s: &JavaStatics, server: bool, name: &str) -> Option<Rc<System
     systems.iter().find(|x| x.name == name).cloned()
 }
 
+/// The modData of IsoGridSquare.getFarmingPlant (single player: SGlobalObjects)
+pub(crate) fn farming_plant(s: &JavaStatics, x: i32, y: i32, z: i32) -> Option<TableRef> {
+    let system = system_by_name(s, true, "farming")?;
+    system.object_at(s, x, y, z).map(|o| o.mod_data.clone())
+}
+
 /// newSystem and the GlobalObjectSystem constructor
 fn new_system(s: &JavaStatics, server: bool, name: &str) -> Result<Rc<SystemObject>, Fail> {
     if system_by_name(s, server, name).is_some() {

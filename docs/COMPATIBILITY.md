@@ -4736,7 +4736,8 @@ the mechanics window's Lua; `BaseVehicle.save` and the rows of `vehicles.db`. A 
 and fences (`object_hits.rs`), zombies and corpses (`pedestrians.rs`, `iso_zombie_vehicle.rs`); characters and zombies on foot go around it.
 
 None of it has been compared with the played game. Of its tests only `vehicle_drive` has run (2026-12-25, passes: the parked police car had stood in the
-driven car's way; the original's speed after 3 s of throttle is UNKNOWN); no client has run with it. Differences written on purpose:
+driven car's way; 3 s of throttle give the 35 to 39 km/h that `CarController`'s forces predict, the original's own speed is UNKNOWN until
+`tests/vehicle_drive_script.lua` runs in its window); no client has run with it. Differences written on purpose:
 
 - A zombie hit by a vehicle falls with an animation, not as a ragdoll. A zombie's hit is applied in its next update. The library has the ragdoll calls;
   what is missing is the Java side (`RagdollController`, `RagdollSettingsManager`, `RagdollStateData`, `RagdollBuilder`, the bone transforms of
@@ -4755,8 +4756,10 @@ driven car's way; the original's speed after 3 s of throttle is UNKNOWN); no cli
   `AlarmNearby`; not `VehicleFailsToStartWithZombiesTargeting` and `VehicleStartsWithZombiesTargeting` (not heard: nothing of it ran in a window).
 - Headlights and the lightbar light the world as well as the vehicle's model since 2026-12-25; nothing of it has run (next section).
 - An empty fuel pump may get its "out of gas" sign, and a pump powered by a generator fills; neither has run.
-- `VirtualVehicleManager`, animals in trailers, sky reflections and part animations are not ported; a car does not trample crops
-  (`checkForIntersectingCrops`) and trees do not shudder.
+- `VirtualVehicleManager`, animals in trailers, sky reflections and part animations are not ported, and trees do not shudder.
+- A car destroys the crops under it (`checkForIntersectingCrops`, `destroyThisObject`):
+  `vehicle_drive` sees `SFarmingSystem.destroyPlant` asked for. `IsoGridSquare.getModData` is not ported on this branch, so
+  `SFarmingSystem:plow` itself fails: no real furrow was trampled.
 - A save of version 249 (42.21) is read but its `vehicles.db` is not written.
 
 NOT RUN, everything below (`vehicle_resave` needs a save of 42.23 in `profile/Saves253/<mode>/<save>`; the zombie changes ask for `zombieai` again):

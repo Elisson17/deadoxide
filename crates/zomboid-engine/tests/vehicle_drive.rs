@@ -262,8 +262,11 @@ fn a_car_is_entered_started_and_driven() {
     }
     let (x1, y1, z1) = v.xyz();
     let speed = v.get_current_speed_km_hour();
+    // CarController.control_ForwardNew integrated over 180 steps of 1/60 s: power 4000, gear 1 (x1.5),
+    // x(0.3 + rpm/30000) with rpm 750 rising 10 a step, x(1 - speed/200), on the car's mass of 1111 by two driven wheels
+    // (the library's choice, seen in it): 37.4 km/h. Not measured in the original: tests/vehicle_drive_script.lua does.
     assert!(
-        speed > 10.0,
+        (35.0..39.0).contains(&speed),
         "{speed} km/h after 3 s; {:?}",
         world.log.borrow()
     );
@@ -278,6 +281,24 @@ fn a_car_is_entered_started_and_driven() {
     }
     let speed = v.get_current_speed_km_hour();
     assert!(speed.abs() < 2.0, "{speed} km/h after 5 s of brake");
+    // zombie.iso.IsoGridSquare.checkForIntersectingCrops: a farming object under the car has SFarmingSystem.destroyPlant
+    // asked for by its next update, and not once its state is "destroyed" (GlobalObject.destroyThisObject)
+    s.run_lua(
+        "local sq = getCell():getVehicles():get(0):getSquare() crops = {} \
+         SFarmingSystem.destroyPlant = function(square) crops[#crops + 1] = square == sq end \
+         SFarmingSystem.instance.system:newObject(sq:getX(), sq:getY(), sq:getZ()):getModData().state = 'seeded'",
+    )
+    .expect("a plant under the car");
+    step(&mut host, &mut s, VehicleFrame::default(), none);
+    s.run_lua(
+        "assert(#crops == 1 and crops[1], #crops) \
+         local sq = getCell():getVehicles():get(0):getSquare() \
+         SFarmingSystem.instance.system:getObjectAt(sq):getModData().state = 'destroyed'",
+    )
+    .expect("the car asked for its destruction");
+    step(&mut host, &mut s, VehicleFrame::default(), none);
+    s.run_lua("assert(#crops == 1, #crops)")
+        .expect("a destroyed plant is left alone");
     // zombie.iso.BentFences.bendFence on a chain-link fence six squares long: the sprites of each stage are those of
     // media/lua/server/Items/BentFences.lua ("bent north, no corner"), and the third bend lays the span down
     s.run_lua(
