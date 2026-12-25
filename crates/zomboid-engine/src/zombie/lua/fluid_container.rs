@@ -358,14 +358,19 @@ pub struct LoadedFluid {
 
 /// zombie.entity.components.fluids.FluidContainer.load of the item's saved component; None without one (or unreadable).
 pub fn fluid_of(item: &InventoryItem) -> Option<LoadedFluid> {
+    fluid_of_components(item.components.as_ref()?)
+}
+
+/// The same of any entity's saved components.
+pub fn fluid_of_components(components: &[(i16, Vec<u8>)]) -> Option<LoadedFluid> {
     let of = |(id, _): &&(i16, Vec<u8>)| *id == COMPONENT_ID;
-    let (_, bytes) = item.components.as_ref()?.iter().find(of)?;
+    let (_, bytes) = components.iter().find(of)?;
     LoadedFluid::load(&mut ByteBuffer::wrap(bytes)).ok()
 }
 
 impl LoadedFluid {
     /// FluidContainer.getFilledRatio of the saved amounts
-    pub(super) fn filled_ratio(&self) -> f32 {
+    pub fn filled_ratio(&self) -> f32 {
         let amount: f32 = self.fluids.iter().map(|f| f.1).sum();
         if amount == 0.0 || self.capacity == 0.0 {
             0.0

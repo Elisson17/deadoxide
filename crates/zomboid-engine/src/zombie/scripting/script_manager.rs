@@ -583,6 +583,15 @@ impl ScriptManager {
         None
     }
 
+    /// zombie.scripting.ScriptManager.getModelScript (ScriptBucketCollection.getScript): `Module.Name`, or a name of Base.
+    pub fn get_model_script(&self, name: &str) -> Option<&ModelScript> {
+        let module = self.get_module(name.contains('.').then_some(name).unwrap_or("Base"))?;
+        let short = name.split_once('.').map_or(name, |(_, n)| n);
+        self.models[module]
+            .iter()
+            .find(|m| m.script_object_name == short)
+    }
+
     /// zombie.scripting.ScriptManager.resolveModelScript: `None` for a blank name, a dotted name unchanged, else the
     /// full type of the model found in the item's module, then in any other module, else `???.name`.
     pub fn resolve_model_script(
