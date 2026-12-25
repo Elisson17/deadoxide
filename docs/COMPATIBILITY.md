@@ -4662,15 +4662,17 @@ A chunk of a continued game with a generator or a switched stove is written by t
   weight of clothes; beds of shelters; vehicles.
 - Sleep: zombies that break in, music, sitting on furniture, `save(false)`; zombies and sounds keep
   their pace. The place of `SleepingEvent` and `IsoGenerator` in the exposed Lua table was added by hand: UNKNOWN whether the original's order is the same.
-- Weather: snow on the tiles, the puddles of each square (`IsoPuddlesCompute`, `getPuddlesInGround`) and their drawing, the sky box, moving water, flares; the flash does not brighten the daylight's strength. Fog rectangles, splashes and
+- Weather: `FBORenderSnow`'s tile choice (`iso/fbo_render_chunk/fbo_render_snow.rs`) and `IsoPuddlesCompute.computePuddle` (`iso/iso_puddles_compute.rs`) are
+  ported with unit tests, without an oracle and with no caller yet: snow and puddles are still not drawn (the scene's chunk instances and the puddle
+  shader), and `getPuddlesInGround`/`gridSquareIsSnow` stay 0/false. Still out: the sky box, moving water, flares; the flash does not brighten the daylight's strength. Fog rectangles, splashes and
   the flash have no oracle.
 - Items on the ground: UNKNOWN: which side of a triangle is drawn, the depth of an icon. All are drawn in one pass before the player. No
   `HighResDepthMultiplier`, weapon parts, highlight, ghost of the item being placed, `WorldItemAtlas`. The random look of a garment not seen yet is its first. An item that
   rots where it lies changes its picture only when its chunk does. `itemmodel` leaves out clothing and fluid containers.
-- Food: burnt food and metal in a microwave start no fire (a line in the log says so); no hatching eggs, compost, fluids' heat, cooking sounds or `isTainted`; food
+- Food: no hatching eggs, compost, fluids' heat, cooking sounds or `isTainted`; food
   that no script has looked at since the load is not processed; the list is walked every frame, not every ten ticks for `finishupdate`.
-- Appliances: fires (stoves and barbecues have no light source of their own in the original), the burning of a fireplace's fuel, car battery chargers, fuel pumps. Taps and the water cut were ported before this branch and did not change.
-- Generators: no fire and no explosion of a worn one (`IsoFireManager` is not ported); the order of `getItemsPowered` is the port's. Since
+- Appliances: car battery chargers, fuel pumps. Taps and the water cut were ported before this branch and did not change.
+- Generators: the order of `getItemsPowered` is the port's. Since
   `feat/rest-survival`, NOT RUN: one that the map or its loot places becomes an `IsoGenerator` when the session reads its chunk (only these sprites of
   `MapObjects.OnNewWithSprite`; the other `MapObjects` files still do not run, and `OnLoadWithSprite` neither); its noise reaches the zombies through the
   vehicles' queue; the air of its building is toxic (kept by the session, sent to the body with the clock) and a gas mask or an SCBA protects
@@ -4678,10 +4680,19 @@ A chunk of a continued game with a generator or a switched stove is written by t
   `feat/rest-survival` `IsoBuilding.isToxic`/`setToxic` answer Lua and the noxious smell moodle goes to its highest level.
 - Washers, dryers and combinations (`lua/laundry.rs`), plumbing: the machines switch on, use water, wash blood and dirt, clean what has
   `ItemAfterCleaning`, dry and turn what has `ItemWhenDry`, make their noise and stop after 90 minutes; `setUsesExternalWaterSource`
-  and `useFluid` for `ISPlumbItem`. Not ported: the washer's sound parameter, the blood of a washed bag, the loot window's rules of a
-  running machine.
+  and `useFluid` for `ISPlumbItem`. Since the fire pass also the washer's `ClothingWasherLoaded` sound parameter, the blood of a washed bag and the loot window's rules of a running machine
+  (NOT RUN). Not ported: a combination's change of the container's button before the next look.
 - Alarm clocks (`appliances::update_alarm`): they ring, make their noise for zombies and wake the player, only those the player carries or
   a script set. `building.forceAwake` wakes a player in one of the building's rooms (the original takes the whole rectangle).
+- Fire (`iso/iso_fire.rs`, `lua/fire.rs`): `IsoFireManager.StartFire`/`StartSmoke`/`explode`, the stack of 75, the stages, the spread, the burnt tiles of
+  `BurnWalls`, the save (class id 32), the lamp, fireplace and barbecue fuel, the worn generator, burnt food and metal in a microwave, the burning player
+  (`FireCheck`, `ReduceHealthWhenBurning`, `SetOnFire`), `square:haveFire`/`stopFire`, `OnNewFire`, `OnGridBurnt`. PLACEHOLDER: the flames are drawn over the
+  world with the interface, never behind a wall. Not ported: fire sounds, corpses and zombies burning, sheet ropes and window sheets, the other squares of a
+  multi-square object, explosive items in a burning container, `perm` fires, the flame on the burning player. No oracle; not compared with the original.
+- Also since the fire pass (NOT RUN): the improvised gas mask's icon, the hearing of worn items for alarm clocks, `MapObjects.OnLoadWithSprite` and
+  `LoadGridsquare` for every chunk the session takes in (`lua/map_load.rs`; a chunk read again runs them again).
+- Zombie intruders in sleep: `SleepingEvent.zombiesInvasion` is never assigned in the original and `forceZombieEvent` only comes from the four-argument
+  `setPlayerFallAsleep`, which no vanilla Lua calls, so `spawnZombieIntruders` does not run in vanilla and is not ported.
 - Puddles: `IsoPuddles.update` in the session (wet ground, mud, size of the puddles), without the wind.
 
 RUN (port only, never compared with the original): `tests/survival_generator_script.lua` and `tests/survival_laundry_script.lua` through
