@@ -6,6 +6,7 @@
 //! `WorldRequest`, by the names of its sprites (each side numbers its sprites itself).
 //! NOT PORTED: the props (`isProp`), the previous stage's removal when it is a multi-tile object, sheet ropes, regions.
 //! PLACEHOLDER: the ghost tile is drawn over the world, never behind a wall, and a sprite with a 3D model as its picture.
+use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -96,7 +97,7 @@ fn other_sprites(o: &mut IsoObject) -> Vec<&mut SpriteRef> {
 }
 
 impl PlacedObject {
-    fn new(object: &IsoObject, sprites: &IsoSpriteManager) -> PlacedObject {
+    pub(super) fn new(object: &IsoObject, sprites: &IsoSpriteManager) -> PlacedObject {
         let name = |r: Option<SpriteRef>| {
             let s = sprites.sprite(r?);
             s.name.clone().or_else(|| s.texture_name.clone())
@@ -156,6 +157,7 @@ impl PlacedObject {
             to.moved_thumpable = from.moved_thumpable;
             to.custom_color = from.custom_color;
             to.attached.clone_from(&from.attached);
+            to.mod_data.clone_from(&from.mod_data);
             if from.class != ClassSave::None {
                 to.class.clone_from(&from.class);
             }
@@ -254,6 +256,30 @@ fn tell(s: &JavaStatics, o: &MapObjectObject) -> Result<(), Fail> {
     Ok(())
 }
 
+/// `new IsoClothingWasher(cell, square, sprite)` and the dryer's and the combination's
+fn machine_new(class: &str) -> Imp {
+    fn make(s: &Rc<JavaStatics>, cf: &FrameRef, class: &'static str) -> Ret {
+        let q = square_arg(cf, 1)?;
+        let r = super::exposed_sprites::sprite_ref(&cf.get(2))?;
+        let name = with_sprites(s, |t| Ok(t.sprites.sprite(r).name.clone()))?.ok_or_else(npe)?;
+        let o = new_object(s, &q, class, &name, None, false, None)?;
+        ret(cf, Object::Userdata(o))
+    }
+    macro_rules! of {
+        ($class:literal) => {
+            |s, _, cf, n| {
+                want_args(n, false, 3)?;
+                make(s, cf, $class)
+            }
+        };
+    }
+    match class {
+        "zombie.iso.objects.IsoClothingWasher" => of!("zombie.iso.objects.IsoClothingWasher"),
+        "zombie.iso.objects.IsoClothingDryer" => of!("zombie.iso.objects.IsoClothingDryer"),
+        _ => of!("zombie.iso.objects.IsoCombinationWasherDryer"),
+    }
+}
+
 pub(super) fn thumpable(o: &mut IsoObject) -> Result<&mut IsoThumpable, Fail> {
     match &mut o.kind {
         ObjectKind::IsoThumpable(t) => Ok(t),
@@ -286,6 +312,12 @@ pub(super) fn new_object(
                 north,
                 ..IsoThumpable::default()
             }))
+        } else if class.ends_with("IsoClothingWasher") {
+            ObjectKind::IsoClothingWasher
+        } else if class.ends_with("IsoClothingDryer") {
+            ObjectKind::IsoClothingDryer
+        } else if class.ends_with("IsoCombinationWasherDryer") {
+            ObjectKind::IsoCombinationWasherDryer
         } else {
             ObjectKind::IsoObject
         };
@@ -384,6 +416,69 @@ pub(super) fn renumber(list: &ArrayListObject, from: usize) {
             }
         }
     }
+}
+
+/// zombie.iso.IsoObject.transmitModData: only a client and a server send it; flagForHotSave. What Lua wrote in the
+/// table goes to the object here, and from it to the chunk's file (`WorldRequest::SetObject` marks the chunk).
+/// A table changed without this call goes there with `changed_mod_data`.
+fn transmit_mod_data(s: &JavaStatics, o: &MapObjectObject) -> Result<(), Fail> {
+    if o.corpse.is_some() || o.loose.object.borrow().is_some() {
+        return Ok(());
+    }
+    let Some(saved) = o.mod_data.borrow().as_ref().map(|t| saved_table(t, None)) else {
+        return Ok(());
+    };
+    change(s, o, |obj| {
+        match &mut obj.kind {
+            ObjectKind::IsoThumpable(t) => t.mod_data = Some(saved),
+            _ => save(obj).mod_data = Some(saved),
+        }
+        Ok(())
+    })
+}
+
+/// The tables of squares and objects that Lua asked for since the last call and left different from the saved ones: in
+/// the original they are the squares' and objects' own, saved with them.
+/// shortcut: a table Lua keeps and changes in a later frame is seen the next time it asks for it.
+pub(super) fn changed_mod_data(s: &JavaStatics) -> Result<(), Fail> {
+    let squares: Vec<_> = s.state.squares.borrow().values().cloned().collect();
+    for q in squares {
+        for o in q.objects_with_mod_data() {
+            if o.corpse.is_some() || o.loose.object.borrow().is_some() {
+                continue;
+            }
+            let now = o.mod_data.borrow().as_ref().map(|t| saved_table(t, None));
+            let now = now.unwrap_or_default();
+            let same = on(s, &o, |_, obj, _, _| {
+                let saved = match &obj.kind {
+                    ObjectKind::IsoThumpable(t) => t.mod_data.as_ref(),
+                    _ => obj.save.as_ref().and_then(|v| v.mod_data.as_ref()),
+                };
+                Ok(saved.map_or(now.entries.is_empty(), |t| *t == now))
+            });
+            // an error: it left its square since
+            if matches!(same, Ok(false)) {
+                transmit_mod_data(s, &o)?;
+            }
+        }
+        if !q.mod_data_read.take() {
+            continue;
+        }
+        let Some(data) = q.mod_data.borrow().as_ref().map(|t| saved_table(t, None)) else {
+            continue;
+        };
+        let at = (q.x, q.y, q.z);
+        let grid = s.state.world_grid.borrow().clone().ok_or_else(npe)?;
+        let mut grid = grid.borrow_mut();
+        let saved = grid.square_mut(at).ok_or_else(npe)?;
+        let old = saved.save.as_ref().and_then(|v| v.mod_data.as_ref());
+        if old.map_or(data.entries.is_empty(), |t| *t == data) {
+            continue;
+        }
+        saved.save.get_or_insert_default().mod_data = Some(data.clone());
+        request(s, WorldRequest::SquareModData { at, data });
+    }
+    Ok(())
 }
 
 /// zombie.iso.objects.IsoThumpable.setModData: the `need:` keys are the build materials.
@@ -645,6 +740,12 @@ pub(super) fn static_method(class: &str, name: &str) -> Option<Imp> {
             };
             ret(cf, Object::Userdata(o))
         },
+        (
+            class @ ("zombie.iso.objects.IsoClothingWasher"
+            | "zombie.iso.objects.IsoClothingDryer"
+            | "zombie.iso.objects.IsoCombinationWasherDryer"),
+            "new",
+        ) => return Some(machine_new(class)),
         (SQUARE, "new") => |s, _, cf, n| {
             want_args(n, false, 5)?;
             let (x, y, z) = (int_arg(cf, 2)?, int_arg(cf, 3)?, int_arg(cf, 4)?);
@@ -757,6 +858,17 @@ fn world_method(name: &str) -> Option<Imp> {
             want_args(n, true, 0)?;
             let cell = s.state.iso_cell.borrow().clone();
             ret(cf, cell.unwrap_or(Object::Nil))
+        },
+        "getWeather" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = s.state.weather.borrow().clone();
+            ret(cf, v.unwrap_or_else(|| Object::str("sunny")))
+        },
+        "setWeather" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = string_arg(cf, 1)?;
+            *s.state.weather.borrow_mut() = Some(v.map_or(Object::Nil, |v| Object::str(&v)));
+            Ok(0)
         },
         "isValidSquare" => |s, _, cf, n| {
             want_args(n, true, 3)?;
@@ -1013,6 +1125,21 @@ fn square_method(name: &str) -> Option<Imp> {
         Ok(0)
     }
     Some(match name {
+        "getModData" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let u = square_arg(cf, 0)?;
+            let q = u.as_any().downcast_ref::<GridSquareObject>();
+            let t = q.ok_or_else(npe)?.mod_data(s)?;
+            ret(cf, Object::Table(t))
+        },
+        "hasModData" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let u = square_arg(cf, 0)?;
+            let q = u.as_any().downcast_ref::<GridSquareObject>();
+            let t = q.ok_or_else(npe)?.mod_data(s)?;
+            let any = !KahluaTableImpl::iterate_snapshot(&t).is_empty();
+            ret_bool(cf, any)
+        },
         "EnsureSurroundNotNull" => |s, _, cf, n| {
             want_args(n, true, 0)?;
             ensure_surround(s, square_xyz(cf)?)?;
@@ -1328,6 +1455,12 @@ fn object_method(name: &str) -> Option<Imp> {
             let u = receiver(cf)?;
             let table = opt_table(cf.get(1))?.ok_or_else(npe)?;
             set_mod_data(s, map_object(&u)?, table)?;
+            Ok(0)
+        },
+        "transmitModData" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let u = receiver(cf)?;
+            transmit_mod_data(s, map_object(&u)?)?;
             Ok(0)
         },
         // IsoThumpable.setSprite(String) and setSpriteFromName: the closed sprite too

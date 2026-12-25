@@ -224,7 +224,9 @@ pub fn translation_rotate_scale([tx, ty, tz]: [f32; 3], rotate: [f32; 3], s: f32
 /// zombie.core.physics.Bullet.transformPhysicsMeshPoints(xfrm, points, false)
 pub fn transform_points(m: &Matrix4f, points: &[f32]) -> Vec<f32> {
     points
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .flat_map(|p| {
             let (x, y, z) = (p[0], p[1], p[2]);
             // org.joml.Vector3f.mulPosition, fma without `joml.useMathFma`

@@ -251,6 +251,7 @@ pub fn outline_points(
 }
 
 /// zombie.characters.animals.pathfind.Mesh.testPointInTriangle with z = 0: the sign bits of its three floats
+#[allow(clippy::eq_op)]
 pub fn test_point_in_triangle(p: [f32; 2], v0: [f32; 2], v1: [f32; 2], v2: [f32; 2]) -> bool {
     let e10 = [v1[0] - v0[0], v1[1] - v0[1], 0.0f32 - 0.0];
     let e20 = [v2[0] - v0[0], v2[1] - v0[1], 0.0f32 - 0.0];

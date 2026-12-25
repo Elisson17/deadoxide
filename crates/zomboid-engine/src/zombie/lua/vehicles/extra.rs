@@ -117,7 +117,8 @@ fn put_out_of_gas_sign(cx: &mut Cx, o: &MapObjectObject) -> Result<(), Fail> {
     let kind = cx.zones(x, y).into_iter();
     let kind = kind
         .filter(|(t, _)| t.eq_ignore_ascii_case("ZombiesType"))
-        .find_map(|(_, name)| Some(name));
+        .map(|(_, name)| name)
+        .next();
     let (sign, mut last) = match kind.flatten().as_deref() {
         Some("Fossoil") => ("location_shop_fossoil_01_", 8),
         Some("Gas2Go") => ("location_shop_gas2go_01_", 8),

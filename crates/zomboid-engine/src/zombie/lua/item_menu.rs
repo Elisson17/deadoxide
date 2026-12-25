@@ -305,7 +305,13 @@ pub(super) fn item_method(class: &str, name: &str) -> Option<Imp> {
                 let who = player_object(&p);
                 let class = "zombie.characters.IsoPlayer";
                 let on = call(s, t, class, "isAttachedItem", &[who.clone(), me.clone()])?;
-                let back = call(s, t, class, "getClothingItem_Back", &[who.clone()])?;
+                let back = call(
+                    s,
+                    t,
+                    class,
+                    "getClothingItem_Back",
+                    std::slice::from_ref(&who),
+                )?;
                 let worn = matches!(&back, Object::Userdata(b) if Rc::ptr_eq(b, &item));
                 if matches!(on, Object::Boolean(true)) || worn {
                     return ret(cf, who);
@@ -386,7 +392,7 @@ pub(super) fn item_method(class: &str, name: &str) -> Option<Imp> {
                 sq = call(s, t, class, "getSourceGrid", &[Object::Userdata(c.clone())])?;
                 if matches!(sq, Object::Nil) {
                     if let Some(p) = super::item_place::character_of(&c)? {
-                        sq = p.current.borrow().clone().map_or(Object::Nil, |q| ud(q));
+                        sq = p.current.borrow().clone().map_or(Object::Nil, ud);
                     }
                 }
                 if matches!(sq, Object::Nil) {

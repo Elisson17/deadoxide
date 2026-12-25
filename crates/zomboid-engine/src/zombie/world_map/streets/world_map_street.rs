@@ -508,7 +508,7 @@ impl WorldMapStreet {
             }
             clipper.add_path(&path, false, false);
         }
-        for c in self.obscured_cells.borrow().chunks_exact(2) {
+        for c in self.obscured_cells.borrow().as_chunks::<2>().0 {
             let (x, y) = (c[0], c[1]);
             clipper.clip_aabb(
                 (x * 300) as f32,
@@ -980,6 +980,7 @@ fn count_upside_down_characters(layout: &[CharLayout]) -> LayoutCounts {
 
 /// zombie.worldMap.streets.WorldMapStreet.layoutTextAlongLine: the characters from `first_char` that fit on the
 /// segment, added to the layout; their number.
+#[allow(clippy::needless_range_loop)]
 fn layout_text_along_line(
     label: &Label,
     data: &mut StreetRenderData,
@@ -1070,7 +1071,12 @@ pub fn triangulate(polygon: &[f32], capacity: &mut usize) -> Vec<f32> {
         return Vec::new();
     }
     let mut clipper = Clipper::new();
-    let mut path: Vec<(f32, f32)> = polygon.chunks_exact(2).map(|c| (c[0], c[1])).collect();
+    let mut path: Vec<(f32, f32)> = polygon
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| (c[0], c[1]))
+        .collect();
     if is_clockwise(polygon) {
         path.reverse();
     }

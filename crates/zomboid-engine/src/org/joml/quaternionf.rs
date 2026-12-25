@@ -1,7 +1,7 @@
 //! org.joml.Quaternionf (JOML, bundled in the game's jar): the part the vehicles reach. `Math.fma(a, b, c)` is
 //! `a * b + c` (see `matrix4f`).
 use super::matrix3f::Matrix3f;
-use super::matrix4f::{cos_from_sin, sin};
+use super::matrix4f::{cos_from_sin, sin, Matrix4f};
 use super::vector3f::Vector3f;
 use crate::java_fdlibm;
 
@@ -95,6 +95,39 @@ impl Quaternionf {
             y: w * q.y + (-x * q.z + (y * q.w + z * q.x)),
             z: w * q.z + (x * q.y + (-y * q.x + z * q.w)),
             w: w * q.w + (-x * q.x + (-y * q.y + -z * q.z)),
+        }
+    }
+    /// org.joml.Quaternionf.setFromUnnormalized(Matrix4fc): of its upper left 3x3
+    pub fn from_unnormalized_4(m: &Matrix4f) -> Quaternionf {
+        Self::from_unnormalized(&Matrix3f([
+            [m.m00, m.m01, m.m02],
+            [m.m10, m.m11, m.m12],
+            [m.m20, m.m21, m.m22],
+        ]))
+    }
+    /// org.joml.Quaternionf.slerp(Quaternionfc, float)
+    pub fn slerp(&self, target: &Quaternionf, alpha: f32) -> Quaternionf {
+        let cosom =
+            self.x * target.x + (self.y * target.y + (self.z * target.z + self.w * target.w));
+        let abs_cosom = cosom.abs();
+        let (scale0, mut scale1);
+        if 1.0 - abs_cosom > 1.0e-6 {
+            let sin_sqr = 1.0 - abs_cosom * abs_cosom;
+            let sinom = invsqrt(sin_sqr);
+            let omega = atan2(sin_sqr * sinom, abs_cosom);
+            scale0 = (java_fdlibm::sin((1.0 - f64::from(alpha)) * f64::from(omega))
+                * f64::from(sinom)) as f32;
+            scale1 = sin(alpha * omega) * sinom;
+        } else {
+            scale0 = 1.0 - alpha;
+            scale1 = alpha;
+        }
+        scale1 = if cosom >= 0.0 { scale1 } else { -scale1 };
+        Quaternionf {
+            x: scale0 * self.x + scale1 * target.x,
+            y: scale0 * self.y + scale1 * target.y,
+            z: scale0 * self.z + scale1 * target.z,
+            w: scale0 * self.w + scale1 * target.w,
         }
     }
     /// org.joml.Quaternionf.setFromUnnormalized(Matrix3fc), what Matrix3f.getUnnormalizedRotation gives.

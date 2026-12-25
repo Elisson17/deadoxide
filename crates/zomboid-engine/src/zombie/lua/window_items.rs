@@ -169,7 +169,7 @@ fn player_method(name: &str) -> Option<Imp> {
             let class = "zombie.characters.IsoPlayer";
             let worn = super::world_object::call(s, t, class, "getWornItems", &[me])?;
             let class = "zombie.characters.WornItems.WornItems";
-            let size = super::world_object::call(s, t, class, "size", &[worn.clone()])?;
+            let size = super::world_object::call(s, t, class, "size", std::slice::from_ref(&worn))?;
             let Object::Number(size) = size else {
                 return Err(npe());
             };

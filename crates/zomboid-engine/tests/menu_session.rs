@@ -1883,6 +1883,7 @@ fn simulated(s: &MenuSession) -> zomboid_engine::zombie::lua::session_player::Si
         forward: (0.0, 1.0),
         asleep: c.asleep,
         max_weight: 12,
+        aiming_delay: 0.0,
         sneaking: c.sneaking,
         player_moving: true,
         running: true,
@@ -2817,5 +2818,26 @@ fn the_map_opens_and_a_dead_player_gets_the_death_screen() {
          assert(ISPostDeathUI.instance[0] ~= nil, 'no death screen')",
     )
     .expect("the death");
+    assert!(s.take_respawn().expect("asked nothing").is_none());
+    let (_, corpse) = s.take_corpse().expect("the body at the death");
+    assert!(!corpse.was_zombie);
+    assert!(s.take_corpse().is_none());
+    // the skins of a new character's visual, as the client loads them
+    s.enable_avatar_previews();
+    // ISPostDeathUI's NEW CHARACTER: the creation screens, then setPlayerMouse(nil)
+    s.run_lua("ISPostDeathUI.instance[0]:onRespawn()")
+        .expect("respawn");
+    frames(&mut s, 3);
+    s.run_lua(
+        "local w = CoopCharacterCreation.instance
+         w.mapSpawnSelect:useDefaultSpawnRegion()
+         w:accept()
+         assert(ISPostDeathUI.instance[0] == nil, 'the death screen stays')",
+    )
+    .expect("the new character");
+    let r = s.take_respawn().expect("respawn").expect("asked");
+    assert!(r.start.character.is_some());
+    assert!(!s.ingame_errors.iter().any(|e| e.contains("setPlayerMouse")));
+    frames(&mut s, 3);
     let _ = std::fs::remove_dir_all(&cache);
 }

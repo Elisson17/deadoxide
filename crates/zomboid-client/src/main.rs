@@ -240,6 +240,14 @@ fn spawn_world_streamer(
     )
 }
 
+/// The death screen's new character in players.db.
+pub(crate) fn write_respawned_player(
+    start: &zomboid_engine::zombie::lua::world_init_host::WorldStart,
+) -> Result<(), String> {
+    let character = start.character.as_ref().ok_or("no new character")?;
+    new_game_save::write_respawned_player(&start.save_dir, character, (start.x, start.y, start.z))
+}
+
 /// The first save of a new game (`new_game_save::write_initial`, once); nothing for a loaded one.
 fn write_new_game(
     start: &zomboid_engine::zombie::lua::world_init_host::WorldStart,
@@ -332,6 +340,8 @@ thread_local! {
     pub(crate) static PLAYER_NOT_SAVED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The next `exiting` is a save of the game that goes on
     pub(crate) static SAVE_IN_GAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Chunks were hot saved and the player after them: the session's files are due (`MenuSession::hot_save`)
+    pub(crate) static HOT_SAVED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Set by the menu's flow while it asks the world scene to save and leave for the main menu; the scene clears it
     /// once it has saved.
     pub(crate) static TO_MENU: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -1136,6 +1146,8 @@ struct Gfx {
     vision_shadow: Option<vision_shadow::VisionShadowRenderer>,
     ground_items: Option<ground_items::GroundItems>,
     ground_items_failed: bool,
+    /// the player died and lies as a corpse: the living model is not drawn
+    player_is_corpse: bool,
     /// the rain, snow, clouds and fog (made with the live climate)
     weather: Option<weather_renderer::Weather>,
     /// `PerformanceSettings.viewConeOpacity` (0..5, the options screen's slider)
@@ -1658,6 +1670,7 @@ impl Gfx {
             vision_shadow: None,
             ground_items: None,
             ground_items_failed: false,
+            player_is_corpse: false,
             weather: None,
             view_cone_opacity: vision_shadow::DEFAULT_VIEW_CONE_OPACITY,
             cutaway_clock: std::time::Instant::now(),
@@ -2054,6 +2067,7 @@ impl Gfx {
                 target,
                 depth,
                 &ground_items::GroundView {
+                    cursor_item: session_ui::cursor_item(),
                     size,
                     camera: cam.center,
                     zoom: cam.zoom,
@@ -2090,7 +2104,7 @@ impl Gfx {
             );
         }
         // no vehicle of the game has a passenger that is shown (`showPassenger`)
-        if z <= max_z && player.vehicle.is_none() {
+        if z <= max_z && player.vehicle.is_none() && !self.player_is_corpse {
             player.sync_equipment_visuals(
                 scene,
                 renderer,
@@ -2646,6 +2660,7 @@ struct Live {
 /// The same scheduler is used by the desktop and the offscreen benchmark.
 struct StreamPublication {
     pending: VecDeque<Completion>,
+    hot_saved: bool,
     door_results: Vec<(scene::DoorTarget, Result<bool, String>)>,
     door_metal_results: Vec<
         scene::metal_barricade::MetalBarricadeMutation<scene::metal_barricade::DoorMetalTarget>,
@@ -2660,6 +2675,7 @@ impl StreamPublication {
     fn new(budget_ms: f64) -> Self {
         Self {
             pending: VecDeque::new(),
+            hot_saved: false,
             door_results: Vec::new(),
             door_metal_results: Vec::new(),
             thump_results: Vec::new(),
@@ -2734,6 +2750,11 @@ impl StreamPublication {
                         self.thump_results.push(result);
                     }
                     break;
+                }
+                Completion::HotSaved => {
+                    self.pending.pop_front();
+                    self.hot_saved = true;
+                    continue;
                 }
                 Completion::Failed(e) => return Err(e.clone()),
             };
@@ -3017,6 +3038,7 @@ struct App {
     root: std::path::PathBuf,
     save_dir: Option<std::path::PathBuf>,
     new_game_save: bool,
+    hot_save_at: std::time::Instant,
     /// `--persist-worldgen`
     writes_chunks: bool,
     hud_opts: hud_bridge::HudOptions,
@@ -3524,6 +3546,52 @@ impl App {
         }
     }
 
+    /// `WorldScene::add_player_corpse`: the body on its square, facing as the player did; the player is not drawn.
+    fn drop_player_corpse(
+        &mut self,
+        at: (i32, i32, i32),
+        mut body: zomboid_engine::zombie::iso::objects::iso_dead_body::IsoDeadBody,
+    ) {
+        if let Some(p) = &self.real_player {
+            let f = p.controller.player.base.forward_direction;
+            body.angle = f.y.atan2(f.x);
+        }
+        let drop = zomboid_scene::scene::corpses::CorpseDrop {
+            at,
+            body,
+            garments: Vec::new(),
+            seed: 0,
+        };
+        let added = match &self.async_stream {
+            Some(worker) => worker.add_corpse(drop),
+            None => self.scene.add_corpse_unrebuilt(&drop),
+        };
+        if let Err(e) = added {
+            log::error!("the dead player's corpse: {e}");
+        }
+        if let Some(l) = &mut self.live {
+            l.gfx.player_is_corpse = true;
+        }
+    }
+
+    /// `WorldScene::close_for_respawn`: GameWindow.save's zombies, chunks and meta grid; the dead player's row is
+    /// replaced by the host.
+    fn leave_dead_player(&mut self) {
+        if let Some(Err(e)) = self
+            .real_player
+            .as_mut()
+            .map(DesktopPlayer::save_population)
+        {
+            log::error!("the zombies were not saved: {e}");
+        }
+        self.save_chunks();
+        if let (Some(dir), Some(state)) = (self.save_dir.as_deref(), self.scene.state.as_ref()) {
+            if let Err(e) = new_game_save::save_meta_grid(dir, &state.world.meta_grid) {
+                log::error!("map_meta.bin was not saved: {e}");
+            }
+        }
+    }
+
     /// zombie.GameWindow.save(true) while the game goes on: the player, the zombies and the chunks. The session's files
     /// are its own to write next, unless `PLAYER_NOT_SAVED`.
     fn save_in_game(&mut self) {
@@ -3541,6 +3609,19 @@ impl App {
             log::error!("the zombies were not saved: {e}");
         }
         self.save_chunks();
+    }
+
+    /// zombie.iso.ChunkSaveWorker.HotsaveAncilliarySystems, once the chunks are written: PlayerDB.savePlayers and
+    /// `map_meta.bin` here, the rest by the session (`HOT_SAVED`).
+    fn save_after_hot_save(&mut self) {
+        if let Err(e) = self.persist_new_game() {
+            log::error!("hot save: the player was not saved: {e}");
+            return;
+        }
+        self.persist_continued_game();
+        if !PLAYER_NOT_SAVED.take() {
+            HOT_SAVED.set(true);
+        }
     }
 
     fn save_chunks(&mut self) {
@@ -4082,6 +4163,9 @@ impl ApplicationHandler for App {
         if matches!(ev, WindowEvent::RedrawRequested) && self.live.is_some() {
             self.update_input();
             self.update_zoom(self.last.elapsed().as_secs_f32());
+        }
+        if std::mem::take(&mut self.stream_publication.hot_saved) {
+            self.save_after_hot_save();
         }
         let Some(l) = &mut self.live else { return };
         // The window's devices go to the session's Lua UI (Mouse.update, GameKeyboard.update); while its in-game menu
@@ -5550,6 +5634,16 @@ impl ApplicationHandler for App {
                             log::error!("stream clock: {e}");
                         }
                     }
+                    // IsoChunkMap.hotSaveFrequency: UpdateLimit(1000); a paused game does not update its chunks
+                    if self.save_dir.is_some()
+                        && !session_ui::input().paused
+                        && self.hot_save_at.elapsed().as_millis() > 1000
+                    {
+                        self.hot_save_at = std::time::Instant::now();
+                        if let Err(e) = worker.hot_save() {
+                            log::error!("hot save: {e}");
+                        }
+                    }
                 }
                 // Java's render-context queue has a soft time budget. Keep
                 // the FIFO snapshot unpublished until its CPU depth data and
@@ -5965,7 +6059,12 @@ impl ApplicationHandler for App {
                             }
                             if matches!(
                                 r,
-                                WorldRequest::Light { .. } | WorldRequest::GeneratorPower { .. }
+                                WorldRequest::Light { .. }
+                                    | WorldRequest::GeneratorPower { .. }
+                                    // a placed or taken lamp gives or stops giving its light at once
+                                    | WorldRequest::AddObject { .. }
+                                    | WorldRequest::SetObject { .. }
+                                    | WorldRequest::RemoveObject { .. }
                             ) {
                                 l.gfx.cutaway.lights_changed();
                             }
@@ -5997,6 +6096,7 @@ impl ApplicationHandler for App {
                             zomboid_engine::zombie::lua::session_player::SimulatedPlayerState {
                                 pressed_movement,
                                 walk: p.lua_walk,
+                                aiming_delay: p.aiming_delay(),
                                 ..zomboid_engine::zombie::lua::session_player::SimulatedPlayerState::of(
                                     &p.controller.player,
                                 )
@@ -9607,6 +9707,7 @@ fn run_main_with_character(
         root,
         save_dir,
         new_game_save: selected_character.is_some(),
+        hot_save_at: std::time::Instant::now(),
         writes_chunks: persist_worldgen,
         hud_opts,
         scene,

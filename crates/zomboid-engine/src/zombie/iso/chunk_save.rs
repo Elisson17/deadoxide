@@ -290,6 +290,8 @@ pub enum ClassSave {
         broken: bool,
     },
     Generator(GeneratorSave),
+    /// zombie.iso.objects.IsoFire
+    Fire(Box<super::iso_fire::IsoFire>),
     /// ClothingWasherLogic
     Washer {
         activated: bool,
@@ -541,6 +543,7 @@ impl IsoObject {
             18 => ObjectKind::IsoThumpable(Box::default()),
             20 => ObjectKind::IsoBrokenGlass,
             22 => ObjectKind::IsoGenerator,
+            32 => ObjectKind::IsoFire,
             23 => ObjectKind::IsoCompost,
             24 => ObjectKind::IsoMannequin,
             26 => ObjectKind::IsoWindow(IsoWindow::default()),
@@ -1067,6 +1070,11 @@ impl IsoObject {
                 first_turn_on: b.get()? != 0,
                 broken: b.get()? != 0,
             },
+            // zombie.iso.objects.IsoFire.load
+            ObjectKind::IsoFire => ClassSave::Fire(Box::new(super::iso_fire::IsoFire::load(
+                b,
+                world_version,
+            )?)),
             // zombie.iso.objects.IsoGenerator.load
             ObjectKind::IsoGenerator => ClassSave::Generator(GeneratorSave {
                 total_power_using: s

@@ -259,6 +259,26 @@ pub struct IsoTree {
     pub damage: i32,
 }
 
+impl IsoTree {
+    /// zombie.iso.objects.IsoTree.initTree, from the sprite's `tree` property
+    pub fn init_tree(tree: Option<&str>) -> Result<IsoTree, String> {
+        let size = match tree {
+            Some(v) => crate::java::parse_int(v)
+                .ok_or_else(|| {
+                    format!("java.lang.NumberFormatException: For input string: \"{v}\"")
+                })?
+                .clamp(1, 8),
+            None => 4,
+        };
+        let log_yield = super::cell_loader::LOGS_PER_SIZE[(size - 1) as usize];
+        Ok(IsoTree {
+            size,
+            log_yield,
+            damage: ((log_yield - 1) * 80).max(40),
+        })
+    }
+}
+
 impl Default for IsoTree {
     /// The field initialisers of zombie.iso.objects.IsoTree.
     fn default() -> Self {
@@ -305,6 +325,8 @@ pub enum ObjectKind {
     /// zombie.iso.objects.IsoWorldInventoryObject: an item lying on the floor (state in `IsoObject::save`).
     IsoWorldInventoryObject,
     IsoBrokenGlass,
+    /// zombie.iso.objects.IsoFire (state in `IsoObject::save`)
+    IsoFire,
 }
 
 impl ObjectKind {
@@ -333,6 +355,7 @@ impl ObjectKind {
             ObjectKind::IsoMannequin => "IsoMannequin",
             ObjectKind::IsoTree(_) => "IsoTree",
             ObjectKind::IsoWorldInventoryObject => "IsoWorldInventoryObject",
+            ObjectKind::IsoFire => "IsoFire",
             ObjectKind::IsoBrokenGlass => "IsoBrokenGlass",
         }
     }

@@ -196,6 +196,15 @@ pub fn sound_options(s: &JavaStatics) -> Option<SoundOptions> {
     core.map(|c| SoundOptions::from_core(&c.options.borrow()))
 }
 
+/// zombie.SoundManager.stopMusic(String)
+pub(super) fn stop_music(s: &Rc<JavaStatics>, name: &str) -> Result<(), Fail> {
+    if s.state.audio.borrow().is_none() {
+        return Ok(());
+    }
+    host(s)?.system.borrow_mut().stop_music_named(Some(name));
+    Ok(())
+}
+
 /// zombie.SoundManager.playMusic(name); nothing without sound
 pub(super) fn play_music(s: &Rc<JavaStatics>, name: &str) -> Result<(), Fail> {
     if s.state.audio.borrow().is_none() {

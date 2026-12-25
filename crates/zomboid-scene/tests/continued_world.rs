@@ -276,6 +276,83 @@ fn what_the_player_changes_in_a_continued_game_is_saved() {
     }
 }
 
+/// A crate built is in the save after the save made while the game runs, with nothing left for the one that ends it.
+#[test]
+fn a_change_is_saved_while_the_game_runs() {
+    let save = temporary("hot");
+    let Some(root) = continued(&save) else {
+        return;
+    };
+    let files = chunk_files(&save);
+    let mut scene = load(&root, &save);
+    assert_eq!(scene.hot_save_chunks().expect("save"), 0);
+    let at = (PLAYER.0, PLAYER.1 + 6, 0);
+    let index = scene.square(at).map_or(0, |q| q.objects.len());
+    let object = built_crate();
+    scene
+        .set_object_unrebuilt(&R::AddObject { at, index, object })
+        .expect("built");
+    assert_eq!(scene.hot_save_chunks().expect("save"), 1);
+    assert_eq!(scene.hot_save_chunks().expect("save"), 0);
+    drop(scene);
+    for (chunk, bytes) in &chunk_files(&save) {
+        assert_eq!(files[chunk] == *bytes, *chunk != chunk_of(at), "{chunk:?}");
+    }
+    let again = load(&root, &save);
+    assert!(matches!(
+        scene_last(&again, at).kind,
+        ObjectKind::IsoThumpable(_)
+    ));
+    remove(&save);
+}
+
+/// A wall built in the garden: `isoregiondata` as the original wrote it for the same wall on the same save, captured in its
+/// window (42.23, 2026-12-25: `IsoThumpable.new(cell, square, "carpentry_02_101", true, {})`, `AddSpecialObject`). Its
+/// sha256 is over each file's name, a line feed and its bytes, in the names' order.
+#[test]
+fn a_built_wall_writes_the_regions_the_original_writes() {
+    use sha2::{Digest, Sha256};
+    let save = temporary("regions");
+    let Some(root) = continued(&save) else {
+        return;
+    };
+    let regions = save.join("isoregiondata");
+    let _ = std::fs::remove_dir_all(&regions);
+    let (x, y) = (PLAYER.0 as f32 + 0.5, PLAYER.1 as f32 + 0.5);
+    let mut scene =
+        scene::load_streaming_with_metadata(&root, Some(&save), x, y, 4, true, None, None)
+            .expect("world");
+    let at = (8030, 11554, 0);
+    let name = "carpentry_02_101";
+    let mut object = built_crate();
+    object.sprite = Some(name.into());
+    object.others = vec![Some(name.into())];
+    let index = scene.square(at).expect("garden").objects.len();
+    scene
+        .set_object_unrebuilt(&R::AddObject { at, index, object })
+        .expect("built");
+    assert_eq!(scene.hot_save_chunks().expect("save"), 1);
+    let mut names: Vec<_> = std::fs::read_dir(&regions)
+        .expect("isoregiondata")
+        .flatten()
+        .map(|e| e.file_name().into_string().expect("name"))
+        .collect();
+    names.sort();
+    assert_eq!(names.len(), 50);
+    let mut hash = Sha256::new();
+    for name in &names {
+        hash.update(name.as_bytes());
+        hash.update(b"\n");
+        hash.update(std::fs::read(regions.join(name)).expect("file"));
+    }
+    if let Ok(out) = std::env::var("PZ_REGIONS_OUT") {
+        copy(&regions, Path::new(&out));
+    }
+    let golden = include_str!("../../../tests/golden/engine/isoregionwrite.windows.sha256");
+    assert_eq!(format!("{:x}", hash.finalize()), golden.trim());
+    remove(&save);
+}
+
 /// The object of the looted container: nothing before it on its square was taken away.
 fn index_of(all: &BTreeMap<(At, usize, usize), Vec<i32>>, at: At) -> usize {
     all.keys().find(|k| k.0 == at).expect("the container").1

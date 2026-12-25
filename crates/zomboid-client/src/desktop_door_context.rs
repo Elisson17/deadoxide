@@ -185,6 +185,8 @@ impl DesktopPlayer {
             | WorldRequest::SetObject { .. }
             | WorldRequest::RemoveObject { .. }
             | WorldRequest::HaveConstruction { .. }
+            | WorldRequest::DisableErosion { .. }
+            | WorldRequest::SquareModData { .. }
             | WorldRequest::AddFloorItem { .. }
             | WorldRequest::RemoveFloorItem { .. } => match worker {
                 Some(w) => w.set_object(r.clone()).map(|()| false),
@@ -235,7 +237,10 @@ impl DesktopPlayer {
             } => {
                 let p = &self.controller.player.base;
                 if let Some(voice) = voice {
-                    let prefix = p.descriptor.as_ref().map_or("", |d| d.voice_prefix.as_str());
+                    let prefix = p
+                        .descriptor
+                        .as_ref()
+                        .map_or("", |d| d.voice_prefix.as_str());
                     crate::sound::with_player(|s, a| s.player_voice_sound(a, prefix, voice));
                 }
                 if let Some(sound) = sound {
@@ -253,6 +258,10 @@ impl DesktopPlayer {
             }
             WorldRequest::Sneak(v) => {
                 self.controller.player.sneaking = *v;
+                Ok(false)
+            }
+            WorldRequest::AimingDelay(v) => {
+                self.set_aiming_delay(*v);
                 Ok(false)
             }
             WorldRequest::NullifyAiming => {

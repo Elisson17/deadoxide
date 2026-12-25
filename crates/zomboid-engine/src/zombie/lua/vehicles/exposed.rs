@@ -1307,6 +1307,23 @@ pub fn container_part(
     part
 }
 
+/// zombie.inventory.ItemContainer.getVehicleDoorPart (a seat: getVehicleSeatDoorPart)
+fn container_door_part(part: &Rc<VehiclePartObject>) -> Option<Rc<VehiclePartObject>> {
+    let vehicle = part.vehicle.upgrade();
+    if part.is_seat() {
+        let seat = part.get_container_seat_number();
+        return vehicle.filter(|_| seat >= 0)?.get_passenger_door(seat);
+    }
+    if part.is_vehicle_trunk() {
+        let trunk = vehicle?.get_part_by_id(Some("TrunkDoor"));
+        if let Some(trunk) = trunk.filter(|t| t.door.borrow().is_some()) {
+            return Some(trunk);
+        }
+    }
+    let has_door = part.door.borrow().is_some();
+    has_door.then(|| part.clone())
+}
+
 /// The methods of ItemContainer that ask for its `vehiclePart`
 fn container_method(name: &str) -> Option<Imp> {
     Some(match name {
@@ -1325,6 +1342,14 @@ fn container_method(name: &str) -> Option<Imp> {
         "isVehicleSeat" => |_, _, cf, n| {
             want_args(n, true, 0)?;
             ret_bool(cf, part_of(cf).is_some_and(|p| p.is_seat()))
+        },
+        // ItemContainer.doesVehicleDoorNeedOpening
+        "doesVehicleDoorNeedOpening" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let door = part_of(cf).and_then(|p| container_door_part(&p));
+            let shut =
+                door.is_some_and(|p| p.door.borrow().as_ref().is_some_and(|d| !d.open.get()));
+            ret_bool(cf, shut)
         },
         _ => return None,
     })

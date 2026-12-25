@@ -5,6 +5,7 @@
 //! hasMathFma()` and `joml.useMathFma` is unset. `properties` is JOML's bit set (1 perspective, 2 affine, 4 identity,
 //! 8 translation, 16 orthonormal) that picks the branch of `mul` and `invert`. Not ported: the perspective branches
 //! (`mulPerspectiveAffine`, `invertPerspective`); nothing that reaches this module sets bit 1.
+use super::quaternionf::Quaternionf;
 use crate::java_fdlibm;
 
 /// org.joml.Matrix4f, column-major fields `mCR` (column C, row R).
@@ -104,6 +105,28 @@ impl Matrix4f {
     pub fn set(&mut self, m: &Matrix4f) -> &mut Self {
         *self = *m;
         self
+    }
+
+    /// org.joml.Matrix4f.set(Quaternionfc), its rotation(Quaternionfc): the quaternion is not normalized first.
+    pub fn rotation(q: &Quaternionf) -> Matrix4f {
+        let Quaternionf { x, y, z, w } = *q;
+        let (w2, x2, y2, z2) = (w * w, x * x, y * y, z * z);
+        let (zw, xy, xz, yw, yz, xw) = (z * w, x * y, x * z, y * w, y * z, x * w);
+        let (dzw, dxy, dxz) = (zw + zw, xy + xy, xz + xz);
+        let (dyw, dyz, dxw) = (yw + yw, yz + yz, xw + xw);
+        Matrix4f {
+            m00: w2 + x2 - z2 - y2,
+            m01: dxy + dzw,
+            m02: dxz - dyw,
+            m10: -dzw + dxy,
+            m11: y2 - z2 + w2 - x2,
+            m12: dyz + dxw,
+            m20: dyw + dxz,
+            m21: dyz - dxw,
+            m22: z2 - y2 - x2 + w2,
+            properties: PROPERTY_AFFINE | PROPERTY_ORTHONORMAL,
+            ..Matrix4f::default()
+        }
     }
 
     /// org.joml.Matrix4f.setOrtho(left, right, bottom, top, zNear, zFar) (`zZeroToOne` false): `MemUtil.identity`

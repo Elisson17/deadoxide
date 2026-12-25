@@ -111,6 +111,13 @@ pub enum WorldRequest {
         index: usize,
         object: Box<super::building::PlacedObject>,
     },
+    /// IsoGridSquare.disableErosion of the square.
+    DisableErosion { at: At },
+    /// IsoGridSquare.table of the square, as a script left it.
+    SquareModData {
+        at: At,
+        data: crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTable,
+    },
     /// Zone.setHaveConstruction(true) of the square's zone.
     HaveConstruction { at: At },
     /// The object at `objects[index]` is gone from the square.
@@ -138,6 +145,8 @@ pub enum WorldRequest {
     Zoom(i32),
     /// IsoPlayer.nullifyAiming
     NullifyAiming,
+    /// IsoGameCharacter.setAimingDelay: the delay the scene's shot keeps
+    AimingDelay(f32),
     /// IsoGameCharacter.setSneaking
     Sneak(bool),
     /// IsoPlayer.setBlockMovement
@@ -1707,10 +1716,14 @@ fn along((x, y, z): At, north: bool, step: i32) -> At {
 pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     match class {
         "zombie.iso.IsoGridSquare" => {
-            square_method(name).or_else(|| super::world_click::square_method(name))
+            square_method(name)
+                .or_else(|| super::world_click::square_method(name))
+                .or_else(|| super::fire::square_method(name))
         }
         "zombie.characters.IsoPlayer" => {
-            player_method(name).or_else(|| super::world_click::player_method(name))
+            player_method(name)
+                .or_else(|| super::world_click::player_method(name))
+                .or_else(|| super::fire::player_method(name))
         }
         ROOM => room_method(name),
         PATH => path_method(name),
@@ -1722,6 +1735,9 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 Some("IsoLightSwitch") => light_switch_method(name),
                 Some("IsoStove") => super::appliances::stove_method(name),
                 Some("IsoGenerator") => super::generator::generator_method(name),
+                Some("IsoClothingWasher" | "IsoClothingDryer" | "IsoCombinationWasherDryer") => {
+                    super::laundry::machine_method(name)
+                }
                 None if class != "zombie.iso.IsoObject" => return None,
                 _ => None,
             };

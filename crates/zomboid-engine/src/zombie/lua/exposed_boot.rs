@@ -705,6 +705,18 @@ pub fn global(name: &str) -> Option<Imp> {
             let item = super::instance_item::instance_session_item(s, t, &item_type)?;
             ret(cf, item)
         },
+        // LuaManager.GlobalObject.setPlayerMouse(nil): the death screen's new character (respawn.rs makes it). A given
+        // IsoPlayer (split screen) is NOT PORTED.
+        "setPlayerMouse" => |s, _, cf, n| {
+            static_args(n, 1)?;
+            if !matches!(cf.get(0), Object::Nil) {
+                return Err(super::item_place::not_ported(
+                    "setPlayerMouse with a player",
+                ));
+            }
+            s.state.character_spawn.borrow_mut().respawn = true;
+            Ok(0)
+        },
         // LuaManager.GlobalObject.getSpecificPlayer: `IsoPlayer.players[player]` (an index outside the array throws)
         "getSpecificPlayer" => |s, _, cf, n| {
             static_args(n, 1)?;
@@ -1057,6 +1069,17 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
                 .map(|p| p.clone().unwrap_or(Object::Nil))
                 .collect();
             ret(cf, ud(Rc::new(ArrayListObject(RefCell::new(players)))))
+        },
+        // IsoPlayer.allPlayersDead. The port adds no co-op player later (`IsoWorld.addCoopPlayers` is empty).
+        ("zombie.characters.IsoPlayer", "allPlayersDead") => |s, _, cf, n| {
+            want_args(n, false, 0)?;
+            let alive = s.state.iso_players.borrow().iter().flatten().any(|p| {
+                matches!(p, Object::Userdata(u) if u
+                    .as_any()
+                    .downcast_ref::<super::exposed_player::IsoPlayerObject>()
+                    .is_some_and(|p| !super::ingame_time::is_dead(p)))
+            });
+            ret_bool(cf, !alive)
         },
         ("zombie.scripting.objects.ResourceLocation", "of") => |_, _, cf, n| {
             want_args(n, false, 1)?;

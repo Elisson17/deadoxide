@@ -336,7 +336,7 @@ fn recalculate_all(
 
 /// zombie.iso.IsoGridSquare.RecalcAllWithNeighbours(true): the square with each square of the 3x3x3 block around it,
 /// then the four diagonal pairs of its side neighbours.
-fn recalc_all_with_neighbours(
+pub(crate) fn recalc_all_with_neighbours(
     squares: &mut dyn SquaresMut,
     at: (i32, i32, i32),
     sm: &IsoSpriteManager,

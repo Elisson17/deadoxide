@@ -61,6 +61,8 @@ pub struct SimulatedPlayerState {
     pub sleep: SleepState,
     /// IsoGameCharacter.maxWeight
     pub max_weight: i32,
+    /// IsoGameCharacter.aimingDelay, which the scene's shot keeps (0 from `of`: the host sets it)
+    pub aiming_delay: f32,
     pub sneaking: bool,
     /// IsoPlayer.isPlayerMoving, IsoGameCharacter.isRunning and isSprinting as they answer after the update
     pub player_moving: bool,
@@ -94,6 +96,7 @@ impl SimulatedPlayerState {
             asleep: p.asleep,
             sleep: p.sleep.clone(),
             max_weight: p.max_weight,
+            aiming_delay: 0.0,
             sneaking: p.sneaking,
             player_moving: p.player_moving,
             running: p.is_running(),
@@ -338,6 +341,11 @@ impl MenuSession {
         }
     }
 
+    /// The item under the 3D placement cursor, if this frame drew one.
+    pub fn take_cursor_item(&self) -> Option<super::placement::CursorItem> {
+        self.lm.statics.state.cursor_item.borrow_mut().take()
+    }
+
     /// What this frame's Lua changed in the world, for the world scene.
     pub fn take_world_requests(&self) -> Vec<WorldRequest> {
         super::container_follow::changed_containers(&self.lm.statics);
@@ -456,6 +464,7 @@ impl MenuSession {
         }
         *p.moodles.borrow_mut() = Some(live.moodles.clone());
         p.max_weight.set(live.max_weight);
+        p.actions.aiming_delay.set(live.aiming_delay);
         p.health.set(live.health);
         p.motion
             .set((live.player_moving, live.running, live.sprinting));

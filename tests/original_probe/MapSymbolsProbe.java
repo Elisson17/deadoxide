@@ -34,7 +34,18 @@ public class MapSymbolsProbe {
     }
 
     static Object call(Object o, String name, Object... args) throws Exception {
-        return method(o.getClass(), name, args.length).invoke(o, args);
+        // getDisplayScale, widthScaled... have an overload with the renderer's Drawer
+        for (Class<?> c = o.getClass(); c != null; c = c.getSuperclass())
+            for (Method m : c.getDeclaredMethods()) {
+                Class<?>[] p = m.getParameterTypes();
+                boolean fits = m.getName().equals(name) && p.length == args.length;
+                for (int i = 0; fits && i < p.length; i++) fits = p[i].isPrimitive() || p[i].isInstance(args[i]);
+                if (fits) {
+                    m.setAccessible(true);
+                    return m.invoke(o, args);
+                }
+            }
+        throw new NoSuchMethodException(name);
     }
 
     static Field field(Class<?> c, String name) throws Exception {
@@ -80,6 +91,8 @@ public class MapSymbolsProbe {
         api.resetView();
         UIManager.uiRenderIntervalMS = 16L;
         api.getRenderer().updateView();
+        // Texture.getErrorTexture, without the pixels it uploads
+        field(zombie.core.textures.Texture.class, "errorTexture").set(null, new zombie.core.textures.Texture());
         WorldMapSymbols symbols = new WorldMapSymbols();
         field(UIWorldMap.class, "symbols").set(ui, symbols);
         for (int i = 0; i < TEXTS.length; i++) {
@@ -107,6 +120,8 @@ public class MapSymbolsProbe {
                     api.setBoolean("MiniMapSymbols", mini == 1);
                     api.centerOn(10200.0F, 9100.0F);
                     api.setZoom(zoom);
+                    // the 175 ms slerp to the isometric view reads the wall clock: the option is seen first, then it ends
+                    field(zombie.worldMap.WorldMapRenderer.class, "isIsometric").setBoolean(api.getRenderer(), iso == 1);
                     api.getRenderer().updateView();
                     ui.checkSymbolsLayout();
                     Object data = ui.getSymbolsLayoutData();
@@ -123,7 +138,7 @@ public class MapSymbolsProbe {
                             .append(" visible=").append(call(s, "isVisible", ui));
                         Object text = i < TEXTS.length ? get(layout, "textLayout") : null;
                         if (text != null) {
-                            out.append(" lines=").append(call(text, "numLines")).append(" max=")
+                            out.append(" lines=").append(get(text, "numLines")).append(" max=")
                                 .append(get(text, "maxLineLength"));
                         }
                         out.append('\n');

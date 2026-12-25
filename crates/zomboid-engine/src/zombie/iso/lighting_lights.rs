@@ -9,12 +9,13 @@
 //! `lightingcolor` oracle). What the world feed does NOT model (PLACEHOLDER, see docs/COMPATIBILITY.md): generators
 //! (`haveElectricity` is false everywhere, so after the grid shuts off every light is out), `isFascia` squares in
 //! `IsoLightSwitch.hasFasciaAdjacentToBuildingSquare`, `isSquarePowered` of plain light objects (approximated by a grid
-//! and a building square), fire/fireplace/television light sources, the order of the cell's lamppost
+//! and a building square), fire/television light sources (a fireplace that burns has its own,
+//! as it was saved: nothing here burns its fuel), the order of the cell's lamppost
 //! list and of its room lights (the chunk load order), and the bulb burn-out of switches.
 use super::chunk_save::{ClassSave, LightSwitchSave};
+use super::iso_chunk::GeneratorRange;
 use super::iso_chunk::IsoChunk;
 use super::iso_grid_square::{GetSquare, IsoGridSquare};
-use super::iso_chunk::GeneratorRange;
 use super::iso_meta_grid::IsoMetaGrid;
 use super::iso_object::{IsoObject, ObjectKind};
 use super::lighting_colour::{GlobalLight, RoomLight, Torch};
@@ -240,6 +241,11 @@ impl Lamp {
     }
 }
 
+/// zombie.iso.objects.IsoFireplace.calcLightRadius: `(int) Lerp(1, 8, min(fuel, 60) / 60)`
+fn fire_radius(fuel_minutes: i32) -> i32 {
+    (1.0f32 + (8.0 - 1.0) * ((fuel_minutes as f32).min(60.0) / 60.0)) as i32
+}
+
 /// zombie.iso.IsoGridSquare `getRoom() != null ? true : getRoofHideBuilding() != null`
 fn is_building_square(sq: Option<&IsoGridSquare>) -> bool {
     sq.is_some_and(|s| s.room.is_some() || s.roof_hide_building.is_some())
@@ -446,6 +452,39 @@ fn collect_object(
                 active,
             });
         }
+        // zombie.iso.objects.IsoFireplace.updateLightSource of one that burns (IsoObject.fireColor, calcLightRadius)
+        ObjectKind::IsoFireplace => {
+            if let Some(ClassSave::Fireplace {
+                fuel_amount_minutes,
+                lit: true,
+                ..
+            }) = o.save.as_ref().map(|v| &v.class)
+            {
+                lamps.push(Lamp {
+                    x: sq.x,
+                    y: sq.y,
+                    z: sq.z,
+                    rgb: [0.51, 0.27, 0.18],
+                    radius: fire_radius(*fuel_amount_minutes),
+                    active: true,
+                });
+            }
+        }
+        // zombie.iso.objects.IsoFire.update: the lamppost of a fire (not of a smoke)
+        ObjectKind::IsoFire => {
+            if let Some(ClassSave::Fire(f)) = o.save.as_ref().map(|v| &v.class) {
+                if let (false, Some(radius)) = (f.smoke, f.light) {
+                    lamps.push(Lamp {
+                        x: sq.x,
+                        y: sq.y,
+                        z: sq.z,
+                        rgb: [0.61, 0.175, 0.0],
+                        radius,
+                        active: true,
+                    });
+                }
+            }
+        }
         ObjectKind::IsoObject | ObjectKind::IsoThumpable(_) if has_rgb => {
             // IsoObject.addLightSourceToWorld: not hydro powered; active = checkObjectPowered (PLACEHOLDER below)
             let street = props.has_str(alias, pt::STREETLIGHT);
@@ -480,6 +519,11 @@ mod tests {
             cone: true,
             dot: 0.96,
         }
+    }
+
+    #[test]
+    fn a_fire_lights_further_with_more_fuel() {
+        assert_eq!([0, 30, 60, 600].map(fire_radius), [1, 4, 8, 8]);
     }
 
     #[test]

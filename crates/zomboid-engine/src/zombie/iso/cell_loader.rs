@@ -18,7 +18,7 @@ use crate::zombie::core::random::rand_abstract::RandAbstract;
 use crate::zombie::core::tile_property_alias_map::TilePropertyAliasMap;
 
 /// zombie.iso.objects.IsoTree.LOGS_PER_SIZE
-const LOGS_PER_SIZE: [i32; 8] = [1, 1, 2, 3, 4, 5, 6, 8];
+pub(crate) const LOGS_PER_SIZE: [i32; 8] = [1, 1, 2, 3, 4, 5, 6, 8];
 
 /// What the loader reads from globals in the original: sprite and property tables, the meta grid, `Rand`, sandbox options.
 pub struct LoadContext<'a, R: JavaRandom> {
@@ -554,12 +554,8 @@ pub fn do_tile_object_creation<R: JavaRandom>(
                     }
                 }
                 // zombie.iso.objects.IsoTree.initTree
-                let size = match ctx.sprites.sprite(spr).properties.get(alias, "tree") {
-                    Some(v) => java::parse_int(v).ok_or_else(|| nfe(v))?.clamp(1, 8),
-                    None => 4,
-                };
-                let log_yield = LOGS_PER_SIZE[(size - 1) as usize];
-                let damage = ((log_yield - 1) * 80).max(40);
+                let tree =
+                    IsoTree::init_tree(ctx.sprites.sprite(spr).properties.get(alias, "tree"))?;
                 if let Some(i) = sq
                     .objects
                     .iter()
@@ -567,15 +563,7 @@ pub fn do_tile_object_creation<R: JavaRandom>(
                 {
                     sq.objects.remove(i);
                 }
-                obj = simple(
-                    ctx,
-                    sq,
-                    ObjectKind::IsoTree(IsoTree {
-                        size,
-                        log_yield,
-                        damage,
-                    }),
-                );
+                obj = simple(ctx, sq, ObjectKind::IsoTree(tree));
             } else {
                 // Client only: a sprite without a texture is replaced by the "missing tile" image or dropped. Not ported;
                 // this follows the dedicated server, which keeps every object.

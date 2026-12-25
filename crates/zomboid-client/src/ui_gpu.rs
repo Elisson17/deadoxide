@@ -1092,7 +1092,9 @@ fn run_vertices(run: &Run, ndc: &impl Fn(f32, f32) -> [f32; 2], verts: &mut Vec<
     match run.mode {
         Mode::Quads => verts.extend(
             run.vertices
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .flat_map(|q| [0, 1, 2, 0, 2, 3].map(|i| vertex(&q[i]))),
         ),
         Mode::Triangles | Mode::Lines => verts.extend(run.vertices.iter().map(vertex)),

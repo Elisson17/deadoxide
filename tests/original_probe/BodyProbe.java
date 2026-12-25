@@ -263,7 +263,15 @@ public class BodyProbe {
             else if (k.equals("running")) pl.setRunning(v.equals("1"));
             else if (k.equals("sprint")) pl.setSprinting(v.equals("1"));
             else if (k.equals("sneak")) pl.setSneaking(v.equals("1"));
-            else if (k.equals("asleep")) pl.setAsleep(v.equals("1"));
+            else if (k.equals("asleep")) {
+                pl.setAsleep(v.equals("1"));
+                // SleepingEvent.wakeUp sets the game's speed and saves; no save here
+                if (v.equals("1") && zombie.ui.UIManager.getSpeedControls() == null) {
+                    zombie.ui.UIManager.speedControls = new zombie.ui.SpeedControls();
+                    zombie.core.Core.getInstance().setNoSave(true);
+                    restore.add(() -> { zombie.ui.UIManager.speedControls = null; zombie.core.Core.getInstance().setNoSave(false); });
+                }
+            }
             else if (k.equals("sit")) pl.setSitOnGround(v.equals("1"));
             else if (k.equals("bed")) pl.setBedType(v);
             // wear=A+B: put on in that order, whole, dry and in no container (its weight is not carried); wet.<worn index>,

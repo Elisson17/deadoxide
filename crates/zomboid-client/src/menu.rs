@@ -25,6 +25,8 @@ use zomboid_engine::zombie::lua::client_boot::{
     DisplayModes, DisplayRequest, MenuBoot as MenuBootSteps, MenuSession,
 };
 
+use zomboid_engine::zombie::lua::respawn::Respawn;
+
 use crate::ui_gpu::OverlayPixels;
 use zomboid_scene::ui_raster::{rasterize_with_overlays, ImageCache, UiRasterOverlay};
 
@@ -389,6 +391,7 @@ impl App {
         let sounds = std::mem::take(&mut self.session.meta_sounds);
         crate::session_ui::set_world_time(self.session.world_time(), sounds);
         crate::session_ui::push_world_requests(self.session.take_world_requests());
+        crate::session_ui::set_cursor_item(self.session.take_cursor_item());
         if let Some(r) = self.session.take_exercise() {
             crate::session_ui::ask_exercise(r);
         }
@@ -1185,6 +1188,50 @@ impl Flow<'_, '_> {
         });
     }
 
+    /// The world scene is written without the dead player and made again where the new character starts.
+    fn respawn(&mut self, el: &ActiveEventLoop, respawn: Respawn) {
+        let Some(menu) = self.menu.as_mut() else {
+            return;
+        };
+        let Some(mut old) = self.world.take() else {
+            return;
+        };
+        let Respawn { start } = respawn;
+        old.close_for_respawn();
+        let vehicles = menu.vehicles.save(&mut menu.session);
+        save_session(&mut menu.session, vehicles);
+        drop(old);
+        menu.vehicles = DesktopVehicles::default();
+        crate::session_ui::reset();
+        if let Ok(mut slot) = self.ui.lock() {
+            *slot = None;
+        }
+        // the UI layer is drawn again for the new scene
+        menu.last_ui.clear();
+        let Some(window) = self.window.clone() else {
+            return;
+        };
+        let built = crate::write_respawned_player(&start)
+            .map_err(anyhow::Error::msg)
+            .and_then(|()| (self.build)(&start, window.clone(), None, self.ui.clone()));
+        match built {
+            Ok(mut w) => {
+                w.explore_spawn((
+                    start.x.floor() as i32,
+                    start.y.floor() as i32,
+                    start.z as i32,
+                ));
+                w.resumed(el);
+                self.world = Some(w);
+                window.request_redraw();
+            }
+            Err(e) => {
+                eprintln!("world scene: {e}");
+                el.exit();
+            }
+        }
+    }
+
     /// One part of the boot `reboot` started; the menu takes the window once it is booted.
     fn reboot_step(&mut self, el: &ActiveEventLoop) {
         let Some(r) = &mut self.rebooting else {
@@ -1337,12 +1384,29 @@ impl ApplicationHandler for Flow<'_, '_> {
                 }
             }
             w.window_event(el, id, ev);
+            if let Some((at, body)) = menu.session.take_corpse() {
+                w.add_player_corpse(at, body);
+            }
+            // setPlayerMouse after the death screen: the same session, a new world scene at the new character
+            match menu.session.take_respawn() {
+                Ok(None) => {}
+                Ok(Some(respawn)) => {
+                    self.respawn(el, respawn);
+                    return;
+                }
+                Err(e) => eprintln!("ingame: the new character: {e}"),
+            }
             // GameWindow.save(true) from Lua or the waking up: the scene has taken this frame's changes
             if menu.session.lm.statics.state.save_requested.replace(false) {
                 crate::SAVE_IN_GAME.set(true);
                 w.exiting(el);
                 let vehicles = menu.vehicles.save_in_game(&mut menu.session);
                 save_session(&mut menu.session, vehicles);
+            }
+            if crate::HOT_SAVED.take() {
+                for e in menu.session.hot_save() {
+                    eprintln!("ingame: hot save: {e}");
+                }
             }
             // GameWindow.closeRequested (the pause menu's quit): the scene saves and leaves the loop as for the window's
             // close button; when it keeps the session (a rejected save) the request is dropped

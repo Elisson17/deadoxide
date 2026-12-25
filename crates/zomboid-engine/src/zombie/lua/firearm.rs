@@ -188,17 +188,17 @@ fn player_method(name: &str) -> Option<Imp> {
             let v = super::timed_action::variable(&p, &key, |v| v.get_value_float());
             ret_float(cf, v.unwrap_or(default))
         },
-        // IsoGameCharacter.get/setAimingDelay. PLACEHOLDER: the scene's own aim does not read it
+        // IsoGameCharacter.get/setAimingDelay: the scene's shot keeps the delay and counts it down
         "getAimingDelay" => |_, _, cf, n| {
             want_args(n, true, 0)?;
             ret_float(cf, player_receiver(cf)?.actions.aiming_delay.get())
         },
-        "setAimingDelay" => |_, _, cf, n| {
+        "setAimingDelay" => |s, _, cf, n| {
             want_args(n, true, 1)?;
-            player_receiver(cf)?
-                .actions
-                .aiming_delay
-                .set(float_arg(cf, 1)?);
+            let v = float_arg(cf, 1)?;
+            player_receiver(cf)?.actions.aiming_delay.set(v);
+            let r = super::exposed_doors::WorldRequest::AimingDelay(v);
+            s.state.world_requests.borrow_mut().push(r);
             Ok(0)
         },
         // IsoGameCharacter.isUnlimitedCarry: a cheat, which PlayerCheats.isSet allows only with Core.debug

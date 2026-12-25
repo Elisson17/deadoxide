@@ -8,7 +8,7 @@
 //! it), and IsoCell's question whether a food can leave (`finishupdate`) is asked when its temperature is, every
 //! 10 ticks of `temperatureTimeAccum`, not each frame.
 //!
-//! NOT PORTED: the fires a burnt food and metal in a microwave start (IsoFireManager.StartFire), the cooking sounds
+//! NOT PORTED: the cooking sounds
 //! (ItemSoundManager), the light of a stove that is on, `isTainted` (no save holds it), eggs that hatch, IsoCompost,
 //! `customTemperature`, the item heat of fluids (InventoryItem.update).
 use std::cell::{Cell, RefCell};
@@ -93,6 +93,9 @@ struct Stove {
 struct Processed {
     item: Value,
     temperature_time_accum: Cell<f32>,
+    /// an alarm clock's ringing
+    emitter: EmitterOwner,
+    sound: Cell<i64>,
 }
 
 /// The saved fields of an IsoStove.
@@ -136,13 +139,13 @@ pub(super) fn does_power_grid_exist(s: &Js) -> Result<bool, Fail> {
 }
 
 /// RandInterface.AdjustForFramerate off a server: `(int)(chance * (getLockFPS() / 30.0F))`
-fn adjust_for_framerate(s: &Js, chance: i32) -> i32 {
+pub(super) fn adjust_for_framerate(s: &Js, chance: i32) -> i32 {
     let fps = s.state.performance_settings.borrow().lock_fps;
     (chance as f32 * (fps as f32 / 30.0f32)) as i32
 }
 
 /// `Rand.Next(int)`
-fn rand_next(s: &Js, n: i32) -> Result<i32, Fail> {
+pub(super) fn rand_next(s: &Js, n: i32) -> Result<i32, Fail> {
     let client = super::new_game_player::client(s)?;
     let v = client.rand_standard.borrow_mut().next(n);
     Ok(v)
@@ -475,7 +478,7 @@ fn current_temperature(v: &Stove) -> f32 {
 }
 
 /// zombie.iso.objects.IsoStove.update
-fn update_stove(s: &Js, v: &Stove, multiplier: f32) -> Result<(), Fail> {
+fn update_stove(s: &Js, t: &mut KahluaThread, v: &Stove, multiplier: f32) -> Result<(), Fail> {
     let o = &v.object;
     let state = || stove_state(s, o);
     // an object taken off its square is not updated
@@ -499,7 +502,7 @@ fn update_stove(s: &Js, v: &Stove, multiplier: f32) -> Result<(), Fail> {
         let mut now = state()?;
         now.broken = true;
         set_stove_state(s, o, now)?;
-        told(s, "IsoFireManager.StartFire of metal in a microwave");
+        super::fire::start_fire(s, t, o.at, true, 10_000, 0)?;
     }
     let now = state()?;
     let max = now.max_temperature;
@@ -716,7 +719,12 @@ fn add_items_to_process_items(s: &Js, o: &MapObjectObject) -> Result<(), Fail> {
 pub(super) fn add_to_process_items(s: &Js, item: &Value) -> Result<(), Fail> {
     let (food, bag) = read_item(item, |i| {
         Ok((
-            matches!(i.kind, ItemKind::Food(_)),
+            match &i.kind {
+                ItemKind::Food(_) => true,
+                // AlarmClock.shouldUpdateInWorld
+                ItemKind::AlarmClock(a) | ItemKind::Clothing(_, Some(a)) => a.alarm_set,
+                _ => false,
+            },
             matches!(i.kind, ItemKind::Container(_)),
         ))
     })?;
@@ -734,6 +742,8 @@ pub(super) fn add_to_process_items(s: &Js, item: &Value) -> Result<(), Fail> {
             .push(Rc::new(Processed {
                 item: item.clone(),
                 temperature_time_accum: Cell::new(0.0),
+                emitter: Default::default(),
+                sound: Cell::new(-1),
             }));
     }
     Ok(())
@@ -766,6 +776,15 @@ fn of_food<R>(i: &mut InventoryItem, f: impl FnOnce(&mut FoodSave) -> R) -> Resu
         ItemKind::Food(v) => Ok(f(v)),
         _ => Err(npe()),
     }
+}
+
+/// ItemContainer.AddItem(String): `food.setHeat(getTemperature())` of the food it just made. NOT PORTED: the
+/// `itemHeat` of a cookable item with a fluid container
+pub(super) fn warm_new_food(s: &Js, container: &Value, item: &Value) -> Result<(), Fail> {
+    if food(item, |_| ()).is_err() {
+        return Ok(());
+    }
+    set_heat(item, temperature(s, container)?)
 }
 
 /// `heat = v`. In a container of the map this alone does not send the container to the world scene: the next minute of
@@ -1121,9 +1140,7 @@ fn cook(
                 let Object::Userdata(made) = made else {
                     continue;
                 };
-                // ItemContainer.AddItem(String): `food.setHeat(getTemperature())`
-                let warm = temperature(s, &container)?;
-                let is_food = write(&made, |i| of_food(i, |f| f.heat = warm))?.is_ok();
+                let is_food = food(&made, |_| ()).is_ok();
                 copy_condition_states_from(s, t, &made, item)?;
                 if is_food && microwave && food_script(s, &made)?.bad_in_microwave {
                     food_mut(&made, bad_microwave)?;
@@ -1199,7 +1216,7 @@ fn cook(
                     Ok(saved.or(o.name.as_deref()) == Some("Campfire"))
                 })?;
             if !campfire {
-                told(s, "IsoFireManager.StartFire of a burnt food");
+                super::fire::start_fire(s, t, parent.at, true, 500_000, 0)?;
                 food_mut(item, |f| f.is_cookable = false)?;
             }
         }
@@ -1334,13 +1351,9 @@ fn finish_update(s: &Js, item: &Value) -> Result<bool, Fail> {
             return Ok(false);
         }
     }
-    if food(item, |f| f.off_age_max != 1_000_000_000)?
+    Ok(!(food(item, |f| f.off_age_max != 1_000_000_000)?
         && (food_script(s, item)?.replace_on_rotten.is_some()
-            || sandbox_int(s, "DaysForRottenFoodRemoval")? != -1)
-    {
-        return Ok(false);
-    }
-    Ok(true)
+            || sandbox_int(s, "DaysForRottenFoodRemoval")? != -1)))
 }
 
 // ---- the frame ----
@@ -1360,40 +1373,63 @@ pub(super) fn chunk_loaded(state: &super::exposed_methods::State, (wx, wy): (i32
         !gone
     });
     super::generator::chunk_gone(state, (wx, wy));
+    super::laundry::chunk_gone(state, (wx, wy));
+    super::fire::chunk_gone(state, (wx, wy));
     a.new_chunks.borrow_mut().push((wx, wy));
 }
 
 /// zombie.iso.objects.IsoStove.addToWorld of the chunk's stoves that are on. The others start with the first use: their
 /// addToWorld only makes the first maximum temperature (`stove_state`).
 fn add_to_world(s: &Js, (wx, wy): (i32, i32)) -> Result<(), Fail> {
-    let (found, generators) = super::exposed_player::with_tables(s, |g, _| {
-        use crate::zombie::iso::iso_grid_square::GetSquare;
-        let mut found: Vec<(At, usize)> = Vec::new();
-        let mut generators: Vec<(At, usize)> = Vec::new();
-        for z in -32..32 {
-            for (x, y) in (0..64).map(|i| (wx * 8 + i % 8, wy * 8 + i / 8)) {
-                let Some(q) = g.get_grid_square(x, y, z) else {
-                    continue;
-                };
-                for (i, o) in q.objects.iter().enumerate() {
-                    let class = o.save.as_ref().map(|v| &v.class);
-                    if matches!(
-                        class,
-                        Some(ClassSave::Stove {
-                            activated: true,
-                            ..
-                        })
-                    ) {
-                        found.push(((x, y, z), i));
-                    }
-                    if matches!(o.kind, ObjectKind::IsoGenerator) {
-                        generators.push(((x, y, z), i));
+    let (found, generators, machines, fires, heaters) =
+        super::exposed_player::with_tables(s, |g, _| {
+            use crate::zombie::iso::iso_grid_square::GetSquare;
+            let mut found: Vec<(At, usize)> = Vec::new();
+            let mut generators: Vec<(At, usize)> = Vec::new();
+            let mut machines: Vec<(At, usize)> = Vec::new();
+            let mut fires: Vec<At> = Vec::new();
+            let mut heaters: Vec<At> = Vec::new();
+            for z in -32..32 {
+                for (x, y) in (0..64).map(|i| (wx * 8 + i % 8, wy * 8 + i / 8)) {
+                    let Some(q) = g.get_grid_square(x, y, z) else {
+                        continue;
+                    };
+                    for (i, o) in q.objects.iter().enumerate() {
+                        let class = o.save.as_ref().map(|v| &v.class);
+                        if matches!(
+                            class,
+                            Some(ClassSave::Stove {
+                                activated: true,
+                                ..
+                            })
+                        ) {
+                            found.push(((x, y, z), i));
+                        }
+                        if matches!(
+                            o.kind,
+                            ObjectKind::IsoFireplace | ObjectKind::IsoBarbecue { .. }
+                        ) {
+                            heaters.push((x, y, z));
+                        }
+                        if matches!(o.kind, ObjectKind::IsoFire) {
+                            fires.push((x, y, z));
+                        }
+                        if matches!(o.kind, ObjectKind::IsoGenerator) {
+                            generators.push(((x, y, z), i));
+                        }
+                        if matches!(
+                            o.kind,
+                            ObjectKind::IsoClothingWasher
+                                | ObjectKind::IsoClothingDryer
+                                | ObjectKind::IsoCombinationWasherDryer
+                        ) {
+                            machines.push(((x, y, z), i));
+                        }
                     }
                 }
             }
-        }
-        Ok((found, generators))
-    })?;
+            Ok((found, generators, machines, fires, heaters))
+        })?;
     for (at, index) in found {
         let Object::Userdata(u) = object_at(s, at, Some(index))? else {
             continue;
@@ -1405,6 +1441,8 @@ fn add_to_world(s: &Js, (wx, wy): (i32, i32)) -> Result<(), Fail> {
             set_activated(s, &v, true)?;
         }
     }
+    super::fire::chunk_loaded(s, &fires, &heaters)?;
+    super::laundry::add_to_world(s, &machines)?;
     super::generator::chunk_loaded(s, (wx, wy), &generators)
 }
 
@@ -1453,11 +1491,30 @@ impl MenuSession {
             }
         }
         for c in std::mem::take(&mut *a.new_chunks.borrow_mut()) {
+            note(
+                "MapObjects.newGridSquare",
+                super::generator::new_grid_squares(&s, t, c),
+            );
+            note(
+                "MapObjects.loadGridSquare",
+                super::map_load::load_grid_squares(&s, t, c),
+            );
             note("IsoStove.addToWorld", add_to_world(&s, c));
         }
         let items = a.items.borrow().clone();
         for p in items {
-            match update_food(&s, t, &p, multiplier, player.as_ref()) {
+            let alarm = read_item(&p.item, |i| {
+                Ok(matches!(
+                    i.kind,
+                    ItemKind::AlarmClock(_) | ItemKind::Clothing(_, Some(_))
+                ))
+            });
+            let updated = if matches!(alarm, Ok(true)) {
+                update_alarm(&s, &p, player.as_ref())
+            } else {
+                update_food(&s, t, &p, multiplier, player.as_ref())
+            };
+            match updated {
                 Ok(true) => {}
                 Ok(false) => remove_from_process_items(&s, &p.item),
                 Err(e) => {
@@ -1471,14 +1528,157 @@ impl MenuSession {
         }
         let stoves = a.stoves.borrow().clone();
         for v in stoves {
-            if update_stove(&s, &v, multiplier).is_err() {
+            if update_stove(&s, t, &v, multiplier).is_err() {
                 // off its square, or the square is gone
                 a.stoves.borrow_mut().retain(|o| !Rc::ptr_eq(o, &v));
             }
         }
         note("IsoGenerator.update", super::generator::update_all(&s, t));
+        note("IsoFireManager.Update", super::fire::update_all(&s, t));
+        note("IsoFireplace.update", super::fire::update_heaters(&s));
+        if let Some(p) = &player {
+            note(
+                "IsoGameCharacter.FireCheck",
+                super::fire::update_player(&s, t, p),
+            );
+        }
+        note(
+            "ClothingWasherLogic.update",
+            super::laundry::update_all(&s, t),
+        );
         self.ingame_errors.extend(errors);
     }
+}
+
+// ---- zombie.inventory.types.AlarmClock ----
+
+/// AlarmClock.update and updateSound (AlarmClockClothing's are the same), with wakeUpPlayers. false when it leaves
+/// the processed items (`finishupdate`: the alarm is not set). NOT PORTED: a clock's own
+/// alarm sound, a clock on the ground or in the map's containers that no script set
+fn update_alarm(s: &Js, p: &Processed, player: Option<&Rc<IsoPlayerObject>>) -> Result<bool, Fail> {
+    let at = item_of(&p.item)?.place();
+    let (minutes, hour) = {
+        let mut v = (0, 0);
+        with_game_time(s, |g| v = (g.get_minutes(), g.get_hour()));
+        v
+    };
+    let now = world_age_hours(s);
+    let square = match outermost_container(&p.item)?
+        .as_ref()
+        .and_then(parent_object)
+    {
+        Some(o) => Some(o.at),
+        None => match world_item(&p.item)? {
+            Some(o) => Some(o.at),
+            None => player.map(|p| {
+                let ip = p.player.borrow();
+                let m = &ip.character.moving;
+                (m.x.floor() as i32, m.y.floor() as i32, m.z.floor() as i32)
+            }),
+        },
+    };
+    let (set, ringing) = write_item(&at, |i| match &mut i.kind {
+        ItemKind::AlarmClock(a) | ItemKind::Clothing(_, Some(a)) => {
+            if a.alarm_set {
+                if a.ring_since < 0.0
+                    && a.force_dont_ring != minutes
+                    && a.alarm_hour == hour
+                    && a.alarm_minutes == minutes
+                {
+                    a.ring_since = now as f32;
+                }
+                if a.ring_since >= 0.0 {
+                    a.ring_since = f64::from(a.ring_since).min(now) as f32;
+                    if square.is_none() || f64::from(a.ring_since) + 0.5 < now {
+                        a.ring_since = -1.0;
+                        a.force_dont_ring = minutes / 10 * 10;
+                    }
+                }
+                if a.force_dont_ring != minutes {
+                    a.force_dont_ring = -1;
+                }
+            }
+            (a.alarm_set, a.ring_since >= 0.0)
+        }
+        _ => (false, false),
+    })?;
+    let audio = s.state.audio.borrow().clone();
+    if let Some(audio) = audio {
+        let mut a = audio.system.borrow_mut();
+        if ringing && p.sound.get() == -1 {
+            if let Some((x, y, z)) = square {
+                let id = a.get_free_emitter_at(x as f32 + 0.5, y as f32 + 0.5, z as f32);
+                p.emitter.set(Some(id));
+                a.set_emitter_owner(id, &p.emitter);
+                let (e, core) = a.emitter(id);
+                p.sound.set(e.play_sound(core, "AlarmClockLoop"));
+            }
+        } else if !ringing && p.sound.get() != -1 {
+            if let Some(id) = p.emitter.take() {
+                let (e, core) = a.emitter(id);
+                e.stop_sound(core, p.sound.get());
+                e.play_sound(core, "AlarmClockRingingStop");
+            }
+            p.sound.set(-1);
+        }
+    }
+    if ringing {
+        if let Some((x, y, z)) = square {
+            // getSoundRadius: 40
+            s.state.vehicles.add_world_sound([x, y, z], 40, 3);
+            if let Some(player) = player {
+                wake_by_alarm(s, player, (x, y, z))?;
+            }
+        }
+    }
+    Ok(set)
+}
+
+/// AlarmClock.wakeUpPlayers: SleepingEvent.wakeUp, through the wake of the next step
+fn wake_by_alarm(s: &Js, p: &Rc<IsoPlayerObject>, (x, y, z): At) -> Result<(), Fail> {
+    // IsoGameCharacter.updateWornItemsHearingModifier
+    let worn: Vec<usize> = p
+        .player
+        .borrow()
+        .worn_items
+        .iter()
+        .map(|(_, i)| *i)
+        .collect();
+    let mut modifier = 1.0f32;
+    for saved in worn {
+        let Object::Userdata(item) = super::exposed_inventory_item::saved_item_object(p, saved)?
+        else {
+            continue;
+        };
+        let v = with_script_and_all(s, &item, |_, i, _| script_float(i, "hearingModifier"))?;
+        if v != 1.0 && v > 0.0 {
+            modifier /= v;
+        }
+    }
+    let (deaf, hard) = (
+        super::sleep::has_trait(p, "base:deaf"),
+        super::sleep::has_trait(p, "base:hardofhearing"),
+    );
+    let near = {
+        let ip = p.player.borrow();
+        let c = &ip.character;
+        let (px, py, pz) = (
+            c.moving.x.floor() as i32,
+            c.moving.y.floor() as i32,
+            c.moving.z.floor() as i32,
+        );
+        let mut dist = ((x - px) * (x - px) + (y - py) * (y - py)) as f32;
+        // getHearDistanceModifier, squared
+        if hard {
+            modifier *= 4.5;
+        }
+        dist *= modifier * modifier;
+        c.asleep && !deaf && pz >= (z - 3).max(-32) && pz < (z + 3).min(31) && dist <= 1600.0
+    };
+    if near {
+        p.sleep.state.borrow_mut().force_wake_up = true;
+    }
+    Ok(())
 }
 
 // ---- what Lua calls ----

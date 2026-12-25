@@ -1493,7 +1493,7 @@ Ported: `zombie.globalObjects` (`SGlobalObjects`, `SGlobalObjectSystem` load, `G
 
 UNKNOWN / not ported:
 - `zpop/*` and `chunkdata/*` are written and read by native libraries (`ZombiePopulationManager` has `private static native` methods `n_init`, `n_config`, `n_updateMain`, `n_save`, ... and loads `PZPopMan64`; `MapCollisionData` has `n_init`, `n_chunkUpdateTask`, `n_save`, ... and only hands the sub-folder names `chunkdata` and `zpop` to the native side with `n_setGameState`). The Java side has no loader to port, so this is outside the direct-port method (porting decompiled Java); the formats are not documented anywhere in the Java, and nothing here was attempted on the native side. The real save's `zpop_32_45.bin` (28,280 bytes), `zpop_virtual.bin` (11,830), `zpop_ids.bin` (6) and `chunkdata_32_45.bin` are therefore unchecked.
-- Isoregion data derived from the saved flags (`IsoChunkRegion`, `IsoWorldRegion`, `DataRoot.processDirtyChunks`, flood fill and merging) and the network packet forms of the same data are not ported; the `isoregion` case compares the loaded `DataRoot` (levels, flags, square lookups by world coordinate) only. The writers (`JobChunkUpdate.saveChunksToDisk`, `DataChunk.save`) run from the original in the probe and are not ported (the probe writes the crafted `RegionHeader.bin` itself, in the format the worker thread writes: version, count, ids), so the port reads these saves and cannot write them; `gos` and `savemeta` still compare readers only. The writers that are ported and compared are `WorldMapVisited.save` (equal file hashes), `ErosionConfig.writeFile`'s text (the file I/O around it is not), the `map_ver.bin` part of `GameWindow.save` (equal bytes for five map names), `DictionaryData.saveToByteBuffer` (equal bytes for an empty dictionary and one loaded from the isolated save), `IsoMetaGrid.save` for the synthetic single-player grid described below, and the 209-byte `map_t.bin` from `GameTime.save(DataOutputStream)` with a non-running climate, no mod data table and fixed date, time, helicopter schedule and climate offsets. `newgamesave` compares that full file byte for byte (`RUSTC_WRAPPER="" sh tools/oracle.sh newgamesave` → `OK   newgamesave: 32 lines identical`). The same `newgamesave` run compares `Nutrition.save` and `Fitness.save` buffers for synthetic populated values, including two stiffness keys and all five Fitness collections. Synthetic complete `IsoPlayer.save` blobs with an empty inventory and with two identical plain items are compared; the actual menu character and HashMap key collisions remain UNKNOWN. Active weather, climate mod data and a client save have writers but remain UNKNOWN by oracle. `WorldDictionary.init` with empty script, erosion and XUI lists now writes `WorldDictionary.bin` and `WorldDictionaryReadable.lua` identically in the headless probe; it writes no log in this empty case. The vanilla item, entity and erosion lists are now registered and their combined 115,385-byte binary is oracle-identical; script/string registers and the full WorldDictionary.init files remain NOT PORTED. The client now writes the partial dictionary and a continuable new-game folder (trace below).
+- Isoregion data derived from the saved flags (`IsoChunkRegion`, `IsoWorldRegion`, `DataRoot.processDirtyChunks`, flood fill and merging) and the network packet forms of the same data are not ported; the `isoregion` case compares the loaded `DataRoot` (levels, flags, square lookups by world coordinate) only. The writers (`JobChunkUpdate.saveChunksToDisk`, `DataChunk.save`) run from the original in the probe (the port's own came later: "Leftovers of the map and the farm"; the probe writes the crafted `RegionHeader.bin` itself, in the format the worker thread writes: version, count, ids), so the case compares only the port's reading of them; `gos` and `savemeta` still compare readers only. The writers that are ported and compared are `WorldMapVisited.save` (equal file hashes), `ErosionConfig.writeFile`'s text (the file I/O around it is not), the `map_ver.bin` part of `GameWindow.save` (equal bytes for five map names), `DictionaryData.saveToByteBuffer` (equal bytes for an empty dictionary and one loaded from the isolated save), `IsoMetaGrid.save` for the synthetic single-player grid described below, and the 209-byte `map_t.bin` from `GameTime.save(DataOutputStream)` with a non-running climate, no mod data table and fixed date, time, helicopter schedule and climate offsets. `newgamesave` compares that full file byte for byte (`RUSTC_WRAPPER="" sh tools/oracle.sh newgamesave` → `OK   newgamesave: 32 lines identical`). The same `newgamesave` run compares `Nutrition.save` and `Fitness.save` buffers for synthetic populated values, including two stiffness keys and all five Fitness collections. Synthetic complete `IsoPlayer.save` blobs with an empty inventory and with two identical plain items are compared; the actual menu character and HashMap key collisions remain UNKNOWN. Active weather, climate mod data and a client save have writers but remain UNKNOWN by oracle. `WorldDictionary.init` with empty script, erosion and XUI lists now writes `WorldDictionary.bin` and `WorldDictionaryReadable.lua` identically in the headless probe; it writes no log in this empty case. The vanilla item, entity and erosion lists are now registered and their combined 115,385-byte binary is oracle-identical; script/string registers and the full WorldDictionary.init files remain NOT PORTED. The client now writes the partial dictionary and a continuable new-game folder (trace below).
 - `newgamesave` also compares all 16,384 bytes of a new `players.db` after the original `PlayerDB.SQLPlayerStore.add` and the Rust writer insert the same row (id 1, world version 249, position/name/death flag and 4,363-byte `data` blob read from the isolated save). The only SQLite library difference before the Rust writer set the original header value was the version number at offsets 98–99: original JDBC SQLite 3.48.0 versus bundled rusqlite SQLite 3.46.0. This verifies the database container and insert for that row, which still uses the source blob; the separate synthetic `IsoPlayer.save` blobs are compared, while byte parity of the actual menu character remains UNKNOWN; the client now writes and reloads a character row (trace below). The same case compares `IsoMetaGrid.save(ByteBuffer)` for a synthetic 2×2 new-world grid, both empty and with one authored room and building plus two user-defined entries that the original excludes. The Rust writer matches those bytes. It has not been checked over the actual loaded map; nonempty safehouse, zone, faction and stash lists have no writer yet, so a complete new-game `map_meta.bin` remains UNKNOWN. `Stats.save(ByteBuffer)` now writes the 24 ordered floats; `sh tools/oracle.sh newgamesave` printed `OK   newgamesave: 23 lines identical` (2026-12-13, Windows), including non-default Hunger/Panic and clamped Boredom/Temperature. The complete new-character player blob remains UNKNOWN.
 - `newgamesave` compares the full 41 bytes of a new `id_manager_data.bin` after `ObjectIDManager.clear` and `checkForSaveDataFile(true)`: version 249, four permanent types (Item, Container, DeadBody, Vehicle) with last ID zero. Saving counters after IDs have been allocated is UNKNOWN.
 - `newgamesave` now also compares `CharacterTraits.save` for SlowReader, Brave and a repeated SlowReader in insertion order, and `BodyDamage.save` for a newly constructed player with all 17 parts, conditional bandage/infected-wound/splint fields on the left hand, changed cold/pain fields and a full `Thermoregulator.save` node array. `sh tools/oracle.sh newgamesave` printed `OK   newgamesave: 23 lines identical` (2026-12-13, Windows). The complete synthetic `IsoPlayer.save` blob is compared below; a real menu-selected character save remains UNKNOWN.
@@ -4424,8 +4424,6 @@ Still printed, or a gap without a line of its own:
   `WorldSoundManager.update`; `GameEntityManager.Update`; `ObjectIDManager` (its file is not read);
   `WorldGenChunk.generateChunks`, `ZoneGenerator.genForaging`, `SpawnBasementInChunk`, `RDSTableStory.init`; `map_animals.bin` and `metagrid`
   are not written (what a save holds: last section); `FliesSound` and `CorpseFlies`.
-- Farming: every ten minutes `SFarmingSystem` now gets as far as writing a plant's data into its world object and stops there with an error
-  in the log (`IsoObject.hasModData`, `getModData` of a plain object): the plants of loaded squares do not grow, dry or die.
 - Losing strength and fitness by laziness: the timers run; at 20000 (about 14 days) `IsoGameCharacter.getPerkInfo` and `LoseLevel` are missing.
 - Vehicles and physics: `Bullet` (meshes and `WorldSimulation.create`), `VehiclesDB2.loadVehiclesInMeta`, `IsoCell.putInVehicle`: no driving.
 - Animals: `AnimalPopulationManager.init` and `save`.
@@ -4616,8 +4614,7 @@ in a normal run (`luaexpose` measures, `menucharacter` is a diagnostic, `corpses
 `luagame` differed in the last digit while another session ran the same case, and was identical alone. The Lua warnings are those of the real client (22 kinds). In the window, on
 copies of saves: a crate built and taken apart from the menu; an axe that breaks leaves its handle in the hand, its head and splinters on the ground; leaving
 and continuing (a save of version 253) brings back the player, the items, the broken axe and the hour. What was on the ground is lost, as said
-above. A save of version 249 (42.21) can be played but is not written on leaving: `new_game_save.rs` refuses it, with a line in the log only.
-`SFarmingSystem` now stops at `IsoObject.transmitModData` (not ported), one step after the point recorded before.
+above. A save of version 249 (42.21) could be played but not written on leaving until "Leftovers of the map and the farm" below.
 
 ## Survival with the clock: the body, sleep, weather, items on the ground, appliances (feat/player-body, 2026-12-24, 42.23, Windows)
 
@@ -4657,23 +4654,46 @@ A chunk of a continued game with a generator or a switched stove is written by t
 
 ### Left out, or not as the original
 
-- The body: `updateLOS` (darkness of the head's square, the jump scare, the return to speed 1); puddles and mud are always none; the toxic air of a
-  building; stress from sounds; the size of a room is its area; the own weight of a partly eaten food; the cough of a smoker; drying of clothes
-  nobody wears; `removeOnBroken` garments that get wet; filters of gas masks and air tanks; the words and animation of a sneeze; dirt; the wet
+- The body: `updateLOS` (darkness of the head's square, the jump scare, the return to speed 1); puddles and mud are always none; stress from sounds; the size of a room is its area; the own weight of a partly eaten food; the cough of a smoker; the drying of worn clothes by the air
+  (only a dryer dries what is not worn); `removeOnBroken` garments that get wet; filters of gas masks and air tanks; the words and animation of a sneeze; dirt; the wet
   weight of clothes; beds of shelters; vehicles.
-- Sleep: zombies that break in, music, the noise of waking, sitting on furniture, alarm clocks, `building.forceAwake`, `save(false)`; zombies and sounds keep
+- Sleep: zombies that break in, music, sitting on furniture, `save(false)`; zombies and sounds keep
   their pace. The place of `SleepingEvent` and `IsoGenerator` in the exposed Lua table was added by hand: UNKNOWN whether the original's order is the same.
-- Weather: snow on the tiles, puddles (`IsoPuddles`), the sky box, moving water, flares; the flash does not brighten the daylight's strength. Fog rectangles, splashes and
+- Weather: `FBORenderSnow`'s tile choice (`iso/fbo_render_chunk/fbo_render_snow.rs`) and `IsoPuddlesCompute.computePuddle` (`iso/iso_puddles_compute.rs`) are
+  ported with unit tests, without an oracle and with no caller yet: snow and puddles are still not drawn (the scene's chunk instances and the puddle
+  shader), and `getPuddlesInGround`/`gridSquareIsSnow` stay 0/false. Still out: the sky box, moving water, flares; the flash does not brighten the daylight's strength. Fog rectangles, splashes and
   the flash have no oracle.
 - Items on the ground: UNKNOWN: which side of a triangle is drawn, the depth of an icon. All are drawn in one pass before the player. No
   `HighResDepthMultiplier`, weapon parts, highlight, ghost of the item being placed, `WorldItemAtlas`. The random look of a garment not seen yet is its first. An item that
   rots where it lies changes its picture only when its chunk does. `itemmodel` leaves out clothing and fluid containers.
-- Food: burnt food and metal in a microwave start no fire (a line in the log says so); no hatching eggs, compost, fluids' heat, cooking sounds or `isTainted`; food
+- Food: no hatching eggs, compost, fluids' heat, cooking sounds or `isTainted`; food
   that no script has looked at since the load is not processed; the list is walked every frame, not every ten ticks for `finishupdate`.
-- Appliances: the light of a lit stove, fires, barbecues and fireplaces that burn (read as they were saved), washers and dryers, plumbing
-  (`ISPlumbItem`), car battery chargers, fuel pumps. Taps and the water cut were ported before this branch and did not change.
-- Generators: one that the map or its loot places does not appear (`MapObjects.OnNewWithSprite` is not called); no noise for zombies, no toxic air indoors, no fire of
-  a worn one; the order of `getItemsPowered` is the port's.
+- Appliances: car battery chargers, fuel pumps. Taps and the water cut were ported before this branch and did not change.
+- Generators: the order of `getItemsPowered` is the port's. Since
+  `feat/rest-survival`, NOT RUN: one that the map or its loot places becomes an `IsoGenerator` when the session reads its chunk (only these sprites of
+  `MapObjects.OnNewWithSprite`; the other `MapObjects` files still do not run, and `OnLoadWithSprite` neither); its noise reaches the zombies through the
+  vehicles' queue; the air of its building is toxic (kept by the session, sent to the body with the clock) and a gas mask or an SCBA protects
+  (`isProtectedFromToxic`, the filter drains). Since the second part of
+  `feat/rest-survival` `IsoBuilding.isToxic`/`setToxic` answer Lua and the noxious smell moodle goes to its highest level.
+- Washers, dryers and combinations (`lua/laundry.rs`), plumbing: the machines switch on, use water, wash blood and dirt, clean what has
+  `ItemAfterCleaning`, dry and turn what has `ItemWhenDry`, make their noise and stop after 90 minutes; `setUsesExternalWaterSource`
+  and `useFluid` for `ISPlumbItem`. Since the fire pass also the washer's `ClothingWasherLoaded` sound parameter, the blood of a washed bag and the loot window's rules of a running machine
+  (NOT RUN). Not ported: a combination's change of the container's button before the next look.
+- Alarm clocks (`appliances::update_alarm`): they ring, make their noise for zombies and wake the player, only those the player carries or
+  a script set. `building.forceAwake` wakes a player in one of the building's rooms (the original takes the whole rectangle).
+- Fire (`iso/iso_fire.rs`, `lua/fire.rs`): `IsoFireManager.StartFire`/`StartSmoke`/`explode`, the stack of 75, the stages, the spread, the burnt tiles of
+  `BurnWalls`, the save (class id 32), the lamp, fireplace and barbecue fuel, the worn generator, burnt food and metal in a microwave, the burning player
+  (`FireCheck`, `ReduceHealthWhenBurning`, `SetOnFire`), `square:haveFire`/`stopFire`, `OnNewFire`, `OnGridBurnt`. PLACEHOLDER: the flames are drawn over the
+  world with the interface, never behind a wall. Not ported: fire sounds, corpses and zombies burning, sheet ropes and window sheets, the other squares of a
+  multi-square object, explosive items in a burning container, `perm` fires, the flame on the burning player. No oracle; not compared with the original.
+- Also since the fire pass (NOT RUN): the improvised gas mask's icon, the hearing of worn items for alarm clocks, `MapObjects.OnLoadWithSprite` and
+  `LoadGridsquare` for every chunk the session takes in (`lua/map_load.rs`; a chunk read again runs them again).
+- Zombie intruders in sleep: `SleepingEvent.zombiesInvasion` is never assigned in the original and `forceZombieEvent` only comes from the four-argument
+  `setPlayerFallAsleep`, which no vanilla Lua calls, so `spawnZombieIntruders` does not run in vanilla and is not ported.
+- Puddles: `IsoPuddles.update` in the session (wet ground, mud, size of the puddles), without the wind.
+
+RUN (port only, never compared with the original): `tests/survival_generator_script.lua` and `tests/survival_laundry_script.lua` through
+`pz-dump luaticks ROOT scratch save script`; the same text is meant for the original's window.
 - `InventoryItem.getModData` now gives Lua the same table as long as it holds it, and what Lua writes is saved with the item.
 
 ## The windows of a game (2026-12-25, branch `feat/ui-windows`, 42.23)
@@ -4684,17 +4704,20 @@ except `mapclipper` (below). The code and its tests compile on Windows
 
 | Window | Ported | Not ported |
 |---|---|---|
-| World map, minimap | map data, layers, visited areas, grid, markers, player, street names, symbols and notes (a stash map's own too), the street label | the editors (streets, debug layers), the player's 3D model (PLACEHOLDER: the square), sharing symbols, animal tracks |
+| World map, minimap | map data, layers, visited areas, grid, markers, player, street names, symbols and notes (a stash map's own too), the street label | the editors (streets, debug layers), the player's 3D model (PLACEHOLDER: the square; the original draws it only with the `PlayerModel` map option, off by default and reachable only through the debug/admin options panel), sharing symbols, animal tracks |
 | Health, character | the panels, body parts, protection, clothing, skills | the debug cheats (`addHole`, `addBlood`, `setDirt`...), another player's health (network) |
-| HUD, tooltips, inventory menu | `item_menu.rs`, `item_tooltip.rs`, `window_items.rs` | vehicles' containers and seats, ammo per shot (PLACEHOLDER), `getFreezerPosition` |
-| Item on the ground with the 3D cursor | `placement.rs`: offsets, extended placement, lines, circles | `Render3DItem` draws the item's picture (PLACEHOLDER for the model), the gizmos of `ISExtendedPlacementUI`, `disableErosion` in the scene |
+| HUD, tooltips, inventory menu | `item_menu.rs`, `item_tooltip.rs`, `window_items.rs`; vehicles' containers and seats (`vehicles/exposed.rs`); `getFreezerPosition` from the sprite; `doesVehicleDoorNeedOpening` | ammo per shot (PLACEHOLDER: `getAmmoPerShoot` stays 1, a burst spends one round) |
+| Item on the ground with the 3D cursor | `placement.rs`: offsets, extended placement, lines, circles; `Render3DItem`: the item of the cursor drawn with its model by the items-on-ground renderer (NOT seen in a window); `disableErosion` | the gizmos of `ISExtendedPlacementUI` |
 | Pause, load screen | `deleteSave`, `renameSavefile`, `manipulateSavefile`, `setSavefilePlayer1`, `loadCurrentGameBinFile` | `Core.ResetLua`, mods |
-| Death | `player_death.rs`: the events, what the hands drop, the music, `ISPostDeathUI` | the new character of `ISPostDeathUI` in the same world (`setPlayerMouse`) |
-| Firearm radial | the menu; `firearm.rs`: jams, spent rounds, fire mode, `ReloadSpeed` | the shot `ISReloadWeaponAction` starts itself (`DoAttack`, `startAttackLoopSound`): the scene shoots; `aimingDelay` is kept but the scene does not read it (PLACEHOLDER) |
-| Moving furniture | `moveables.rs`: pick up, place, rotate, scrap; radio devices; the info window's text | `IsoBrokenGlass.new`, the generator, feeding trough and tree constructors, entity components of placed furniture, a mannequin item from an earlier session, regions, roof and water of `addFloor`; PLACEHOLDER: a placed lamp gives light only once its chunk is read again, breaking and switching are silent, a placed window does not reroute collision |
+| Death | `player_death.rs`: the events, what the hands drop, the music, `ISPostDeathUI`; `respawn.rs`: the new character of `ISPostDeathUI` in the same world (`setPlayerMouse(nil)`): the corpse with its inventory at the moment of death (the living model is no longer drawn), the new spawn's room and building explored, players.db row 1 replaced, the world scene made again at the new spawn | a second player; no fall animation; no reanimation. RAN: `menu_session` `the_map_opens_and_a_dead_player_gets_the_death_screen` (headless, needs a save in `profile/Saves/Sandbox`); NOT RUN: the corpse or the scene made again in a window |
+| Firearm radial | the menu; `firearm.rs`: jams, spent rounds, fire mode, `ReloadSpeed`; `setAimingDelay` reaches the scene's shot and `getAimingDelay` reads it back | the shot `ISReloadWeaponAction` starts itself (`Hook.Attack`, `DoAttack`, `startAttackLoopSound`): the scene's `desktop_firearm.rs` shoots and spends the round itself, so firing the Lua hook too would shoot twice |
+| Moving furniture | `moveables.rs`: pick up, place, rotate, scrap; radio devices; the info window's text; the generator (`generator.rs`) and tree constructors; a placed or removed object relights at once; a smashed window sounds; `removeBrokenGlass`/`setGlassRemoved`; `addFloor`'s roof check and the squares below; `haveRoofFull`; a mannequin item of an earlier session (read from the item's saved bytes, NOT RUN) | `IsoBrokenGlass.new` (no `media/lua` calls it), the feeding trough (animal troughs: no object kind, no save writer), entity components of placed furniture, the regions of `addFloor` (branch `integra/lua-saves`), squares made below it, `DesignationZoneAnimal`; a smashed window's alarm and zombie noise; UNKNOWN: whether a placed window reroutes the scene's collision (not measured) |
 
 `deleteSave` and the load screen's repairs only touch what is inside the profile's `Saves` folder; a link is removed, not followed
 (the original empties the folder a Windows junction names).
+
+RAN in the port only (`pz-dump luadoors`, no `pcall` error; NOT compared with the original): `tests/luamoveables_script.lua`,
+`tests/luabuilding_script.lua`. They take no golden hash until run in the original's window.
 
 Measured: `sh tools/oracle.sh mapclipper` on Windows, 16990 lines identical (offset and triangulation of `libPZClipper64`), on
 branch `feat/ui-map-clipper` before its last comment-only commits.
@@ -4799,9 +4822,10 @@ sh tools/oracle.sh vehicles; sh tools/oracle.sh vehload; sh tools/oracle.sh chun
   lamps of the lightbar and the script's `leftCol` / `rightCol`.
 - The flashlight: `getActiveLightItems` (secondary hand, primary hand, attached items, four at most) of the session's player; not when dead, and in a
   vehicle only while aiming. `calculateVisionCone` and `updatePlayer` now take their vehicle branch, so headlights keep the view 36 degrees wide.
-- Limits: a weapon's attached light (`HandWeapon.activeLight`) gives nothing; `isLookingWhileInVehicle` is always false; `addTempLight` is not
+- Limits: `isLookingWhileInVehicle` is always false; `addTempLight` is not
   ported; the look angle is the model's, without twist or head look; a placed lamp's id is not the original's (they start at 17, after the torches of
-  the players), so where the original's ids happen to meet, a square's list differs; the Lua's `IsoPlayer.getTorchStrength` still answers 0.
+  the players), so where the original's ids happen to meet, a square's list differs. Since `feat/rest-survival`, NOT RUN: a weapon's attached torch
+  (`HandWeapon.activeLight`) lights as its part's script says, `IsoPlayer.getTorchStrength` answers, and a fireplace saved as burning is a lamp.
 - UNKNOWN: the pass has only been read, never compared. The frame in which the library first uses a new torch is assumed to be that of `addLight`.
 
 NOT RUN, everything below:
@@ -4828,3 +4852,27 @@ window, Linux. What the sections above call identical was so on the branch they 
   mechanics window uses them too, and nothing has run it with them.
 - `exposed_table.rs` was merged by class name (446 exposed classes): do not regenerate it.
 - The save made while the game goes on (after sleep) writes the vehicles (`host.rs`, `save_in_game`), without ending their sounds.
+
+## Leftovers of the map and the farm (2026-12-25, 42.23, Windows)
+
+Ported: the hot save (`ChunkSaveWorker.HotsaveAncilliarySystems`: changed chunks, player, meta grid, time, world map, entities while the
+game runs); the writing of `isoregiondata` (`IsoRegions.squareChanged`, `IsoRegionWorker`, `DataChunk.save`) for what a script builds or takes
+away; the player of a save of version 249 is written back in the present version; the clothes of a mannequin as a container;
+`IsoObject.transmitModData`, `IsoGridSquare.getModData`/`hasModData`, `ColorInfo.equals`, `Clothing.getWetness`, `GameTime.getNightsSurvived`,
+`ClimateManager.getSeasonName`, `IsoWorld.getWeather`/`setWeather`.
+
+Captured from the original's window (42.23, a copy of one save, 2026-12-25), only the sha256 is kept:
+- `luafarming`: furrows, seeds, water and the ten-minute step (`tests/luafarming_script.lua`, with `ZombRand` replaced on both sides by one
+  fixed sequence, so the draws of the original's generator are not compared).
+- `isoregionwrite`: the 50 files of `isoregiondata` after one wall `carpentry_02_101` is built at 8030,11554,0; the scene test
+  `a_built_wall_writes_the_regions_the_original_writes` compares the port's files.
+
+RESULT (Windows): `sh tools/oracle.sh luafarming` printed `OK   luafarming: 145 lines identical to the captured answer`; `cargo test -p zomboid-scene --test
+continued_world` passed (4), with the 50 region files byte-identical. One save, one wall, one place: other maps and levels are UNKNOWN. The empty squares
+that `IsoChunk.loadInMainThread` makes at a chunk's edge are not in the port's chunks; the region files count them (`max_level`).
+
+Left out, or not as the original:
+- The region files wait for the save of the changed chunks; the original's worker thread writes them at once.
+- What the scene itself changes (a wall a zombie breaks) reaches no region file.
+- An unexplored container at the edge of the map that already holds an item gets no loot (`new_chunk_loot.rs`).
+- The mannequin's container has no test of its own.

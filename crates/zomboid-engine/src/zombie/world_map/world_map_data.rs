@@ -374,7 +374,8 @@ impl WorldMapCell {
             .clip_higher_priority_cells
             .as_deref()
             .unwrap_or_default()
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
         {
             clipper.clip_aabb(c[0] as f32, c[1] as f32, c[2] as f32, c[3] as f32);
         }
@@ -848,7 +849,9 @@ mod tests {
         assert_eq!((g.first_index, g.index_count), (0, 6));
         let area: f32 = cell
             .index_buffer
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .map(|t| {
                 let p = |i: i16| {
                     let i = i as u16 as usize * 2;

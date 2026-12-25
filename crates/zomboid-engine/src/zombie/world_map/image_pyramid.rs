@@ -479,7 +479,7 @@ impl ImagePyramid {
     pub fn calculate_required_tiles_for_cells(&mut self, cells_xy: &[i32], ptz: i32) {
         let mut tiles = Vec::new();
         if ptz < self.max_z {
-            for cell in cells_xy.chunks_exact(2) {
+            for cell in cells_xy.as_chunks::<2>().0 {
                 if let Some([x1, y1, x2, y2]) =
                     self.calculate_tiles_covering_cell(cell[0], cell[1], ptz)
                 {

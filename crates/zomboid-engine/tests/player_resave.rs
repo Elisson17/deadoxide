@@ -68,8 +68,13 @@ fn the_body_survives_leaving_and_continuing() {
         eprintln!("skipped: no save of this version in profile/Saves253 (<mode>/<save>, written by 42.23)");
         return;
     };
-    let db = std::env::temp_dir().join(format!("pz-body-{}.db", std::process::id()));
-    std::fs::copy(dir.join("players.db"), &db).expect("copy");
+    // the player's items are read with the dictionary beside the database
+    let copy = std::env::temp_dir().join(format!("pz-body-{}", std::process::id()));
+    std::fs::create_dir_all(&copy).expect("folder");
+    for file in ["players.db", "WorldDictionary.bin"] {
+        std::fs::copy(dir.join(file), copy.join(file)).expect("copy");
+    }
+    let db = copy.join("players.db");
     let scripts = ScriptManager::load(&root).expect("scripts");
     let dictionary = DictionaryData::load_from_byte_buffer(
         &std::fs::read(dir.join("WorldDictionary.bin")).expect("dictionary"),
@@ -97,7 +102,7 @@ fn the_body_survives_leaving_and_continuing() {
     row.data = p.save_with(&dictionary, Some(&blob)).expect("save");
     player_db::update_local_player(&db, &row).expect("write");
     let q = player_db::load_saved_player(&root, &db, row.sql_id, &scripts).expect("continue");
-    let _ = std::fs::remove_file(&db);
+    let _ = std::fs::remove_dir_all(&copy);
     for stat in ALL_STATS {
         let (was, is) = (p.character.stats.get(stat), q.character.stats.get(stat));
         assert_eq!(was, is, "{stat:?}");
@@ -117,4 +122,49 @@ fn the_body_survives_leaving_and_continuing() {
         (true, 6.75, 17)
     );
     assert_eq!(q.hours_survived, 40.125);
+}
+
+/// A player of version 249 is saved in the present one, as the original does, and is the same player when read back.
+#[test]
+fn an_older_player_is_saved_in_the_present_version() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let saves = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../profile/Saves");
+    let modes = std::fs::read_dir(&saves).into_iter().flatten().flatten();
+    let dirs = modes.flat_map(|m| std::fs::read_dir(m.path()).into_iter().flatten().flatten());
+    let found = dirs.map(|d| d.path()).find_map(|dir| {
+        let rows = player_db::load_local_players(&dir.join("players.db")).ok()?;
+        let row = rows.into_iter().find(|r| r.world_version == 249)?;
+        Some((dir, row))
+    });
+    let Some((dir, mut row)) = found else {
+        eprintln!("skipped: no save of version 249 in profile/Saves");
+        return;
+    };
+    let copy = std::env::temp_dir().join(format!("pz-older-{}", std::process::id()));
+    std::fs::create_dir_all(&copy).expect("folder");
+    for file in ["players.db", "WorldDictionary.bin"] {
+        std::fs::copy(dir.join(file), copy.join(file)).expect("copy");
+    }
+    let db = copy.join("players.db");
+    let scripts = ScriptManager::load(&root).expect("scripts");
+    let dictionary = DictionaryData::load_from_byte_buffer(
+        &std::fs::read(dir.join("WorldDictionary.bin")).expect("dictionary"),
+    )
+    .expect("dictionary");
+    let mut p = player_db::load_saved_player(&root, &db, row.sql_id, &scripts).expect("player");
+    p.leave_legacy_version();
+    let blob = p.loaded_inventory_blob();
+    row.data = p.save_with(&dictionary, Some(&blob)).expect("save");
+    row.world_version = 253;
+    player_db::update_local_player(&db, &row).expect("write");
+    let q = player_db::load_saved_player(&root, &db, row.sql_id, &scripts).expect("continue");
+    let _ = std::fs::remove_dir_all(&copy);
+    assert!(!p.character.saved_inventory.is_empty());
+    assert_eq!(q.character.saved_inventory, p.character.saved_inventory);
+    assert_eq!(q.worn_items, p.worn_items);
+    // what follows the flags in the row
+    assert_eq!(q.extra_info_flags, p.extra_info_flags);
+    assert_eq!(q.mechanics_item, p.mechanics_item);
+    assert_eq!(q.already_read_book, p.already_read_book);
+    assert_eq!(q.known_media_lines, p.known_media_lines);
 }

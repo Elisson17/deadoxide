@@ -14,6 +14,7 @@ use zomboid_engine::zombie::inventory::inventory_item::InventoryItem;
 use zomboid_engine::zombie::iso::chunk_physics::update_physics_for_level;
 use zomboid_engine::zombie::iso::lighting_jni::VehicleFacts;
 use zomboid_engine::zombie::iso::lighting_lights::{LightItem, MovingLights};
+use zomboid_engine::zombie::iso::objects::iso_dead_body::IsoDeadBody;
 use zomboid_engine::zombie::iso::vector2::Vector2;
 use zomboid_engine::zombie::lua::client_boot::MenuSession;
 use zomboid_engine::zombie::lua::vehicles::car_controller::DrivingKeys;
@@ -41,6 +42,12 @@ pub trait WorldScene: ApplicationHandler {
     fn vehicle_loot(&mut self, loot: VehicleLoot) -> Option<Receiver<FilledContainers>>;
     /// The chunks come back, with what the vehicles did.
     fn give_back(&mut self, state: SceneState, did: Option<VehicleNews>);
+    /// The player died: the corpse goes on its square and the player is drawn no more.
+    fn add_player_corpse(&mut self, at: (i32, i32, i32), body: IsoDeadBody);
+    /// The scene is left for the death screen's new character: the world is written without that player.
+    fn close_for_respawn(&mut self);
+    /// The new character's room and building are explored.
+    fn explore_spawn(&mut self, at: (i32, i32, i32));
 }
 
 /// The chunks the session's vehicles know, by the revision their shapes were made from.
@@ -291,6 +298,20 @@ fn chunk_grid_width((w, h): (u32, u32)) -> i32 {
 }
 
 impl WorldScene for crate::App {
+    fn add_player_corpse(&mut self, at: (i32, i32, i32), body: IsoDeadBody) {
+        self.drop_player_corpse(at, body);
+    }
+
+    fn close_for_respawn(&mut self) {
+        self.leave_dead_player();
+    }
+
+    fn explore_spawn(&mut self, at: (i32, i32, i32)) {
+        if let Some(st) = self.scene.state.as_mut() {
+            st.explore_spawn(at);
+        }
+    }
+
     fn lend(&mut self, seen: &mut SeenChunks) -> Option<(SceneState, VehicleFrame)> {
         let (player, seat_clips, pedestrians) = {
             let p = self.real_player.as_ref()?;
