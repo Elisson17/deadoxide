@@ -3179,7 +3179,8 @@ The original's route was not measured for comparison (UNKNOWN: same square for t
 - MEASURED: darkMulti = (own target + the targets of brighter, seen W/N/E/S neighbours) / count; the globals rmod/gmod/bmod do not enter `3970`; light entries carry the colour unattenuated and the per-square colour uses `1 - dist/radius`.
 - The player of the probe matches with day light strength 0 and light info 0 for the squares under and in front of the player (inferred from the match, not measured on its own).
 - Room lights (`0x180001cf0`, called by `0x18000eda0` before the point lights; feat/room-lights, 2026-12-12): MEASURED by the same oracle with eight new scenarios (`R x y z w h active` = `LightingJNI.addRoomLight`: on at night, on by day, off, seen from the street, three overlapping rects, with a lamp, with a nonzero sky, on the roof level): 3962 lines byte-identical. The DLL writes, on every square of the rectangle that lies in the window (the rectangle widened by 7 must touch it), ONE entry at distance 0 with id = the room light's id, radius 7, the constant colour 0x01D1D8E5 (bytes r=0xE5 g=0xD8 b=0xD1, flag 1) and the position of THAT square (not the light's); each such square then seeds the flood like a point light, so the light leaks through doors and windows by the usual transmission filters. Found by the oracle, not by the decompile: the flood seeds are scanned y-major (the chunk's square array is `y + x * 8` and `0x180008650` walks the index `u` as `(u >> 3) + (u & 7) * 8`), which decides the ties between equal distances (the old x-major order matched only because the probe had one seed per light).
-- NOT PORTED / UNKNOWN: torches (`0x180007c40`), `addTempLight` (life counter; `colour_pass` has no temp lights), the per-square room-light mask of `0x180002140` (a byte array the colour and vision passes never read), the partially dirty paths and the bank swap (only the fully dirty pass is modelled), door curtains (not in the engine), the order of the unordered sky seed set (assumed irrelevant: one sky colour).
+- Torches (`0x180007c40`): ported on 2026-12-25, not yet compared; see "The light of vehicles and flashlights".
+- NOT PORTED / UNKNOWN: `addTempLight` (life counter; `colour_pass` has no temp lights), the per-square room-light mask of `0x180002140` (a byte array the colour and vision passes never read), the partially dirty paths and the bank swap (only the fully dirty pass is modelled), door curtains (not in the engine), the order of the unordered sky seed set (assumed irrelevant: one sky colour).
 
 ### Room lights and placed lamps in the client (feat/room-lights, 2026-12-12, Windows)
 
@@ -3187,7 +3188,7 @@ The original's route was not measured for comparison (UNKNOWN: same square for t
 - Room lights: a room gets `IsoRoomLight`s (one per rect, `IsoRoom.createLights`) when a loaded square of it has a light switch (`hasLightSwitches`: a loaded `IsoLightSwitch` that lights the room, or a `MetaObject` of type 7); active = `RoomDef.lightsActive` (from `map_meta.bin`) and the grid power. Without the grid every room light is off here (generators are not modelled).
 - Lamps: `IsoLightSwitch` objects with a `lightR` sprite (radius 8 from a save, 10 from the map loader, `LightRadius` overrides; `canSwitchLight`, the `streetlight` night rule) and plain objects with `lightR/G/B` (active when the grid exists and the square is in a building, or street light at night: approximation of `isObjectPowered`). Converted as `checkLights` does (`min(radius, 20)`, `clamp(rgb * 2)`).
 - MEASURED against the original at night (`screenshots/cutaway/game_save_original.png`, save `2026-11-28_18-31-51`, copy of the save, player 8036.52 11561.73 z0, 1280x720, `--real-player --time-of-day 23`, `DEADOXIDE_GPU_PAGE_MIB=4096`): the kitchen is lit by its room light as in the original (`screenshots/lighting/rooms_t23.png`). Region 330 60 850 500: mean luma original 70.48 (70.40 earlier measure), previous night shot 28.42, now 61.21; `zomboid-ctl imgdiff` mean|luma diff| 14.89 at shift 0,0 (day `--time-of-day 12`, `rooms_t12.png`: luma 67.42, diff 11.46). The outdoors at 23:00 is darker than the original's (grass mean rgb 41/33/23 against 63/56/31): the original's clock was not recorded, so the gap is not attributed.
-- PLACEHOLDER / UNKNOWN: torches (`0x180007c40`, player flashlights, vehicle lights), `addTempLight`, generators (`haveElectricity`), `isFascia`, fire/fireplace/television/thumpable light sources, the order of the cell's room-light and lamppost lists (decides ties only), no oracle for the world feed itself (the original needs a live cell), the red/blue order of `sky_bytes` still UNVERIFIED (the outdoor shots give R > B in both images, which a grass tile cannot separate).
+- PLACEHOLDER / UNKNOWN: `addTempLight`, generators (`haveElectricity`), `isFascia`, fire/fireplace/television/thumpable light sources, the order of the cell's room-light and lamppost lists (decides ties only), no oracle for the world feed itself (the original needs a live cell), the red/blue order of `sky_bytes` still UNVERIFIED (the outdoor shots give R > B in both images, which a grass tile cannot separate).
 
 ## Drawing the ported light in the desktop client (feat/lighting-shader, 2026-12-12, Windows)
 
@@ -3227,12 +3228,12 @@ What the original does (read from `decompiled-42.23/`; the original game was NOT
 - The other lighting oracles stay byte-identical after the change (Windows, 2026-12-19): `lightingcolor` 3962 lines, `lightingvis` 17706, `lightingmemory` 1844, `cutaway` 2752, `cutawaymask` 195580; `cargo test --release -p zomboid-client` (85) and `-p zomboid-scene --lib` (81) pass, the menu avatar tests with `--include-ignored` (3) pass.
 - Shots (not compared with the original): `screenshots/lighting/model_lights_t23.png`, `model_lights_t12.png` (save `2026-11-28_18-31-51` scratch copy, `--real-player`, 1280x720).
 - UNKNOWN: the character's pixels against the original (never measured), in game and in the creation screen (the old approximation, 0.45 + 0.55 * diffuse from the camera, was not measured either).
-- Torch strength: `IsoPlayer.getTorchStrength` / `getActiveLightItem` (`PlayerInventory::torch_strength`), `InventoryItem.canEmitLight` / `isEmittingLight` and the item's `lightStrength` (`Item.InstanceItem`). Unit test: `torch_strength_needs_an_active_light_in_hand` (a torch like 42.23's `Base.Torch`, `LightStrength = 2.0`). In practice it is still 0: `validate_hand_item` does not let the client equip a torch yet (only `Base.BlowTorch` among drainables), and there is no "turn on" action.
+- Torch strength: `IsoPlayer.getTorchStrength` / `getActiveLightItem` (`PlayerInventory::torch_strength`), `InventoryItem.canEmitLight` / `isEmittingLight` and the item's `lightStrength` (`Item.InstanceItem`). Unit test: `torch_strength_needs_an_active_light_in_hand` (a torch like 42.23's `Base.Torch`, `LightStrength = 2.0`). In a game started from the menu it is the light the session's Lua put in the hands or on the body and turned on (`MenuSession::active_light_items`, 2026-12-25, not run). Without a session it is still 0: `validate_hand_item` does not let the client equip a torch (only `Base.BlowTorch` among drainables).
 - After the zombie and torch changes (Windows, 2026-12-19): `itemcreate` 5101 lines, `items` 5093, `playerinventory` 66, `inventory` 15519, `invbytes` 11232 and `modellights` 306 stay byte-identical; engine lib tests 348, client 85, scene 81 pass.
 - Shader inputs other than the lights: `HueChange` is 0 for characters in the original too (`ModelInstance.hue` is set only for world items; clothing hue goes through `ModelInstanceTextureCreator`). `TintColour` is baked into the texture by the client (`tint_texture`; same product, 8-bit rounding).
 - PLACEHOLDER:
   - the multiplier is 0.8 * min(60 * frame seconds, 5): `FPSTracking.frameStep`'s instant FPS, with `GameTime.multiplier`, bias and perObject at 1;
-  - the `AttachedItems` loop of `getActiveLightItem` (a torch on the belt) is not ported;
+  - the `AttachedItems` loop of `getActiveLightItem` (a torch on the belt) runs only in a game started from the menu;
   - `Alpha` (`IsoGameCharacter.getAlpha(playerIndex)`, the fade of characters out of view) is 1;
   - `DebugOptions nolighting` is not read;
   - worn clothes with a tint, hue, masks or a texture composition are still refused by `EquipmentLoader::load_worn` (`ModelInstanceTextureCreator` not ported).
@@ -4631,8 +4632,7 @@ None of it has been compared with the played game, and no test or client has run
 - The way around a vehicle is a search over squares, not `PolygonalMap2`'s visibility graph. Zombies run `CollideWithObstacles` only near a vehicle.
 - Sounds (`sounds.rs`): the vehicle's own emitter, the loops of `VehicleSounds` and the hits on characters and bodies. The road material never tells of
   snow or puddles. The dashboard radio is silent, and so are the music's intensity events.
-- Headlights and the lightbar glow on the vehicle's model only: they do not light the road. The port's lighting has no torches yet
-  (`0x180007c40` of the lighting library), and `BaseVehicle`'s four siren lamps (`addLamppost`) are not in the cell.
+- Headlights and the lightbar light the world as well as the vehicle's model since 2026-12-25; nothing of it has run (next section).
 - A fuel pump that is empty takes the draws of its "out of gas" sign, but the sign is not put on the ground; a pump fed by a generator is not told.
 - `VirtualVehicleManager`, animals in trailers, sky reflections and part animations are not ported; a car does not trample crops
   (`checkForIntersectingCrops`) and trees do not shudder.
@@ -4656,3 +4656,32 @@ cargo test --release -p zomboid-engine --lib spawned_vehicle
 cargo test --release -p zomboid-engine --lib core::physics
 sh tools/oracle.sh vehicles; sh tools/oracle.sh vehload; sh tools/oracle.sh chunkloot
 ```
+
+## The light of vehicles and flashlights (feat/vehicle-lights, 2026-12-25, 42.23, Windows)
+
+- `lighting_colour.rs`: the torch pass of `Lighting64.dll` (`0x180007c40`, `0x18000ad40`, `0x18000b180`, `0x180007a70`, `0x180009600`), read from the
+  disassembly of the 42.23 library (sha256 `1866188d...e773`). From the torch's tile it walks the player's level through open edges, up to the torch's
+  distance; it adds light to the squares the player can see, and puts entries with flag 2 in the lists of `getSquareLighting`.
+- `lighting_lights.rs`: `LightingJNI.checkLights`' torches (`check_torches`, `player_torches`) and the lamps that move (`MovingLights`).
+- `lua/vehicles/lights.rs`: `TorchInfo.set(VehiclePart)` for each light that is on, `BaseVehicle.updateWorldLights` / `removeWorldLights` with the four
+  lamps of the lightbar and the script's `leftCol` / `rightCol`.
+- The flashlight: `getActiveLightItems` (secondary hand, primary hand, attached items, four at most) of the session's player; not when dead, and in a
+  vehicle only while aiming. `calculateVisionCone` and `updatePlayer` now take their vehicle branch, so headlights keep the view 36 degrees wide.
+- Limits: a weapon's attached light (`HandWeapon.activeLight`) gives nothing; `isLookingWhileInVehicle` is always false; `addTempLight` is not
+  ported; the look angle is the model's, without twist or head look; a placed lamp's id is not the original's (they start at 17, after the torches of
+  the players), so where the original's ids happen to meet, a square's list differs; the Lua's `IsoPlayer.getTorchStrength` still answers 0.
+- UNKNOWN: the pass has only been read, never compared. The frame in which the library first uses a new torch is assumed to be that of `addLight`.
+
+NOT RUN, everything below:
+
+```sh
+sh tools/oracle.sh lightingtorch     # new: the torches of the original library against the port; writes the golden hash
+sh tools/oracle.sh lightingcolor; sh tools/oracle.sh lightingmemory; sh tools/oracle.sh modellights   # the pass they share
+cargo test --release -p zomboid-engine --test oracle_hashes lighting
+cargo test --release -p zomboid-engine --lib lighting_
+cargo test --release -p zomboid-engine --lib torch_strength
+cargo test --release -p zomboid-engine --test vehicle_drive    # now with headlights and a police car
+cargo test --release -p zomboid-scene
+```
+
+In the window, never looked at: a car's headlights at night, a police car's lightbar, a flashlight in the hand.
