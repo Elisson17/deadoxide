@@ -161,9 +161,13 @@ pub fn global(name: &str) -> Option<Imp> {
             if kind <= 0 {
                 return ret_str(cf, Some(&display));
             }
-            let kind = t.get_text(&format!("IGUI_VehicleType_{kind}"), &[]).map_err(fail)?;
+            let kind = t
+                .get_text(&format!("IGUI_VehicleType_{kind}"), &[])
+                .map_err(fail)?;
             let args = [FormatArg::Str(display), FormatArg::Str(kind)];
-            let text = t.get_text("IGUI_ItemNameMechanicalType", &args).map_err(fail)?;
+            let text = t
+                .get_text("IGUI_ItemNameMechanicalType", &args)
+                .map_err(fail)?;
             ret_str(cf, Some(&text))
         },
         // GameServer.PlayWorldSound: only a server plays it
