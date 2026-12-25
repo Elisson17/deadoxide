@@ -93,6 +93,7 @@ mod transfer;
 pub mod ui_input;
 pub mod ui_runtime;
 mod world_click;
+pub mod vehicles;
 pub mod world_init_host;
 pub mod world_object;
 pub mod world_start;

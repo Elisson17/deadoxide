@@ -162,6 +162,8 @@ pub struct DesktopPlayer {
     )>,
     assets: PlayerLocomotionAssets,
     pub collision: PlayerCollision,
+    /// The player sits in a vehicle, whose forward direction this is
+    pub seated: Option<zomboid_engine::zombie::iso::vector2::Vector2>,
     rng: RandAbstract<Random>,
     combat: DesktopCombat,
     firearm: DesktopFirearm,
@@ -617,6 +619,7 @@ impl DesktopPlayer {
             door_metal_job: None,
             door_context_job: None,
             lua_walk: None,
+            seated: None,
             pending_metal: None,
             metal_publication: None,
             pending_lock: None,
@@ -812,6 +815,15 @@ impl DesktopPlayer {
 
     pub fn angle(&self) -> f32 {
         self.controller.rendered_angle()
+    }
+    /// WorldSoundManager.addSound of a vehicle, for the zombies
+    pub fn vehicle_noise(&mut self, at: [i32; 3], radius: i32, volume: i32) {
+        if let Some(world) = self.combat.world.as_ref() {
+            let hearing = world.lore.hearing;
+            self.combat
+                .sounds
+                .add_player_sound(1, at, radius, volume, hearing);
+        }
     }
     pub fn position(&self) -> Mover {
         self.collision.position()
@@ -1705,6 +1717,12 @@ impl DesktopPlayer {
         zombies: &mut [Zombie],
         prioritize: impl FnOnce((i32, i32), (f32, f32)),
     ) -> Result<(), String> {
+        // IsoPlayer.updateInternal2 of a player in a vehicle ends before the walk and the fight
+        let seated = self.seated;
+        let (keys, run, sprint, crouch, aim, melee, attack) = match seated {
+            Some(_) => ([false; 4], false, false, false, None, false, false),
+            None => (keys, run, sprint, crouch, aim, melee, attack),
+        };
         let profiling = self.combat.profiling;
         let timer = || profiling.then(std::time::Instant::now);
         let elapsed = |t: Option<std::time::Instant>| t.map_or(0., crate::frame_profile::ms);
@@ -1946,6 +1964,9 @@ impl DesktopPlayer {
                 Ok(())
             },
             |player, root| {
+                if seated.is_some() {
+                    return Ok((Default::default(), Vec::new()));
+                }
                 // The original separate() occurs before tree downgrade and stats.
                 if zombies.is_empty() || player.on_floor {
                     return Ok((root, Vec::new()));
@@ -2006,6 +2027,9 @@ impl DesktopPlayer {
                 self.rope_target.ok_or("missing resident rope target")?,
                 &self.controller.player,
             )?;
+        } else if let Some(forward) = seated {
+            // the vehicle put the player at the seat
+            self.controller.player.base.forward_direction = forward;
         } else {
             self.collision
                 .set_vertical_position(self.controller.player.base.moving.z)?;
@@ -2017,11 +2041,15 @@ impl DesktopPlayer {
             )?;
         }
         let dir = self.controller.player.base.forward_iso_direction();
-        let mut contact = self.collision.wall_contact(scene, dir);
+        let mut contact = match seated {
+            Some(_) => Default::default(),
+            None => self.collision.wall_contact(scene, dir),
+        };
         self.collision.sync(&mut self.controller.player);
         // checkHitWall calls checkVaultOver before reporting a sprint-wall
         // impact. Geometry alone is not a successful state request.
-        contact.vault_over = if let Some((start, end)) = self.collision.auto_vault_span(scene, dir)
+        let vault = self.collision.auto_vault_span(scene, dir);
+        contact.vault_over = if let Some((start, end)) = vault.filter(|_| seated.is_none())
         {
             self.controller.request_auto_vault(start, end)?
         } else {

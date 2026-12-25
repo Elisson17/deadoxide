@@ -92,6 +92,8 @@ pub struct State {
     pub build: super::building::BuildState,
     /// The chunks (wx, wy) with a vehicle row the World Streamer loaded (`IsoChunk.vehicles` is NOT PORTED)
     pub vehicle_chunks: RefCell<Vec<(i32, i32)>>,
+    /// The live vehicles (IsoCell.vehicles and what is around them)
+    pub vehicles: super::vehicles::VehicleWorld,
     /// The systems of zombie.globalObjects, their objects and messages
     pub global_objects: RefCell<super::exposed_global_objects::GlobalObjects>,
     /// ZomboidRadio.instance and its RecordedMedia
@@ -819,6 +821,9 @@ pub fn global(name: &str) -> Option<Imp> {
     if name == "callLuaBool" {
         return Some(super::crafting::call_lua_bool);
     }
+    if let Some(f) = super::vehicles::exposed::global(name) {
+        return Some(f);
+    }
     if let Some(method) = super::character_spawn::global(name) {
         return Some(method);
     }
@@ -1476,6 +1481,9 @@ fn location_arg(cf: &FrameRef, i: i32) -> Object {
 }
 
 fn instance_method(class: &str, name: &str) -> Option<Imp> {
+    if let Some(f) = super::vehicles::exposed::instance_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::building::instance_method(class, name) {
         return Some(f);
     }

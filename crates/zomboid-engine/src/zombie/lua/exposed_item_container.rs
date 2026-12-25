@@ -131,6 +131,8 @@ pub struct MapContainerObject {
     pub parent: Weak<MapObjectObject>,
     /// something may have changed it since the world scene got it last (`container_follow`)
     pub changed: std::cell::Cell<bool>,
+    /// `vehiclePart`
+    pub vehicle_part: RefCell<Weak<super::vehicles::part::VehiclePartObject>>,
     me: Weak<MapContainerObject>,
 }
 
@@ -141,6 +143,7 @@ impl MapContainerObject {
             lists: Default::default(),
             parent,
             changed: Default::default(),
+            vehicle_part: RefCell::new(Weak::new()),
             me: me.clone(),
         })
     }

@@ -8,6 +8,7 @@ mod desktop_climate;
 mod desktop_corpses;
 mod desktop_inventory;
 mod desktop_player;
+mod desktop_vehicles;
 mod desktop_zombie_paths;
 mod desktop_zombies;
 mod display;
@@ -6049,7 +6050,7 @@ fn run_main_with_character(
                               window: std::sync::Arc<Window>,
                               loaded: Option<menu::LoadedWorld>,
                               ui: session_ui::SessionUiSlot|
-              -> anyhow::Result<Box<dyn ApplicationHandler>> {
+              -> anyhow::Result<Box<dyn desktop_vehicles::WorldScene>> {
             let mut app = match take_prepared_world(start) {
                 Some(app) => {
                     start_phase("world scene made before the click taken over");

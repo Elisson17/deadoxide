@@ -1,0 +1,91 @@
+//! What a vehicle's containers hold when it comes into the world: zombie.vehicles.BaseVehicle.randomizeContainers.
+use super::*;
+
+/// A vehicle the session made, for the thread that has the loot tables.
+#[derive(Clone, Debug, Default)]
+pub struct VehicleLoot {
+    /// `scriptType`; with the skin's number too it is a key of `VehicleDistributions`
+    pub script_type: String,
+    pub skin: i32,
+    pub special_loot_chance: i32,
+    pub at: (i32, i32, i32),
+    /// The containers that are not explored: the part's place in the vehicle, the container's type and capacity
+    pub containers: Vec<(usize, String, i32)>,
+}
+
+/// The containers that were filled, as a save holds them.
+pub type FilledContainers = Vec<(usize, Vec<u8>)>;
+
+impl NewChunkLoot {
+    /// zombie.vehicles.BaseVehicle.randomizeContainers. NOT PORTED: `specificDistributionId`.
+    pub(crate) fn fill_vehicle(
+        &mut self,
+        v: &VehicleLoot,
+        scripts: &Scripts<'_>,
+        clock: &GameTime,
+        rand: &mut RandAbstract<java::Random>,
+    ) -> Result<FilledContainers> {
+        let all = &self.tables.picker.vehicle_distributions;
+        let of_skin = all.get(&format!("{}{}", v.script_type, v.skin));
+        let do_specific = of_skin.is_none();
+        let Some(distribution) = of_skin.or_else(|| all.get(&v.script_type)) else {
+            return Ok(Vec::new());
+        };
+        let mut draws = std::mem::replace(rand, RandAbstract::new(java::Random::new(0)));
+        let specific = &distribution.specific;
+        let room = if do_specific
+            && draws.next(100) <= v.special_loot_chance
+            && !specific.is_empty()
+        {
+            // PZArrayUtil.pickRandom
+            specific.get(draws.next(specific.len() as i32) as usize)
+        } else {
+            distribution.normal.as_ref()
+        };
+        let mut roller = LootRoller::new(
+            &self.tables.startup,
+            &self.tables.picker,
+            &self.sandbox,
+            &self.stash,
+            draws,
+        );
+        roller.game_time = clock.clone();
+        roller.world = std::mem::take(&mut self.world);
+        roller.moveables_instanced = std::mem::take(&mut self.moveables_instanced);
+        let (x, y, z) = v.at;
+        let mut result = Ok(());
+        let mut rolled = Vec::new();
+        for (part, r#type, capacity) in &v.containers {
+            let square = LootSquare {
+                x,
+                y,
+                z,
+                room: None,
+            };
+            let mut c = LootContainer::new(r#type, *capacity, Some(square));
+            if roller.rand.next(100) <= 100 {
+                result = roller.fill_container_type(room, &mut c, "");
+            }
+            rolled.push((*part, c));
+            if result.is_err() {
+                break;
+            }
+        }
+        self.world = std::mem::take(&mut roller.world);
+        self.moveables_instanced = std::mem::take(&mut roller.moveables_instanced);
+        *rand = roller.rand;
+        result.map_err(|e| anyhow!("the loot of a vehicle: {e}"))?;
+
+        let mut live = World::new(scripts, self.sandbox.clone(), 1.0, 0);
+        live.game_time = clock.clone();
+        let mut out = Vec::new();
+        for (part, c) in rolled {
+            let (raw, skipped) = container_bytes(&mut live, &c).map_err(|e| anyhow!(e))?;
+            for (item, why) in skipped {
+                self.skipped.entry(item).or_insert((0, why)).0 += 1;
+            }
+            out.push((part, raw));
+        }
+        Ok(out)
+    }
+}

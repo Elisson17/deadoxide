@@ -1,0 +1,554 @@
+//! zombie.vehicles.BaseVehicle: the keys (where a new vehicle's key lies), the locks and the ignition.
+use std::rc::Rc;
+
+use super::part::{Item, VehiclePartObject};
+use super::vehicle::{Chr, VehicleObject};
+use super::Cx;
+use crate::se::krka::kahlua::vm::object::Userdata;
+use crate::zombie::core::color::Color;
+use crate::zombie::inventory::inventory_item::InventoryItem;
+use crate::zombie::inventory::item_picker_roll::has_tag;
+use crate::zombie::lua::container_items::{have_this_key_id, inner, with_script_and_all};
+use crate::zombie::lua::exposed_doors::as_player;
+use crate::zombie::lua::exposed_inventory_item::write_item;
+use crate::zombie::lua::exposed_methods::{npe, translator_get_text};
+use crate::zombie::lua::exposer::Fail;
+use crate::zombie::lua::item_place::{
+    add_item, container_of, containing_item, do_remove_item, id_of, is_bag, item_of, read_item,
+    values_of,
+};
+
+const KEY_RING: &str = "Base.KeyRing";
+
+/// zombie.vehicles.BaseVehicle.doKeySandboxSettings
+pub fn do_key_sandbox_settings(value: i32) -> f32 {
+    match value {
+        1 => 0.0,
+        2 => 0.05,
+        3 => 0.2,
+        5 => 1.0,
+        6 => 2.0,
+        7 => 2.4,
+        _ => 0.6,
+    }
+}
+
+fn on_item(item: &Item, f: impl FnOnce(&mut InventoryItem)) -> Result<(), Fail> {
+    write_item(&item_of(item)?.place(), f)
+}
+
+/// `item.getModData().rawset("keyRing", value)`
+fn set_key_ring(item: &Item, id: Option<i32>) -> Result<(), Fail> {
+    use crate::se::krka::kahlua::j2se::kahlua_table_impl::LuaValue as L;
+    on_item(item, |i| {
+        let key = L::String("keyRing".into());
+        match id {
+            Some(id) => i
+                .table
+                .get_or_insert_with(Default::default)
+                .rawset(key, L::Number(f64::from(id))),
+            // `hasModData` or not, a null value leaves no entry
+            None => {
+                if let Some(t) = &mut i.table {
+                    t.rawset(key, L::Nil);
+                }
+            }
+        }
+    })
+}
+
+impl VehicleObject {
+    /// `keySpawnChancedD100`
+    fn key_spawn_chance_d100(&self, cx: &mut Cx) -> Result<f32, Fail> {
+        Ok(cx.sandbox_double("KeyLootNew")? as f32 * 25.0)
+    }
+    /// `Rand.Next(100) < 1.0F * keySpawnChancedD100`
+    fn key_chance(&self, cx: &mut Cx) -> Result<bool, Fail> {
+        let chance = self.key_spawn_chance_d100(cx)?;
+        Ok((cx.rand(|r| r.next(100))? as f32) < chance)
+    }
+
+    /// zombie.vehicles.BaseVehicle.keyNamerVehicle (`setOrigin` has no field in this port)
+    fn key_namer_vehicle(&self, cx: &mut Cx, item: &Item) -> Result<(), Fail> {
+        let display = with_script_and_all(cx.s, item, |i, script, _| {
+            let ring = i.full_type.ends_with(".KeyRing") || has_tag(script, "KeyRing");
+            (!ring).then(|| script.display_name.clone().unwrap_or_default())
+        })?;
+        let Some(display) = display else {
+            return Ok(());
+        };
+        let script = self.need_script()?;
+        let car = script.car_model_name.as_ref().or(script.name.as_ref());
+        let car = car.map_or("null", |c| c);
+        let display = translator_get_text(cx.s, &display, &[])?;
+        let car = translator_get_text(cx.s, &format!("IGUI_VehicleName{car}"), &[])?;
+        on_item(item, |i| i.name = Some(format!("{display} - {car}")))
+    }
+
+    /// zombie.vehicles.BaseVehicle.createVehicleKey
+    pub fn create_vehicle_key(&self, cx: &mut Cx) -> Result<Option<Item>, Fail> {
+        let Some(item) = cx.create_item("Base.CarKey")? else {
+            return Ok(None);
+        };
+        on_item(&item, |i| i.key_id = self.key_id.get())?;
+        self.key_namer_vehicle(cx, &item)?;
+        let [hue, saturation, value] = self.color.get();
+        let c = Color::hsb_to_rgb(hue, saturation * 0.5, value);
+        on_item(&item, |i| {
+            i.col = [c.r, c.g, c.b, c.a];
+            i.custom_color = true;
+        })?;
+        Ok(Some(item))
+    }
+
+    /// zombie.vehicles.BaseVehicle.tryCreateKeyRing
+    fn try_create_key_ring(&self, cx: &mut Cx) -> Result<Option<Item>, Fail> {
+        let script = self.need_script()?;
+        let special = script.special_key_ring.as_ref().filter(|l| !l.is_empty());
+        let mut ring = KEY_RING.to_string();
+        if let Some(special) = special {
+            let chance = self
+                .key_spawn_chance_d100(cx)?
+                .max(script.special_key_ring_chance as f32);
+            if (cx.rand(|r| r.next(100))? as f32) < chance {
+                // PZArrayUtil.pickRandom
+                let i = cx.rand(|r| r.next(special.len() as i32))?;
+                ring = special[i as usize].clone();
+            }
+        }
+        let Some(item) = cx.create_item(&ring)? else {
+            return Ok(None);
+        };
+        if !is_bag(&item)? {
+            return Ok(None);
+        }
+        self.key_namer_vehicle(cx, &item)?;
+        Ok(Some(item))
+    }
+
+    /// zombie.vehicles.BaseVehicle.randomlyAddNearestBuildingKeyToContainer. NOT PORTED: the building's name on the
+    /// key (KeyNamer.nameKey, which draws nothing).
+    fn randomly_add_nearest_building_key(
+        &self,
+        cx: &mut Cx,
+        container: &Rc<dyn Userdata>,
+    ) -> Result<(), Fail> {
+        if !self.key_chance(cx)? {
+            return Ok(());
+        }
+        let (x, y, _) = self.xyz();
+        let Some(near) = cx.ground().and_then(|g| g.nearest_building(x, y)) else {
+            return Ok(());
+        };
+        // tryCreateBuildingKey
+        if near.key_id == -1 {
+            return Ok(());
+        }
+        let Some(key) = cx.create_item("Base.Key1")? else {
+            return Ok(());
+        };
+        on_item(&key, |i| i.key_id = near.key_id)?;
+        if near.free_squares > 0 {
+            cx.rand(|r| r.next(near.free_squares))?;
+        }
+        add_item(cx.s, cx.t, container, &key).map(|_| ())
+    }
+
+    /// A key of this vehicle alone or on a ring with the key of the building near by, as the original hides it
+    /// (`keySpawned` set). `glovebox`: the glove box also gets the building's key when the car key lies loose.
+    fn key_to_hide(
+        &self,
+        cx: &mut Cx,
+        glovebox: Option<&Rc<dyn Userdata>>,
+    ) -> Result<Option<Item>, Fail> {
+        let Some(key) = self.create_vehicle_key(cx)? else {
+            return Ok(None);
+        };
+        self.key_spawned.set(1);
+        let ring = if self.key_chance(cx)? {
+            self.try_create_key_ring(cx)?
+        } else {
+            None
+        };
+        let Some(ring) = ring else {
+            if let Some(c) = glovebox {
+                add_item(cx.s, cx.t, c, &key)?;
+                self.randomly_add_nearest_building_key(cx, c)?;
+            }
+            return Ok(Some(key));
+        };
+        let on_ring = inner(&ring)?;
+        add_item(cx.s, cx.t, &on_ring, &key)?;
+        self.randomly_add_nearest_building_key(cx, &on_ring)?;
+        if let Some(c) = glovebox {
+            add_item(cx.s, cx.t, c, &ring)?;
+        }
+        Ok(Some(ring))
+    }
+
+    /// zombie.vehicles.BaseVehicle.addKeyToGloveBox
+    pub fn add_key_to_glove_box(&self, cx: &mut Cx) -> Result<(), Fail> {
+        if self.key_spawned.get() != 0 {
+            return Ok(());
+        }
+        let Some(glovebox) = self.part("GloveBox") else {
+            return Ok(());
+        };
+        let c: Rc<dyn Userdata> = glovebox.get_item_container().ok_or_else(npe)?;
+        self.key_to_hide(cx, Some(&c)).map(|_| ())
+    }
+
+    /// zombie.vehicles.BaseVehicle.trySpawnKey
+    pub fn try_spawn_key(&self, cx: &mut Cx, crashed: bool) -> Result<(), Fail> {
+        if self.script().is_none_or(|s| s.never_spawn_key) || self.key_spawned.get() == 1 {
+            return Ok(());
+        }
+        if cx.sandbox_bool("VehicleEasyUse")? {
+            return self.add_key_to_glove_box(cx);
+        }
+        if self.previously_entered.get()
+            || self.previously_moved.get()
+            || self.hotwired.get()
+            || self.is_burnt()
+        {
+            return Ok(());
+        }
+        let chance = self.vehicle_type(cx).map_or(70, |t| t.chance_to_spawn_key);
+        if cx.rand(|r| r.next(100))? <= chance {
+            self.add_key_to_world(cx, crashed)?;
+        }
+        Ok(())
+    }
+
+    /// zombie.vehicles.BaseVehicle.haveOneDoorUnlocked
+    fn have_one_door_unlocked(&self) -> bool {
+        self.part_list().iter().any(|part| {
+            let door = part.door.borrow();
+            let id = part.get_id().unwrap_or_default();
+            door.as_ref().is_some_and(|d| {
+                (id.contains("Left") || id.contains("Right")) && (!d.locked.get() || d.open.get())
+            })
+        })
+    }
+
+    /// zombie.vehicles.BaseVehicle.addKeyToWorld(boolean)
+    pub fn add_key_to_world(&self, cx: &mut Cx, mut crashed: bool) -> Result<(), Fail> {
+        if self.previously_entered.get()
+            || self.previously_moved.get()
+            || self.hotwired.get()
+            || self.is_burnt()
+        {
+            return Ok(());
+        }
+        if self.is_in_traffic_jam(cx) {
+            crashed = true;
+        }
+        let name = self.script_name.borrow().clone();
+        // checkIfGoodVehicleForKey, then the three names
+        if name.contains("Burnt") || name == "Trailer" || name == "TrailerAdvert" {
+            return Ok(());
+        }
+        if !name.contains("Smashed") && self.have_one_door_unlocked() {
+            if self.key_chance(cx)? {
+                self.keys_in_ignition.set(true);
+                let key = self.create_vehicle_key(cx)?;
+                *self.current_key.borrow_mut() = key.clone();
+                *self.ignition_switch.borrow_mut() = key.into_iter().collect();
+                self.key_spawned.set(1);
+                return Ok(());
+            }
+            if self.key_chance(cx)? {
+                return self.add_key_to_glove_box(cx);
+            }
+        }
+        let (x, y, z) = self.square_at();
+        if cx.square(x, y, z).is_some() {
+            let crashed = crashed || self.is_burnt() || self.is_smashed();
+            self.add_key_to_square(cx, (x, y, z), crashed)?;
+        }
+        Ok(())
+    }
+
+    /// zombie.vehicles.BaseVehicle.addKeyToSquare
+    fn add_key_to_square(
+        &self,
+        cx: &mut Cx,
+        (sx, sy, sz): (i32, i32, i32),
+        crashed: bool,
+    ) -> Result<bool, Fail> {
+        for _ in 0..3 {
+            let up = cx.rand(|r| r.next(2))? == 0;
+            for i in 0..20 {
+                let x2 = if up { sx - 10 + i } else { sx + 10 - i };
+                if self.add_key_to_square2(cx, (sx, sy, sz), x2, crashed)? {
+                    return Ok(true);
+                }
+            }
+        }
+        if !self.attempted_key_drop.get() {
+            self.attempted_key_drop.set(true);
+            if self.key_chance(cx)? {
+                for _ in 0..100 {
+                    let x = sx - 10 + cx.rand(|r| r.next(20))?;
+                    let y = sy - 10 + cx.rand(|r| r.next(20))?;
+                    let clear = |s: &super::GroundSquare| !s.solid && !s.solid_trans && !s.tree;
+                    if cx.square(x, y, sz).as_ref().is_some_and(clear) {
+                        // putKeyToWorld
+                        if let Some(item) = self.key_to_hide(cx, None)? {
+                            cx.drop_item((x, y, sz), &item)?;
+                        }
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    /// zombie.vehicles.BaseVehicle.addKeyToSquare2
+    fn add_key_to_square2(
+        &self,
+        cx: &mut Cx,
+        (_, sy, sz): (i32, i32, i32),
+        x2: i32,
+        crashed: bool,
+    ) -> Result<bool, Fail> {
+        let up = cx.rand(|r| r.next(100))? < 50;
+        for i in 0..20 {
+            let y = if up { sy - 10 + i } else { sy + 10 - i };
+            if cx.square(x2, y, sz).is_some()
+                && self.check_square_for_vehicle_key_spot(cx, (x2, y, sz), crashed)
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// zombie.vehicles.BaseVehicle.checkSquareForVehicleKeySpot. NOT PORTED: the containers and the zombies of the
+    /// square (the world scene holds them), so no key goes into one: it lies on the ground (`attemptedKeyDrop`).
+    fn check_square_for_vehicle_key_spot(
+        &self,
+        _cx: &Cx,
+        _at: (i32, i32, i32),
+        _crashed: bool,
+    ) -> bool {
+        false
+    }
+
+    // ---- locks ----
+
+    /// What canLockDoor, canUnlockDoor and canOpenDoor end with: a seat, the key, or a way in by the window.
+    fn has_way_to_lock(
+        &self,
+        cx: &mut Cx,
+        part: &Rc<VehiclePartObject>,
+        chr: &Chr,
+    ) -> Result<bool, Fail> {
+        if self.get_seat(Some(chr)) != -1 {
+            return Ok(true);
+        }
+        if self.find_key(cx, chr)?.is_some() {
+            return Ok(true);
+        }
+        let Some(window_part) = part.get_child_window() else {
+            return Ok(false);
+        };
+        if window_part.get_inventory_item().is_none() {
+            return Ok(true);
+        }
+        let window = window_part.window.borrow();
+        // VehicleWindow.isDestroyed: `part.getCondition() == 0`
+        Ok(window
+            .as_ref()
+            .is_some_and(|w| w.open.get() || window_part.condition.get() == 0))
+    }
+    /// zombie.vehicles.BaseVehicle.canLockDoor (`lock`) / canUnlockDoor
+    pub fn can_lock_door(
+        &self,
+        cx: &mut Cx,
+        part: Option<&Rc<VehiclePartObject>>,
+        chr: Option<&Chr>,
+        lock: bool,
+    ) -> Result<bool, Fail> {
+        let (Some(part), Some(chr)) = (part, chr) else {
+            return Ok(false);
+        };
+        let Some(door) = part.door.borrow().clone() else {
+            return Ok(false);
+        };
+        if door.lock_broken.get() || door.locked.get() == lock {
+            return Ok(false);
+        }
+        self.has_way_to_lock(cx, part, chr)
+    }
+    /// zombie.vehicles.BaseVehicle.canOpenDoor
+    pub fn can_open_door(
+        &self,
+        cx: &mut Cx,
+        part: Option<&Rc<VehiclePartObject>>,
+        chr: Option<&Chr>,
+    ) -> Result<bool, Fail> {
+        let (Some(part), Some(chr)) = (part, chr) else {
+            return Ok(false);
+        };
+        let Some(door) = part.door.borrow().clone() else {
+            return Ok(false);
+        };
+        if door.lock_broken.get() {
+            return Ok(false);
+        }
+        if !door.locked.get() {
+            return Ok(true);
+        }
+        self.has_way_to_lock(cx, part, chr)
+    }
+    /// zombie.vehicles.BaseVehicle.toggleLockedDoor
+    pub fn toggle_locked_door(
+        &self,
+        cx: &mut Cx,
+        part: Option<&Rc<VehiclePartObject>>,
+        chr: Option<&Chr>,
+        locked: bool,
+    ) -> Result<(), Fail> {
+        if self.can_lock_door(cx, part, chr, locked)? {
+            if let Some(d) = part.and_then(|p| p.door.borrow().clone()) {
+                d.locked.set(locked);
+            }
+        }
+        Ok(())
+    }
+    fn trunk_door(&self) -> Option<Rc<super::part::VehicleDoor>> {
+        let trunk = self.part("TrunkDoor").or_else(|| self.part("DoorRear"))?;
+        trunk.get_inventory_item()?;
+        let door = trunk.door.borrow().clone();
+        door
+    }
+    pub fn is_trunk_locked(&self) -> bool {
+        self.trunk_door().is_some_and(|d| d.locked.get())
+    }
+    pub fn set_trunk_locked(&self, locked: bool) {
+        if let Some(d) = self.trunk_door() {
+            d.locked.set(locked);
+        }
+    }
+    /// zombie.vehicles.BaseVehicle.areAllDoorsLocked
+    pub fn are_all_doors_locked(&self) -> bool {
+        !self.any_seat_door(false)
+    }
+    pub fn is_any_door_locked(&self) -> bool {
+        self.any_seat_door(true)
+    }
+    fn any_seat_door(&self, locked: bool) -> bool {
+        (0..self.get_max_passengers()).any(|seat| {
+            let door = self.get_passenger_door(seat);
+            let door = door.and_then(|p| p.door.borrow().clone());
+            door.is_some_and(|d| d.locked.get() == locked)
+        })
+    }
+
+    // ---- ignition ----
+
+    /// `chr.getInventory().haveThisKeyId(getKeyId())`
+    pub fn find_key(&self, cx: &Cx, chr: &Chr) -> Result<Option<Item>, Fail> {
+        let inventory: Rc<dyn Userdata> = as_player(chr)?.inventory.clone();
+        have_this_key_id(cx.s, &inventory, self.key_id.get())
+    }
+    pub fn is_keys_in_ignition(&self) -> bool {
+        !self.ignition_switch.borrow().is_empty()
+    }
+    pub fn set_alarmed(&self, alarmed: bool) {
+        self.alarmed.set(alarmed);
+        if alarmed {
+            self.previously_entered.set(false);
+        }
+    }
+
+    /// zombie.vehicles.BaseVehicle.setKeysInIgnition
+    pub fn set_keys_in_ignition(&self, cx: &mut Cx, on: bool) -> Result<(), Fail> {
+        let Some(driver) = self.get_driver() else {
+            return Ok(());
+        };
+        self.set_alarmed(false);
+        if self.hotwired.get() {
+            return Ok(());
+        }
+        if on && !self.is_keys_in_ignition() {
+            if let Some(key) = self.find_key(cx, &driver)? {
+                let mut container_id = -1;
+                let held = container_of(item_of(&key)?)?;
+                if let Some(c) = &held {
+                    let ring = containing_item(c)?;
+                    let ring = match ring {
+                        Some(r) if is_bag(&r)? && is_key_ring(cx, &r)? => Some(id_of(&r)?),
+                        _ => None,
+                    };
+                    set_key_ring(&key, ring)?;
+                    container_id = ring.unwrap_or(-1);
+                }
+                self.keys_in_ignition.set(true);
+                if let Some(c) = &held {
+                    do_remove_item(c, &key)?;
+                }
+                self.ignition_switch.borrow_mut().push(key);
+                self.keys_container_id.set(container_id);
+            }
+        }
+        if !on && self.is_keys_in_ignition() {
+            if self.current_key.borrow().is_none() {
+                // the key made here only fills `currentKey`, which goes null below
+                let made = self.create_vehicle_key(cx)?;
+                *self.current_key.borrow_mut() = made;
+            }
+            let key = self.ignition_switch.borrow()[0].clone();
+            let mut container: Rc<dyn Userdata> = as_player(&driver)?.inventory.clone();
+            if self.keys_container_id.get() != -1 {
+                if let Some(ring) = item_with_id(&container, self.keys_container_id.get())? {
+                    container = inner(&ring)?;
+                    set_key_ring(&key, Some(id_of(&ring)?))?;
+                }
+            }
+            add_item(cx.s, cx.t, &container, &key)?;
+            self.ignition_switch.borrow_mut().clear();
+            *self.current_key.borrow_mut() = None;
+            self.keys_in_ignition.set(false);
+        }
+        Ok(())
+    }
+
+    /// zombie.vehicles.BaseVehicle.tryHotwire
+    pub fn try_hotwire(&self, cx: &mut Cx, electricity_level: i32) -> Result<(), Fail> {
+        let quality = (100 - self.engine.quality.get()).max(5).min(50);
+        let chance = quality + electricity_level * 4;
+        let mut sound = "VehicleHotwireFail";
+        if cx.rand(|r| r.next(100))? <= 11 - electricity_level && self.alarmed.get() {
+            self.trigger_alarm(cx)?;
+        }
+        if cx.rand(|r| r.next(100))? <= chance {
+            self.hotwired.set(true);
+            sound = "VehicleHotwireSuccess";
+        } else if cx.rand(|r| r.next(100))? <= 10 - electricity_level {
+            self.hotwired_broken.set(true);
+        }
+        if self.get_driver().is_some() {
+            self.play_sound(cx, sound);
+        }
+        Ok(())
+    }
+}
+
+fn is_key_ring(cx: &Cx, item: &Item) -> Result<bool, Fail> {
+    with_script_and_all(cx.s, item, |i, script, _| {
+        has_tag(script, "KeyRing") || i.full_type.rsplit('.').next() == Some("KeyRing")
+    })
+}
+
+/// zombie.inventory.ItemContainer.getItemWithID: only the container's own items
+fn item_with_id(c: &Rc<dyn Userdata>, id: i32) -> Result<Option<Item>, Fail> {
+    for item in values_of(c)? {
+        if read_item(&item, |i| Ok(i.id == id))? {
+            return Ok(Some(item));
+        }
+    }
+    Ok(None)
+}

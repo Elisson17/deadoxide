@@ -9,6 +9,7 @@
 //! No GPU resources or game window handles cross this channel. The render-side
 //! scene remains fully usable for movement, doors and collision while jobs run.
 
+use crate::new_chunk_loot::vehicles::{FilledContainers, VehicleLoot};
 use crate::new_chunk_loot::NewChunkLoot;
 use crate::scene::metal_barricade::{DoorMetalTarget, MetalBarricadeMutation};
 use crate::scene::{
@@ -68,6 +69,11 @@ enum Command {
     /// The game's time, for the loot of the chunks made from now on.
     Clock {
         clock: Box<GameTime>,
+    },
+    /// The loot of a vehicle the session made.
+    VehicleLoot {
+        loot: Box<VehicleLoot>,
+        reply: Sender<FilledContainers>,
     },
     SaveChanged {
         reply: Sender<Result<usize, String>>,
@@ -356,6 +362,16 @@ impl AsyncWorldStreamer {
         self.sender
             .send(Command::Object(r))
             .map_err(|e| format!("world streaming thread stopped: {e}"))
+    }
+
+    /// What a new vehicle's containers hold, drawn on the thread that has the loot tables.
+    pub fn vehicle_loot(&self, loot: VehicleLoot) -> Result<Receiver<FilledContainers>, String> {
+        let (reply, answer) = std::sync::mpsc::channel();
+        let loot = Box::new(loot);
+        self.sender
+            .send(Command::VehicleLoot { loot, reply })
+            .map_err(|e| format!("world streaming thread stopped: {e}"))?;
+        Ok(answer)
     }
 
     /// A corpse for the scene that owns the chunks, published like the other changes.
@@ -808,6 +824,8 @@ fn handle_command(
                 true
             }
         },
+        // answered by `fill_corpse`
+        Command::VehicleLoot { .. } => true,
         Command::Corpse(drop) => match scene.add_corpse_unrebuilt(&drop) {
             Ok(()) => publish(scene, cache, tx, StreamReport::default(), false),
             Err(e) => {
@@ -940,6 +958,16 @@ impl Filler {
 
 /// The loot of a corpse Lua looks into; `Command::Object` then marks it explored and shows it.
 fn fill_corpse(filler: &mut Option<Filler>, scene: &mut Scene, cmd: &Command) {
+    if let Command::VehicleLoot { loot, reply } = cmd {
+        // without tables the answer is empty: the containers stay as the vehicle's script made them
+        let filled = filler.as_mut().and_then(|f| {
+            f.load_tables();
+            let made = scene.fill_vehicle(loot, f.loot.as_mut()?, &f.clock);
+            made.inspect_err(|e| log::error!("{e:#}")).ok()
+        });
+        let _ = reply.send(filled.unwrap_or_default());
+        return;
+    }
     let Command::Object(WorldRequest::FillCorpse { at, place }) = cmd else {
         return;
     };

@@ -99,6 +99,26 @@ impl Scene {
         Ok(())
     }
 
+    /// The loot of a new vehicle's containers, drawn from the save's tables.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn fill_vehicle(
+        &mut self,
+        v: &crate::new_chunk_loot::vehicles::VehicleLoot,
+        loot: &mut crate::new_chunk_loot::NewChunkLoot,
+        clock: &zomboid_engine::zombie::game_time::GameTime,
+    ) -> anyhow::Result<crate::new_chunk_loot::vehicles::FilledContainers> {
+        let st = self.state.as_mut();
+        let stream = st
+            .and_then(|s| s.stream.as_mut())
+            .ok_or_else(|| anyhow::anyhow!("no save for the loot"))?;
+        let sv = stream
+            .save
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("no save for the loot"))?;
+        let scripts = Scripts::from_dictionary(&sv.scripts, &sv.dictionary);
+        loot.fill_vehicle(v, &scripts, clock, &mut stream.rand)
+    }
+
     /// `new IsoDeadBody(died)`: `sq.getStaticMovingObjects().add(this)`. Without a save there is no dictionary to make the
     /// clothes with, and the corpse is naked.
     pub fn add_corpse_unrebuilt(&mut self, drop: &CorpseDrop) -> Result<(), String> {

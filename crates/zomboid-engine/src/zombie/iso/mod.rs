@@ -5,6 +5,7 @@ pub mod building_def;
 pub mod building_id;
 pub mod catalog;
 pub mod cell_loader;
+pub mod chunk_physics;
 pub mod chunk_save;
 pub mod chunk_save_writer;
 pub mod container_overlays;

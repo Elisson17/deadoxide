@@ -8,4 +8,5 @@ pub mod object_alpha;
 pub mod scene;
 pub mod sim;
 pub mod ui_raster;
+pub mod vehicle_ground;
 pub mod world_inventory;

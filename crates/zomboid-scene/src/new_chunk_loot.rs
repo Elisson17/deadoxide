@@ -6,6 +6,8 @@
 //! What stays different from the original: see `item_picker_roll::native` (items left out), the radio presets (the
 //! channels of ZomboidRadio are not known here), the maps of the stashes, and the stories, which are picked and not run.
 //! A freezer stays unexplored and empty: the game fills it from the Lua UI when the player looks into it.
+pub mod vehicles;
+
 use anyhow::{anyhow, Result};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;

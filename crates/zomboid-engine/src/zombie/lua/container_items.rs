@@ -53,7 +53,7 @@ fn or_nil(o: Option<Value>) -> Object {
     o.map_or(Object::Nil, Object::Userdata)
 }
 
-fn inner(bag: &Value) -> Result<Value, Fail> {
+pub(super) fn inner(bag: &Value) -> Result<Value, Fail> {
     Ok(item_of(bag)?.bag_container(bag))
 }
 
@@ -585,7 +585,7 @@ fn number_of_item(
 }
 
 /// zombie.inventory.ItemContainer.haveThisKeyId: a key, or the key a key ring holds.
-fn have_this_key_id(s: &Rc<JavaStatics>, c: &Value, key_id: i32) -> Result<Option<Value>, Fail> {
+pub(super) fn have_this_key_id(s: &Rc<JavaStatics>, c: &Value, key_id: i32) -> Result<Option<Value>, Fail> {
     for u in values_of(c)? {
         let key = read_item(&u, |i| {
             Ok(matches!(i.kind, ItemKind::Key(_)).then_some(i.key_id))
