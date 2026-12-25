@@ -49,7 +49,27 @@ local function go(kind, id, what)
         return left
     end)
 end
-go("Base.SmokeBombRemote", 71, IsoFlagType.smoke)
-go("Base.FlameTrapRemote", 72, IsoFlagType.burning)
+-- fourteen of each: every square in reach is taken, so the list no longer depends on the draws
+local function reach(kind, id, what)
+    for i = 1, 14 do
+        trap(kind, id + i)
+        IsoTrap.triggerRemote(p, id + i, 5)
+    end
+    -- placing one more clears the flag of its square and of the eight around it, which only the last draw decided
+    trap(kind, id + 15)
+    local out = {}
+    local c = p:getCurrentSquare()
+    for dy = -9, 9 do for dx = -9, 9 do
+        local s = getCell():getGridSquare(c:getX() + dx, c:getY() + dy, c:getZ())
+        if s and s:has(what) then out[#out + 1] = dx .. "," .. dy end
+    end end
+    return table.concat(out, " ")
+end
+try("fire reaches", function() return reach("Base.FlameTrapRemote", 100, IsoFlagType.burning) end)
 go("Base.PipeBombRemote", 73, IsoFlagType.burning)
+for dy = -9, 9 do for dx = -9, 9 do
+    local s = getCell():getGridSquare(p:getX() + dx, p:getY() + dy, p:getZ())
+    if s then s:stopFire() end
+end end
+try("smoke reaches", function() return reach("Base.SmokeBombRemote", 200, IsoFlagType.smoke) end)
 luaticksDone = true

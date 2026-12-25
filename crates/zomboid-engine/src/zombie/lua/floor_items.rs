@@ -23,6 +23,7 @@ use super::world_init_host::ChunkTables;
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
 use crate::se::krka::kahlua::vm::object::{Object, Userdata};
+use crate::zombie::characters::iso_zombie_thump::recalc_all_with_neighbours;
 use crate::zombie::inventory::inventory_item::{InventoryItem, ItemKind};
 use crate::zombie::inventory::inventory_item_factory::InventoryItemFactory;
 use crate::zombie::iso::chunk_save::{ClassSave, ObjectSave, WorldInventorySave};
@@ -236,8 +237,27 @@ fn give_back(
     Ok(())
 }
 
-/// `objects.remove(obj)` of a ground object; -1 when the square does not hold it.
+/// `objects.remove(obj)`, and the end of zombie.iso.IsoGridSquare.RemoveTileObject for what is not a ground object:
+/// RecalcAllWithNeighbours(true). -1 when the square does not hold it.
 pub(super) fn remove_floor_object(
+    s: &Rc<JavaStatics>,
+    q: &GridSquareObject,
+    obj: &Rc<dyn Userdata>,
+) -> Result<i32, Fail> {
+    let index = remove_from_square(s, q, obj)?;
+    if index != -1 && obj.class().name != WORLD_OBJECT {
+        super::exposed_sprites::with_sprites(s, |t| {
+            let grid = s.state.world_grid.borrow().clone().ok_or_else(npe)?;
+            let grid = &mut *grid.borrow_mut();
+            recalc_all_with_neighbours(grid, (q.x, q.y, q.z), &t.sprites, &t.alias);
+            Ok(())
+        })?;
+    }
+    Ok(index)
+}
+
+/// zombie.iso.IsoObject.removeFromSquare: the square's properties stay as they are.
+pub(super) fn remove_from_square(
     s: &Rc<JavaStatics>,
     q: &GridSquareObject,
     obj: &Rc<dyn Userdata>,
@@ -284,14 +304,6 @@ pub(super) fn remove_floor_object(
     };
     if !ground {
         super::exposed_doors::request(s, WorldRequest::RemoveObject { at, index });
-        super::exposed_sprites::with_sprites(s, |t| {
-            let grid = s.state.world_grid.borrow().clone().ok_or_else(npe)?;
-            let mut grid = grid.borrow_mut();
-            grid.square_mut(at)
-                .ok_or_else(npe)?
-                .recalc_properties(&t.sprites);
-            Ok(())
-        })?;
     }
     list.0.borrow_mut().remove(index);
     super::building::renumber(&list, index);

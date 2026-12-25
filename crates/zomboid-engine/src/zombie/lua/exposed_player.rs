@@ -488,6 +488,31 @@ impl GridSquareObject {
         });
         asked.collect()
     }
+    /// An IsoFire came to the square at `index`: the other objects stay the Lua values they were.
+    pub(super) fn fire_added(&self, index: usize) {
+        let list = self.objects.borrow().clone();
+        let Some(list) = list else { return };
+        let at = (self.x, self.y, self.z);
+        let class = class_named("zombie.iso.objects.IsoFire");
+        let fire = Object::Userdata(MapObjectObject::new(at, index, class));
+        let index = index.min(list.0.borrow().len());
+        list.0.borrow_mut().insert(index, fire);
+        super::building::renumber(&list, index);
+    }
+    /// The object at `index` left the square: the others stay the Lua values they were.
+    pub(super) fn object_removed(&self, index: usize) {
+        let list = self.objects.borrow().clone();
+        let Some(list) = list else { return };
+        if index >= list.0.borrow().len() {
+            return;
+        }
+        if let Object::Userdata(u) = list.0.borrow_mut().remove(index) {
+            if let Some(m) = u.as_any().downcast_ref::<MapObjectObject>() {
+                m.index.set(usize::MAX);
+            }
+        }
+        super::building::renumber(&list, index);
+    }
     /// The square's chunk was replaced: `objects` is read again from the new one.
     pub fn forget_objects(&self) {
         *self.objects.borrow_mut() = None;

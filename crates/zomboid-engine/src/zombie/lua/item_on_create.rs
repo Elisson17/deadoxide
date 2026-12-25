@@ -78,6 +78,7 @@ pub(super) fn initialise_item(
         None => {
             if let Some(f) = function_object(s, &name)? {
                 call_void(t, &f, &[Object::Userdata(u.clone())])?;
+                super::exposed_inventory_item::flush_mod_data(s)?;
             }
         }
     }

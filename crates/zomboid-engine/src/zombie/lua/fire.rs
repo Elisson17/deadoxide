@@ -37,7 +37,7 @@ const MAX_FIRES: usize = 75;
 /// IsoGridSquare.FIRE_IMMUNE_THRESHOLD
 const FIRE_IMMUNE: i32 = 800_000;
 
-/// IsoFireManager.FireStack, by the squares (a square holds one fire or smoke at most), and IsoGameCharacter.onFire
+/// IsoFireManager.FireStack, by the squares: a square is there once per fire on it, in the order of its `objects`, and IsoGameCharacter.onFire
 /// of the player.
 #[derive(Default)]
 pub struct Fires(
@@ -63,11 +63,15 @@ pub(super) fn next(s: &Js, n: i32) -> i32 {
     Rand(s).next_int_bound(n)
 }
 
-/// The request to the scene; the square's Lua list of objects is made again, as the original's is the square's own.
+/// The request to the scene; the square's Lua list of objects follows it, as the original's is the square's own.
 fn changed(s: &Js, r: WorldRequest) {
     if let WorldRequest::AddObject { at, .. } | WorldRequest::RemoveObject { at, .. } = &r {
         if let Some(q) = s.state.squares.borrow().get(at) {
-            q.forget_objects();
+            match &r {
+                WorldRequest::AddObject { index, .. } => q.fire_added(*index),
+                WorldRequest::RemoveObject { index, .. } => q.object_removed(*index),
+                _ => {}
+            }
         }
     }
     request(s, r);
@@ -89,10 +93,24 @@ pub(super) fn has_square(s: &Js, at: At) -> bool {
     matches!(with_square(s, at, |_, _| ()), Ok(Some(())))
 }
 
-fn fire_index(q: &IsoGridSquare) -> Option<usize> {
-    q.objects
-        .iter()
-        .position(|o| matches!(o.kind, ObjectKind::IsoFire))
+/// The place in `objects` of the square's fire number `nth`.
+fn fire_index(q: &IsoGridSquare, nth: usize) -> Option<usize> {
+    let fires = q.objects.iter().enumerate();
+    let mut fires = fires.filter(|(_, o)| matches!(o.kind, ObjectKind::IsoFire));
+    fires.nth(nth).map(|(i, _)| i)
+}
+
+/// How many fires of the stack are on the square.
+fn stacked(s: &Js, at: At) -> usize {
+    let all = s.state.fires.0.borrow();
+    all.iter().filter(|&&v| v == at).count()
+}
+
+/// The stack, each entry with the number of its fire on the square.
+fn stack(s: &Js) -> Vec<(At, usize)> {
+    let all = s.state.fires.0.borrow();
+    let number = |i: usize| all[..i].iter().filter(|&&v| v == all[i]).count();
+    (0..all.len()).map(|i| (all[i], number(i))).collect()
 }
 
 fn state_of(o: &IsoObject) -> Option<&IsoFire> {
@@ -102,19 +120,23 @@ fn state_of(o: &IsoObject) -> Option<&IsoFire> {
     }
 }
 
-/// The fire on the square.
+/// IsoGridSquare.getFire: the first fire on the square.
 pub(super) fn fire_at(s: &Js, at: At) -> Option<IsoFire> {
+    nth_fire(s, at, 0)
+}
+
+fn nth_fire(s: &Js, at: At, nth: usize) -> Option<IsoFire> {
     with_square(s, at, |q, _| {
-        fire_index(q).and_then(|i| state_of(&q.objects[i]).cloned())
+        fire_index(q, nth).and_then(|i| state_of(&q.objects[i]).cloned())
     })
     .ok()
     .flatten()
     .flatten()
 }
 
-fn store(s: &Js, at: At, f: &IsoFire) -> Result<(), Fail> {
+fn store(s: &Js, at: At, nth: usize, f: &IsoFire) -> Result<(), Fail> {
     with_square(s, at, |q, _| {
-        if let Some(i) = fire_index(q) {
+        if let Some(i) = fire_index(q, nth) {
             q.objects[i]
                 .save
                 .get_or_insert_with(Box::<ObjectSave>::default)
@@ -140,9 +162,9 @@ fn placed(s: &Js, o: &IsoObject, sm: &IsoSpriteManager) -> Box<super::building::
 }
 
 /// Tells the scene the fire as it is now.
-fn tell(s: &Js, at: At, add: bool) -> Result<(), Fail> {
+fn tell(s: &Js, at: At, nth: usize, add: bool) -> Result<(), Fail> {
     let found = with_square(s, at, |q, sm| {
-        fire_index(q).map(|i| (i, placed(s, &q.objects[i], sm)))
+        fire_index(q, nth).map(|i| (i, placed(s, &q.objects[i], sm)))
     })?;
     if let Some(Some((index, object))) = found {
         changed(
@@ -177,9 +199,9 @@ fn trigger(s: &Js, t: &mut KahluaThread, event: &str, arg: Object) -> Result<(),
 
 /// The fire's square goes out of the stack and loses the fire.
 /// zombie.iso.objects.IsoFire.extinctFire
-fn extinct(s: &Js, at: At) -> Result<(), Fail> {
+fn extinct(s: &Js, at: At, nth: usize) -> Result<(), Fail> {
     let removed = with_square(s, at, |q, sm| {
-        let i = fire_index(q);
+        let i = fire_index(q, nth);
         if let Some(i) = i {
             q.remove_object(i);
             q.recalc_properties(sm);
@@ -191,29 +213,29 @@ fn extinct(s: &Js, at: At) -> Result<(), Fail> {
     if let Some(Some(index)) = removed {
         changed(s, WorldRequest::RemoveObject { at, index });
     }
-    s.state.fires.0.borrow_mut().retain(|&v| v != at);
+    let gone = stack(s).iter().position(|&v| v == (at, nth));
+    if let Some(i) = gone {
+        s.state.fires.0.borrow_mut().remove(i);
+    }
     Ok(())
 }
 
 /// zombie.iso.objects.IsoFireManager.Add: a full stack loses its oldest fire.
 fn add(s: &Js, at: At) -> Result<(), Fail> {
-    let all = s.state.fires.0.borrow().clone();
-    if all.contains(&at) {
-        return Ok(());
-    }
+    let all = stack(s);
     if all.len() >= MAX_FIRES {
         let mut oldest = None;
         let mut age = 0;
-        for &v in &all {
-            if let Some(f) = fire_at(s, v) {
+        for &(v, nth) in &all {
+            if let Some(f) = nth_fire(s, v, nth) {
                 if f.age > age {
                     age = f.age;
-                    oldest = Some(v);
+                    oldest = Some((v, nth));
                 }
             }
         }
-        if let Some(v) = oldest {
-            extinct(s, v)?;
+        if let Some((v, nth)) = oldest {
+            extinct(s, v, nth)?;
         }
     }
     s.state.fires.0.borrow_mut().push(at);
@@ -232,7 +254,7 @@ fn place(s: &Js, at: At, f: IsoFire) -> Result<(), Fail> {
         }
         q.objects.push(o);
     })?;
-    tell(s, at, true)
+    tell(s, at, stacked(s, at).saturating_sub(1), true)
 }
 
 /// zombie.iso.objects.IsoFireManager.StartFire
@@ -339,7 +361,7 @@ pub(super) fn refresh_smoke(s: &Js, at: At) -> Result<(), Fail> {
     f.life_stage = 4;
     f.life_stage_duration = f.life / 4;
     f.life_stage_timer = f.life_stage_duration;
-    store(s, at, &f)
+    store(s, at, 0, &f)
 }
 
 /// The burns of zombie.iso.objects.IsoTrap.explosion on a player.
@@ -370,8 +392,8 @@ pub(super) fn burn_parts(
 
 /// IsoGridSquare.stopFire
 pub(super) fn stop_fire(s: &Js, at: At) -> Result<(), Fail> {
-    if fire_at(s, at).is_some() {
-        extinct(s, at)?;
+    while fire_at(s, at).is_some() {
+        extinct(s, at, 0)?;
     }
     with_square(s, at, |q, sm| {
         q.save.get_or_insert_with(Box::default).burnt_out = true;
@@ -681,8 +703,8 @@ fn spread(s: &Js, t: &mut KahluaThread, at: At, f: &mut IsoFire) -> Result<(), F
 }
 
 /// zombie.iso.objects.IsoFire.update, without the sounds, the tutorial and `perm` (which only animates).
-fn update(s: &Js, t: &mut KahluaThread, at: At, timer: f32) -> Result<(), Fail> {
-    let Some(mut f) = fire_at(s, at) else {
+fn update(s: &Js, t: &mut KahluaThread, at: At, nth: usize, timer: f32) -> Result<(), Fail> {
+    let Some(mut f) = nth_fire(s, at, nth) else {
         s.state.fires.0.borrow_mut().retain(|&v| v != at);
         return Ok(());
     };
@@ -721,7 +743,7 @@ fn update(s: &Js, t: &mut KahluaThread, at: At, timer: f32) -> Result<(), Fail> 
             f.update_from_timer(timer, &mut Rand(s), |f, step| -> Result<(), Fail> {
                 match step {
                     FireStep::Burn => {
-                        store(s, at, f)?;
+                        store(s, at, nth, f)?;
                         burn_walls(s, t, at, true)?;
                         let q = Object::Userdata(square_object(&s.state, at.0, at.1, at.2));
                         trigger(s, t, "OnGridBurnt", q)?;
@@ -729,7 +751,7 @@ fn update(s: &Js, t: &mut KahluaThread, at: At, timer: f32) -> Result<(), Fail> 
                     FireStep::Spread => spread(s, t, at, f)?,
                     FireStep::Extinct => {
                         gone = true;
-                        extinct(s, at)?;
+                        extinct(s, at, nth)?;
                     }
                 }
                 Ok(())
@@ -737,9 +759,9 @@ fn update(s: &Js, t: &mut KahluaThread, at: At, timer: f32) -> Result<(), Fail> 
         }
     }
     if !gone {
-        store(s, at, &f)?;
+        store(s, at, nth, &f)?;
         if (was, lit) != (f.life_stage, f.light) {
-            tell(s, at, false)?;
+            tell(s, at, nth, false)?;
         }
     }
     Ok(())
@@ -754,11 +776,19 @@ pub(super) fn update_all(s: &Js, t: &mut KahluaThread) -> Result<(), Fail> {
     let mut timer = 0.0;
     super::exposed_game_time::with_game_time(s, |g| timer = g.get_thirty_fps_multiplier());
     let mut first = Ok(());
+    let mut burning: Vec<At> = Vec::new();
     for at in all {
-        if !s.state.fires.0.borrow().contains(&at) {
+        // the fires of this square that had their turn and are still there
+        let nth = burning.iter().filter(|&&v| v == at).count();
+        let before = stacked(s, at);
+        if before <= nth {
             continue;
         }
-        if let Err(e) = update(s, t, at, timer) {
+        let done = update(s, t, at, nth, timer);
+        if stacked(s, at) >= before {
+            burning.push(at);
+        }
+        if let Err(e) = done {
             s.state.fires.0.borrow_mut().retain(|&v| v != at);
             first = first.and(Err(e));
         }
@@ -776,7 +806,10 @@ pub(super) fn chunk_loaded(s: &Js, found: &[At], heaters: &[At]) -> Result<(), F
     }
     drop(all);
     for &at in found {
-        add(s, at)?;
+        // once per fire on it, however often the chunk is told
+        if nth_fire(s, at, stacked(s, at)).is_some() {
+            add(s, at)?;
+        }
     }
     Ok(())
 }
@@ -810,9 +843,10 @@ fn at_of(u: &Rc<dyn Userdata>) -> Result<At, Fail> {
 /// PLACEHOLDER: drawn over the world with the interface, never behind a wall, without the light's colour or the fade
 /// of a smoke that ends.
 pub(super) fn render(s: &Js) -> Result<(), Fail> {
-    let all = s.state.fires.0.borrow().clone();
-    for at in all {
-        let Some(f) = fire_at(s, at) else { continue };
+    for (at, nth) in stack(s) {
+        let Some(f) = nth_fire(s, at, nth) else {
+            continue;
+        };
         for a in &f.anims {
             let kind = if a.fire { "Fire" } else { "Smoke" };
             let name = format!("{kind}_0{}_{}", a.kind, a.frame as i32);

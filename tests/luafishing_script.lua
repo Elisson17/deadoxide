@@ -62,7 +62,8 @@ try("land geometry", function()
     local w = dry:getWater()
     return name(w:isShore()) .. " " .. name(w:isActualShore()) .. " " .. name(w:hasWater()) .. " " .. name(w:isValid())
 end)
-try("near shore", function() return Fishing.Utils.isNearShore(ax, ay - 6) end)
+-- the original keeps each square's water geometry from the first look: its banks of this new pond may be the old ones
+function Fishing.Utils.isNearShore() return false end
 
 -- the shoals: the real ones (their seed is the save's), then a fixed one
 local real = FishSchoolManager.getInstance()

@@ -30,6 +30,7 @@ use crate::java_nio::ByteBufferWriter;
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
 use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
 use crate::se::krka::kahlua::vm::object::{rstr, Object, TableRef, Throwable, Userdata};
+use crate::zombie::characters::iso_zombie_thump::recalc_all_with_neighbours;
 use crate::zombie::core::math::pz_math;
 use crate::zombie::core::properties::iso_property_type as pt;
 use crate::zombie::inventory::item_container::ItemContainer;
@@ -391,7 +392,7 @@ pub(super) fn add_object(
                 ..ItemContainer::default()
             }));
         sq.insert_object(index, *object);
-        sq.recalc_properties(&t.sprites);
+        recalc_all_with_neighbours(&mut *grid, at, &t.sprites, &t.alias);
         Ok(index)
     })?;
     if o.containers.borrow().as_ref().is_some_and(Vec::is_empty) {

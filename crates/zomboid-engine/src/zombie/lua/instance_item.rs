@@ -83,7 +83,7 @@ pub(super) fn instance_session_item(
         }
         return Ok(made);
     }
-    let (made, id, model_index) = instance_drawn(s, t, item_type)?;
+    let (made, id, model_index) = instance_drawn(s, t, item_type, true)?;
     let Object::Userdata(u) = &made else {
         return Ok(made);
     };
@@ -103,7 +103,11 @@ pub(super) fn instance_session_item(
     } else {
         return Ok(made);
     };
+    let deferred = any.is::<InstancedItemObject>();
     let Ok(Some(mut real)) = create_item_seeded(s, t, full_type, id) else {
+        if deferred {
+            lua_on_create(s, t, full_type, &made)?;
+        }
         return Ok(made);
     };
     real.id = id;
@@ -112,7 +116,30 @@ pub(super) fn instance_session_item(
     if visual.is_some() {
         real.visual = visual;
     }
-    Ok(Object::Userdata(loose_item(real)?))
+    let real = Object::Userdata(loose_item(real)?);
+    if deferred {
+        lua_on_create(s, t, full_type, &real)?;
+    }
+    Ok(real)
+}
+
+/// InventoryItem.initialiseItem of a script whose OnCreate is a function of the game's Lua. For an item of the session
+/// it runs on the item itself, after the id's draw (the original draws the id last).
+fn lua_on_create(
+    s: &Rc<JavaStatics>,
+    t: &mut KahluaThread,
+    full_type: &str,
+    item: &Object,
+) -> Result<(), Fail> {
+    let client = s.state.client.borrow().clone().ok_or_else(npe)?;
+    let script = get_item(&client, full_type).and_then(|i| client.item(i));
+    let name = script.and_then(|v| script_str(v, "luaCreate").map(java::trim));
+    if let Some(name) = name.filter(|n| !n.starts_with("ItemCodeOnCreate.")) {
+        if let Some(f) = super::container_items::function_object(s, name)? {
+            super::exposed_ui::call_void(t, &f, std::slice::from_ref(item))?;
+        }
+    }
+    Ok(())
 }
 
 /// The ported methods of an `InstancedItemObject`.
@@ -244,7 +271,7 @@ pub(super) fn instance_item(
     t: &mut KahluaThread,
     item_type: &str,
 ) -> Result<Object, Fail> {
-    instance_drawn(s, t, item_type).map(|(item, _, _)| item)
+    instance_drawn(s, t, item_type, false).map(|(item, _, _)| item)
 }
 
 /// `instance_item`, with the id and the `modelIndex` drawn for the item.
@@ -252,6 +279,7 @@ fn instance_drawn(
     s: &Rc<JavaStatics>,
     t: &mut KahluaThread,
     item_type: &str,
+    session: bool,
 ) -> Result<(Object, i32, i32), Fail> {
     let client = s.state.client.borrow().clone();
     let client = client.ok_or_else(|| not_ported("instanceItem without a client startup"))?;
@@ -418,10 +446,8 @@ fn instance_drawn(
         (item.clone(), Some(item))
     };
     let item = Object::Userdata(item);
-    if let Some(name) = lua_create.filter(|n| !n.starts_with("ItemCodeOnCreate.")) {
-        if let Some(f) = super::container_items::function_object(s, name)? {
-            super::exposed_ui::call_void(t, &f, std::slice::from_ref(&item))?;
-        }
+    if !session || garment {
+        lua_on_create(s, t, &script.full_name(), &item)?;
     }
     env.id_draws(&mut d, None, &mut *client.rand_standard.borrow_mut());
     if let Some(i) = id {

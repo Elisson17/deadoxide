@@ -179,7 +179,7 @@ impl WorldStreamer {
                 st.load_grid_square.push_back(c);
             } else {
                 host.do_load_gridsquare(chunk);
-                chunk.loaded = true;
+                chunk.mark_loaded();
             }
         }
     }

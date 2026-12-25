@@ -522,7 +522,7 @@ fn remove(s: &Js, trap: &Rc<Trap>) -> Result<(), Fail> {
     let q = square_object(&s.state, at.0, at.1, at.2);
     let q = q.as_any().downcast_ref::<GridSquareObject>();
     let u: Value = trap.object.clone();
-    super::floor_items::remove_floor_object(s, q.ok_or_else(npe)?, &u)?;
+    super::floor_items::remove_from_square(s, q.ok_or_else(npe)?, &u)?;
     Ok(())
 }
 

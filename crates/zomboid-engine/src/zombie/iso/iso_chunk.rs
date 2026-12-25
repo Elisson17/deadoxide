@@ -205,6 +205,16 @@ impl IsoChunk {
         }
     }
 
+    /// `chunk.loaded = true`: a square's `chunk.loaded` reads the same field, here `chunk_loaded`.
+    pub fn mark_loaded(&mut self) {
+        self.loaded = true;
+        for level in self.squares.values_mut() {
+            for sq in level.iter_mut().flatten() {
+                sq.chunk_loaded = true;
+            }
+        }
+    }
+
     /// The part of zombie.network.ServerMap.ServerCell.RecalcAll2 that marks a chunk loaded: `chunk.loaded = true`
     /// and `propertiesDirty = true` on every square.
     pub fn set_loaded(&mut self) {

@@ -322,7 +322,7 @@ impl IsoChunkMap {
                 self.chunks_swap_b[i] = Some(c);
             }
             let chunk = &mut st.chunks[c];
-            chunk.loaded = true;
+            chunk.mark_loaded();
             if chunk.job_type == JobType::None {
                 host.set_cache(chunk);
             }

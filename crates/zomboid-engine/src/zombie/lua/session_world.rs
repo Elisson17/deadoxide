@@ -240,7 +240,7 @@ impl MenuSession {
         *item_factory = Some(items.into_tables());
         let mut ch = loaded?;
         ch.load_in_world_streamer_thread(sprites, meta_grid, alias, &mut |n| rand.next(n));
-        ch.loaded = true;
+        ch.set_loaded();
         ch.job_type = JobType::None;
         ch.refs = vec![0];
         let mut guard = self.world_load.grid.borrow_mut();
