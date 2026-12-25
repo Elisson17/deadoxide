@@ -711,7 +711,7 @@ impl<'a> Scenario<'a> {
                     b,
                     " mapId={} syms={}",
                     mp.map_id.as_deref().unwrap_or("null"),
-                    mp.symbols.symbols.len()
+                    mp.symbols.symbols().map_or(0, |v| v.symbols.len())
                 );
             }
             Kind::RuntimeKeyRing => {}

@@ -32,7 +32,7 @@ use crate::se::krka::kahlua::vm::object::{rstr, Object, TableRef, Throwable, Use
 use crate::zombie::core::math::pz_math;
 use crate::zombie::core::properties::iso_property_type as pt;
 use crate::zombie::inventory::item_container::ItemContainer;
-use crate::zombie::iso::chunk_save::ObjectSave;
+use crate::zombie::iso::chunk_save::{window_sprites, ClassSave, ObjectSave};
 use crate::zombie::iso::fbo_render_chunk::fbo_render_levels::{x_to_screen, y_to_screen};
 use crate::zombie::iso::iso_grid_square::{GetSquare, IsoGridSquare};
 use crate::zombie::iso::iso_object::{IsoObject, IsoThumpable, ObjectKind};
@@ -64,8 +64,35 @@ pub struct BuildState {
 pub struct PlacedObject {
     pub object: IsoObject,
     pub sprite: Option<String>,
-    pub closed: Option<String>,
-    pub open: Option<String>,
+    /// The names of `other_sprites`, in its order
+    pub others: Vec<Option<String>>,
+}
+
+/// Every sprite an object refers to besides its own.
+fn other_sprites(o: &mut IsoObject) -> Vec<&mut SpriteRef> {
+    let slots = match &mut o.kind {
+        ObjectKind::IsoDoor(d) => vec![&mut d.closed_sprite, &mut d.open_sprite],
+        ObjectKind::IsoThumpable(t) => vec![&mut t.closed_sprite, &mut t.open_sprite],
+        ObjectKind::IsoCurtain(c) => vec![&mut c.closed_sprite, &mut c.open_sprite],
+        ObjectKind::IsoWindow(w) => vec![
+            &mut w.closed_sprite,
+            &mut w.open_sprite,
+            &mut w.smashed_sprite,
+            &mut w.glass_removed_sprite,
+        ],
+        _ => Vec::new(),
+    };
+    let mut all: Vec<_> = slots.into_iter().flatten().collect();
+    if let Some(a) = o.attached_anim_sprite.as_mut() {
+        all.extend(a.iter_mut());
+    }
+    if let Some(ClassSave::Barbecue {
+        normal, no_tank, ..
+    }) = o.save.as_mut().map(|v| &mut v.class)
+    {
+        all.extend(normal.iter_mut().chain(no_tank.iter_mut()));
+    }
+    all
 }
 
 impl PlacedObject {
@@ -74,25 +101,30 @@ impl PlacedObject {
             let s = sprites.sprite(r?);
             s.name.clone().or_else(|| s.texture_name.clone())
         };
-        let (closed, open) = match &object.kind {
-            ObjectKind::IsoThumpable(t) => (name(t.closed_sprite), name(t.open_sprite)),
-            _ => (None, None),
-        };
+        let others = other_sprites(&mut object.clone())
+            .into_iter()
+            .map(|r| name(Some(*r)))
+            .collect();
         PlacedObject {
             object: object.clone(),
             sprite: name(object.sprite),
-            closed,
-            open,
+            others,
         }
     }
     /// The object with the sprites `sprites` has under those names.
     pub fn resolve(&self, sprites: &mut IsoSpriteManager) -> IsoObject {
-        let mut find = |n: &Option<String>| n.as_deref().map(|n| sprites.get_sprite(n));
         let mut o = self.object.clone();
-        o.sprite = find(&self.sprite);
-        if let ObjectKind::IsoThumpable(t) = &mut o.kind {
-            t.closed_sprite = find(&self.closed);
-            t.open_sprite = find(&self.open);
+        o.sprite = self.sprite.as_deref().map(|n| sprites.get_sprite(n));
+        let mut find = |n: &Option<String>| n.as_deref().map(|n| sprites.get_sprite(n));
+        for (slot, n) in other_sprites(&mut o).into_iter().zip(&self.others) {
+            if let Some(r) = find(n) {
+                *slot = r;
+            }
+        }
+        // IsoWindow gives its sprites the window flags of its side
+        if let ObjectKind::IsoWindow(w) = &o.kind {
+            let others = [w.open_sprite, w.smashed_sprite, w.glass_removed_sprite];
+            window_sprites(sprites, w.north, w.closed_sprite, others);
         }
         if let Some(save) = &mut o.save {
             if let Some(r) = o.sprite {
@@ -121,7 +153,16 @@ impl PlacedObject {
             to.key_id = from.key_id;
             to.special_tooltip = from.special_tooltip;
             to.components.clone_from(&from.components);
+            to.moved_thumpable = from.moved_thumpable;
+            to.custom_color = from.custom_color;
+            to.attached.clone_from(&from.attached);
+            if from.class != ClassSave::None {
+                to.class.clone_from(&from.class);
+            }
+        } else {
+            now.save.clone_from(&new.save);
         }
+        now.attached_anim_sprite = new.attached_anim_sprite;
         now.kind = new.kind;
         now.sprite = new.sprite;
         now.name = new.name;
@@ -180,7 +221,7 @@ fn valid(s: &JavaStatics, (x, y, z): At) -> bool {
 }
 
 /// Changes the object, loose or on its square, and tells the world scene.
-fn change<R>(
+pub(super) fn change<R>(
     s: &JavaStatics,
     o: &MapObjectObject,
     f: impl FnOnce(&mut IsoObject) -> Result<R, Fail>,
@@ -213,7 +254,7 @@ fn tell(s: &JavaStatics, o: &MapObjectObject) -> Result<(), Fail> {
     Ok(())
 }
 
-fn thumpable(o: &mut IsoObject) -> Result<&mut IsoThumpable, Fail> {
+pub(super) fn thumpable(o: &mut IsoObject) -> Result<&mut IsoThumpable, Fail> {
     match &mut o.kind {
         ObjectKind::IsoThumpable(t) => Ok(t),
         _ => Err(not_ported(
@@ -222,7 +263,7 @@ fn thumpable(o: &mut IsoObject) -> Result<&mut IsoThumpable, Fail> {
     }
 }
 
-fn save(o: &mut IsoObject) -> &mut ObjectSave {
+pub(super) fn save(o: &mut IsoObject) -> &mut ObjectSave {
     o.save.get_or_insert_with(Box::default)
 }
 
@@ -283,6 +324,11 @@ pub(super) fn add_object(
         t.table = table.as_ref().map(|t| saved_table(t, None));
         if let Some(m) = o.mod_data.borrow().as_ref() {
             t.mod_data = Some(saved_table(m, None));
+        }
+    }
+    if !matches!(object.kind, ObjectKind::IsoThumpable(_)) {
+        if let Some(m) = o.mod_data.borrow().as_ref() {
+            save(&mut object).mod_data = Some(saved_table(m, None));
         }
     }
     if let Some(all) = o.containers.borrow().as_ref() {
@@ -803,10 +849,16 @@ pub(super) fn is_multi_square(s: &Rc<JavaStatics>, u: &Rc<dyn Userdata>) -> Resu
 
 /// zombie.iso.objects.IsoThumpable.GetBreakFurnitureSound of the object's sprite
 fn break_furniture_sound(s: &Rc<JavaStatics>, u: &Rc<dyn Userdata>) -> Result<String, Fail> {
+    let sprite = on(s, map_object(u)?, |_, o, _, _| Ok(o.sprite))?;
+    furniture_sound(s, sprite)
+}
+
+/// zombie.iso.objects.IsoThumpable.GetBreakFurnitureSound
+pub(super) fn furniture_sound(s: &JavaStatics, sprite: Option<SpriteRef>) -> Result<String, Fail> {
     const METAL: &str = "BreakFurnitureMetal";
     const CERAMIC: &str = "BreakFurnitureCeramic";
-    let sound = on(s, map_object(u)?, |_, o, _, t| {
-        let Some(sprite) = o.sprite.map(|r| t.sprites.sprite(r)) else {
+    let sound = with_tables(s, |_, t| {
+        let Some(sprite) = sprite.map(|r| t.sprites.sprite(r)) else {
             return Ok("BreakFurniture");
         };
         let get = |p| sprite.properties.get(&t.alias, p);

@@ -879,6 +879,24 @@ impl Session<'_> {
             let file = GameLoadingHost::file_in_current_save(self.s, "map_visited.bin");
             (bounds, file)
         });
+        // MapFiles.getCurrentMapFiles, for the world map
+        *state.state.map_files.borrow_mut() =
+            self.load.meta_grid.as_ref().map_or_else(Vec::new, |g| {
+                let files = g
+                    .map_files
+                    .iter()
+                    .map(|m| crate::zombie::iso::map_files::MapFiles {
+                        map_directory_name: m.map_directory_name.clone(),
+                        map_directory_absolute_path: m.map_directory_absolute_path.clone(),
+                        info_headers: Default::default(),
+                        info_header_names: Vec::new(),
+                        info_file_names: Default::default(),
+                        bg_has_cell: m.bg_has_cell.clone(),
+                        bg_has_cell300: m.bg_has_cell300.clone(),
+                        ..*m
+                    });
+                files.collect()
+            });
         state.state.map_zones.borrow_mut().grid = self.load.meta_grid.take();
         let r = self.trigger("OnLoadMapZones", &[]);
         let mut m = state.state.map_zones.borrow_mut();

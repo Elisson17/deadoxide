@@ -314,7 +314,7 @@ fn has_room_for_weight(
 }
 
 /// InventoryItem.getEquipParent: the character holding the item in a hand.
-fn equip_parent(u: &Value) -> Result<Option<Rc<IsoPlayerObject>>, Fail> {
+pub(super) fn equip_parent(u: &Value) -> Result<Option<Rc<IsoPlayerObject>>, Fail> {
     let ItemsRoot::Player(p) = item_of(u)?.place().owner else {
         return Ok(None);
     };

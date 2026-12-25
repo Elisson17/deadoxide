@@ -9,6 +9,8 @@ use super::entity::components::crafting::craft_recipe::{CraftRecipe, LoadContext
 use super::item::{Item, Value};
 use super::model_script::ModelScript;
 use super::objects::base_script_object::ScriptObject;
+use super::objects::evolved_recipe::{link_items, EvolvedRecipe};
+use super::objects::fixing::Fixing;
 use super::objects::game_sound_script::GameSoundScript;
 use super::objects::sound_timeline_script::SoundTimelineScript;
 use super::objects::timed_action_script::TimedActionScript;
@@ -178,6 +180,13 @@ pub struct ScriptManager {
     pub sounds: Vec<GameSoundScript>,
     /// `sound` scripts the original drops because a body threw (`RemoveLoadError`): (full type, error).
     pub sound_errors: Vec<(String, String)>,
+    /// zombie.scripting.ScriptManager.getAllFixing, and the scripts whose body threw
+    pub fixings: Vec<Fixing>,
+    pub fixing_errors: Vec<(String, String)>,
+    /// zombie.scripting.ScriptManager.getAllEvolvedRecipes, with the scripts whose body threw and the items whose
+    /// `EvolvedRecipe` names none
+    pub evolved_recipes: Vec<EvolvedRecipe>,
+    pub evolved_recipe_errors: Vec<(String, String)>,
     /// zombie.scripting.ScriptManager.getAllSoundTimelines: per module, the HashMap order of the names kept.
     pub sound_timelines: Vec<SoundTimelineScript>,
     /// zombie.scripting.ScriptManager.getAllVehicleEngineRPMs: per module, the HashMap order of the names kept.
@@ -325,6 +334,8 @@ impl ScriptManager {
         m.load_xui();
         m.xui_post_load_scripts();
         m.load_sounds();
+        m.load_fixings();
+        m.load_evolved_recipes();
         m.on_items_loaded()?;
         m.craft_recipes_on_scripts_loaded();
         // ScriptManager.Load after loadScripts: ... RecipeManager.ScriptsLoaded, then GameSounds.ScriptsLoaded.
@@ -1514,6 +1525,26 @@ impl ScriptManager {
             &mut errors,
         );
         self.xui_errors = errors;
+    }
+
+    /// ScriptBucketCollection.LoadScripts of the `fixing` collection (the default flags; Fixing has no `reset`, so a
+    /// later body of the same name adds its fixers). The original loads it before the items, which it does not look at.
+    fn load_fixings(&mut self) {
+        let mut errors = Vec::new();
+        self.fixings = self.load_bucket("fixing", true, |m| Fixing::new(Some(m)), &mut errors);
+        self.fixing_errors = errors;
+    }
+
+    /// ScriptBucketCollection.LoadScripts of the `evolvedrecipe` collection, then the ingredients Item.OnScriptsLoaded
+    /// adds. The items' own order is not the original's (`items`): only the places inside one bucket of `itemsList`
+    /// (a java.util.HashMap) depend on it.
+    fn load_evolved_recipes(&mut self) {
+        let mut errors = Vec::new();
+        let new = |m: &str| EvolvedRecipe::new(Some(m));
+        let mut recipes = self.load_bucket("evolvedrecipe", true, new, &mut errors);
+        errors.extend(link_items(&mut recipes, &self.items));
+        self.evolved_recipes = recipes;
+        self.evolved_recipe_errors = errors;
     }
 
     /// ScriptBucketCollection.LoadScripts of the `sound`, `soundTimeline` and `vehicleEngineRPM` collections (the default

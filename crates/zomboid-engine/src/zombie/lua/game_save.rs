@@ -94,7 +94,10 @@ impl MenuSession {
         let mut w = ByteBufferWriter::new();
         w.put_bytes(b"WMSY");
         w.put_int(253);
-        self.world_load.systems.world_map_symbols.save(&mut w);
+        super::exposed_map_symbols::get_singleton(&self.lm.statics)
+            .symbols
+            .borrow()
+            .save(&mut w);
         self.write_to_save("map_symbols.bin", w.bytes());
         // WorldMapVisited.SaveAll
         let visited = self.lm.statics.state.map_visited.borrow().instance.clone();

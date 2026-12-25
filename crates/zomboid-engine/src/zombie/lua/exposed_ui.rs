@@ -121,7 +121,7 @@ impl Userdata for UIElementObject {
 }
 
 /// A double parameter: a Lua number.
-fn double_arg(cf: &FrameRef, i: i32) -> Result<f64, Fail> {
+pub(super) fn double_arg(cf: &FrameRef, i: i32) -> Result<f64, Fail> {
     match cf.get(i) {
         Object::Number(d) => Ok(d),
         o => Err(type_error("double", &o)),
@@ -490,11 +490,6 @@ fn ported_static_method(class: &str, name: &str) -> Option<Imp> {
             let i = int_arg(cf, 0)?;
             let m = ui_manager(s).borrow().moodle_ui.clone().filter(|_| i == 0);
             ret(cf, m.map_or(Object::Nil, |m| Object::Userdata(m)))
-        },
-        // UIManager.getClock: `clock`. PLACEHOLDER: null (the client draws the clock, it is not a Lua value)
-        ("zombie.ui.UIManager", "getClock") => |_, _, cf, n| {
-            static_args(n, 0)?;
-            ret(cf, Object::Nil)
         },
         // zombie.ui.UIManager.getMillisSinceLastRender: `uiRenderIntervalMS`
         ("zombie.ui.UIManager", "getMillisSinceLastRender") => |s, _, cf, n| {
@@ -1319,6 +1314,87 @@ fn ported_element_method(name: &str) -> Option<Imp> {
             )?;
             Ok(0)
         },
+        // (Texture, double x, y, w, h, r, g, b, a): the texture repeated at its own size, the last ones cut
+        "DrawTextureTiled" => |s, _, cf, n| draw_tiled(s, cf, n, true, true),
+        "DrawTextureTiledX" => |s, _, cf, n| draw_tiled(s, cf, n, true, false),
+        "DrawTextureTiledY" => |s, _, cf, n| draw_tiled(s, cf, n, false, true),
+        // DrawTextureTiledYOffset: down only, `w` wide, the first one starting where `y` falls in the texture
+        "DrawTextureTiledYOffset" => |s, _, cf, n| {
+            let Some((u, tex, [x, y, w, h], col)) = tiled_args(cf, n)? else {
+                return Ok(0);
+            };
+            let height = f64::from(tex.borrow().height);
+            let mut sub_y = y % height;
+            let mut y1 = y;
+            while y1 < y + h {
+                let mut height1 = height - sub_y;
+                if height1 == 0.0 {
+                    sub_y = 0.0;
+                    height1 = height;
+                }
+                if y1 + height1 > y + h {
+                    height1 = y + h - y1;
+                }
+                let sub = [0.0, sub_y, w, height1];
+                draw_sub_texture_rgba(s, &u, Some(tex.clone()), sub, [x, y1, w, height1], col)?;
+                y1 += height1;
+                sub_y = 0.0;
+            }
+            Ok(0)
+        },
+        // DrawScriptItemIcon(Item, double x, y, alpha, width, height)
+        "DrawScriptItemIcon" => |s, t, cf, n| {
+            want_args(n, true, 6)?;
+            let item = cf.get(1);
+            let v: Vec<f64> = (2..7)
+                .map(|i| double_arg(cf, i))
+                .collect::<Result<_, _>>()?;
+            let u = me(cf)?;
+            if !ui_element(&u).ok_or_else(npe)?.0.borrow().visible || item.is_nil() {
+                return Ok(0);
+            }
+            let class = "zombie.scripting.objects.Item";
+            let mut get = |name| super::world_object::call(s, t, class, name, &[item.clone()]);
+            let tex = get("getNormalTexture")?;
+            let mut rgba = [0.0, 0.0, 0.0, v[2]];
+            for (c, name) in rgba.iter_mut().zip(["getR", "getG", "getB"]) {
+                *c = super::world_object::float_of(&get(name)?).into();
+            }
+            let tex = match &tex {
+                Object::Userdata(t) => t
+                    .as_any()
+                    .downcast_ref::<super::exposed_game::TextureObject>()
+                    .map(|t| t.0.clone()),
+                _ => None,
+            };
+            draw_texture_scaled_aspect(s, &u, tex, [v[0], v[1], v[3], v[4]], rgba)?;
+            Ok(0)
+        },
+        // DrawPolygon(Texture, double x1, y1 .. x4, y4, r, g, b, a), seen or not. Every script passes no texture.
+        "DrawPolygon" => |s, _, cf, n| {
+            want_args(n, true, 13)?;
+            if texture_arg(cf, 1)?.is_some() {
+                return Err(Fail::Lua(Throwable::runtime(
+                    "not ported: UIElement.DrawPolygon with a texture",
+                )));
+            }
+            let mut v = [0.0f64; 12];
+            for (v, i) in v.iter_mut().zip(2..) {
+                *v = double_arg(cf, i)?;
+            }
+            let u = me(cf)?;
+            let e = ui_element(&u).ok_or_else(npe)?;
+            let (xs, ys) = {
+                let m = e.0.borrow();
+                (m.x_scroll, m.y_scroll)
+            };
+            let d = [ue::get_absolute_x(e) + xs, ue::get_absolute_y(e) + ys];
+            let xy = std::array::from_fn(|i| (v[i] + d[i % 2]) as f32);
+            let [r, g, b, a] = std::array::from_fn(|i| v[8 + i] as f32);
+            let mut renderer = s.state.sprite_renderer.borrow_mut();
+            renderer.render_poly(xy, r, g, b, a);
+            Ok(0)
+        },
         // DrawTextureScaledAspect(Texture, double x, y, width, height, r, g, b, alpha)
         "DrawTextureScaledAspect" => |s, _, cf, n| {
             want_args(n, true, 9)?;
@@ -1608,7 +1684,7 @@ fn ported_element_method(name: &str) -> Option<Imp> {
 }
 
 /// A Texture parameter: null for nil.
-fn texture_arg(
+pub(super) fn texture_arg(
     cf: &FrameRef,
     i: i32,
 ) -> Result<Option<crate::zombie::core::textures::texture::TextureRef>, Fail> {
@@ -1633,7 +1709,7 @@ fn texture_arg(
 }
 
 /// A String parameter as Java's UTF-16 text (null for nil).
-fn text_arg(cf: &FrameRef, i: i32) -> Result<Option<Rc<[u16]>>, Fail> {
+pub(super) fn text_arg(cf: &FrameRef, i: i32) -> Result<Option<Rc<[u16]>>, Fail> {
     match cf.get(i) {
         Object::Nil => Ok(None),
         Object::String(s) => Ok(Some(s)),
@@ -1642,7 +1718,7 @@ fn text_arg(cf: &FrameRef, i: i32) -> Result<Option<Rc<[u16]>>, Fail> {
 }
 
 /// Runs `f` with TextManager.instance and SpriteRenderer.instance; a ported TextManager error is the Java exception.
-fn with_text_manager(
+pub(super) fn with_text_manager(
     s: &Rc<JavaStatics>,
     f: impl FnOnce(
         &crate::zombie::ui::text_manager::TextManager,
@@ -1703,6 +1779,79 @@ pub(super) fn draw_texture_scaled_col(
         );
     }
     Ok(())
+}
+
+type Tiled = (
+    Rc<dyn Userdata>,
+    crate::zombie::core::textures::texture::TextureRef,
+    [f64; 4],
+    [f64; 4],
+);
+
+/// The arguments of the DrawTextureTiled methods, or None when they draw nothing
+fn tiled_args(cf: &FrameRef, n: i32) -> Result<Option<Tiled>, Fail> {
+    want_args(n, true, 9)?;
+    let tex = texture_arg(cf, 1)?;
+    let mut v = [0.0f64; 8];
+    for (v, i) in v.iter_mut().zip(2..) {
+        *v = double_arg(cf, i)?;
+    }
+    let [x, y, w, h, r, g, b, a] = v;
+    let u = me(cf)?;
+    let visible = ui_element(&u).ok_or_else(npe)?.0.borrow().visible;
+    // shortcut: an empty texture would hang the original; here it draws nothing
+    let tex = tex.filter(|t| t.borrow().width > 0 && t.borrow().height > 0);
+    Ok(match tex {
+        Some(tex) if visible && !(w <= 0.0) && !(h <= 0.0) => {
+            Some((u, tex, [x, y, w, h], [r, g, b, a]))
+        }
+        _ => None,
+    })
+}
+
+/// zombie.ui.UIElement.DrawTextureTiled, DrawTextureTiledX (`across`) and DrawTextureTiledY (`down`)
+fn draw_tiled(s: &Rc<JavaStatics>, cf: &FrameRef, n: i32, across: bool, down: bool) -> Ret {
+    let Some((u, tex, [x, y, w, h], col)) = tiled_args(cf, n)? else {
+        return Ok(0);
+    };
+    let (width, height) = {
+        let t = tex.borrow();
+        (f64::from(t.width), f64::from(t.height))
+    };
+    let mut y1 = y;
+    while y1 < y + h {
+        let height1 = if down && y1 + height > y + h {
+            y + h - y1
+        } else {
+            height
+        };
+        let mut x1 = x;
+        while x1 < x + w {
+            let width1 = if across && x1 + width > x + w {
+                x + w - x1
+            } else {
+                width
+            };
+            let sub = [0.0, 0.0, width1, height1];
+            draw_sub_texture_rgba(
+                s,
+                &u,
+                Some(tex.clone()),
+                sub,
+                [x1, y1, width1, height1],
+                col,
+            )?;
+            if !across {
+                break;
+            }
+            x1 += width;
+        }
+        if !down {
+            break;
+        }
+        y1 += height;
+    }
+    Ok(0)
 }
 
 /// zombie.ui.UIElement.DrawSubTextureRGBA: a texture, a visible element and positive sizes; the absolute position
@@ -2193,7 +2342,7 @@ pub(super) fn render_element(
 
 /// A GL quad (drawn whatever its winding) as the UI's TextureDraw corners: an axis-aligned one as its rectangle from
 /// the top left (the UI renderers draw a rectangle only that way round), any other as it is.
-fn gl_quad(q: [f32; 8]) -> [f32; 8] {
+pub(super) fn gl_quad(q: [f32; 8]) -> [f32; 8] {
     let [x0, y0, x1, y1, x2, y2, x3, y3] = q;
     let rect = (x0 == x3 && x1 == x2 && y0 == y1 && y2 == y3)
         || (x0 == x1 && x2 == x3 && y0 == y3 && y1 == y2);
@@ -2210,8 +2359,7 @@ fn gl_quad(q: [f32; 8]) -> [f32; 8] {
 /// renderer its place, updates the view (UIManager.getMillisSinceLastRender, System.currentTimeMillis) and draws
 /// (WorldMapRenderer.render: the Drawer, here between WorldMapImages.startFrame and endFrame as the render thread
 /// does, after GameWindow's WorldMapImages.checkLoadingQueue of the frame), then clears and repaints the stencil.
-/// Not reached by the spawn map (their options are off or it has none): markers, players, street labels, debug
-/// overlays.
+/// NOT PORTED: the debug overlays.
 fn world_map_render(
     s: &Rc<JavaStatics>,
     u: &Rc<dyn Userdata>,
@@ -2255,26 +2403,9 @@ fn world_map_render(
     map.renderer
         .set_map(abs_x as i32, abs_y as i32, width as i32, height as i32);
     map.renderer.update_view(&bounds, ms, now);
-    // WorldMapRenderer.render -> Drawer.init, Drawer.renderInternal (no data: the image pyramids, the areas
-    // outside the bounds, the world bounds)
     let mut drawer = Drawer::default();
-    {
-        let mut cache = s.state.world_map_images.borrow_mut();
-        cache.check_loading_queue();
-        cache.start_frame();
-        drawer.init(&map.renderer, &bounds, color);
-        let images = map.images.clone();
-        for path in images.iter().rev() {
-            if let Some(im) = cache.get_mut(path) {
-                drawer.render_image_pyramid(&map.renderer, &bounds, im);
-            }
-        }
-        cache.end_frame();
-    }
-    drawer.paint_areas_outside_bounds(&map.renderer, &bounds);
-    if map.renderer.get_boolean("WorldBounds") {
-        drawer.render_world_bounds(&map.renderer, &bounds);
-    }
+    drawer.init(&map.renderer, &bounds, color);
+    super::exposed_map_windows::draw_content(s, m, &map, &mut drawer)?;
     drop(map);
     {
         let (ox, oy) = (abs_x as f32, abs_y as f32);
@@ -2282,13 +2413,27 @@ fn world_map_render(
         let sr = sr_ref.populating.get_active_state();
         for d in &drawer.draws {
             match d {
+                MapDraw::Runs(runs) => sr.draw_generic(runs.clone()),
                 MapDraw::Tile {
                     texture,
                     xy,
                     uv,
                     rgba,
-                    ..
+                    min_filter,
+                    mag_filter,
                 } => {
+                    let upright = xy[0][1] == xy[1][1]
+                        && xy[1][0] == xy[2][0]
+                        && xy[2][1] == xy[3][1]
+                        && xy[3][0] == xy[0][0];
+                    if !upright {
+                        let xy = xy.map(|[x, y]| [ox + x, oy + y]);
+                        let filters = (*min_filter, *mag_filter);
+                        sr.draw_generic(super::exposed_map_windows::quad_run(
+                            texture, xy, *uv, *rgba, filters,
+                        ));
+                        continue;
+                    }
                     let tex = Rc::new(RefCell::new(
                         crate::zombie::core::textures::texture::Texture::from_texture_id(
                             texture, 256, 256,
@@ -2362,6 +2507,13 @@ fn world_map_render(
                 }
             }
         }
+    }
+    {
+        let map = m.map.borrow();
+        let at = [ue::get_absolute_x(e), ue::get_absolute_y(e)];
+        super::exposed_map_windows::draw_markers(s, m, &map, at);
+        super::exposed_map_windows::draw_players(s, u, &map)?;
+        super::exposed_map_windows::draw_street_label(s, m, &map)?;
     }
     if do_stencil {
         clear_stencil_rect(s);
@@ -2967,6 +3119,18 @@ fn text_box_method(name: &str) -> Option<Imp> {
                 float_arg(cf, 4)?,
             ];
             with_box(cf, |_, b| b.placeholder_text_color = c)?;
+            Ok(0)
+        },
+        // setTextColor(ColorInfo): the box keeps the object itself, which no script changes afterwards
+        "setTextColor" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let c = super::exposed_boot::color_info_arg(cf, 1)?.ok_or_else(npe)?;
+            let c = c
+                .as_any()
+                .downcast_ref::<crate::zombie::core::textures::color_info::ColorInfo>()
+                .ok_or_else(npe)?;
+            let c = [c.r.get(), c.g.get(), c.b.get(), c.a.get()];
+            with_box(cf, |_, b| b.text_color = c)?;
             Ok(0)
         },
         "setTextRGBA" => |_, _, cf, n| {

@@ -86,7 +86,7 @@ fn building_at(s: &JavaStatics, at: Option<At>) -> Result<Object, Fail> {
 }
 
 /// A Java instance method called from here, as Lua would call it.
-fn call(
+pub(super) fn call(
     s: &Rc<JavaStatics>,
     t: &mut KahluaThread,
     class: &str,
@@ -105,7 +105,7 @@ pub(super) fn moveable_display_name(s: &Rc<JavaStatics>, name: &str) -> Result<S
     Ok(t.get_moveable_display_name(name))
 }
 
-fn float_of(o: &Object) -> f32 {
+pub(super) fn float_of(o: &Object) -> f32 {
     match o {
         Object::Number(v) => *v as f32,
         _ => 0.0,
@@ -2251,13 +2251,13 @@ fn player_method(name: &str) -> Option<Imp> {
 }
 
 /// `getVisual()` of an item, its `blood` or its `dirt`: the byte of a BloodBodyPartType
-fn part_byte(bytes: Option<&[i8; 18]>, part: usize) -> f32 {
+pub(super) fn part_byte(bytes: Option<&[i8; 18]>, part: usize) -> f32 {
     bytes.map_or(0.0, |b| f32::from(b[part] as u8) / 255.0f32)
 }
 
-/// The BloodBodyPartType at argument 1; an index past the parts throws in the original.
-fn part_arg(cf: &FrameRef) -> Result<usize, Fail> {
-    let o = cf.get(1);
+/// The BloodBodyPartType at argument `i`; an index past the parts throws in the original.
+pub(super) fn part_arg(cf: &FrameRef, i: i32) -> Result<usize, Fail> {
+    let o = cf.get(i);
     match &o {
         Object::Userdata(u) if u.class().name == BLOOD_PART => {
             let e = u.as_any().downcast_ref::<JavaEnum>().ok_or_else(npe)?;
@@ -2270,7 +2270,28 @@ fn part_arg(cf: &FrameRef) -> Result<usize, Fail> {
     }
 }
 
-const BLOOD_PART: &str = "zombie.characterTextures.BloodBodyPartType";
+pub(super) const BLOOD_PART: &str = "zombie.characterTextures.BloodBodyPartType";
+/// The BloodBodyPartType constants but MAX, by index
+pub(super) const BLOOD_PARTS: [&str; 18] = [
+    "Hand_L",
+    "Hand_R",
+    "ForeArm_L",
+    "ForeArm_R",
+    "UpperArm_L",
+    "UpperArm_R",
+    "Torso_Upper",
+    "Torso_Lower",
+    "Head",
+    "Neck",
+    "Groin",
+    "UpperLeg_L",
+    "UpperLeg_R",
+    "LowerLeg_L",
+    "LowerLeg_R",
+    "Foot_L",
+    "Foot_R",
+    "Back",
+];
 
 /// InventoryItem.hasBlood (`dirt` false) and hasDirt: over the parts its BloodLocation covers
 fn stained(s: &Rc<JavaStatics>, cf: &FrameRef, dirt: bool) -> Result<bool, Fail> {
@@ -2297,7 +2318,7 @@ fn stained(s: &Rc<JavaStatics>, cf: &FrameRef, dirt: bool) -> Result<bool, Fail>
 /// InventoryItem.getBlood and getDirt of a part
 fn stain_of(cf: &FrameRef, n: i32, dirt: bool) -> Ret {
     want_args(n, true, 1)?;
-    let part = part_arg(cf)?;
+    let part = part_arg(cf, 1)?;
     let u = super::exposed_inventory_item::item_arg(cf, 0)?;
     let v = super::item_place::read_item(&u, |i| {
         let bytes = i.visual.as_ref().and_then(|v| {
@@ -2486,7 +2507,7 @@ fn soaps(
 fn body_stain(cf: &FrameRef, n: i32, dirt: bool) -> Ret {
     use super::exposed_creation::HumanVisualObject;
     want_args(n, true, 1)?;
-    let part = part_arg(cf)?;
+    let part = part_arg(cf, 1)?;
     let u = this::<HumanVisualObject>(cf)?;
     let v = u.as_any().downcast_ref::<HumanVisualObject>();
     let owner = v.ok_or_else(npe)?.owner.clone();
@@ -2588,28 +2609,8 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
         // BloodBodyPartType.FromIndex: MAX outside
         (BLOOD_PART, "FromIndex") => |s, _, cf, n| {
             want_args(n, false, 1)?;
-            const PARTS: [&str; 18] = [
-                "Hand_L",
-                "Hand_R",
-                "ForeArm_L",
-                "ForeArm_R",
-                "UpperArm_L",
-                "UpperArm_R",
-                "Torso_Upper",
-                "Torso_Lower",
-                "Head",
-                "Neck",
-                "Groin",
-                "UpperLeg_L",
-                "UpperLeg_R",
-                "LowerLeg_L",
-                "LowerLeg_R",
-                "Foot_L",
-                "Foot_R",
-                "Back",
-            ];
             let i = usize::try_from(int_arg(cf, 0)?).unwrap_or(usize::MAX);
-            let v = s.field(BLOOD_PART, PARTS.get(i).copied().unwrap_or("MAX"));
+            let v = s.field(BLOOD_PART, BLOOD_PARTS.get(i).copied().unwrap_or("MAX"));
             ret(cf, v)
         },
         ("zombie.iso.areas.SafeHouse", "getSafeHouse" | "canBeSafehouse")

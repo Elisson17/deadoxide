@@ -1,11 +1,12 @@
 //! What the main menu's Continue (MainScreen.continueLatestSave) calls: the save's info, the current game
 //! (`Core.gameMode`, `gameSaveWorld`, `gameMap`), the mod lists and the change to LoadingQueueState.
 use std::cell::RefCell;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use super::exposed_client::static_args;
 use super::exposed_game::MapGroupsObject;
+use super::exposed_methods::SandboxOptionsObject;
 use super::exposed_methods::{
     bool_arg, ret, ret_bool, ret_int, ret_str, string_arg_nn, translator_get_text, type_error, ud,
     want_args, with_this, ArrayListObject,
@@ -239,6 +240,169 @@ fn saves_dir(s: &Rc<JavaStatics>) -> Result<String, Fail> {
         s.cache_dir()?,
         std::path::MAIN_SEPARATOR
     ))
+}
+
+/// zombie.ZomboidFileSystem.isPlainRelativePath: every part is a name that can be a folder's, and none goes up
+fn is_plain_relative_path(path: &str) -> bool {
+    path.split(['/', '\\']).all(|part| {
+        // `C:` passes in the original and then names nothing under Saves; joined to a Rust path it would be the drive
+        !part.contains(':')
+            && !part.contains("..")
+            && crate::zombie::zomboid_file_system::process_string_to_valid_file_name(Some(part))
+                .is_some()
+    })
+}
+
+/// zombie.util.FileRoot.SAVES.resolveOrNull: a path that does not leave the Saves folder
+fn inside_saves(s: &Rc<JavaStatics>, path: &str) -> Result<Option<PathBuf>, Fail> {
+    use std::path::Component;
+    fn normal(p: &Path) -> PathBuf {
+        let mut out = PathBuf::new();
+        for c in p.components() {
+            match c {
+                Component::ParentDir => {
+                    out.pop();
+                }
+                Component::CurDir => {}
+                c => out.push(c),
+            }
+        }
+        out
+    }
+    let fold = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
+    let p = Path::new(path);
+    let rooted = matches!(
+        p.components().next(),
+        Some(Component::Prefix(_) | Component::RootDir)
+    );
+    if rooted && !p.is_absolute() {
+        return Ok(None);
+    }
+    let saves =
+        std::path::absolute(saves_dir(s)?).map_err(|e| Throwable::runtime(&e.to_string()))?;
+    let saves = normal(&saves);
+    let found = normal(&saves.join(p));
+    Ok(fold(&found).starts_with(fold(&saves)).then_some(found))
+}
+
+/// Whether the name is `prefix`, `numbers` whole numbers with `_` between them, and `.bin`
+fn numbered_bin(name: &str, prefix: &str, numbers: usize, signed: bool) -> bool {
+    let Some(rest) = name.strip_prefix(prefix) else {
+        return false;
+    };
+    let Some(rest) = rest.strip_suffix(".bin") else {
+        return false;
+    };
+    let number = |n: &str| {
+        let n = if signed {
+            n.strip_prefix('-').unwrap_or(n)
+        } else {
+            n
+        };
+        !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
+    };
+    let parts: Vec<_> = rest.split('_').collect();
+    parts.len() == numbers && parts.into_iter().all(number)
+}
+
+/// deleteSavefileFilesMatching: only files, and only straight inside the folder
+fn delete_matching(folder: &Path, matches: impl Fn(&str) -> bool) {
+    for file in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        if file.file_name().to_str().is_some_and(&matches) && file.path().is_file() {
+            let _ = std::fs::remove_file(file.path());
+        }
+    }
+}
+
+/// zombie.Lua.LuaManager.GlobalObject.manipulateSavefile: the load screen's repairs, and `mods.txt`
+fn manipulate_savefile(s: &Rc<JavaStatics>, folder: &str, action: &str) -> Result<(), Fail> {
+    if java::trim(folder).is_empty() {
+        return Ok(());
+    }
+    let Some(dir) = inside_saves(s, folder)?.filter(|d| d.is_dir()) else {
+        return Ok(());
+    };
+    let one = |name: &'static str| delete_matching(&dir, move |n| n == name);
+    match action {
+        "DeleteAPopXYBin" => {
+            delete_matching(&dir.join("apop"), |n| numbered_bin(n, "apop_", 2, true));
+        }
+        "DeleteChunkDataXYBin" => delete_matching(&dir.join("chunkdata"), |n| {
+            numbered_bin(n, "chunkdata_", 2, true)
+        }),
+        "DeleteEntityDataBin" => one("entity_data.bin"),
+        "DeleteMapXYBin" => {
+            for d in std::fs::read_dir(dir.join("map"))
+                .into_iter()
+                .flatten()
+                .flatten()
+            {
+                if d.path().is_dir() {
+                    delete_matching(&d.path(), |n| numbered_bin(n, "", 1, true));
+                }
+            }
+        }
+        "DeleteMapAnimalsBin" => one("map_animals.bin"),
+        "DeleteMapBasementsBin" => one("map_basements.bin"),
+        "DeleteMapMetaBin" => one("map_meta.bin"),
+        "DeleteMapTBin" => one("map_t.bin"),
+        "DeleteMapZoneBin" => one("map_zone.bin"),
+        "DeletePlayersDB" => one("players.db"),
+        "DeletePlayerBuildingsBin" => one("player_buildings.bin"),
+        "DeleteReanimatedBin" => one("reanimated.bin"),
+        "DeleteVehiclesDB" => one("vehicles.db"),
+        "DeleteZOutfitsBin" => one("z_outfits.bin"),
+        "DeleteZPopVirtualBin" => {
+            delete_matching(&dir.join("zpop"), |n| n == "zpop_virtual.bin");
+        }
+        "DeleteZPopXYBin" => {
+            delete_matching(&dir.join("zpop"), |n| numbered_bin(n, "zpop_", 2, false));
+        }
+        "WriteModsDotTxt" => {
+            let mut mods = s.state.active_mods.borrow_mut();
+            let i = mods.get_by_id("currentGame").map_err(mods_error)?;
+            active_mods_file::write(&dir.join("mods.txt").to_string_lossy(), mods.get(i));
+        }
+        _ => {
+            let e = format!("unknown action \"{action}\"");
+            return Err(Throwable::runtime(&e).into());
+        }
+    }
+    Ok(())
+}
+
+/// zombie.Lua.LuaManager.GlobalObject.renameSaveFile
+fn rename_savefile(s: &Rc<JavaStatics>, mode: &str, old: &str, new: &str) -> Result<bool, Fail> {
+    let plain = |n: &str| !n.contains(['/', '\\']) && is_plain_relative_path(n);
+    if ![mode, old, new].into_iter().all(plain)
+        || super::character_spawn::sanitized_world_name(new) != new
+        || new.starts_with('.')
+        || new.ends_with('.')
+    {
+        return Ok(false);
+    }
+    let dir = Path::new(&saves_dir(s)?).join(mode);
+    // Files.move refuses a target that exists; Rust's rename would replace an empty folder on Linux
+    if !dir.exists() || dir.join(new).exists() {
+        return Ok(false);
+    }
+    Ok(std::fs::rename(dir.join(old), dir.join(new)).is_ok())
+}
+
+/// zombie.Lua.LuaManager.GlobalObject.deleteRecursively: what cannot be deleted stays; a link goes, not its target
+fn delete_recursively(path: &Path) {
+    let Ok(kind) = std::fs::symlink_metadata(path).map(|m| m.file_type()) else {
+        return;
+    };
+    // a Windows junction is a link to Rust; Java's isSymbolicLink says no and would empty the folder it names
+    if kind.is_dir() && !kind.is_symlink() {
+        for child in std::fs::read_dir(path).into_iter().flatten().flatten() {
+            delete_recursively(&child.path());
+        }
+        let _ = std::fs::remove_dir(path);
+    } else if std::fs::remove_file(path).is_err() {
+        let _ = std::fs::remove_dir(path);
+    }
 }
 
 /// The globals this module owns.
@@ -506,6 +670,67 @@ pub fn global(name: &str) -> Option<Imp> {
             let text = translator_get_text(s, "UI_LastPlayed", &[])? + &date;
             ret_str(cf, Some(&text))
         },
+        "manipulateSavefile" => |s, _, cf, n| {
+            static_args(n, 2)?;
+            if !cf.get(0).is_nil() {
+                manipulate_savefile(s, &string_arg_nn(cf, 0)?, &string_arg_nn(cf, 1)?)?;
+            }
+            Ok(0)
+        },
+        "renameSavefile" => |s, _, cf, n| {
+            static_args(n, 3)?;
+            let [mode, old, new] = [0, 1, 2].map(|i| string_arg_nn(cf, i));
+            let done = rename_savefile(s, &mode?, &old?, &new?)?;
+            ret_bool(cf, done)
+        },
+        // PlayerDBHelper.setPlayer1; an error is logged
+        "setSavefilePlayer1" => |s, _, cf, n| {
+            static_args(n, 3)?;
+            let sep = std::path::MAIN_SEPARATOR;
+            let path = format!("{}{sep}{}", string_arg_nn(cf, 0)?, string_arg_nn(cf, 1)?);
+            let id = super::exposed_methods::int_arg(cf, 2)?;
+            let dir = inside_saves(s, &path)?
+                .ok_or_else(|| Fail::Lua(Throwable::runtime(&format!("refused: {path}"))))?;
+            if let Err(e) = player_db_helper::set_player1(&dir.to_string_lossy(), id) {
+                eprintln!("setSavefilePlayer1: {e}");
+            }
+            Ok(0)
+        },
+        "getAbsoluteSaveFolderName" => |s, _, cf, n| {
+            static_args(n, 1)?;
+            let dir = Path::new(&saves_dir(s)?).join(string_arg_nn(cf, 0)?);
+            let dir = std::path::absolute(&dir).unwrap_or(dir);
+            ret_str(cf, Some(&dir.to_string_lossy()))
+        },
+        // zombie.Lua.LuaManager.GlobalObject.showFolderInDesktop: a folder of Saves in the system's file window
+        "showFolderInDesktop" => |s, _, cf, n| {
+            static_args(n, 1)?;
+            let folder = string_arg_nn(cf, 0)?;
+            let dir = inside_saves(s, &folder)?
+                .ok_or_else(|| Fail::Lua(Throwable::runtime(&format!("refused: {folder}"))))?;
+            if dir.is_dir() {
+                let program = if cfg!(windows) {
+                    "explorer.exe"
+                } else {
+                    "xdg-open"
+                };
+                if let Err(e) = std::process::Command::new(program).arg(&dir).spawn() {
+                    eprintln!("showFolderInDesktop: {e}");
+                }
+            }
+            Ok(0)
+        },
+        // zombie.Lua.LuaManager.GlobalObject.deleteSave(folder), in the Saves folder
+        "deleteSave" => |s, _, cf, n| {
+            static_args(n, 1)?;
+            if let Object::String(_) = cf.get(0) {
+                let folder = string_arg_nn(cf, 0)?;
+                if is_plain_relative_path(&folder) {
+                    delete_recursively(&Path::new(&saves_dir(s)?).join(folder));
+                }
+            }
+            Ok(0)
+        },
         // zombie.Lua.LuaManager.GlobalObject.checkSavePlayerExists (not a network client)
         "checkSavePlayerExists" => |s, _, cf, n| {
             static_args(n, 0)?;
@@ -577,6 +802,26 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
 /// The instance methods this module owns.
 pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     Some(match (class, name) {
+        // zombie.SandboxOptions.loadCurrentGameBinFile: a file that cannot be read is logged, nothing more
+        ("zombie.SandboxOptions", "loadCurrentGameBinFile") => |s, t, cf, n| {
+            want_args(n, true, 0)?;
+            let file = {
+                let game = s.state.game.borrow();
+                Path::new(&saves_dir(s)?)
+                    .join(&game.game_mode)
+                    .join(&game.game_save_world)
+                    .join("map_sand.bin")
+            };
+            let Ok(data) = std::fs::read(&file) else {
+                return Ok(0);
+            };
+            let loaded = with_this!(cf, SandboxOptionsObject, o, o.0.borrow_mut().load(&data));
+            if loaded.is_ok() {
+                let args = [cf.get(0)];
+                super::world_object::call(s, t, "zombie.SandboxOptions", "toLua", &args)?;
+            }
+            Ok(0)
+        },
         // zombie.MapGroups.createGroups() / (activeMods, includeVanilla[, includeChallenges])
         ("zombie.MapGroups", "createGroups") => |s, _, cf, n| {
             let (mods, vanilla, challenges) = match n {
@@ -755,4 +1000,34 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         },
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    /// The repairs' file patterns: signed squares, unsigned ones, and nothing that only looks like them
+    #[test]
+    fn numbered_files() {
+        assert!(super::numbered_bin("apop_-3_12.bin", "apop_", 2, true));
+        assert!(!super::numbered_bin("zpop_-3_12.bin", "zpop_", 2, false));
+        assert!(!super::numbered_bin("zpop_virtual.bin", "zpop_", 2, false));
+        assert!(super::numbered_bin("1204.bin", "", 1, true));
+        assert!(!super::numbered_bin("map_t.bin", "", 1, true));
+    }
+
+    /// Only a plain path under the folder is deleted, with all it holds; a path that goes up is refused
+    #[test]
+    fn deletes_only_inside() {
+        assert!(super::is_plain_relative_path("Sandbox/01-02-2026"));
+        assert!(super::is_plain_relative_path("Sandbox\\demo"));
+        for bad in ["", "..", "Sandbox/../..", "/etc", "Sandbox//x", "C:/x"] {
+            assert!(!super::is_plain_relative_path(bad), "{bad}");
+        }
+        let dir = std::env::temp_dir().join(format!("pz-delete-save-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("gone/map/1")).unwrap();
+        std::fs::write(dir.join("gone/map/1/2.bin"), b"x").unwrap();
+        std::fs::write(dir.join("kept.txt"), b"x").unwrap();
+        super::delete_recursively(&dir.join("gone"));
+        assert!(!dir.join("gone").exists() && dir.join("kept.txt").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

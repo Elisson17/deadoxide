@@ -2755,3 +2755,67 @@ fn the_mouse_opens_doors_and_drags_items() {
     assert!(asked.contains(&("sitonground".into(), off)), "{asked:?}");
     let _ = std::fs::remove_dir_all(&cache);
 }
+
+/// In a game: the world map opens and draws, then the player dies. What the hands held is on the ground, the events
+/// came once and in the original's order, and the death screen is up.
+#[test]
+fn the_map_opens_and_a_dead_player_gets_the_death_screen() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let Some(real) = real_save(&root).filter(|_| root.join("media/lua").is_dir()) else {
+        eprintln!("skipped: no game install or no save of the real game in profile/Saves/Sandbox");
+        return;
+    };
+    let cache = std::env::temp_dir().join(format!("pz-death-{}", std::process::id()));
+    copy_real_save(&real, &cache);
+    let mut s = MenuSession::boot(&root, &cache.to_string_lossy(), 0, true).expect("boot");
+    {
+        let mut game = s.lm.statics.state.game.borrow_mut();
+        game.game_mode = "Sandbox".into();
+        game.game_save_world = "R".into();
+    }
+    s.start_loading();
+    for _ in 0..2104 {
+        s.frame(false).expect("loading");
+    }
+    let mut click = [false; 8];
+    click[0] = true;
+    s.mouse(0, 0, click, 100);
+    s.frame(false).expect("click to start");
+    let mut t = 200;
+    let mut frames = |s: &mut MenuSession, n: usize| {
+        for i in 0..n {
+            t += 33;
+            s.make_speed_controls();
+            s.mouse(1, 1, [false; 8], t);
+            s.frame(i % 3 == 0).expect("in game");
+        }
+    };
+    frames(&mut s, 6);
+    s.run_lua("ISWorldMap.ShowWorldMap(0)").expect("the map");
+    frames(&mut s, 6);
+    s.run_lua("assert(ISWorldMap_instance:isReallyVisible()) ISWorldMap_instance:close()")
+        .expect("the map is up");
+    s.run_lua(
+        "Order = {} local p = getPlayer()
+         Events.OnCharacterDeath.Add(function(c) assert(c == p) table.insert(Order, 'character') end)
+         Events.onItemFall.Add(function(i) table.insert(Order, i:getType()) end)
+         Events.OnPlayerDeath.Add(function(c) assert(c == p) table.insert(Order, 'player') end)
+         Bat = p:getInventory():AddItem('Base.BaseballBat') p:setPrimaryHandItem(Bat) p:setSecondaryHandItem(nil)",
+    )
+    .expect("a bat in the hand");
+    let mut live = simulated(&s);
+    live.body_damage.overall_body_health = 0.0;
+    for _ in 0..3 {
+        s.sync_player(&live).expect("sync");
+        frames(&mut s, 3);
+    }
+    s.run_lua(
+        "local p = getPlayer() local o = table.concat(Order, ' ')
+         assert(o == 'character BaseballBat player', o)
+         assert(p:getPrimaryHandItem() == nil and not p:getInventory():contains(Bat), 'still held')
+         assert(Bat:getWorldItem() ~= nil, 'not on the ground')
+         assert(ISPostDeathUI.instance[0] ~= nil, 'no death screen')",
+    )
+    .expect("the death");
+    let _ = std::fs::remove_dir_all(&cache);
+}

@@ -34,6 +34,9 @@ pub struct HandWeaponSave {
     pub contains_clip: bool,
     pub round_chambered: bool,
     pub is_jammed: bool,
+    /// Not saved
+    pub spent_round_chambered: bool,
+    pub spent_round_count: i32,
     pub weapon_sprite: Option<String>,
     pub min_sight_range: Option<f32>,
     pub max_sight_range: Option<f32>,
@@ -167,6 +170,8 @@ impl HandWeaponSave {
             contains_clip: false,
             round_chambered: false,
             is_jammed: false,
+            spent_round_chambered: false,
+            spent_round_count: 0,
             weapon_sprite: None,
             min_sight_range: None,
             max_sight_range: None,

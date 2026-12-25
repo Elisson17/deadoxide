@@ -520,8 +520,8 @@ fn a_built_object_is_saved() {
         Box::new(PlacedObject {
             object,
             sprite: Some(name.into()),
-            closed: Some(name.into()),
-            open: None,
+            // a thumpable's closed and open sprites are resolved by their own handles, none here
+            others: Vec::new(),
         })
     };
     let ground = (PLAYER.0 as i32, PLAYER.1 as i32, 0);

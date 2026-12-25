@@ -1,5 +1,5 @@
 //! zombie.core.stash.Stash, StashAnnotation and StashContainer: one annotated map as `StashDescriptions` (the Lua of
-//! `media/lua/shared/StashDescriptions/`) describes it. NOT PORTED: `applyAnnotations` (the map window's symbols).
+//! `media/lua/shared/StashDescriptions/`) describes it. `applyAnnotations` is in `lua/exposed_map_symbols.rs`.
 use super::stash_system::StashBuilding;
 use crate::java;
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;

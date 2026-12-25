@@ -5,10 +5,11 @@
 //!
 //! The Drawer's output is a list of `MapDraw` in the map's own UI pixels (sceneToUI of each vertex through the
 //! Drawer's model-view-projection), which the UI renderer turns into SpriteRenderer quads inside the map's stencil.
-//! Not ported (the spawn map has none of them): the map data's features and style layers, streets, symbols, zones,
-//! visited cells, players, cell grids, the debug overlays; and the 175 ms slerp between the flat and isometric views
+//! The map data's features, the style's layers, the visited cells and the cell grids are in map_features.rs.
+//! Not ported: the zones and the other debug overlays, the players' 3D models; and the 175 ms slerp between the flat and isometric views
 //! when the `Isometric` option changes (`viewChangeTime` is kept, the model view snaps).
 use std::collections::HashSet;
+use std::rc::Rc;
 
 use super::image_pyramid::ImagePyramid;
 use super::map_projection;
@@ -17,6 +18,7 @@ use super::ui_world_map::WorldMapRenderer;
 use super::world_map_images::WorldMapImages;
 use crate::org::joml::matrix4f::Matrix4f;
 use crate::zombie::core::math::pz_math;
+use crate::zombie::core::opengl::vbo_renderer::{Run, VBORenderer};
 
 /// zombie.worldMap.WorldMap's bounds in squares (`minX..maxX`, `minY..maxY`, inclusive).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -560,6 +562,8 @@ pub enum MapDraw {
         width: f32,
         rgba: [f32; 4],
     },
+    /// The VBORenderer's runs, in the WINDOW's pixels
+    Runs(Rc<Vec<Run>>),
 }
 
 /// zombie.worldMap.WorldMapRenderer.Drawer, the fields its pyramid and bounds drawing reads (as Drawer.init sets
@@ -581,14 +585,21 @@ pub struct Drawer {
     /// UIWorldMap.color (paintAreasOutsideBounds' fill)
     pub fill: [f32; 4],
     pub rasterize_pyramid_xy: Vec<i32>,
-    rasterize_set: HashSet<i32>,
+    /// The cells in view: x, y of each
+    pub rasterize_xy: Vec<i32>,
+    pub(super) rasterize_set: HashSet<i32>,
     pub rasterize_min_tile_x: f32,
     pub rasterize_min_tile_y: f32,
     pub rasterize_max_tile_x: f32,
     pub rasterize_max_tile_y: f32,
     pub rasterize_tile_bounds: [i32; 4],
-    rendered_tiles: Vec<u8>,
+    pub(super) rendered_tiles: Vec<u8>,
     pub draws: Vec<MapDraw>,
+    /// WorldMapRenderer.vboLines
+    pub vbo: VBORenderer,
+    pub render_cell_x: f32,
+    pub render_cell_y: f32,
+    pub triangulations_this_frame: i32,
 }
 
 impl Drawer {
@@ -610,6 +621,7 @@ impl Drawer {
             (map.get_min_y_in_squares() as f32 - self.center_world_y) * self.world_scale;
         self.model_view_projection = v.model_view_projection;
         self.fill = fill;
+        self.triangulations_this_frame = 0;
         self.draws.clear();
     }
 
@@ -717,7 +729,7 @@ impl Drawer {
     }
 
     /// A scene point (the model-view's plane) in the map's UI pixels: sceneToUI, then y down.
-    fn to_ui(&self, r: &WorldMapRenderer, x: f32, y: f32) -> [f32; 2] {
+    pub fn to_ui(&self, r: &WorldMapRenderer, x: f32, y: f32) -> [f32; 2] {
         let p = r.scene_to_ui(x, y, 0.0, &self.model_view_projection);
         [p[0], self.height as f32 - p[1]]
     }
@@ -743,27 +755,89 @@ impl Drawer {
         });
     }
 
-    /// zombie.worldMap.WorldMapRenderer.Drawer.renderImagePyramid (no style layer names the pyramid: white). The
-    /// tiles of the view's level that are ready, then for each visible tile not drawn the lower-resolution tile that
-    /// covers it, cut to the tile.
+    /// zombie.worldMap.WorldMapRenderer.Drawer.renderImagePyramid: the tiles of the view's level. `fill` is its style
+    /// layer's colour (findPyramidStyleLayer); without a layer it is white, and an invisible one draws nothing.
     pub fn render_image_pyramid(
         &mut self,
         r: &WorldMapRenderer,
         map: &WorldMapBounds,
         images: &mut WorldMapImages,
+        fill: Option<[f32; 4]>,
     ) {
         if !r.option("ImagePyramid") {
             return;
         }
-        let world_scale = f64::from(self.world_scale);
         let ptz1 =
             images.get_zoom(self.get_zoom_adjusted_for_pyramid_scale(self.zoom_f, images) as f32);
-        let meters_per_tile = images.get_pyramid().calculate_meters_per_tile(ptz1);
         self.calc_visible_pyramid_tiles(r, map, images, ptz1);
         images
             .get_pyramid_mut()
             .calculate_required_tiles(&self.rasterize_pyramid_xy, ptz1);
-        let b = self.rasterize_tile_bounds;
+        // WorldMapPyramidStyleLayer.isVisible
+        if fill.is_some_and(|f| f[3] <= 0.0) {
+            return;
+        }
+        let (min_x, max_x) = (map.get_min_x_in_squares(), map.get_max_x_in_squares());
+        let (min_y, max_y) = (map.get_min_y_in_squares(), map.get_max_y_in_squares());
+        let clip = [
+            pz_math::clamp_i32(images.get_min_x(), min_x, max_x),
+            pz_math::clamp_i32(images.get_min_y(), min_y, max_y),
+            pz_math::clamp_i32(images.get_max_x(), min_x, max_x + 1),
+            pz_math::clamp_i32(images.get_max_y(), min_y, max_y + 1),
+        ];
+        let xy = self.rasterize_pyramid_xy.clone();
+        let rgba = fill.unwrap_or([1.0; 4]);
+        self.draw_tiles(r, images, ptz1, clip, self.rasterize_tile_bounds, &xy, rgba);
+    }
+
+    /// zombie.worldMap.WorldMapRenderer.Drawer.drawImagePyramid(cellX, cellY, images, fill): the tiles over one cell
+    pub fn draw_image_pyramid(
+        &mut self,
+        r: &WorldMapRenderer,
+        map: &WorldMapBounds,
+        images: &mut WorldMapImages,
+        (cell_x, cell_y): (i32, i32),
+        fill: [f32; 4],
+    ) {
+        if !r.option("ImagePyramid") {
+            return;
+        }
+        let ptz1 =
+            images.get_zoom(self.get_zoom_adjusted_for_pyramid_scale(self.zoom_f, images) as f32);
+        let pyramid = images.get_pyramid();
+        let Some(b) = pyramid.calculate_tiles_covering_cell(cell_x, cell_y, ptz1) else {
+            return;
+        };
+        let in_cell = |v, cell: i32| pz_math::clamp_i32(v, cell * 256, (cell + 1) * 256);
+        let (min_x, max_x) = (map.get_min_x_in_squares(), map.get_max_x_in_squares());
+        let (min_y, max_y) = (map.get_min_y_in_squares(), map.get_max_y_in_squares());
+        let clip = [
+            pz_math::clamp_i32(in_cell(images.get_min_x(), cell_x), min_x, max_x),
+            pz_math::clamp_i32(in_cell(images.get_min_y(), cell_y), min_y, max_y),
+            pz_math::clamp_i32(in_cell(images.get_max_x(), cell_x), min_x, max_x + 1),
+            pz_math::clamp_i32(in_cell(images.get_max_y(), cell_y), min_y, max_y + 1),
+        ];
+        let tiles = (b[1]..=b[3]).flat_map(|pty| (b[0]..=b[2]).flat_map(move |ptx| [ptx, pty]));
+        let xy: Vec<i32> = tiles.collect();
+        self.draw_tiles(r, images, ptz1, clip, b, &xy, fill);
+    }
+
+    /// What renderImagePyramid and drawImagePyramid share: the tiles `xy` (inside the tile bounds `b`) that are
+    /// ready, then for each tile not drawn the lower-resolution tile that covers it, cut to the tile; all of it cut to
+    /// `clip`. NOT PORTED: the `TileGrid` outlines.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_tiles(
+        &mut self,
+        r: &WorldMapRenderer,
+        images: &mut WorldMapImages,
+        ptz1: i32,
+        clip: [i32; 4],
+        b: [i32; 4],
+        xy: &[i32],
+        rgba: [f32; 4],
+    ) {
+        let world_scale = f64::from(self.world_scale);
+        let meters_per_tile = images.get_pyramid().calculate_meters_per_tile(ptz1);
         let tile_span_x = b[2].wrapping_sub(b[0]).wrapping_add(1);
         let tile_span_y = b[3].wrapping_sub(b[1]).wrapping_add(1);
         let n = (tile_span_x.max(0) as usize) * (tile_span_y.max(0) as usize);
@@ -771,33 +845,7 @@ impl Drawer {
             self.rendered_tiles = vec![0; n];
         }
         self.rendered_tiles.fill(0);
-        let clip_x1 = pz_math::clamp_i32(
-            images.get_min_x(),
-            map.get_min_x_in_squares(),
-            map.get_max_x_in_squares(),
-        );
-        let clip_y1 = pz_math::clamp_i32(
-            images.get_min_y(),
-            map.get_min_y_in_squares(),
-            map.get_max_y_in_squares(),
-        );
-        let clip_x2 = pz_math::clamp_i32(
-            images.get_max_x(),
-            map.get_min_x_in_squares(),
-            map.get_max_x_in_squares() + 1,
-        );
-        let clip_y2 = pz_math::clamp_i32(
-            images.get_max_y(),
-            map.get_min_y_in_squares(),
-            map.get_max_y_in_squares() + 1,
-        );
-        let (cx1, cy1, cx2, cy2) = (
-            f64::from(clip_x1),
-            f64::from(clip_y1),
-            f64::from(clip_x2),
-            f64::from(clip_y2),
-        );
-        let rgba = [1.0f32, 1.0, 1.0, 1.0];
+        let [cx1, cy1, cx2, cy2] = clip.map(f64::from);
         let (center_x, center_y) = (
             f64::from(self.center_world_x),
             f64::from(self.center_world_y),
@@ -813,7 +861,6 @@ impl Drawer {
         };
         let min_x = f64::from(images.get_min_x());
         let min_y = f64::from(images.get_min_y());
-        let xy = self.rasterize_pyramid_xy.clone();
         let mut i = 0;
         while i + 1 < xy.len() {
             let (ptx, pty) = (xy[i], xy[i + 1]);
@@ -837,6 +884,11 @@ impl Drawer {
             let wy1c = clamp(wy1, cy1, cy2);
             let wx2c = clamp(wx2, cx1, cx2);
             let wy2c = clamp(wy2, cy1, cy2);
+            // drawImagePyramid's test; renderImagePyramid draws such a tile as an empty quad
+            if wx2c <= wx1c || wy2c <= wy1c {
+                self.rendered_tiles[idx] |= 2;
+                continue;
+            }
             let sx = |w: f64| (w - center_x) * world_scale;
             let sy = |w: f64| (w - center_y) * world_scale;
             let pts = [

@@ -1119,7 +1119,8 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         },
         "isKnownPoison" => |s, _, cf, n| {
             want_args(n, true, 1)?;
-            let b = super::exposed_inventory_item::is_known_poison(s, cf, 1)?;
+            let item = super::exposed_inventory_item::item_arg(cf, 1)?;
+            let b = player!(cf, p, super::evolved_recipe::is_known_poison(s, p, &item))?;
             ret_bool(cf, b)
         },
         // IsoGameCharacter.hasReadMap: false unless the item is a MapItem
@@ -2188,7 +2189,7 @@ fn is_generic_crafting_surface(o: &IsoObject, t: &ChunkTables) -> bool {
 }
 
 /// The square of the character, in the loaded world
-fn square_of(p: &IsoPlayerObject) -> (i32, i32, i32) {
+pub(super) fn square_of(p: &IsoPlayerObject) -> (i32, i32, i32) {
     let player = p.player.borrow();
     let m = &player.character.moving;
     (m.x.floor() as i32, m.y.floor() as i32, m.z.floor() as i32)

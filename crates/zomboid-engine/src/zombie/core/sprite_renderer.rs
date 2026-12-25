@@ -222,6 +222,18 @@ impl GenericSpriteRenderState {
         self.num_sprites += 1;
     }
 
+    /// zombie.core.sprite.GenericSpriteRenderState.drawGeneric: a GenericDrawer in the stream; here the runs its
+    /// render would draw, already in window pixels.
+    pub fn draw_generic(&mut self, runs: std::rc::Rc<Vec<super::opengl::vbo_renderer::Run>>) {
+        self.check_sprite_slots();
+        let n = self.num_sprites;
+        self.sprite[n].reset();
+        self.sprite[n].r#type = super::textures::texture_draw::Type::DrawModel;
+        self.sprite[n].drawer = Some(runs);
+        self.style[n] = self.default_style;
+        self.num_sprites += 1;
+    }
+
     /// zombie.core.sprite.GenericSpriteRenderState.glEnable
     pub fn gl_enable(&mut self, a: i32) {
         self.check_sprite_slots();

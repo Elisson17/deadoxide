@@ -66,12 +66,66 @@ pub struct Item {
     /// The `component <Id> { ... }` blocks: the ids that are `ComponentType` names (GameEntityScript.LoadComponentBlock
     /// makes a component script for each; only which components the item has is kept), in script order.
     pub components: Vec<String>,
+    /// zombie.scripting.entity.components.contextmenuconfig.ContextMenuConfigScript.entries
+    pub context_entries: Vec<ContextEntry>,
     /// The `component FluidContainer` blocks seen (a second one is not modelled: `fluid` holds the last).
     pub fluid_blocks: usize,
     /// What `FluidContainerScript` keeps of the last `component FluidContainer` block.
     pub fluid: Option<FluidScript>,
     /// zombie.entity.components.combat.DurabilityScript: `maxHitPoints` and `material` (None: the original's null)
     pub durability: Option<(f32, Option<String>)>,
+}
+
+/// zombie.scripting.entity.components.contextmenuconfig.ContextMenuConfigScript.EntryScript
+#[derive(Clone, Debug, PartialEq)]
+pub struct ContextEntry {
+    pub menu: Option<String>,
+    pub icon: Option<String>,
+    pub timed_action: Option<String>,
+    pub open_window: Option<String>,
+    pub custom_submenu: Option<String>,
+    pub custom_function: Option<String>,
+    pub extra_param: Option<String>,
+    pub allow_distance: bool,
+    pub time: i32,
+}
+
+impl ContextEntry {
+    /// zombie.scripting.entity.components.contextmenuconfig.ContextMenuConfigScript.LoadEntry
+    pub fn load(block: &script_parser::Block) -> Result<ContextEntry, String> {
+        let mut e = ContextEntry {
+            menu: None,
+            icon: None,
+            timed_action: None,
+            open_window: None,
+            custom_submenu: None,
+            custom_function: None,
+            extra_param: None,
+            allow_distance: false,
+            time: 5,
+        };
+        for value in &block.values {
+            let (k, v) = (java::trim(value.get_key()), java::trim(value.get_value()));
+            let text = Some(v.to_string());
+            match k.to_ascii_lowercase().as_str() {
+                "menu" => e.menu = text,
+                "icon" => e.icon = text,
+                "customsubmenu" => e.custom_submenu = text,
+                "customfunction" => e.custom_function = text,
+                "openwindow" => e.open_window = text,
+                "timedaction" => e.timed_action = text,
+                "extraparam" => e.extra_param = text,
+                "allowdistance" => e.allow_distance = java::equals_ignore_case(v, "true"),
+                "time" => {
+                    e.time = java::parse_int(v).ok_or_else(|| {
+                        format!("java.lang.NumberFormatException: For input string: \"{v}\"")
+                    })?;
+                }
+                _ => {}
+            }
+        }
+        Ok(e)
+    }
 }
 
 /// zombie.scripting.entity.components.fluids.FluidContainerScript: the fields that decide how a fresh item's
@@ -355,6 +409,7 @@ impl Item {
             sound_parameters: Vec::new(),
             tags: Vec::new(),
             components: Vec::new(),
+            context_entries: Vec::new(),
             fluid_blocks: 0,
             fluid: None,
             durability: None,
@@ -433,6 +488,13 @@ impl Item {
                                 if id == "FluidContainer" {
                                     self.fluid_blocks += 1;
                                     self.fluid = Some(FluidScript::load(child)?);
+                                } else if id == "ContextMenuConfig" {
+                                    let entries = child.children.iter().filter(|c| {
+                                        java::equals_ignore_case(&c.r#type, "contextEntry")
+                                    });
+                                    for entry in entries {
+                                        self.context_entries.push(ContextEntry::load(entry)?);
+                                    }
                                 } else if id == "Durability" {
                                     // DurabilityScript.load: a `currentHitPoints` is the script's maximum
                                     let d = self.durability.get_or_insert((0.0, None));

@@ -114,6 +114,49 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         (UI_WORLD_MAP_V3, "getStyleAPI") => {
             |_, _, cf, n| super::exposed_map_style::style_api(cf, n)
         }
+        (UI_WORLD_MAP_V3, "getStreetsAPI") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let api = super::exposed_map_streets::streets_api(&api_ui(cf)?);
+            ret(cf, api)
+        },
+        // zombie.worldMap.UIWorldMapV1.setMapItem and getSymbolsAPI, UIWorldMapV2.getSymbolsAPI and getSymbolsAPIv2
+        (UI_WORLD_MAP_V3, "setMapItem") => {
+            |s, _, cf, n| super::exposed_map_symbols::set_map_item(s, cf, n)
+        }
+        (UI_WORLD_MAP_V3, "getSymbolsAPI") => {
+            |_, _, cf, n| super::exposed_map_symbols::symbols_api(cf, n, false)
+        }
+        (UI_WORLD_MAP_V3, "getSymbolsAPIv2") => {
+            |_, _, cf, n| super::exposed_map_symbols::symbols_api(cf, n, true)
+        }
+        (UI_WORLD_MAP, "scaleWidthToHeight") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_this!(cf, UIWorldMapObject, m, {
+                let height = ui_rect(m).height;
+                let width = m.map.borrow().width_for_height(height);
+                m.element.0.borrow_mut().set_width(width);
+                let table = m.element.0.borrow().table.clone();
+                if let Some(t) = table {
+                    let w = Object::Number(ui_rect(m).width);
+                    crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl::rawset(
+                        &t,
+                        Object::str("width"),
+                        w,
+                    );
+                }
+                m.map.borrow_mut().show_whole_map(ui_rect(m));
+            });
+            Ok(0)
+        },
+        (UI_WORLD_MAP, "DrawSymbol") => {
+            |s, _, cf, n| super::exposed_map_symbols::draw_symbol(s, cf, n)
+        }
+        (UI_WORLD_MAP, "DrawTextSdf") => {
+            |s, _, cf, n| super::exposed_map_symbols::draw_text_sdf(s, cf, n)
+        }
+        (UI_WORLD_MAP, "DrawTextSdfRotated") => {
+            |s, _, cf, n| super::exposed_map_symbols::draw_text_sdf_rotated(s, cf, n)
+        }
         // zombie.worldMap.UIWorldMapV1.setBackgroundRGBA / setDropShadowWidth
         (UI_WORLD_MAP_V3, "setBackgroundRGBA") => |_, _, cf, n| {
             let c = rgba_args(cf, n)?;
@@ -389,7 +432,15 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 let rect = ui_rect(&ui);
                 let mut map = ui.map.borrow_mut();
                 let had = !map.data.is_empty();
-                map.add_data(&abs, exists);
+                if map.add_data(&abs, exists) {
+                    let client = s.state.client.borrow().clone();
+                    let client = client.ok_or_else(super::exposed_methods::npe)?;
+                    let mut cache = s.state.world_map_data.borrow_mut();
+                    if let Some(data) = cache.get_or_create(&abs, &client.fs.open_path(&abs)) {
+                        data.relative_file_name = name;
+                    }
+                    map.update_data_bounds(&cache);
+                }
                 map.api_first_added(had, rect);
             }
             Ok(0)
@@ -495,7 +546,41 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         },
         (UI_WORLD_MAP_V3, "isDataLoaded") => |_, _, cf, n| {
             want_args(n, true, 0)?;
-            ret_bool(cf, false)
+            ret_bool(cf, true)
+        },
+        // zombie.worldMap.UIWorldMapV1.setBoundsFromData, setBoundsFromWorld: the meta grid of the loaded world
+        (UI_WORLD_MAP_V3, "setBoundsFromData") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let ui = api_ui(cf)?;
+            let mut map = ui.map.borrow_mut();
+            let bounds = map.data_bounds;
+            map.set_bounds_in_cells(bounds);
+            Ok(0)
+        },
+        (UI_WORLD_MAP_V3, "setBoundsFromWorld") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let world = s.state.map_visited.borrow().world.as_ref().map(|w| w.0);
+            let g = world.ok_or_else(super::exposed_methods::npe)?;
+            let ui = api_ui(cf)?;
+            ui.map
+                .borrow_mut()
+                .set_bounds_in_cells([g.min_x, g.min_y, g.max_x, g.max_y]);
+            Ok(0)
+        },
+        // zombie.worldMap.UIWorldMapV1.getOptionCount, getOptionByIndex, getMarkersAPI
+        (UI_WORLD_MAP_V3, "getOptionCount") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let count = api_ui(cf)?.map.borrow().renderer.options.len();
+            ret_int(cf, i32::try_from(count).unwrap_or(i32::MAX))
+        },
+        (UI_WORLD_MAP_V3, "getOptionByIndex") => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let index = int_arg(cf, 1)?;
+            super::exposed_map_windows::option_by_index(&api_ui(cf)?, cf, index)
+        },
+        (UI_WORLD_MAP_V3, "getMarkersAPI") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            ret(cf, ud(api_ui(cf)?.markers.clone()))
         },
         _ => return None,
     })

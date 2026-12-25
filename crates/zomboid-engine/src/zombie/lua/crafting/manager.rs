@@ -42,7 +42,7 @@ const FLOAT_EPSILON: f32 = 1.0e-5;
 type Player = Rc<IsoPlayerObject>;
 
 /// The character of a Lua value; None for nil.
-pub(super) fn player_of(o: &Object) -> Result<Option<Player>, Fail> {
+pub(in crate::zombie::lua) fn player_of(o: &Object) -> Result<Option<Player>, Fail> {
     match o {
         Object::Nil => Ok(None),
         Object::Userdata(u) => {

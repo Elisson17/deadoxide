@@ -439,6 +439,61 @@ impl ImagePyramid {
         256.0 * resolution
     }
 
+    /// zombie.worldMap.ImagePyramid.calculateTilesCoveringCellF: the first and last tile (x, y) of a map cell, `None`
+    /// when the images do not reach it
+    fn calculate_tiles_covering_cell_f(
+        &self,
+        cell_x: i32,
+        cell_y: i32,
+        meters_per_tile: f32,
+    ) -> Option<[i32; 4]> {
+        let clip = |v, cell: i32| pz_math::clamp_i32(v, cell * 256, (cell + 1) * 256);
+        if clip(self.min_x, cell_x) == clip(self.max_x, cell_x)
+            || clip(self.min_y, cell_y) == clip(self.max_y, cell_y)
+        {
+            return None;
+        }
+        let tile =
+            |cell: i32, min: i32| pz_math::fastfloor((cell * 256 - min) as f32 / meters_per_tile);
+        Some([
+            tile(cell_x, self.min_x),
+            tile(cell_y, self.min_y),
+            tile(cell_x + 1, self.min_x),
+            tile(cell_y + 1, self.min_y),
+        ])
+    }
+
+    /// zombie.worldMap.ImagePyramid.calculateTilesCoveringCell
+    pub fn calculate_tiles_covering_cell(
+        &self,
+        cell_x: i32,
+        cell_y: i32,
+        ptz: i32,
+    ) -> Option<[i32; 4]> {
+        let meters_per_tile = self.calculate_meters_per_tile(ptz) as f32;
+        self.calculate_tiles_covering_cell_f(cell_x, cell_y, meters_per_tile)
+    }
+
+    /// zombie.worldMap.ImagePyramid.calculateRequiredTilesForCells: calculateRequiredTiles over the tiles that cover
+    /// those map cells
+    pub fn calculate_required_tiles_for_cells(&mut self, cells_xy: &[i32], ptz: i32) {
+        let mut tiles = Vec::new();
+        if ptz < self.max_z {
+            for cell in cells_xy.chunks_exact(2) {
+                if let Some([x1, y1, x2, y2]) =
+                    self.calculate_tiles_covering_cell(cell[0], cell[1], ptz)
+                {
+                    for pty in y1..=y2 {
+                        for ptx in x1..=x2 {
+                            tiles.extend([ptx, pty]);
+                        }
+                    }
+                }
+            }
+        }
+        self.calculate_required_tiles(&tiles, ptz);
+    }
+
     /// zombie.worldMap.ImagePyramid.calculateRequiredTiles: marks the cached tiles of `rasterize_xy` at `ptz` as
     /// required and raises maxTextures to hold them and the coarsest level.
     pub fn calculate_required_tiles(&mut self, rasterize_xy: &[i32], ptz: i32) {

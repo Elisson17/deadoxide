@@ -3,7 +3,7 @@
 //! ModelKey and WeaponReloadType.
 //!
 //! `breakSound` and `description` are not saved: they live on the Lua value (`LoadedItemObject`), like `jobType`.
-//! NOT PORTED: a HandWeapon's active light part, `spentRoundChambered` and `spentRoundCount` (not saved either).
+//! NOT PORTED: a HandWeapon's active light part.
 use std::rc::Rc;
 
 use super::container_items::{outermost_container, with_script_and_all};
@@ -870,7 +870,7 @@ fn weapon_method(name: &str) -> Option<Imp> {
 }
 
 /// HandWeapon.fireModePossibilities: the script's `val.split("/")`
-fn fire_modes(s: &Rc<JavaStatics>, u: &Value) -> Result<Option<Vec<String>>, Fail> {
+pub(super) fn fire_modes(s: &Rc<JavaStatics>, u: &Value) -> Result<Option<Vec<String>>, Fail> {
     with_script_and_all(s, u, |_, i, _| {
         let v = script_complex(i, "firemodepossibilities")?;
         let modes = java::split_char(java::trim(v), '/').into_iter();

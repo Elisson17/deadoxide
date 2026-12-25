@@ -1,5 +1,5 @@
 //! zombie.worldMap.WorldMapVisited as a Lua value: the static `instance`, what the game's Lua calls on it, and the
-//! frame's update. The map's rendering of it (`render`, `renderMain`, `renderGrid`) is NOT PORTED.
+//! frame's update.
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -45,6 +45,8 @@ pub fn instance(
     // `IsoWorld.instance.MetaGrid is null`
     let (grid, file) = s.state.map_visited.borrow().world.clone().ok_or_else(npe)?;
     let mut v = WorldMapVisited::new(grid);
+    let all_known = map_all_known()?;
+    v.map_all_known = all_known;
     if !v.main_menu {
         let loaded = match std::fs::read(&file) {
             Ok(data) => v.load(Some(&data)),
@@ -53,7 +55,7 @@ pub fn instance(
         };
         let saved = match loaded {
             Ok(()) => {
-                if map_all_known()? {
+                if all_known {
                     v.set_known_in_cells(grid.min_x, grid.min_y, grid.max_x, grid.max_y);
                 }
                 std::fs::write(&file, v.save()).map_err(|e| e.to_string())

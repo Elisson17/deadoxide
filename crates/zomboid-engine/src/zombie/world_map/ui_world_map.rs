@@ -112,8 +112,8 @@ impl WorldMapRenderer {
     }
 
     /// zombie.worldMap.WorldMapRenderer.getBoolean: the option's value, false for any other name.
-    pub fn get_boolean(&mut self, name: &str) -> bool {
-        self.get_option_by_name(name).is_some_and(|o| o.value)
+    pub fn get_boolean(&self, name: &str) -> bool {
+        self.options.iter().any(|o| o.name == name && o.value)
     }
 }
 
@@ -125,11 +125,13 @@ pub struct UIWorldMap {
     pub do_stencil: bool,
     /// zombie.worldMap.UIWorldMap.color, what is drawn behind the map
     pub color: [f32; 4],
-    /// zombie.worldMap.WorldMap.data: the absolute file name of each WorldMapData added, in order (the data itself is
-    /// not parsed: PLACEHOLDER, the renderer is not ported).
+    /// zombie.worldMap.WorldMap.data: the absolute file name of each WorldMapData added, in order (the data
+    /// itself is in the state's `world_map_data`).
     pub data: Vec<String>,
     /// zombie.worldMap.WorldMap.lastDataInDirectory
     pub last_data_in_directory: Vec<String>,
+    /// zombie.worldMap.WorldMap's minDataX, minDataY, maxDataX, maxDataY
+    pub data_bounds: [i32; 4],
     /// zombie.worldMap.WorldMap.images: the absolute path of each WorldMapImages added, in order.
     pub images: Vec<String>,
     /// zombie.worldMap.WorldMap's minX, minY, maxX, maxY
@@ -139,20 +141,49 @@ pub struct UIWorldMap {
 impl UIWorldMap {
     /// zombie.worldMap.WorldMap.addData: a blank name does nothing; `WorldMapData.getOrCreateData(abs)` is null when
     /// the file does not exist (`exists`); a data already in the list is not added twice.
-    pub fn add_data(&mut self, abs: &str, exists: bool) {
+    pub fn add_data(&mut self, abs: &str, exists: bool) -> bool {
         if string_utils::is_null_or_whitespace(Some(abs))
             || !exists
             || self.data.iter().any(|d| d == abs)
         {
-            return;
+            return false;
         }
         self.data.push(abs.to_owned());
+        true
+    }
+
+    /// zombie.worldMap.WorldMap.updateDataBounds (a data that could not be read is not ready)
+    pub fn update_data_bounds(&mut self, cache: &super::world_map_data::WorldMapDataCache) {
+        let mut b = [i32::MAX, i32::MAX, i32::MIN, i32::MIN];
+        for d in self.data.iter().filter_map(|d| cache.get(d)) {
+            b = [
+                b[0].min(d.min_x),
+                b[1].min(d.min_y),
+                b[2].max(d.max_x),
+                b[3].max(d.max_y),
+            ];
+        }
+        if b[0] > b[2] {
+            b = [0; 4];
+        }
+        self.data_bounds = b;
+    }
+
+    /// zombie.worldMap.WorldMap.setBoundsInCells, which setBoundsFromData and setBoundsFromWorld call
+    pub fn set_bounds_in_cells(&mut self, [min_x, min_y, max_x, max_y]: [i32; 4]) {
+        self.bounds = super::world_map_renderer::WorldMapBounds {
+            min_x: min_x.wrapping_mul(256),
+            min_y: min_y.wrapping_mul(256),
+            max_x: max_x.wrapping_mul(256).wrapping_add(255),
+            max_y: max_y.wrapping_mul(256).wrapping_add(255),
+        };
     }
 
     /// zombie.worldMap.WorldMap.clearData
     pub fn clear_data(&mut self) {
         self.data.clear();
         self.last_data_in_directory.clear();
+        self.data_bounds = [0; 4];
     }
 
     /// zombie.worldMap.WorldMap.endDirectoryData: the last data added closes its directory.
@@ -193,6 +224,7 @@ impl UIWorldMap {
                 color: [0.858_823_54, 0.843_137_26, 0.752_941_2, 1.0],
                 data: Vec::new(),
                 last_data_in_directory: Vec::new(),
+                data_bounds: [0; 4],
                 images: Vec::new(),
                 bounds: Default::default(),
             },
@@ -210,7 +242,8 @@ pub struct UiRect {
 }
 
 /// zombie.worldMap.UIWorldMapV1 / V3: the view part of the API object (`this.worldMap`, `this.renderer` are the
-/// map's). `isDataLoaded` is false: the map data is not parsed (PLACEHOLDER).
+/// map's). `isDataLoaded` always holds: a data is read when it is added, where the original
+/// reads it on another thread.
 impl UIWorldMap {
     fn has_data(&self) -> bool {
         !self.data.is_empty()
@@ -281,10 +314,27 @@ impl UIWorldMap {
 
     /// zombie.worldMap.UIWorldMapV1.resetView
     pub fn api_reset_view(&mut self) {
-        if self.has_images() && self.renderer.view.has_map {
+        if (self.has_data() || self.has_images()) && self.renderer.view.has_map {
             let b = self.bounds;
             self.renderer.reset_view(&b);
         }
+    }
+
+    /// zombie.worldMap.UIWorldMap.scaleWidthToHeight: the width at which the whole map fills the height
+    pub fn width_for_height(&self, height: f64) -> f64 {
+        let zoom = super::map_projection::zoom_at_meters_per_pixel(
+            f64::from(self.bounds.get_height_in_squares()) / height,
+            height,
+        );
+        let scale = self.renderer.get_world_scale(zoom as f32);
+        f64::from(self.bounds.get_width_in_squares() as f32 * scale)
+    }
+
+    /// The rest of scaleWidthToHeight: setMap at the new size, resetView
+    pub fn show_whole_map(&mut self, ui: UiRect) {
+        self.set_map_from(ui);
+        let b = self.bounds;
+        self.renderer.reset_view(&b);
     }
 
     /// zombie.worldMap.UIWorldMapV1.centerOn
@@ -323,7 +373,7 @@ impl UIWorldMap {
 
     /// zombie.worldMap.UIWorldMapV3.transitionTo (`now_ms`: System.currentTimeMillis)
     pub fn api_transition_to(&mut self, world_x: f32, world_y: f32, zoom_f: f32, now_ms: i64) {
-        if self.has_images() && self.renderer.view.has_map {
+        if (self.has_data() || self.has_images()) && self.renderer.view.has_map {
             let b = self.bounds;
             self.renderer
                 .transition_to(&b, world_x, world_y, zoom_f, now_ms);
@@ -459,6 +509,12 @@ pub struct UIWorldMapObject {
     pub apis: [Rc<UIWorldMapApi>; 3],
     /// zombie.worldMap.UIWorldMap.style
     pub style: Rc<super::styles::WorldMapStyle>,
+    /// zombie.worldMap.UIWorldMap.markers
+    pub markers: Rc<crate::zombie::lua::exposed_map_windows::Markers>,
+    /// zombie.worldMap.WorldMap's streets and the streets API's mouse-over street
+    pub streets: RefCell<super::streets::world_map_streets::StreetData>,
+    /// zombie.worldMap.UIWorldMap.symbols, symbolsLayoutData and the Drawer's symbol state
+    pub symbols: RefCell<super::symbols::symbols_state::SymbolsState>,
 }
 
 impl UIWorldMapObject {
@@ -476,6 +532,9 @@ impl UIWorldMapObject {
                 })
             }),
             style: Default::default(),
+            markers: Default::default(),
+            streets: Default::default(),
+            symbols: Default::default(),
         })
     }
 }

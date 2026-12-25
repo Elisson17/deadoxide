@@ -6147,8 +6147,8 @@ impl Scene {
         if let (R::AddObject { object, .. } | R::SetObject { object, .. }, Some(stream)) =
             (r, st.stream.as_mut())
         {
-            let names = [&object.sprite, &object.closed, &object.open];
-            let missing = names.into_iter().flatten();
+            let names = std::iter::once(&object.sprite).chain(&object.others);
+            let missing = names.flatten();
             let missing = missing
                 .filter(|n| !self.atlas.sprites.contains_key(*n))
                 .cloned()

@@ -11,7 +11,7 @@ use crate::java_nio::{read_string, write_string, ByteBuffer, ByteBufferWriter};
 use crate::zombie::inventory::inventory_item::ItemFactory;
 use crate::zombie::inventory::item_container::ItemContainer;
 use crate::zombie::radio::devices::device_data::DeviceData;
-use crate::zombie::world_map::symbols::world_map_symbols::WorldMapSymbols;
+use crate::zombie::world_map::symbols::world_map_symbols::SavedSymbols;
 
 /// zombie.inventory.types.Key, the saved fields.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -99,7 +99,7 @@ impl RadioSave {
 #[derive(Clone, Debug, PartialEq)]
 pub struct MapItemSave {
     pub map_id: String,
-    pub symbols: WorldMapSymbols,
+    pub symbols: SavedSymbols,
 }
 
 impl MapItemSave {
@@ -113,7 +113,7 @@ impl MapItemSave {
     pub fn load(b: &mut ByteBuffer) -> Result<Self, String> {
         Ok(MapItemSave {
             map_id: read_string(b)?,
-            symbols: WorldMapSymbols::load(b)?,
+            symbols: SavedSymbols::load(b)?,
         })
     }
 }

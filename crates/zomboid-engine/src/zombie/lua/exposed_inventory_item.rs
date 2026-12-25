@@ -379,14 +379,14 @@ pub fn item_arg(cf: &FrameRef, i: i32) -> Result<Rc<dyn Userdata>, Fail> {
 }
 
 /// Runs `f` on the receiver's item and the player whose inventory it is in (None: a map object's container).
-fn with_item<R>(
+pub(super) fn with_item<R>(
     cf: &FrameRef,
     f: impl FnOnce(&InventoryItem, Option<&IsoPlayerObject>) -> Result<R, Fail>,
 ) -> Result<R, Fail> {
     with_item_arg(cf, 0, f)
 }
 
-fn with_item_arg<R>(
+pub(super) fn with_item_arg<R>(
     cf: &FrameRef,
     i: i32,
     f: impl FnOnce(&InventoryItem, Option<&IsoPlayerObject>) -> Result<R, Fail>,
@@ -492,7 +492,7 @@ pub(super) fn question_texture(s: &Rc<JavaStatics>) -> Result<Option<TextureRef>
 /// null without one). Clothing (and AlarmClockClothing) take `"Item_" + icon.replace(".png", "") + col`, `col`
 /// empty since no installed script has palette choices; then InventoryItem.synchWithVisual (run by Clothing.load)
 /// replaces it with `IconsForTexture[modelIndex]` when the item has a model index.
-fn texture(
+pub(super) fn texture(
     s: &Rc<JavaStatics>,
     item: &InventoryItem,
     class: &str,
@@ -750,20 +750,6 @@ fn full_type(s: &Rc<JavaStatics>, item: &InventoryItem) -> String {
         return item.full_type.clone();
     }
     format!("{module}.{}", m.world_sprite)
-}
-
-/// zombie.characters.IsoGameCharacter.isKnownPoison(InventoryItem). PLACEHOLDER: false for a Food with poison power (the
-/// herbalist recipe, the Cooking level and `addedPoisonBy` are not read).
-pub(super) fn is_known_poison(s: &Rc<JavaStatics>, cf: &FrameRef, i: i32) -> Result<bool, Fail> {
-    let client = s.state.client.borrow().clone();
-    let shared = client
-        .as_ref()
-        .and_then(|c| c.shared.get())
-        .ok_or_else(|| not_ported("ScriptManager"))?;
-    with_item_arg(cf, i, |item, _| {
-        let script = script_of(&shared.scripts, item).map_err(|e| not_ported(&e))?;
-        Ok(!has_tag(script, "base:nodetect") && has_tag(script, "base:showpoison"))
-    })
 }
 
 /// InventoryItem.getTex of a loaded item
@@ -1423,13 +1409,19 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     if class != INVENTORY_ITEM && !class.starts_with("zombie.inventory.types.") {
         return None;
     }
+    let simple = class.rsplit('.').next().unwrap_or(class);
     let new = super::appliances::food_method(class, name)
         .or_else(|| super::item_uses::method(name))
         .or_else(|| super::item_wear::item_method(name))
+        .or_else(|| super::evolved_recipe::item_method(simple, name))
+        .or_else(|| super::item_garment::item_method(simple, name))
+        .or_else(|| super::item_menu::item_method(simple, name))
+        .or_else(|| super::item_weapon_parts::item_method(simple, name))
         .or_else(|| super::item_state::method(class, name))
         .or_else(|| super::item_tooltip::method(name))
         .or_else(|| super::transfer::item_method(name))
         .or_else(|| super::floor_items::item_method(name))
+        .or_else(|| super::moveables::item_method(name))
         .or_else(|| super::crafting::item_method(name))
         .or_else(|| super::item_fields::item_method(class, name));
     if new.is_some() {

@@ -362,6 +362,11 @@ fn fonts_matches_original() {
 }
 
 #[test]
+fn mapsymbols_matches_original() {
+    check("mapsymbols", &["-"]);
+}
+
+#[test]
 fn lotheaders_match_original() {
     check("lotheaders", &["Muldraugh, KY"]);
 }
@@ -2092,4 +2097,10 @@ fn character_input_matches_original() {
 #[test]
 fn worldshaders_matches_original() {
     check("worldshaders", &["-"]);
+}
+
+/// zombie.vehicles.Clipper (the native PZClipper): clip, offset, earcut over ClipperProbe's polygons.
+#[test]
+fn map_clipper_matches_original() {
+    check("mapclipper", &[]);
 }

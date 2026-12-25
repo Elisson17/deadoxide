@@ -198,6 +198,17 @@ impl IngameHost for MenuSession {
                 return Ok(());
             }
             "worldMap.WorldMapVisited.update" => return self.update_map_visited(),
+            "worldMap.WorldMap.Reset" => {
+                super::exposed_map_windows::reset(&self.lm.statics);
+                super::exposed_map_visited::reset(&self.lm.statics);
+                self.lm.statics.state.world_map_images.borrow_mut().reset();
+                return Ok(());
+            }
+            "core.Core.EndFrameUI" => {
+                let multiplier = self.game_time().get_thirty_fps_multiplier();
+                self.lm.statics.state.blink.borrow_mut().update(multiplier);
+                return Ok(());
+            }
             "iso.SearchMode.update" => {
                 let time_delta = self.game_time().get_time_delta();
                 let sm = super::exposed_search_mode::instance(&self.lm.statics);

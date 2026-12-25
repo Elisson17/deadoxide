@@ -130,6 +130,7 @@ struct App {
     root: std::path::PathBuf,
     /// zombie.ui.Clock, UIManager.init's `new Clock(offscreenWidth - 166 or - 91, 10)`, made once the world is up
     ingame_clock: Option<zomboid_engine::zombie::ui::clock::Clock>,
+    last_frame: Option<std::time::Instant>,
     /// The menu window's device and UI renderer, kept once the world scene has the window: they draw the world's UI
     /// layer at Core's size
     world_ui: Option<HeadlessUi>,
@@ -153,7 +154,7 @@ struct App {
     gpu_shot: Option<HeadlessUi>,
     /// UIManager.uiUpdateTimeMS: the last 100 ms UI tick
     last_tick_ms: i64,
-    last_frame: std::time::Instant,
+    last_tick_frame: std::time::Instant,
     /// The menu video frame last copied into the cache
     video_serial: u64,
     /// The session's draw list last rasterized as the world's UI layer
@@ -269,9 +270,9 @@ impl App {
         let frame = std::time::Instant::now();
         zomboid_engine::zombie::lua::exposed_game_time::frame_step(
             &self.session.lm.statics,
-            frame.duration_since(self.last_frame).as_secs_f64(),
+            frame.duration_since(self.last_tick_frame).as_secs_f64(),
         );
-        self.last_frame = frame;
+        self.last_tick_frame = frame;
         let now = self.start.elapsed().as_millis() as i64;
         let do_tick = now - self.last_tick_ms >= 100;
         if do_tick {
@@ -479,6 +480,20 @@ impl App {
             },
             None => ClockState::default(),
         };
+        // FPSTracking.frameStep, for the FPS text
+        let now = std::time::Instant::now();
+        if let Some(last) = self.last_frame.replace(now) {
+            let seconds = now.duration_since(last).as_secs_f64();
+            let state = &self.session.lm.statics.state;
+            state.frame_rate.borrow_mut().frame_step(seconds);
+        }
+        // the clock as the Lua sees it (UIManager.getClock)
+        {
+            let mut lua_clock = self.session.lm.statics.state.clock.borrow_mut();
+            let lua_clock = lua_clock.get_or_insert_with(Default::default);
+            lua_clock.visible.set(clock.state.visible);
+            lua_clock.digital.set(clock.state.digital);
+        }
         // UIManager.resize: clock.setX(screenWidth - 166 or - 91), then the SpeedControls below a visible clock
         clock.x = f64::from(self.size.0 as i32 - if size == 2 { 166 } else { 91 });
         self.session
@@ -1557,6 +1572,7 @@ pub fn run(
             session,
             root: root.to_path_buf(),
             ingame_clock: None,
+            last_frame: None,
             world_ui: None,
             cursor_px: (0, 0),
             cache: ImageCache::with_root(root),
@@ -1571,7 +1587,7 @@ pub fn run(
             last_menu: None,
             gpu_shot: None,
             last_tick_ms: -100,
-            last_frame: std::time::Instant::now(),
+            last_tick_frame: std::time::Instant::now(),
             video_serial: 0,
             last_ui: Vec::new(),
             last_avatars: Vec::new(),

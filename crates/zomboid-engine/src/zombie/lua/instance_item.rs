@@ -75,6 +75,14 @@ pub(super) fn instance_session_item(
     t: &mut KahluaThread,
     item_type: &str,
 ) -> Result<Object, Fail> {
+    // InventoryItemFactory.CreateItem of `Moveables.<sprite>`: a Moveables.Moveable that reads that sprite
+    if let Some(sprite) = moveable_name(item_type) {
+        let made = instance_session_item(s, t, "Moveables.Moveable")?;
+        if let Object::Userdata(u) = &made {
+            super::moveables::read_from_world_sprite(s, u, sprite)?;
+        }
+        return Ok(made);
+    }
     let made = instance_item(s, t, item_type)?;
     let Object::Userdata(u) = &made else {
         return Ok(made);
@@ -410,10 +418,12 @@ pub enum HashSetObject {
     ForageFocus(usize),
     /// Role.capabilities of a role, as the names of the constants
     Capabilities(Rc<dyn Userdata>),
+    /// IsoGameCharacter.readPrintMedia of a player
+    ReadPrintMedia(Rc<super::exposed_player::IsoPlayerObject>),
 }
 
 impl HashSetObject {
-    fn elements(&self, s: &Rc<JavaStatics>) -> Result<BTreeSet<String>, Fail> {
+    pub(super) fn elements(&self, s: &Rc<JavaStatics>) -> Result<BTreeSet<String>, Fail> {
         Ok(match self {
             // StringConfigOption.setValueInternal: `value.replaceAll("\\s+", "").split(",")`
             HashSetObject::SplitCsv(owner, index) => {
@@ -429,6 +439,9 @@ impl HashSetObject {
             HashSetObject::ForageFocus(index) => {
                 let items = s.state.forage_items.borrow();
                 items.get(index).map(|i| i.1.clone()).unwrap_or_default()
+            }
+            HashSetObject::ReadPrintMedia(p) => {
+                p.player.borrow().character.read_print_media.clone()
             }
             HashSetObject::Capabilities(role) => {
                 let role = role

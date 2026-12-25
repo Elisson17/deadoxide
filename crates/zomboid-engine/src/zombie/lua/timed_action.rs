@@ -50,6 +50,12 @@ pub struct ActionFields {
     /// What the simulated player was told of the exercise's variables, and `reportEvent("EventFitness")`
     exercise: RefCell<ExerciseVariables>,
     exercise_start: Cell<bool>,
+    /// IsoGameCharacter.isOnDeathDone
+    pub(super) on_death_done: Cell<bool>,
+    /// IsoGameCharacter.aimingDelay
+    pub(super) aiming_delay: Cell<f32>,
+    /// IsoPlayer.alreadyReadBook once a script asked for it
+    pub(super) read_books: RefCell<Option<Rc<super::exposed_methods::ArrayListObject>>>,
     /// `reportEvent` of anything else
     reported: RefCell<Vec<String>>,
     /// The same of every other variable (`ExerciseRequest::others`)
@@ -1573,12 +1579,7 @@ pub(super) fn player_method(name: &str) -> Option<Imp> {
         "playEmote" => |_, _, cf, n| {
             want_args(n, true, 1)?;
             let p = player(cf)?;
-            match string_arg(cf, 1)? {
-                Some(emote) => p.actions.set_string("emote", &emote),
-                None => p.actions.clear("emote"),
-            }
-            p.actions.set_bool("EmotePlaying", true);
-            p.actions.reported.borrow_mut().push("EventEmote".into());
+            play_emote(&p, string_arg(cf, 1)?.as_deref());
             Ok(0)
         },
         // IsoGameCharacter.sitOnGround: the simulated player's state gives it to the variable `sitonground`. isSitting is
@@ -1645,6 +1646,22 @@ pub(super) fn global(name: &str) -> Option<Imp> {
         | "sendEquip"
         | "syncItemActivated"
         | "sendRemoveItemFromContainer"
+        | "syncHandWeaponFields"
+        | "sendHumanVisual"
+        | "syncVisuals"
+        | "syncClothingFields"
+        | "sendSyncPlayerFields"
+        | "sendRemoveItemsFromContainer"
+        | "sendAddItemsToContainer"
+        | "sendReplaceItemInContainer"
+        | "emulateAnimEvent"
+        | "emulateAnimEventOnce"
+        | "sendServerCommand"
+        | "sendServerCommandV"
+        | "sendClothing"
+        | "sendDamage"
+        | "syncItemFields"
+        | "syncItemModData"
         | "sendAddItemToContainer" => |_, _, _, _| Ok(0),
         // StringUtils.moduleDotType
         "moduleDotType" => |_, _, cf, _| {
@@ -1658,10 +1675,25 @@ pub(super) fn global(name: &str) -> Option<Imp> {
     })
 }
 
-fn variable<R>(
+pub(super) fn variable<R>(
     p: &IsoPlayerObject,
     key: &str,
     f: impl FnOnce(&crate::zombie::core::skinnedmodel::advancedanimation::animation_variable_source::AnimationVariableSlot) -> R,
 ) -> Option<R> {
     p.actions.variables.borrow().1.get_variable(key).map(f)
+}
+/// zombie.characters.IsoGameCharacter.playEmote: the variables `emote` and `EmotePlaying`, then `EventEmote`
+pub(super) fn play_emote(p: &IsoPlayerObject, emote: Option<&str>) {
+    match emote {
+        Some(emote) => p.actions.set_string("emote", emote),
+        None => p.actions.clear("emote"),
+    }
+    p.actions.set_bool("EmotePlaying", true);
+    p.actions.reported.borrow_mut().push("EventEmote".into());
+}
+
+/// BaseAction.isPathfinding of a timed action's Lua value
+pub(super) fn is_pathfinding(u: &Rc<dyn Userdata>) -> bool {
+    let t = u.as_any().downcast_ref::<TimedActionObject>();
+    t.is_some_and(|t| t.a.borrow().pathfinding)
 }

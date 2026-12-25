@@ -92,7 +92,7 @@ fn trait_ids(traits: Option<&ArrayListObject>) -> Result<Vec<ResourceLocation>, 
 }
 
 /// zombie.Lua.LuaManager.GlobalObject.sanitizeWorldName: the save-folder name typed into the menu.
-fn sanitized_world_name(name: &str) -> String {
+pub(super) fn sanitized_world_name(name: &str) -> String {
     let name = name
         .replace(' ', "_")
         .replace(['/', '\\', '?', '*', '<', '>', ':', '|'], "");

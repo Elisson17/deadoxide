@@ -455,6 +455,9 @@ fn draw_band(
                 }
                 continue;
             }
+            // shortcut: the world map's meshes and SDF text are drawn on the GPU only (ui_gpu), when a CPU reference
+            // of them is needed rasterize the runs here
+            Type::DrawModel => continue,
             Type::GlDraw => {}
         }
         // the colour factor of a GL constant for this pixel's source alpha (PLACEHOLDER: other factors as SRC_ALPHA /

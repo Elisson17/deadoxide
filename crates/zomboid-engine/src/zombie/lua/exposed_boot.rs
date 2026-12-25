@@ -297,6 +297,13 @@ fn registry_object(s: &JavaStatics, class: &str, location: &ResourceLocation) ->
     Object::Nil
 }
 
+/// `Registries.X.get(ResourceLocation)` of argument 0
+pub(super) fn registry_get(s: &Rc<JavaStatics>, cf: &FrameRef, class: &str) -> super::exposer::Ret {
+    let id = resource_location_id(cf, 0)?;
+    let at = ResourceLocation::of(&id).map_err(Throwable::runtime)?;
+    super::exposed_methods::ret(cf, registry_object(s, class, &at))
+}
+
 /// The ResourceLocation of a body location's id object (an ItemBodyLocation registry entry), as body_location_arg.
 fn location_object_id(o: &Object) -> Option<ResourceLocation> {
     let Object::Userdata(u) = o else {
@@ -588,7 +595,7 @@ fn survivor_name(s: &Rc<JavaStatics>, cf: &FrameRef, n: i32, prefix: &str, field
 }
 
 /// A ColorInfo parameter, or null for nil.
-fn color_info_arg(cf: &FrameRef, i: i32) -> Result<Option<Rc<dyn Userdata>>, Fail> {
+pub(super) fn color_info_arg(cf: &FrameRef, i: i32) -> Result<Option<Rc<dyn Userdata>>, Fail> {
     match cf.get(i) {
         Object::Nil => Ok(None),
         Object::Userdata(u) if u.as_any().is::<ColorInfo>() => Ok(Some(u)),
