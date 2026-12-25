@@ -2,8 +2,7 @@
 //! IsoPlayer.processWakingUp use them. The session has the clock, so falling asleep and waking up are decided here; the
 //! simulated player takes `SleepState` over and sleeps (`characters::live_body`), and may ask to be woken (`force_wake_up`).
 //!
-//! NOT PORTED: the wake states of the music (SoundManager.setMusicWakeState), the noise of the fright
-//! (WorldSoundManager.addSound with radius 6), sleeping in a vehicle, and sitting on furniture: its path always fails, and
+//! NOT PORTED: the wake states of the music (SoundManager.setMusicWakeState), sleeping in a vehicle, and sitting on furniture: its path always fails, and
 //! the game's own Lua then sits the player on the ground beside the bed.
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -136,6 +135,13 @@ impl MenuSession {
             asleep_time,
         );
         if woken.is_some() {
+            // WorldSoundManager.addSound(chr, ..., 6, 1): the noise of the fright
+            let at = {
+                let ip = p.player.borrow();
+                let m = &ip.character.moving;
+                [m.x, m.y, m.z].map(crate::zombie::core::math::pz_math::fastfloor)
+            };
+            self.lm.statics.state.vehicles.add_world_sound(at, 6, 1);
             self.wake_up(&p);
         }
         let s = self.lm.statics.clone();
