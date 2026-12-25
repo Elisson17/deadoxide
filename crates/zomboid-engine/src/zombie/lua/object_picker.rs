@@ -21,7 +21,10 @@ use crate::zombie::iso::vector2::Vector2;
 const PICKER: &str = "zombie.iso.IsoObjectPicker";
 
 /// IsoPlayer.players[0]
-fn with_player<R>(s: &JavaStatics, f: impl FnOnce(&IsoPlayerObject) -> R) -> Result<R, Fail> {
+pub(super) fn with_player<R>(
+    s: &JavaStatics,
+    f: impl FnOnce(&IsoPlayerObject) -> R,
+) -> Result<R, Fail> {
     match &s.state.iso_players.borrow()[0] {
         Some(Object::Userdata(u)) => Ok(f(as_player(u)?)),
         _ => Err(npe()),

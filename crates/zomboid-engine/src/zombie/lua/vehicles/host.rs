@@ -299,6 +299,13 @@ impl VehicleHost {
             Ok(sim) => {
                 self.window = Some(f.window);
                 self.physics = Physics::Running(Box::new(sim));
+                // the original has the library before the vehicles: the 3 seconds createPhysics gives them start now
+                for v in cx.world().vehicles.borrow().iter() {
+                    v.set_physics_active(cx, !v.is_waiting_to_reattach_towing_partner());
+                    if v.physics_enable.get() {
+                        v.physic_active_check.set(f.now_ms + 3000);
+                    }
+                }
             }
             Err(e) => self.fail(cx, &e),
         }

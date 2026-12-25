@@ -296,11 +296,21 @@ impl Cx<'_> {
     pub fn leave_key_in_ignition(&self) -> bool {
         super::exposed_core::option_bool(self.s, "optionLeaveKeyInIgnition")
     }
-    /// GameTime.getTimeDelta and getRealworldSecondsSinceLastUpdate (the same without slow motion)
+    /// GameTime.getTimeDelta
     pub fn time_delta(&self) -> f32 {
-        let mut d = 0.0;
-        super::exposed_game_time::with_game_time(self.s, |g| d = g.get_time_delta());
-        d
+        let (m, mut bias) = (self.multiplier(), 1.0);
+        super::exposed_game_time::with_game_time(self.s, |g| bias = g.multiplier_bias);
+        m / 0.8 / bias / 60.0
+    }
+    /// GameTime.getRealworldSecondsSinceLastUpdate
+    pub fn real_seconds(&self) -> f32 {
+        let mut fps = 1.0;
+        super::exposed_game_time::with_game_time(self.s, |g| fps = g.fps_multiplier);
+        0.016_666_668 * fps
+    }
+    /// PerformanceSettings.getLockFPS
+    pub fn lock_fps(&self) -> i32 {
+        self.s.state.performance_settings.borrow().lock_fps
     }
     /// `square.AddWorldInventoryItem(item, 0, 0, 0)`
     pub fn drop_item(&self, (x, y, z): (i32, i32, i32), item: &Item) -> Result<(), Fail> {
@@ -321,10 +331,16 @@ impl Cx<'_> {
         super::exposed_game_time::with_game_time(self.s, |g| hours = g.get_world_age_hours());
         hours
     }
-    /// GameTime.instance.getMultiplier()
+    /// GameTime.instance.getMultiplier(), with IsoPlayer.allPlayersAsleep of the one player
     pub fn multiplier(&self) -> f32 {
+        let asleep = super::object_picker::with_player(self.s, |p| {
+            let asleep = p.player.try_borrow().is_ok_and(|p| p.character.asleep);
+            asleep && !super::ingame_time::is_dead(p)
+        });
+        let asleep = asleep.unwrap_or(false);
+        let fps = self.lock_fps();
         let mut m = 1.6;
-        super::exposed_game_time::with_game_time(self.s, |g| m = g.get_multiplier());
+        super::exposed_game_time::with_game_time(self.s, |g| m = g.live_multiplier(asleep, fps));
         m
     }
 }
@@ -368,8 +384,6 @@ pub struct VehicleWorld {
     pub ground: RefCell<Option<Rc<dyn Ground>>>,
     /// The driving keys of this frame, given by the host
     pub keys: Cell<DrivingKeys>,
-    /// A pedal was pressed: `GameTime.instance.setMultiplier`'s fast forward ends (`setNormalSpeed`)
-    pub normal_speed: Cell<bool>,
     /// IsoChunkMap.chunkGridWidth
     pub chunk_grid_width: Cell<i32>,
     /// ScriptManager's vehicle scripts, by the names asked

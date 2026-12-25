@@ -3,6 +3,7 @@
 use std::rc::{Rc, Weak};
 
 use super::sounds::play_world_sound;
+use super::stats::get_weight;
 use super::vehicle::VehicleObject;
 use super::{BulletCall, Cx};
 use crate::org::joml::vector3f::Vector3f;
@@ -10,7 +11,7 @@ use crate::se::krka::kahlua::vm::object::Userdata;
 use crate::zombie::core::math::pz_math;
 use crate::zombie::lua::crafting::item_ops::{conditions, set_condition};
 use crate::zombie::lua::exposed_methods::npe;
-use crate::zombie::lua::exposed_player::{actual_weight, square_object};
+use crate::zombie::lua::exposed_player::square_object;
 use crate::zombie::lua::exposer::Fail;
 use crate::zombie::lua::floor_items::add_world_inventory_item;
 use crate::zombie::lua::item_place::{do_remove_item, not_ported, read_item, values_of};
@@ -218,7 +219,7 @@ impl VehicleObject {
         let mut heavy = Vec::new();
         for item in values_of(&container)? {
             let weight = read_item(&item, |i| {
-                actual_weight(scripts, i).map_err(|e| not_ported(&e))
+                get_weight(scripts, i).map_err(|e| not_ported(&e))
             })?;
             if weight >= 3.5 {
                 heavy.push(item);
@@ -388,7 +389,7 @@ impl VehicleObject {
         if w.vehicles.borrow().iter().any(here) {
             return false;
         }
-        let seconds = self.abandon_reattach_seconds.get() + cx.time_delta();
+        let seconds = self.abandon_reattach_seconds.get() + cx.real_seconds();
         self.abandon_reattach_seconds.set(seconds);
         seconds >= 5.0
     }

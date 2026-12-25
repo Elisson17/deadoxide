@@ -10,7 +10,6 @@ use crate::zombie::characters::character_input::TimedInputHandler;
 use crate::zombie::core::math::pz_math;
 use crate::zombie::lua::exercise::calendar_millis;
 use crate::zombie::lua::exposed_doors::as_player;
-use crate::zombie::lua::exposed_game_time::with_game_time;
 use crate::zombie::lua::exposer::Fail;
 use crate::zombie::lua::timed_action::{first_blocks_movement, retrigger_first};
 
@@ -134,8 +133,7 @@ impl PlayerVehicleUse {
             Some((s, t)) if s == state => t,
             _ => 0.0,
         };
-        let mut delta = 0.0;
-        with_game_time(cx.s, |g| delta = g.get_time_delta());
+        let delta = cx.time_delta();
         let now = before + delta * SEAT_SPEED;
         // the end event comes once
         if before <= clips[clip] && now > clips[clip] {

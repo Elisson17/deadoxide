@@ -422,11 +422,17 @@ impl VehicleObject {
 
     /// zombie.vehicles.BaseVehicle.breakingObjects: the objects (the zombies and corpses: `breaking_characters`)
     fn breaking_objects(&self, cx: &mut Cx) {
-        if !self.should_collide_with_objects() {
+        let with_objects = self.should_collide_with_objects();
+        if !with_objects && !self.should_collide_with_characters() {
             return;
         }
         let list = &self.breaking_list;
-        for o in self.objects_around(cx) {
+        let around = if with_objects {
+            self.objects_around(cx)
+        } else {
+            Vec::new()
+        };
+        for o in around {
             let at = o.center();
             let known = list.borrow().iter().any(|b| b.same(&o));
             if !known {

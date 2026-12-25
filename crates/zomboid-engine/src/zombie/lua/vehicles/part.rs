@@ -495,6 +495,12 @@ impl VehiclePartObject {
     pub fn is_container(&self) -> bool {
         self.script(|p| p.container.is_some()).unwrap_or(false)
     }
+    /// zombie.inventory.ItemContainer.getCapacity of this part's container: a quarter with someone on the seat
+    pub fn item_container_capacity(&self) -> i32 {
+        let shared = if self.is_occupied_seat() { 4 } else { 1 };
+        self.get_item_container()
+            .map_or(0, |c| (c.c.borrow().capacity / shared).min(1000))
+    }
     /// zombie.vehicles.VehiclePart.getContainerCapacity (without a character: a character's traits change only the
     /// effective capacity of an item container, `effective_capacity`)
     pub fn get_container_capacity(&self) -> Result<i32, Fail> {
@@ -503,8 +509,8 @@ impl VehiclePartObject {
         else {
             return Ok(0);
         };
-        if let Some(c) = self.get_item_container() {
-            return Ok(c.c.borrow().capacity);
+        if self.get_item_container().is_some() {
+            return Ok(self.item_container_capacity());
         }
         let Some(item) = self.get_inventory_item() else {
             return Ok(capacity);
