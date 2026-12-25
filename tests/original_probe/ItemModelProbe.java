@@ -90,6 +90,8 @@ public class ItemModelProbe {
             var types = new TreeMap<String, Item>();
             for (Item i : ScriptManager.instance.getAllItems()) types.put(i.getFullName(), i);
             for (String type : types.keySet()) {
+                // OnCreate draws the size of a fish, the colour of a toy, the picture of a certificate at random
+                types.get(type).setLuaCreate(null);
                 InventoryItem item = InventoryItemFactory.CreateItem(type);
                 if (item == null || item instanceof Clothing || item.getClothingItem() != null || item.getFluidContainer() != null) continue;
                 // the look by index is drawn at random when the item is made: the first of each

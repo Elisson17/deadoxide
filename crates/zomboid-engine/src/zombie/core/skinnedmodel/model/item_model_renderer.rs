@@ -355,7 +355,8 @@ fn translation([x, y, z]: [f32; 3]) -> Matrix4f {
     }
 }
 
-/// org.joml.Matrix4f.scale(float): the first three columns; the result is affine if it was, and no more.
+/// org.joml.Matrix4f.scale(float): the first three columns; the result is affine if it was, and orthonormal only if it
+/// was and the scale is 1 (then `invert` takes the formula of a rotation).
 fn scale(m: &mut Matrix4f, s: f32) {
     for v in [
         &mut m.m00, &mut m.m01, &mut m.m02, &mut m.m03, &mut m.m10, &mut m.m11, &mut m.m12,
@@ -363,7 +364,7 @@ fn scale(m: &mut Matrix4f, s: f32) {
     ] {
         *v *= s;
     }
-    m.properties &= 2;
+    m.properties &= if s.abs() == 1.0 { 2 | 16 } else { 2 };
 }
 
 impl ItemModel {
