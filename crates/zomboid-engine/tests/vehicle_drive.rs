@@ -276,7 +276,7 @@ fn a_car_is_entered_started_and_driven() {
     // CarController.control_ForwardNew integrated over 180 steps of 1/60 s: power 4000, gear 1 (x1.5),
     // x(0.3 + rpm/30000) with rpm 750 rising 10 a step, x(1 - speed/200), on the car's mass of 1111 by two driven wheels
     // (the library's choice, seen in it): 37.4 km/h. The original's window, W held
-    // on a free street of Rosewood (tests/vehicle_drive_script.lua, mass 1119): 36.5 at 2.92 s and 39.8 at 3.18 s.
+    // on a free street of Rosewood (tests/vehicle_drive_script.lua, mass 1119: things in it): 36.5 at 2.92 s and 39.8 at 3.18 s.
     assert!(
         (35.0..39.0).contains(&speed),
         "{speed} km/h after 3 s; {:?}",
