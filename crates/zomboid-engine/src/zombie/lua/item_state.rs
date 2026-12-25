@@ -126,7 +126,10 @@ pub(super) fn set(
     Ok(0)
 }
 
-pub(super) fn set_weapon(cf: &FrameRef, f: impl FnOnce(&mut HandWeaponSave)) -> super::exposer::Ret {
+pub(super) fn set_weapon(
+    cf: &FrameRef,
+    f: impl FnOnce(&mut HandWeaponSave),
+) -> super::exposer::Ret {
     set(cf, |i| match &mut i.kind {
         ItemKind::Weapon(w) => {
             f(w);
@@ -688,6 +691,26 @@ pub(super) fn method(class: &str, name: &str) -> Option<Imp> {
                         .for_each(|t| t.entries.retain(|e| e.0 != key)),
                 }
                 Ok(())
+            })
+        },
+        // InventoryItem.setWeight: the weight without a custom one, which the port reads from the script.
+        // NOT PORTED: a weight that is not followed by setCustomWeight(true)
+        "setWeight" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            float_arg(cf, 1)?;
+            item_arg(cf, 0)?;
+            Ok(0)
+        },
+        // Food.multiplyFoodValues
+        "multiplyFoodValues" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let percentage = float_arg(cf, 1)?;
+            set(cf, |i| match &mut i.kind {
+                ItemKind::Food(f) => {
+                    f.multiply_food_values(percentage);
+                    Ok(())
+                }
+                _ => Err(npe()),
             })
         },
         "getHungerChange" => food!(ret_float, hunger_change),

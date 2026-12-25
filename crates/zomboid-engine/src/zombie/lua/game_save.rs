@@ -183,9 +183,16 @@ impl MenuSession {
         self.write_to_save("map_meta.bin", w.bytes());
     }
 
+    fn save_zones(&mut self) -> Result<(), String> {
+        self.take_meta_grid();
+        let saved = self.save_meta_grid();
+        self.lend_meta_grid();
+        saved
+    }
+
     /// zombie.iso.IsoMetaGrid.save's `map_zone.bin`, for a save without one: from then on the world scene keeps it, with
     /// what the player built.
-    fn save_zones(&mut self) -> Result<(), String> {
+    fn save_meta_grid(&mut self) -> Result<(), String> {
         self.save_map_meta();
         self.not_ported("iso.IsoMetaGrid.save (map_animals.bin, metagrid)");
         if GameLoadingHost::file_in_current_save(self, "map_zone.bin").exists() {

@@ -1153,9 +1153,17 @@ fn square_method(name: &str) -> Option<Imp> {
             };
             ret_float(cf, distance_to(from, to))
         },
-        // IsoGridSquare.has: (IsoFlagType), (IsoPropertyType), (String). NOT PORTED: (IsoObjectType), (int)
+        // IsoGridSquare.has: (IsoFlagType), (IsoPropertyType), (String), (IsoObjectType)
         "has" => |s, _, cf, n| {
             want_args(n, true, 1)?;
+            if let Some(index) = super::exposed_sprites::object_type_arg(cf, 1) {
+                let (x, y, z) = square_xyz(cf)?;
+                let b = with_tables(s, |g, _| {
+                    let q = g.get_grid_square(x, y, z).ok_or_else(npe)?;
+                    Ok(q.has_types & (1u64 << index) != 0)
+                })?;
+                return ret_bool(cf, b);
+            }
             let k = key_arg(cf, 1)?;
             let (x, y, z) = square_xyz(cf)?;
             let b = with_tables(s, |g, t| {
@@ -1402,9 +1410,9 @@ fn player_method(name: &str) -> Option<Imp> {
                 Object::Userdata(Rc::new(Vector2Object(RefCell::new(v)))),
             )
         },
-        // IsoPlayer.shouldBeTurning. PLACEHOLDER: false (the animation player that turns the body is the scene's), so
-        // an action starts without waiting for the turn
-        "shouldBeTurning" => |_, _, cf, n| {
+        // IsoPlayer.shouldBeTurning and isTurning, what it last answered. PLACEHOLDER: false (the animation player
+        // that turns the body is the scene's), so an action starts without waiting for the turn
+        "shouldBeTurning" | "isTurning" => |_, _, cf, n| {
             want_args(n, true, 0)?;
             ret_bool(cf, false)
         },

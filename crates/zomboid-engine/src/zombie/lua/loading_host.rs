@@ -970,7 +970,7 @@ impl GameLoadingHost for MenuSession {
             s_world_y: old.s_world_y,
             ..Default::default()
         };
-        self.world_load.meta_grid = None;
+        self.drop_meta_grid();
         let state = &self.lm.statics.state;
         state.character_spawn.borrow_mut().new_iso_world();
         state.game.borrow_mut().spawn_region = Some(spawn_region.to_string());
@@ -1094,5 +1094,6 @@ pub(super) fn run_loader_if_started(s: &mut MenuSession) {
         let mut state = std::mem::take(&mut s.loading.game);
         state.run_loader(s);
         s.loading.game = state;
+        s.lend_meta_grid();
     }
 }

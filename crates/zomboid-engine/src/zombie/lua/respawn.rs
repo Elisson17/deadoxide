@@ -69,10 +69,8 @@ impl MenuSession {
         // IsoDirections.SE
         p.player.borrow_mut().character.moving.dir = 5;
         // createKeyRing looks for the building the player stands in
-        statics.state.map_zones.borrow_mut().grid = self.world_load.meta_grid.take();
-        let fired = self.fire("OnNewGame", &[me.clone(), Object::Userdata(square)]);
-        self.world_load.meta_grid = statics.state.map_zones.borrow_mut().grid.take();
-        fired?;
+        self.lend_meta_grid();
+        self.fire("OnNewGame", &[me.clone(), Object::Userdata(square)])?;
         self.fire("OnCreatePlayer", &[Object::Number(0.0), me])?;
         super::sound_host::stop_music(&statics, "PlayerDied")
             .map_err(|e| format!("stopMusic: {e:?}"))?;

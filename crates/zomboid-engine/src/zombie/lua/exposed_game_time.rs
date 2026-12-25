@@ -496,6 +496,11 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             let m = with_this!(cf, GameTimeObject, g, g.0.borrow().month);
             super::exposed_methods::ret_int(cf, m)
         },
+        (GAME_TIME, "getHour") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_this!(cf, GameTimeObject, g, g.0.borrow().get_hour());
+            super::exposed_methods::ret_int(cf, v)
+        },
         (GAME_TIME, "getTimeOfDay") => |_, _, cf, n| {
             want_args(n, true, 0)?;
             let t = with_this!(cf, GameTimeObject, g, g.0.borrow().time_of_day);

@@ -19,7 +19,7 @@ use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, Throwable, Userdata};
 use crate::zombie::core::textures::texture::{PngSize, Texture, TextureRef};
 use crate::zombie::inventory::item_picker_roll::{
-    script_actual_weight, script_complex, script_int,
+    script_actual_weight, script_complex, script_int, script_str,
 };
 use crate::zombie::network::server_options::{
     Kind as ServerKind, ServerOption, ServerOptions, Value as ServerValue,
@@ -1088,6 +1088,14 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             with_item(s, cf, |i| {
                 ret_str(cf, Some(script_complex(i, "icon").unwrap_or("None")))
             })
+        },
+        ("zombie.scripting.objects.Item", "getTooltip") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_item(s, cf, |i| ret_str(cf, script_str(i, "tooltip")))
+        },
+        ("zombie.scripting.objects.Item", "getWeaponSprite") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_item(s, cf, |i| ret_str(cf, script_str(i, "weaponSprite")))
         },
         ("zombie.scripting.objects.Item", "getClothingItem" | "getSpriteName") => {
             if name == "getSpriteName" {

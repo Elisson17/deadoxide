@@ -397,7 +397,14 @@ impl IsoMetaGrid {
 
     /// zombie.iso.IsoMetaGrid.getZonesIntersecting(int, int, int, int, int, ArrayList), with the methods of the same
     /// name of IsoMetaCell and IsoMetaChunk.
-    fn get_zones_intersecting(&mut self, x: i32, y: i32, z: i32, w: i32, h: i32) -> Vec<ZoneRef> {
+    pub fn get_zones_intersecting(
+        &mut self,
+        x: i32,
+        y: i32,
+        z: i32,
+        w: i32,
+        h: i32,
+    ) -> Vec<ZoneRef> {
         let mut result = Vec::new();
         for yy in y / 256..=(y + h) / 256 {
             for xx in x / 256..=(x + w) / 256 {

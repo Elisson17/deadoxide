@@ -1,7 +1,7 @@
 //! What the `OnLoadMapZones` handlers call (metazoneHandler.lua, the maps' basements.lua): the registration methods of
 //! IsoWorld, IsoMetaGrid and BasementsV1, and LuaManager.GlobalObject.getLotDirectories. The meta grid is the loading
-//! world's, lent to Lua while the event runs (`MapZones::grid`); outside it these methods are "not ported".
-//! NOT PORTED: the methods of the Zone objects they return (nothing in the handlers calls one).
+//! world's, lent to Lua while the event runs (`MapZones::grid`) and again once the world is loaded (see `live_zones`, which
+//! has the Zone objects).
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -23,7 +23,7 @@ use crate::zombie::world_map::streets::world_map_streets::WorldMapStreets;
 /// What the handlers register into, besides Lua itself.
 #[derive(Default)]
 pub struct MapZones {
-    /// IsoWorld.instance.metaGrid while `OnLoadMapZones` runs
+    /// IsoWorld.instance.metaGrid while `OnLoadMapZones` runs, and once the world is loaded (`live_zones`)
     pub grid: Option<IsoMetaGrid>,
     /// Basements.basementsPerMap
     pub basements: Vec<BasementsPerMap>,
@@ -73,7 +73,7 @@ fn ret_zone(cf: &FrameRef, zone: Option<ZoneClass>) -> Ret {
     ret(cf, ud(Rc::new(Registered(class))))
 }
 
-fn with_grid<T>(
+pub(super) fn with_grid<T>(
     s: &Rc<JavaStatics>,
     f: impl FnOnce(&mut IsoMetaGrid, &mut Vec<String>) -> R<T>,
 ) -> Result<T, Fail> {
@@ -192,11 +192,13 @@ fn iso_world(name: &str) -> Option<Imp> {
             want_args(n, true, 7)?;
             let (name, type_) = (string_arg(cf, 1)?, string_arg(cf, 2)?);
             let [x, y, z, w, h] = box_args(cf, 3)?;
-            with_grid(s, |g, log| {
+            let before = with_grid(s, |g, log| {
+                let before = g.zones.len();
                 g.register_new_zone(name.as_deref(), type_.as_deref(), x, y, z, w, h, log);
-                Ok(())
+                Ok(before)
             })?;
-            ret_zone(cf, Some(ZoneClass::Zone))
+            super::live_zones::registered(s, cf, before)
+                .unwrap_or_else(|| ret_zone(cf, Some(ZoneClass::Zone)))
         },
         "registerVehiclesZone" => {
             |s, _, cf, n| register(s, cf, n, IsoMetaGrid::register_vehicles_zone)

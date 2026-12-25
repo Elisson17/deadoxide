@@ -167,6 +167,7 @@ pub struct State {
     pub unsaved_items: RefCell<std::collections::BTreeSet<String>>,
     /// What the `OnLoadMapZones` handlers register into
     pub map_zones: RefCell<super::exposed_map_zones::MapZones>,
+    pub live_zones: super::live_zones::LiveZones,
     /// GlobalModData.instance, and the statics of TemplateText and StashSystem
     pub world_state: RefCell<super::world_state::WorldState>,
     /// zombie.characters.HaloTextHelper's statics
@@ -912,6 +913,12 @@ pub fn global(name: &str) -> Option<Imp> {
     if let Some(f) = super::world_click::global(name) {
         return Some(f);
     }
+    if let Some(f) = super::live_zones::global(name) {
+        return Some(f);
+    }
+    if let Some(f) = super::traps::global(name) {
+        return Some(f);
+    }
     if let Some(f) = super::building::global_method(name) {
         return Some(f);
     }
@@ -1585,6 +1592,12 @@ fn location_arg(cf: &FrameRef, i: i32) -> Object {
 }
 
 fn instance_method(class: &str, name: &str) -> Option<Imp> {
+    if let Some(f) = super::live_zones::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::traps::instance_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::vehicles::extra::instance_method(class, name) {
         return Some(f);
     }

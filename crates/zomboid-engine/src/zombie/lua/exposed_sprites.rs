@@ -1,8 +1,9 @@
 //! The tile sprites as Lua sees them (zombie.iso.sprite.IsoSpriteManager, IsoSprite, their PropertyContainer) and the
 //! erosion system (zombie.erosion.ErosionMain, ErosionConfig, season.ErosionSeason). The sprites are those of the
 //! session's world load (`ChunkTables`): what Lua changes in a tile's properties does not reach the world scene, which
-//! loads its own. NOT PORTED for a single player: ErosionMain.mainTimer (the season stays that of the loaded day),
-//! LoadGridsquare, ChunkLoaded.
+//! loads its own. ErosionMain.mainTimer runs every ten minutes of the game (`ingame_time`); the Lua
+//! method of that name is NOT PORTED, nor for a single player LoadGridsquare, ChunkLoaded.
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::exposed_methods::{
@@ -21,6 +22,7 @@ use crate::zombie::erosion::erosion_main::ErosionMain;
 use crate::zombie::iso::sprite::iso_sprite::IsoSprite;
 use crate::zombie::iso::sprite::iso_sprite_manager::SpriteRef;
 use crate::zombie::iso::sprite_details::iso_flag_type::{IsoFlagType, VALUES as FLAGS};
+use crate::zombie::iso::weather::climate_manager::ClimateManager;
 
 pub(super) const SPRITE: &str = "zombie.iso.sprite.IsoSprite";
 /// An attached sprite of an object: the port keeps no IsoSpriteInstance, so all of one sprite are one Lua value
@@ -166,6 +168,15 @@ fn flag_at(i: i32) -> Result<IsoFlagType, Fail> {
                 )),
             })
         })
+}
+
+/// IsoObjectType.index() of an IsoObjectType argument.
+pub(super) fn object_type_arg(cf: &FrameRef, i: i32) -> Option<i32> {
+    let Object::Userdata(u) = cf.get(i) else {
+        return None;
+    };
+    let e = u.as_any().downcast_ref::<JavaEnum>()?;
+    (e.class.name == OBJECT_TYPE).then_some(e.ordinal)
 }
 
 pub(super) fn key_arg(cf: &FrameRef, i: i32) -> Result<Key, Fail> {
