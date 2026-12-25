@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use super::exposed_methods::{hash, ret, ret_bool, ret_float, ud, want_args, with_this};
+use super::exposed_methods::{hash, ret, ret_bool, ret_float, ret_str, ud, want_args, with_this};
 use super::exposer::{class_named, Imp, JavaStatics};
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, Userdata};
 use crate::zombie::game_time::GameTime;
@@ -226,6 +226,13 @@ fn climate_method(name: &str) -> Option<Imp> {
                 return Err(super::item_place::not_ported("DayInfo.season"));
             }
             ret(cf, super::exposed_sprites::season(s))
+        },
+        // ClimateManager.getSeasonName: ErosionSeason.names of the season's
+        "getSeasonName" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let name = with_climate(s, |c| c.get_season().get_season_name())
+                .map_err(super::exposed_ui::box_fail)?;
+            ret_str(cf, Some(name))
         },
         _ => return None,
     })
