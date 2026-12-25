@@ -7,13 +7,14 @@ pub mod draw;
 pub mod engine;
 pub mod exposed;
 pub mod exposed_part;
+pub mod exposed_player;
+pub mod extra;
 pub mod fixing;
 pub mod geometry;
 pub mod host;
 pub mod keys;
-pub mod part;
-pub mod exposed_player;
 pub mod object_hits;
+pub mod part;
 pub mod path;
 pub mod pedestrians;
 mod player;
@@ -30,16 +31,16 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
-use super::exposed_methods::{hash, npe, sandbox_options_instance};
 use super::exposed_doors::as_player;
+use super::exposed_methods::{hash, npe, sandbox_options_instance};
 use super::exposer::{Fail, JavaStatics};
 use super::item_place::{loose_item, not_ported};
 use super::new_game_player::{client, shared};
 use crate::org::uncommons::maths::random::cellular_automaton_rng::CellularAutomatonRng;
 use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
 use crate::se::krka::kahlua::vm::object::Object;
-use crate::zombie::core::random::rand_abstract::RandAbstract;
 use crate::zombie::characters::iso_zombie_vehicle::VehicleHit;
+use crate::zombie::core::random::rand_abstract::RandAbstract;
 use crate::zombie::iso::iso_directions::IsoDirections;
 use crate::zombie::iso::vector2::Vector2;
 use crate::zombie::sandbox_options::Value;
@@ -111,6 +112,8 @@ pub trait Ground {
     fn square(&self, x: i32, y: i32, z: i32) -> Option<GroundSquare>;
     /// `IsoGridSquare.getZoneType`
     fn zone_type(&self, x: i32, y: i32, z: i32) -> Option<String>;
+    /// `IsoMetaGrid.getZonesAt(x, y, 0)`: the type and the name of each
+    fn zones(&self, x: i32, y: i32) -> Vec<(String, Option<String>)>;
     /// `IsoMetaGrid.getVehicleZoneAt(x, y, z).name`
     fn vehicle_zone_name(&self, x: i32, y: i32, z: i32) -> Option<String>;
     fn nearest_building(&self, x: f32, y: f32) -> Option<NearBuilding>;
@@ -232,6 +235,9 @@ impl Cx<'_> {
     pub fn zone_type(&self, x: i32, y: i32, z: i32) -> Option<String> {
         self.ground()?.zone_type(x, y, z)
     }
+    pub fn zones(&self, x: i32, y: i32) -> Vec<(String, Option<String>)> {
+        self.ground().map_or_else(Vec::new, |g| g.zones(x, y))
+    }
     pub fn vehicle_zone_name(&self, x: i32, y: i32, z: i32) -> Option<String> {
         self.ground()?.vehicle_zone_name(x, y, z)
     }
@@ -258,16 +264,16 @@ impl Cx<'_> {
         close_to_walls: bool,
     ) -> Result<bool, Fail> {
         if let Some(g) = self.ground() {
-            let flags = i32::from(ignore_doors) | i32::from(close_to_walls) * 2;
+            let flags = i32::from(ignore_doors) | (i32::from(close_to_walls) * 2);
             let blocked = g.line_clear_collide(from, to, z, flags);
             if blocked.map_err(|e| not_ported(&e))? {
                 return Ok(true);
             }
         }
         let all = self.world().vehicles.borrow().clone();
-        Ok(all.iter().any(|v| {
-            !std::ptr::eq(&**v, ignore) && v.blocks_line(self, from, to, z)
-        }))
+        Ok(all
+            .iter()
+            .any(|v| !std::ptr::eq(&**v, ignore) && v.blocks_line(self, from, to, z)))
     }
     /// ClimateManager.getAirTemperatureForSquare(square)
     pub fn air_temperature(&self, (x, y, z): (i32, i32, i32)) -> Result<f32, Fail> {
@@ -279,7 +285,8 @@ impl Cx<'_> {
         .map_err(|e| not_ported(&e))
     }
     pub fn is_raining(&self) -> Result<bool, Fail> {
-        super::exposed_game_time::with_climate(self.s, |c| c.is_raining()).map_err(|e| not_ported(&e))
+        super::exposed_game_time::with_climate(self.s, |c| c.is_raining())
+            .map_err(|e| not_ported(&e))
     }
     /// IsoPlayer.isBlockMovement: no script of the session sets it (`setBlockMovement` is not exposed yet)
     pub fn is_block_movement(&self, _chr: &Chr) -> Result<bool, Fail> {

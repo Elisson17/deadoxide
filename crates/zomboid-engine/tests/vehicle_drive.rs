@@ -25,6 +25,9 @@ impl Ground for Street {
     fn zone_type(&self, _: i32, _: i32, _: i32) -> Option<String> {
         None
     }
+    fn zones(&self, _: i32, _: i32) -> Vec<(String, Option<String>)> {
+        Vec::new()
+    }
     fn vehicle_zone_name(&self, _: i32, _: i32, _: i32) -> Option<String> {
         None
     }
@@ -38,13 +41,7 @@ impl Ground for Street {
     fn road_material(&self, _: i32, _: i32, _: i32) -> f32 {
         0.0
     }
-    fn line_clear_collide(
-        &self,
-        _: [f32; 2],
-        _: [f32; 2],
-        _: i32,
-        _: i32,
-    ) -> Result<bool, String> {
+    fn line_clear_collide(&self, _: [f32; 2], _: [f32; 2], _: i32, _: i32) -> Result<bool, String> {
         Ok(false)
     }
 }
@@ -69,11 +66,12 @@ fn floor((wx, wy): (i32, i32)) -> ChunkShape {
 
 /// The first save of the real game, copied to `cache` as the latest one.
 fn copy_save(root: &Path, cache: &Path) -> Option<PathBuf> {
-    let mut saves: Vec<_> = std::fs::read_dir(root.join("project_zomboid_rust/profile/Saves/Sandbox"))
-        .ok()?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.join("map_ver.bin").is_file() && p.join("players.db").is_file())
-        .collect();
+    let mut saves: Vec<_> =
+        std::fs::read_dir(root.join("project_zomboid_rust/profile/Saves/Sandbox"))
+            .ok()?
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.join("map_ver.bin").is_file() && p.join("players.db").is_file())
+            .collect();
     saves.sort();
     let to = cache.join("Saves/Sandbox/R");
     std::fs::create_dir_all(&to).expect("save dir");
@@ -95,7 +93,10 @@ fn a_car_is_entered_started_and_driven() {
         PathBuf::from,
     );
     let cache = std::env::temp_dir().join(format!("pz-vehicle-drive-{}", std::process::id()));
-    let save = root.join("media/lua").is_dir().then(|| copy_save(&root, &cache));
+    let save = root
+        .join("media/lua")
+        .is_dir()
+        .then(|| copy_save(&root, &cache));
     let Some(save) = save.flatten() else {
         eprintln!("skipped: no game install or no save of the real game in profile/Saves/Sandbox");
         return;
@@ -122,7 +123,12 @@ fn a_car_is_entered_started_and_driven() {
     // the car stands three squares east of the player, on the middle of its chunk map
     let (cx, cy) = ((x as i32).div_euclid(8), (y as i32).div_euclid(8));
     let window = [cx - 6, cy - 6, 13];
-    let bounds = [cx.div_euclid(32) - 1, cy.div_euclid(32) - 1, cx.div_euclid(32) + 1, cy.div_euclid(32) + 1];
+    let bounds = [
+        cx.div_euclid(32) - 1,
+        cy.div_euclid(32) - 1,
+        cx.div_euclid(32) + 1,
+        cy.div_euclid(32) + 1,
+    ];
     let scripts = ScriptManager::load(&root).expect("scripts");
     let script = scripts
         .vehicles
@@ -134,7 +140,10 @@ fn a_car_is_entered_started_and_driven() {
     car.set_script(script, &mut rand);
     car.set_skin_index(0, 1);
     car.set_angle(0.0);
-    car.set_position([x + 3.0, y, 0.0], [bounds[0] * 256, bounds[1] * 256].map(|v| v as f32));
+    car.set_position(
+        [x + 3.0, y, 0.0],
+        [bounds[0] * 256, bounds[1] * 256].map(|v| v as f32),
+    );
 
     let chunks: Vec<_> = (0..13 * 13)
         .map(|i| (window[0] + i % 13, window[1] + i / 13))
@@ -192,16 +201,26 @@ fn a_car_is_entered_started_and_driven() {
 
     let v = world.vehicles.borrow()[0].clone();
     let (x0, y0, _) = v.xyz();
-    let ahead = DrivingKeys { forward: true, ..none };
+    let ahead = DrivingKeys {
+        forward: true,
+        ..none
+    };
     for _ in 0..180 {
         step(&mut host, &mut s, VehicleFrame::default(), ahead);
     }
     let (x1, y1, z1) = v.xyz();
     let speed = v.get_current_speed_km_hour();
-    assert!(speed > 10.0, "{speed} km/h after 3 s; {:?}", world.log.borrow());
+    assert!(
+        speed > 10.0,
+        "{speed} km/h after 3 s; {:?}",
+        world.log.borrow()
+    );
     assert!((x1 - x0).hypot(y1 - y0) > 3.0, "{x0},{y0} -> {x1},{y1}");
     assert!(z1.abs() < 0.5, "it stays on the street: {z1}");
-    let brake = DrivingKeys { brake: true, ..none };
+    let brake = DrivingKeys {
+        brake: true,
+        ..none
+    };
     for _ in 0..300 {
         step(&mut host, &mut s, VehicleFrame::default(), brake);
     }

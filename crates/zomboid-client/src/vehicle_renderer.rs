@@ -21,8 +21,8 @@ use zomboid_engine::zombie::lua::vehicles::draw::{ModelDraw, VehicleDraw};
 use zomboid_engine::zombie::scripting::objects::vehicle_script::Skin;
 use zomboid_scene::cutaway_view::LightMap;
 
-use crate::character_renderer::{anchor_world_pixels, camera_rotation, core_scale, rotate_y};
 use crate::character_renderer::equipment_visual::{asset_path, mesh_path};
+use crate::character_renderer::{anchor_world_pixels, camera_rotation, core_scale, rotate_y};
 use crate::world_depth::square_depth;
 
 /// What the frame's camera gives every vehicle.
@@ -198,7 +198,10 @@ fn lights(v: &VehicleDraw, view: &VehicleView) -> ([f32; 4], [[f32; 4]; 5], [[f3
     let c = interpolate_light(&verts, x - sx, y - sy);
     // the fifth light's colour is not in what the library gives
     if v.force_seen || l.vis & 1 != 0 {
-        for (i, r) in l.lights[..usize::from(l.lights_count).min(4)].iter().enumerate() {
+        for (i, r) in l.lights[..usize::from(l.lights_count).min(4)]
+            .iter()
+            .enumerate()
+        {
             let [lx, ly, lz] = v.local_pos(r.x as f32, r.y as f32);
             let (r1, g1, b1, rad) = (r.r, r.g, r.b, r.radius as f32);
             let (d, c) = set_light(lx, ly, lz, r1, g1, b1, rad, f32::NAN, [0.0; 3]);
@@ -238,9 +241,8 @@ fn load_mesh(root: &Path, name: &str) -> Result<(Vec<Vertex>, Vec<u32>, Rows), S
     let n = need(VertexType::NormalArray)?;
     let mut uvs = find(VertexType::TextureCoordArray);
     let (uv, uv2) = (uvs.next(), uvs.next());
-    let read = |i, e: Option<usize>, k: usize| {
-        e.map_or(0.0, |e| array.get_element_float(i, e, k as i32))
-    };
+    let read =
+        |i, e: Option<usize>, k: usize| e.map_or(0.0, |e| array.get_element_float(i, e, k as i32));
     let vertices = (0..array.num_vertices)
         .map(|i| Vertex {
             position: std::array::from_fn(|k| read(i, Some(p), k)),
@@ -566,7 +568,10 @@ impl VehicleRenderer {
         // couldSeeIntersectedSquare
         let could_see = v.squares.iter().any(|&[x, y]| vis(under(x, y)) & 4 != 0);
         let target = f32::from(u8::from(v.force_seen || could_see));
-        let a = self.alphas.entry(v.id).or_insert(Alpha { now: 0.0, frame: 0 });
+        let a = self
+            .alphas
+            .entry(v.id)
+            .or_insert(Alpha { now: 0.0, frame: 0 });
         a.frame = self.frame;
         let shown = a.now;
         let step = multiplier * 0.28;

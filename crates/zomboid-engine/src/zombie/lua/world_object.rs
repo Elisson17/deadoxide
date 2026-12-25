@@ -1006,19 +1006,20 @@ pub(super) fn object_method(class: &str, name: &str) -> Option<Imp> {
             receiver(cf)?;
             ret_float(cf, 1.0)
         },
-        // IsoObject.getPipedFuelAmount: -1 without a fuel pump. NOT PORTED: a fuel pump
-        (_, "getPipedFuelAmount") => |s, _, cf, n| {
+        // IsoObject.getPipedFuelAmount: -1 without a fuel pump
+        (_, "getPipedFuelAmount") => |s, t, cf, n| {
             want_args(n, true, 0)?;
+            let cx = &mut super::vehicles::Cx { s, t };
             let u = receiver(cf)?;
-            let o = map_object(&u)?;
-            if o.property(s, "fuelAmount")?.is_some() {
-                return Err(not_ported("IsoObject.getPipedFuelAmount of a fuel pump"));
-            }
-            let v = match raw(s, o, "fuelAmount")? {
-                Object::Number(v) => v as i32,
-                _ => -1,
-            };
+            let v = super::vehicles::extra::piped_fuel_amount(cx, map_object(&u)?)?;
             ret_int(cf, v)
+        },
+        (_, "setPipedFuelAmount") => |s, t, cf, n| {
+            want_args(n, true, 1)?;
+            let (u, units) = (receiver(cf)?, int_arg(cf, 1)?);
+            let cx = &mut super::vehicles::Cx { s, t };
+            super::vehicles::extra::set_piped_fuel_amount(cx, map_object(&u)?, units)?;
+            Ok(0)
         },
         // IsoObject.getSpriteGridObjectsIncludingSelf(result)
         (_, "getSpriteGridObjectsIncludingSelf") => |s, _, cf, n| {
@@ -1512,7 +1513,7 @@ pub(super) fn object_method(class: &str, name: &str) -> Option<Imp> {
 }
 
 /// zombie.iso.IsoGridSquare.hasGridPower: `!isNoPower() && doesPowerGridExist()`
-fn grid_power(s: &JavaStatics, at: At) -> Result<bool, Fail> {
+pub(super) fn grid_power(s: &JavaStatics, at: At) -> Result<bool, Fail> {
     let grid = s.state.world_grid.borrow().clone().ok_or_else(npe)?;
     if !grid.borrow().power_grid_exists {
         return Ok(false);

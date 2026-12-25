@@ -118,7 +118,8 @@ fn hit(cx: &mut Cx, h: &ObjectHit) -> Result<(), Fail> {
         return Ok(());
     }
     let [x, y] = h.object.center();
-    let sound = |cx: &Cx, name: &str| play_world_sound(cx, name, [x, y, at.2 as f32], Some(h.speed));
+    let sound =
+        |cx: &Cx, name: &str| play_world_sound(cx, name, [x, y, at.2 as f32], Some(h.speed));
     if let Some((damage, _)) = l.tree {
         // IsoTree.HitByVehicle: `Damage(this.damage)`
         sound(cx, "VehicleHitTree");
@@ -140,7 +141,10 @@ fn hit(cx: &mut Cx, h: &ObjectHit) -> Result<(), Fail> {
     let previous = *cx.world().object_damage.borrow().get(&key).unwrap_or(&100);
     // `this.damage -= (short)(amount * 0.1)`
     let mut damage = previous.wrapping_sub((f64::from(h.damage) * 0.1) as i32 as i16);
-    cx.world().object_damage.borrow_mut().insert(key.clone(), damage);
+    cx.world()
+        .object_damage
+        .borrow_mut()
+        .insert(key.clone(), damage);
     sound(cx, "VehicleHitObject");
     cx.world().add_world_sound([at.0, at.1, at.2], 20, 20);
     let mut sprite = l.sprite.clone();
@@ -171,7 +175,11 @@ fn hit(cx: &mut Cx, h: &ObjectHit) -> Result<(), Fail> {
         let [vx, vy] = h.from;
         let l = look(cx, map_object(&u)?)?;
         let dir = if l.north {
-            if vy >= at.1 as f32 { D::N } else { D::S }
+            if vy >= at.1 as f32 {
+                D::N
+            } else {
+                D::S
+            }
         } else if vx >= at.0 as f32 {
             D::W
         } else {
@@ -193,7 +201,9 @@ fn bends(cx: &Cx, sprite: &str) -> bool {
     let Object::Userdata(u) = the(cx.s, "zombie.iso.BentFences") else {
         return false;
     };
-    let f = u.as_any().downcast_ref::<crate::zombie::lua::exposed_world::BentFencesObject>();
+    let f = u
+        .as_any()
+        .downcast_ref::<crate::zombie::lua::exposed_world::BentFencesObject>();
     f.is_some_and(|f| f.0.borrow().fence_map.contains_key(sprite))
 }
 
@@ -224,7 +234,12 @@ fn pick(cx: &mut Cx, all: Option<Vec<String>>) -> Result<Option<String>, Fail> {
 }
 
 fn recalc(cx: &Cx, at: At) -> Result<(), Fail> {
-    let grid = cx.s.state.world_grid.borrow().clone().ok_or_else(super::npe)?;
+    let grid =
+        cx.s.state
+            .world_grid
+            .borrow()
+            .clone()
+            .ok_or_else(super::npe)?;
     with_sprites(cx.s, |t| {
         if let Some(q) = grid.borrow_mut().square_mut(at) {
             q.recalc_properties(&t.sprites);
@@ -250,9 +265,16 @@ fn destroy_fence(cx: &mut Cx, u: &Held, dir: D) -> Result<(), Fail> {
         return Ok(());
     }
     let (at, index) = (map_object(&u)?.at, map_object(&u)?.index.get());
-    let wood = l.properties.get("ThumpSound").is_some_and(|s| s == "ZombieThumpWood");
+    let wood = l
+        .properties
+        .get("ThumpSound")
+        .is_some_and(|s| s == "ZombieThumpWood");
     // getBreakSound of a construction is "BreakObject" too, until a script changes it
-    let sound = if wood { "ZombieThumpWoodCollapse" } else { "BreakObject" };
+    let sound = if wood {
+        "ZombieThumpWoodCollapse"
+    } else {
+        "BreakObject"
+    };
     let place = [at.0 as f32 + 0.5, at.1 as f32 + 0.5, at.2 as f32];
     play_world_sound(cx, sound, place, None);
     if l.thumpable {
@@ -282,7 +304,15 @@ fn destroy_fence(cx: &mut Cx, u: &Held, dir: D) -> Result<(), Fail> {
 fn put_object(cx: &mut Cx, at: At, sprite: &str, index: i32) -> Result<Held, Fail> {
     let q = square_object(&cx.s.state, at.0, at.1, at.2);
     let square: Held = q.clone();
-    let o: Held = new_object(cx.s, &square, "zombie.iso.IsoObject", sprite, None, false, None)?;
+    let o: Held = new_object(
+        cx.s,
+        &square,
+        "zombie.iso.IsoObject",
+        sprite,
+        None,
+        false,
+        None,
+    )?;
     add_object(cx.s, &q, &o, index, false)?;
     Ok(o)
 }
@@ -355,12 +385,23 @@ fn add_debris(cx: &mut Cx, u: &Held, l: &Look, dir: D) -> Result<(), Fail> {
         }
     });
     let name = pick(cx, choices.flatten())?;
-    let to = if matches!(dir, D::N | D::W) { step(at, dir) } else { at };
+    let to = if matches!(dir, D::N | D::W) {
+        step(at, dir)
+    } else {
+        at
+    };
     let Some(name) = name else { return Ok(()) };
-    let grid = cx.s.state.world_grid.borrow().clone().ok_or_else(super::npe)?;
+    let grid =
+        cx.s.state
+            .world_grid
+            .borrow()
+            .clone()
+            .ok_or_else(super::npe)?;
     let floor = with_sprites(cx.s, |t| {
         let mut grid = grid.borrow_mut();
-        Ok(grid.square_mut(to).is_some_and(|q| q.treat_as_solid_floor(&t.alias)))
+        Ok(grid
+            .square_mut(to)
+            .is_some_and(|q| q.treat_as_solid_floor(&t.alias)))
     })?;
     if floor {
         put_object(cx, to, &name, if to == at { index as i32 } else { -1 })?;
@@ -384,7 +425,8 @@ fn drop_near(cx: &mut Cx, at: At, item: &str) -> Result<(), Fail> {
 fn add_items(cx: &mut Cx, l: &Look, at: At) -> Result<(), Fail> {
     let made_of = |what: &str| {
         let all = ["Material", "Material2", "Material3"];
-        all.iter().any(|m| l.properties.get(m).is_some_and(|v| v == what))
+        all.iter()
+            .any(|m| l.properties.get(m).is_some_and(|v| v == what))
     };
     if made_of("Wood") {
         drop_near(cx, at, "Base.UnusableWood")?;
@@ -424,7 +466,11 @@ fn drop_wood(cx: &mut Cx, at: At, l: &Look) -> Result<(), Fail> {
     let lower = name.to_lowercase();
     let is = |all: &[&str]| all.contains(&name);
     let acorn = lower.contains("oak")
-        || is(&["vegetation_trees_01_13", "vegetation_trees_01_14", "vegetation_trees_01_15"]);
+        || is(&[
+            "vegetation_trees_01_13",
+            "vegetation_trees_01_14",
+            "vegetation_trees_01_15",
+        ]);
     let pinecone = lower.contains("pine")
         || is(&[
             "vegetation_trees_01_08",

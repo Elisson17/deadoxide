@@ -185,11 +185,11 @@ impl BaseVehicle {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
+    use crate::zombie::inventory::inventory_item::{ItemFactory, ItemTemplate};
     use crate::zombie::vehicles::base_vehicle::BaseVehicle;
     use crate::zombie::vehicles::spawned_vehicle::SpawnedVehicle;
     use crate::zombie::vehicles::vehicle_part::{VehicleDoor, VehiclePart, VehicleWindow};
     use crate::zombie::vehicles::vehicles_db2::{SqlStore, VehicleBuffer};
-    use crate::zombie::inventory::inventory_item::{ItemFactory, ItemTemplate};
 
     struct NoItems;
     impl ItemFactory for NoItems {

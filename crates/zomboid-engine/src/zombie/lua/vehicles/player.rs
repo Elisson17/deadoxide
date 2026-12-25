@@ -64,7 +64,8 @@ impl PlayerVehicleUse {
         {
             let now = calendar_millis(cx.s);
             let mut p = as_player(chr)?.player.borrow_mut();
-            p.mechanics_item.retain(|_, milli| now <= *milli + 86_400_000);
+            p.mechanics_item
+                .retain(|_, milli| now <= *milli + 86_400_000);
         }
         self.enter_exit_vehicle(cx, chr)?;
         self.check_action_group(cx, chr)?;
@@ -164,10 +165,10 @@ impl PlayerVehicleUse {
                 }
             }
         }
-        let same = |(a, b): (&(Rc<VehicleObject>, usize), &(Rc<VehicleObject>, usize))| {
-            Rc::ptr_eq(&a.0, &b.0) && a.1 == b.1
-        };
-        if now.len() != self.containers.len() || !now.iter().zip(&self.containers).all(same) {
+        let mut pairs = now.iter().zip(&self.containers);
+        if now.len() != self.containers.len()
+            || !pairs.all(|(a, b)| Rc::ptr_eq(&a.0, &b.0) && a.1 == b.1)
+        {
             self.containers = now;
             cx.trigger("OnContainerUpdate", &[])?;
         }

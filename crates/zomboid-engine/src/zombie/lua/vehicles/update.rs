@@ -4,8 +4,8 @@
 use std::rc::Rc;
 
 use super::engine::EngineState;
-use super::vehicle::{place_character, VehicleObject};
 use super::object_hits::ObjectHit;
+use super::vehicle::{place_character, VehicleObject};
 use super::{BulletCall, Cx, HitObject};
 use crate::org::joml::vector3f::Vector3f;
 use crate::zombie::core::math::pz_math;
@@ -91,7 +91,10 @@ impl VehicleObject {
                 place_character(cx, &chr, [at.x, at.y, at.z])?;
             }
         }
-        if self.part("lightbar").is_some_and(|p| p.condition.get() == 0) {
+        if self
+            .part("lightbar")
+            .is_some_and(|p| p.condition.get() == 0)
+        {
             if self.lightbar_lights_mode.get() > 0 {
                 self.lightbar_lights_mode.set(0);
             }
@@ -203,7 +206,11 @@ impl VehicleObject {
             }
         }
         let missing = cx.square(sx, sy, pz_math::fastfloor(z)).is_none();
-        if let Some((wx, wy)) = self.chunk.get().filter(|_| missing && cx.ground().is_some()) {
+        if let Some((wx, wy)) = self
+            .chunk
+            .get()
+            .filter(|_| missing && cx.ground().is_some())
+        {
             let d = 5.0e-4f32;
             let (min_x, min_y) = ((wx * 8) as f32, (wy * 8) as f32);
             x = x.max(min_x + d).min(min_x + 8.0 - d);
@@ -285,7 +292,10 @@ impl VehicleObject {
     /// zombie.vehicles.BaseVehicle.applyImpulseFromHitPlant
     fn apply_impulse_from_hit_plant(&self, cx: &Cx, at: [f32; 2], mul: f32) {
         let (x, y, _) = self.xyz();
-        let v = scaled(self.jni_linear_velocity.get(), -mul * self.get_fudged_mass());
+        let v = scaled(
+            self.jni_linear_velocity.get(),
+            -mul * self.get_fudged_mass(),
+        );
         self.add_impulse(cx, v, Vector3f::new(at[0] - x, 0.0, at[1] - y));
     }
     /// zombie.vehicles.BaseVehicle.applyAccumulatedImpulsesFromHitObjectsToPhysics
@@ -421,7 +431,9 @@ impl VehicleObject {
             let known = list.borrow().iter().any(|b| b.same(&o));
             if !known {
                 let mut hit = false;
-                if o.car_slow_factor.is_some() && self.test_collision_with_object(cx, at, 0.3).is_some() {
+                if o.car_slow_factor.is_some()
+                    && self.test_collision_with_object(cx, at, 0.3).is_some()
+                {
                     list.borrow_mut().push(o.clone());
                     self.collision(cx, &o);
                     hit = true;
@@ -445,7 +457,11 @@ impl VehicleObject {
                 g.hit_objects(o.square, &mut now);
                 now.iter().any(|n| n.same(&o))
             });
-            if !there || self.test_collision_with_object(cx, o.center(), 1.0).is_none() {
+            if !there
+                || self
+                    .test_collision_with_object(cx, o.center(), 1.0)
+                    .is_none()
+            {
                 list.borrow_mut().remove(i);
             } else {
                 // GetVehicleSlowFactor

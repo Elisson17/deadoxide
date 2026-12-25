@@ -4631,12 +4631,15 @@ None of it has been compared with the played game, and no test or client has run
 - The way around a vehicle is a search over squares, not `PolygonalMap2`'s visibility graph. Zombies run `CollideWithObstacles` only near a vehicle.
 - Sounds (`sounds.rs`): the vehicle's own emitter, the loops of `VehicleSounds` and the hits on characters and bodies. The road material never tells of
   snow or puddles. The dashboard radio is silent, and so are the music's intensity events.
-- `VirtualVehicleManager`, animals in trailers, sky reflections and part animations are not ported.
+- A fuel pump that is empty takes the draws of its "out of gas" sign, but the sign is not put on the ground; a pump fed by a generator is not told.
+- `VirtualVehicleManager`, animals in trailers, sky reflections and part animations are not ported; a car does not trample crops
+  (`checkForIntersectingCrops`) and trees do not shudder.
 - A save of version 249 (42.21) is read but its `vehicles.db` is not written.
 
 NOT RUN, everything below (`vehicle_resave` needs a save of 42.23 in `profile/Saves253/<mode>/<save>`; the zombie changes ask for `zombieai` again):
 
 ```sh
+cargo test --release -p zomboid-engine --test vehicle_drive    # spawn, enter, start, drive, brake with the real library
 cargo test --release -p zomboid-engine --test vehicle_resave
 cargo test --release -p zomboid-engine --lib vehicle_save
 cargo test --release -p zomboid-engine --lib fixing

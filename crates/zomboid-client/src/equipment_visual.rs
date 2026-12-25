@@ -923,7 +923,7 @@ mod tests {
     fn actual_maskless_worn_meshes() {
         let root = PathBuf::from(std::env::var("DEADOXIDE_GAME_ROOT").expect("game root"));
         let loader = EquipmentAssetLoader::new(&root, false).unwrap();
-        let (path, _) = loader.mesh_path("Skinned/MaleBody").unwrap();
+        let (path, _) = mesh_path(&root, "Skinned/MaleBody").unwrap();
         let bytes = std::fs::read(&path).unwrap();
         let scene = assimp::import_file(&path.to_string_lossy(), &bytes, "mesh").unwrap();
         let sk = ProcessedAiScene::process(&ProcessedAiSceneParams::create(&scene))

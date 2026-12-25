@@ -185,13 +185,7 @@ fn chance_of_fail(broken: &Item, p: &IsoPlayerObject, fixer: &Fixer) -> Result<f
         }
     }
     result += f64::from((repaired(broken)? + 1) * 2);
-    if result > 100.0 {
-        result = 100.0;
-    }
-    if result < 0.0 {
-        result = 0.0;
-    }
-    Ok(result)
+    Ok(result.clamp(0.0, 100.0))
 }
 
 fn repaired(item: &Item) -> Result<i32, Fail> {
@@ -221,7 +215,7 @@ fn cond_repaired(
         }
     }
     result *= f64::from(fixing.condition_modifier);
-    Ok(result.max(0.0).min(100.0))
+    Ok(result.clamp(0.0, 100.0))
 }
 
 /// zombie.inventory.FixingManager.fixItem
@@ -454,7 +448,14 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             want_args(n, true, 0)?;
             let f = fixing_arg(cf, 0, FIXING)?;
             let global = f.fixing.global_item.is_some();
-            ret(cf, if global { f.of(What::GlobalItem) } else { Object::Nil })
+            ret(
+                cf,
+                if global {
+                    f.of(What::GlobalItem)
+                } else {
+                    Object::Nil
+                },
+            )
         },
         (FIXING, "haveGlobalItem") => |_, _, cf, n| {
             want_args(n, true, 1)?;
@@ -462,7 +463,10 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             let p = owner_arg(cf, 1)?;
             let mut items = Vec::new();
             let found = required_fixer_items(&p, f.global_item.as_ref(), None, &mut items)?;
-            ret(cf, first(items, found.0).map_or(Object::Nil, Object::Userdata))
+            ret(
+                cf,
+                first(items, found.0).map_or(Object::Nil, Object::Userdata),
+            )
         },
         (FIXING, "haveThisFixer") => |_, _, cf, n| {
             want_args(n, true, 3)?;
@@ -473,7 +477,10 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             let mut items = Vec::new();
             let found =
                 required_fixer_items(&p, Some(fixer.fixer()?), broken.as_ref(), &mut items)?;
-            ret(cf, first(items, found.0).map_or(Object::Nil, Object::Userdata))
+            ret(
+                cf,
+                first(items, found.0).map_or(Object::Nil, Object::Userdata),
+            )
         },
         (FIXING, "countUses") => |_, _, cf, n| {
             want_args(n, true, 3)?;
@@ -481,12 +488,8 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             let p = owner_arg(cf, 1)?;
             let fixer = fixing_arg(cf, 2, FIXER)?;
             let broken = broken_arg(cf, 3)?;
-            let uses = required_fixer_items(
-                &p,
-                Some(fixer.fixer()?),
-                broken.as_ref(),
-                &mut Vec::new(),
-            )?;
+            let uses =
+                required_fixer_items(&p, Some(fixer.fixer()?), broken.as_ref(), &mut Vec::new())?;
             ret_int(cf, uses.1)
         },
         (FIXING, "getRequiredItems") => |_, _, cf, n| {
@@ -497,12 +500,18 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             let broken = broken_arg(cf, 3)?;
             let broken = broken.as_ref();
             let mut items = Vec::new();
-            let mut enough =
-                required_fixer_items(&p, Some(fixer.fixer()?), broken, &mut items)?.0;
+            let mut enough = required_fixer_items(&p, Some(fixer.fixer()?), broken, &mut items)?.0;
             if let (true, Some(global)) = (enough, &f.global_item) {
                 enough = required_fixer_items(&p, Some(global), broken, &mut items)?.0;
             }
-            ret(cf, if enough { list_result(items) } else { Object::Nil })
+            ret(
+                cf,
+                if enough {
+                    list_result(items)
+                } else {
+                    Object::Nil
+                },
+            )
         },
         (FIXER, "getFixerName") => |_, _, cf, n| {
             want_args(n, true, 0)?;

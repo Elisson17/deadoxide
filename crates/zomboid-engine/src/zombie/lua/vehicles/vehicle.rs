@@ -364,7 +364,7 @@ impl VehicleObject {
     }
 
     pub fn object(&self) -> Object {
-        self.me.upgrade().map_or(Object::Nil, |v| ud(v))
+        self.me.upgrade().map_or(Object::Nil, ud)
     }
     pub fn script(&self) -> Option<Rc<VehicleScript>> {
         self.script.borrow().clone()
@@ -386,7 +386,11 @@ impl VehicleObject {
         parts.parts.get(usize::try_from(i).ok()?).cloned()
     }
     pub fn owns(&self, part: &Rc<VehiclePartObject>) -> bool {
-        self.parts.borrow().parts.iter().any(|p| Rc::ptr_eq(p, part))
+        self.parts
+            .borrow()
+            .parts
+            .iter()
+            .any(|p| Rc::ptr_eq(p, part))
     }
     pub fn battery(&self) -> Option<Rc<VehiclePartObject>> {
         self.parts.borrow().battery.clone()
@@ -657,7 +661,11 @@ impl VehicleObject {
         let hours = cx.world_age_hours() as f32;
         // GameTime.checkHours: -1 is now, a time ahead too
         let last = part.last_updated.get();
-        let last = if last < 0.0 || last > hours { hours } else { last };
+        let last = if last < 0.0 || last > hours {
+            hours
+        } else {
+            last
+        };
         part.last_updated.set(last);
         let elapsed = hours - last;
         if (elapsed * 60.0) as i32 <= 0 {
@@ -750,7 +758,11 @@ impl VehicleObject {
 
     // ---- passengers ----
 
-    pub fn script_passenger<R>(&self, seat: i32, f: impl FnOnce(&ScriptPassenger) -> R) -> Option<R> {
+    pub fn script_passenger<R>(
+        &self,
+        seat: i32,
+        f: impl FnOnce(&ScriptPassenger) -> R,
+    ) -> Option<R> {
         let script = self.script()?;
         script.passengers.get(usize::try_from(seat).ok()?).map(f)
     }
@@ -810,10 +822,18 @@ impl VehicleObject {
         false
     }
     pub fn is_player_inside(&self) -> bool {
-        self.passengers.borrow().iter().any(|p| p.character.is_some())
+        self.passengers
+            .borrow()
+            .iter()
+            .any(|p| p.character.is_some())
     }
     pub fn get_passenger_anim(&self, seat: i32, id: &str) -> Option<Anim> {
-        let find = |p: &ScriptPassenger| p.anims.iter().find(|a| a.id.as_deref() == Some(id)).cloned();
+        let find = |p: &ScriptPassenger| {
+            p.anims
+                .iter()
+                .find(|a| a.id.as_deref() == Some(id))
+                .cloned()
+        };
         self.script_passenger(seat, find).flatten()
     }
     pub fn get_passenger_position(&self, seat: i32, id: &str) -> Option<Position> {
@@ -859,8 +879,9 @@ impl VehicleObject {
         }
         let client = client(cx.s)?;
         let scripts = &shared(&client)?.scripts;
-        let weight = crate::zombie::lua::exposed_player::container_contents_weight(scripts, &c.c.borrow())
-            .map_err(|e| crate::zombie::lua::item_place::not_ported(&e))?;
+        let weight =
+            crate::zombie::lua::exposed_player::container_contents_weight(scripts, &c.c.borrow())
+                .map_err(|e| crate::zombie::lua::item_place::not_ported(&e))?;
         let capacity = c.c.borrow().capacity as f32;
         Ok(weight * 4.0 > capacity)
     }
@@ -1133,7 +1154,9 @@ impl VehicleObject {
             self.siren_start_time.set(cx.world_age_hours());
         }
         if self.engine_part().is_some() && self.engine.state.get() != EngineState::Idle {
-            let idle = self.script().map_or(1000.0, |s| f64::from(s.engine_idle_speed));
+            let idle = self
+                .script()
+                .map_or(1000.0, |s| f64::from(s.engine_idle_speed));
             self.engine.speed.set(idle);
         }
         if self.chunk.get().is_some()
@@ -1144,7 +1167,10 @@ impl VehicleObject {
         {
             // ExceptionLogger.logException: the vehicle stays
             if let Err(e) = self.try_spawn_key(cx, crashed) {
-                cx.world().log.borrow_mut().push(format!("trySpawnKey: {e:?}"));
+                cx.world()
+                    .log
+                    .borrow_mut()
+                    .push(format!("trySpawnKey: {e:?}"));
             }
         }
         Ok(())
@@ -1297,13 +1323,13 @@ fn model_script_name_for_part(
             .unported
             .iter()
             .filter(|(k, _)| k.eq_ignore_ascii_case("vehiclepartmodel"))
-            .filter_map(|(_, v)| match v.split_whitespace().collect::<Vec<_>>()[..] {
-                [p, m, script] => Some((p.to_owned(), m.to_owned(), script.to_owned())),
-                _ => None,
-            })
-            .find(|(p, m, _)| {
-                p.eq_ignore_ascii_case(&part_id) && m.eq_ignore_ascii_case(&model_id)
-            })
+            .filter_map(
+                |(_, v)| match v.split_whitespace().collect::<Vec<_>>()[..] {
+                    [p, m, script] => Some((p.to_owned(), m.to_owned(), script.to_owned())),
+                    _ => None,
+                },
+            )
+            .find(|(p, m, _)| p.eq_ignore_ascii_case(&part_id) && m.eq_ignore_ascii_case(&model_id))
             .map(|(_, _, script)| script)
     })
 }

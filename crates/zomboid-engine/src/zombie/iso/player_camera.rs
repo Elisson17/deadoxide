@@ -157,11 +157,25 @@ impl PlayerCamera {
         let (center_x, center_y) = (0.0 + w / 2.0, 0.0 + h / 2.0);
         let border = 150.0 * zoom;
         // PZMath.clamp
-        let clamp = |v: f32, min: f32, max: f32| if v < min { min } else if v > max { max } else { v };
-        self.right_click_target_x =
-            truncated(clamp(center_x + self.right_click_target_x, border, w - border)) - center_x;
-        self.right_click_target_y =
-            truncated(clamp(center_y + self.right_click_target_y, border, h - border)) - center_y;
+        let clamp = |v: f32, min: f32, max: f32| {
+            if v < min {
+                min
+            } else if v > max {
+                max
+            } else {
+                v
+            }
+        };
+        self.right_click_target_x = truncated(clamp(
+            center_x + self.right_click_target_x,
+            border,
+            w - border,
+        )) - center_x;
+        self.right_click_target_y = truncated(clamp(
+            center_y + self.right_click_target_y,
+            border,
+            h - border,
+        )) - center_y;
         if s.abs() < 5.0 {
             let f = 1.0 - s.abs() / 5.0;
             self.return_to_center(1.0 / (16.0 * mult / f));
@@ -178,7 +192,15 @@ impl PlayerCamera {
                 mult /= 4.0;
             }
             // PZMath.sign
-            let sign = |v: f32| if v > 0.0 { 1.0 } else if v < 0.0 { -1.0 } else { 0.0 };
+            let sign = |v: f32| {
+                if v > 0.0 {
+                    1.0
+                } else if v < 0.0 {
+                    -1.0
+                } else {
+                    0.0
+                }
+            };
             let (tx, ty) = (self.right_click_target_x, self.right_click_target_y);
             let (fx, fy) = (self.right_click_xf, self.right_click_yf);
             self.right_click_xf = step(fx, tx, 1.875 * sign(tx - fx) / mult);

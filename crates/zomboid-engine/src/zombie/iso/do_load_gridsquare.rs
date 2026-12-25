@@ -316,7 +316,11 @@ impl ChunkStories {
         let Some(chunk) = world.chunk(at.0, at.1) else {
             return Ok(());
         };
-        if let Some(s) = self.vehicle_spawner.as_mut().filter(|_| chunk.population_new) {
+        if let Some(s) = self
+            .vehicle_spawner
+            .as_mut()
+            .filter(|_| chunk.population_new)
+        {
             self.spawned_vehicles =
                 s.add_vehicles(world, chunk, meta, vehicle_scripts, sandbox, rand);
         }

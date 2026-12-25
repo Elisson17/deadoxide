@@ -21,10 +21,7 @@ macro_rules! class {
     ($path:literal) => {
         (
             $path,
-            include_bytes!(concat!(
-                "../../../../tools/bullet_bridge/classes/",
-                $path
-            )) as &[u8],
+            include_bytes!(concat!("../../../../tools/bullet_bridge/classes/", $path)) as &[u8],
         )
     };
 }

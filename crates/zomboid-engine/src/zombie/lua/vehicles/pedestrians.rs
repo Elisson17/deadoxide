@@ -255,12 +255,13 @@ impl VehicleObject {
         let at = if p.prone {
             // getDriverRegardlessOfTow
             let by = self.towed_by.borrow().upgrade();
-            let driven = self.get_driver().is_some() || by.is_some_and(|b| b.get_driver().is_some());
+            let driven =
+                self.get_driver().is_some() || by.is_some_and(|b| b.get_driver().is_some());
             if !driven || !self.is_engine_running() {
                 return None;
             }
             let (wheels, at) = self.test_collision_with_prone(cx, p.at, p.angle, true);
-            Some(at).filter(|_| wheels > 0)?
+            (wheels > 0).then_some(at)?
         } else {
             if !self.should_collide_with_characters() {
                 return None;
@@ -403,7 +404,10 @@ mod tests {
         };
         let mut c = Contacts::default();
         c.on_hit(zombie(true));
-        assert!(c.post_update(0.0).is_empty(), "a body on the ground does not hurt");
+        assert!(
+            c.post_update(0.0).is_empty(),
+            "a body on the ground does not hurt"
+        );
         let mut c = Contacts::default();
         c.on_hit(zombie(false));
         c.on_hit(zombie(false));

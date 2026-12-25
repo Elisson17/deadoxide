@@ -2056,8 +2056,7 @@ impl DesktopPlayer {
         // checkHitWall calls checkVaultOver before reporting a sprint-wall
         // impact. Geometry alone is not a successful state request.
         let vault = self.collision.auto_vault_span(scene, dir);
-        contact.vault_over = if let Some((start, end)) = vault.filter(|_| seated.is_none())
-        {
+        contact.vault_over = if let Some((start, end)) = vault.filter(|_| seated.is_none()) {
             self.controller.request_auto_vault(start, end)?
         } else {
             false

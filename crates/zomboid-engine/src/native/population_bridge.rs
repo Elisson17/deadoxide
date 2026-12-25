@@ -469,7 +469,9 @@ impl PopulationBridge {
             _cache: cache,
         };
         service.request(STARTUP_TIMEOUT, |service| {
-            service.initialize(&game_root, &save_dir, config, cells, chunks, outfits, origins)
+            service.initialize(
+                &game_root, &save_dir, config, cells, chunks, outfits, origins,
+            )
         })?;
         Ok(service)
     }

@@ -92,6 +92,18 @@ impl Ground for SceneGround {
         let own = preferred.or(zones.last())?;
         grid.zones[zone(own)].type_.clone()
     }
+    fn zones(&self, x: i32, y: i32) -> Vec<(String, Option<String>)> {
+        let mut st = self.0.borrow_mut();
+        let Some(st) = st.as_mut() else {
+            return Vec::new();
+        };
+        let grid = &mut st.world.meta_grid;
+        let found = grid.get_zones_at(x, y, 0);
+        let zones = found.iter().map(|r| &grid.zones[r.0 as usize]);
+        zones
+            .map(|z| (z.type_.clone().unwrap_or_default(), z.name.clone()))
+            .collect()
+    }
     /// zombie.iso.IsoMetaGrid.getVehicleZoneAt
     fn vehicle_zone_name(&self, x: i32, y: i32, z: i32) -> Option<String> {
         let mut st = self.0.borrow_mut();
@@ -155,8 +167,12 @@ impl Ground for SceneGround {
     /// PLACEHOLDER: no snow and no puddles, as for the footsteps (`gridSquareIsSnow`, IsoPuddlesCompute).
     fn road_material(&self, x: i32, y: i32, z: i32) -> f32 {
         let st = self.0.borrow();
-        let square = st.as_ref().and_then(|s| Some((s, s.get_grid_square(x, y, z)?)));
-        square.map_or(0.0, |(s, sq)| road_material(sq, false, 0.0, &s.world.sprites) as f32)
+        let square = st
+            .as_ref()
+            .and_then(|s| Some((s, s.get_grid_square(x, y, z)?)));
+        square.map_or(0.0, |(s, sq)| {
+            road_material(sq, false, 0.0, &s.world.sprites) as f32
+        })
     }
     fn line_clear_collide(
         &self,

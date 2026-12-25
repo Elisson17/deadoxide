@@ -64,7 +64,10 @@ impl VehicleType {
     }
 
     /// zombie.vehicles.VehicleType.getRandomBaseVehicleQuality
-    pub fn get_random_base_vehicle_quality<J: JavaRandom>(&self, rand: &mut RandAbstract<J>) -> f32 {
+    pub fn get_random_base_vehicle_quality<J: JavaRandom>(
+        &self,
+        rand: &mut RandAbstract<J>,
+    ) -> f32 {
         rand.next_float(
             self.base_vehicle_quality - 0.1,
             self.base_vehicle_quality + 0.1,
@@ -88,10 +91,7 @@ fn table(o: Object) -> R<TableRef> {
 
 impl VehicleTypes {
     /// zombie.vehicles.VehicleType.initNormal. The warnings about unknown scripts stay in `log`.
-    pub fn init(
-        env: &TableRef,
-        has_script: &dyn Fn(&str) -> bool,
-    ) -> R<VehicleTypes> {
+    pub fn init(env: &TableRef, has_script: &dyn Fn(&str) -> bool) -> R<VehicleTypes> {
         let mut out = VehicleTypes::default();
         let distribution = table(T::rawget(env, &Object::str("VehicleZoneDistribution"))?)?;
         for (key, zone) in T::iterate_snapshot(&distribution) {
@@ -102,7 +102,8 @@ impl VehicleTypes {
             for (key, definition) in T::iterate_snapshot(&vehicles_in_zone) {
                 let car_type = key.java_to_string();
                 if !has_script(&car_type) {
-                    out.log.push(format!("vehicle type \"{car_type}\" doesn't exist"));
+                    out.log
+                        .push(format!("vehicle type \"{car_type}\" doesn't exist"));
                 }
                 let definition = table(definition)?;
                 ty.vehicles_definition.push(VehicleTypeDefinition {
@@ -120,9 +121,8 @@ impl VehicleTypes {
                 d.spawn_chance *= chance_summ;
             }
             // `delegate.containsKey(name)` guards each of these
-            let has = |name: &str| -> R<bool> {
-                Ok(!T::rawget(&zone, &Object::str(name))?.is_nil())
-            };
+            let has =
+                |name: &str| -> R<bool> { Ok(!T::rawget(&zone, &Object::str(name))?.is_nil()) };
             for (name, field) in [
                 ("chanceToPartDamage", &mut ty.chance_to_part_damage),
                 ("chanceToSpawnNormal", &mut ty.chance_to_spawn_normal),

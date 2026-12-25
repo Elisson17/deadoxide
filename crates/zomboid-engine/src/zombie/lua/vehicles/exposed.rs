@@ -1,5 +1,6 @@
 //! The vehicle classes as Lua calls them: zombie.vehicles.BaseVehicle, and the vehicle methods of IsoPlayer,
 //! IsoGridSquare, IsoCell and ItemContainer. The network `transmit*` methods do nothing in single player, as there.
+#![allow(clippy::neg_cmp_op_on_partial_ord)] // the comparisons as written in Java: a NaN takes the same branch
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -172,7 +173,11 @@ impl VehicleObject {
         let Some(part) = self.get_part_by_index(i) else {
             return Ok(false);
         };
-        let c = part.script(|p| p.container.as_ref().map(|c| (c.capacity, c.lua_test.clone())));
+        let c = part.script(|p| {
+            p.container
+                .as_ref()
+                .map(|c| (c.capacity, c.lua_test.clone()))
+        });
         let Some((capacity, test)) = c.flatten() else {
             return Ok(false);
         };
@@ -315,7 +320,10 @@ fn method(name: &str) -> Option<Imp> {
             m!(0, |v, cx, cf| ret_bool(cf, v.need_script()?.not_kill_crops))
         }
         "getAnimalTrailerSize" => {
-            m!(0, |v, cx, cf| ret_float(cf, v.need_script()?.animal_trailer_size))
+            m!(0, |v, cx, cf| ret_float(
+                cf,
+                v.need_script()?.animal_trailer_size
+            ))
         }
         // animals in trailers are NOT PORTED: none
         "getAnimals" => m!(0, |v, cx, cf| ret(cf, list(std::iter::empty()))),
@@ -324,7 +332,10 @@ fn method(name: &str) -> Option<Imp> {
 
         // ---- script and skin ----
         "getScript" => {
-            m!(0, |v, cx, cf| ret_opt(cf, v.script().map(ScriptObject::new)))
+            m!(0, |v, cx, cf| ret_opt(
+                cf,
+                v.script().map(ScriptObject::new)
+            ))
         }
         "getScriptName" => m!(0, |v, cx, cf| ret_str(cf, Some(&v.script_name.borrow()))),
         "setScriptName" => m!(1, |v, cx, cf| {
@@ -344,7 +355,10 @@ fn method(name: &str) -> Option<Imp> {
             v.script_reloaded(cx, n == 1 && bool_arg(cf, 1)?)?;
             Ok(0)
         }),
-        "getSkinCount" => m!(0, |v, cx, cf| ret_int(cf, v.need_script()?.skins.len() as i32)),
+        "getSkinCount" => m!(0, |v, cx, cf| ret_int(
+            cf,
+            v.need_script()?.skins.len() as i32
+        )),
         "getSkinIndex" => get!(ret_int, skin_index),
         "setSkinIndex" => m!(1, |v, cx, cf| {
             v.set_skin_index(int_arg(cf, 1)?);
@@ -361,7 +375,8 @@ fn method(name: &str) -> Option<Imp> {
         "getColorSaturation" => m!(0, |v, cx, cf| ret_float(cf, v.color.get()[1])),
         "getColorValue" => m!(0, |v, cx, cf| ret_float(cf, v.color.get()[2])),
         "setColor" => m!(3, |v, cx, cf| {
-            let (value, saturation, hue) = (float_arg(cf, 1)?, float_arg(cf, 2)?, float_arg(cf, 3)?);
+            let (value, saturation, hue) =
+                (float_arg(cf, 1)?, float_arg(cf, 2)?, float_arg(cf, 3)?);
             v.color.set([hue, saturation, value]);
             Ok(0)
         }),
@@ -371,7 +386,10 @@ fn method(name: &str) -> Option<Imp> {
             Ok(0)
         }),
         "getBloodIntensity" => {
-            m!(1, |v, cx, cf| ret_float(cf, v.get_blood_intensity(&string_arg_nn(cf, 1)?)))
+            m!(1, |v, cx, cf| ret_float(
+                cf,
+                v.get_blood_intensity(&string_arg_nn(cf, 1)?)
+            ))
         }
         "setBloodIntensity" => m!(2, |v, cx, cf| {
             v.set_blood_intensity(&string_arg_nn(cf, 1)?, float_arg(cf, 2)?);
@@ -388,7 +406,10 @@ fn method(name: &str) -> Option<Imp> {
         }),
         "windowsOpen" => m!(0, |v, cx, cf| ret_int(cf, v.windows_open())),
         "sirenShutoffTimeExpired" => {
-            m!(0, |v, cx, cf| ret_bool(cf, v.siren_shutoff_time_expired(cx)?))
+            m!(0, |v, cx, cf| ret_bool(
+                cf,
+                v.siren_shutoff_time_expired(cx)?
+            ))
         }
         "hasEnoughGasToRun" => m!(0, |v, cx, cf| ret_bool(cf, v.has_enough_gas_to_run())),
         // empty in the original
@@ -400,12 +421,21 @@ fn method(name: &str) -> Option<Imp> {
             // shortcut: its place in the square's list is not kept, only whether it is there; 0 stands for any place
             ret_int(cf, if v.removed_from_world.get() { -1 } else { 0 })
         }),
-        "getPartCount" => m!(0, |v, cx, cf| ret_int(cf, v.parts.borrow().parts.len() as i32)),
+        "getPartCount" => m!(0, |v, cx, cf| ret_int(
+            cf,
+            v.parts.borrow().parts.len() as i32
+        )),
         "getPartByIndex" => {
-            m!(1, |v, cx, cf| ret_opt(cf, v.get_part_by_index(int_arg(cf, 1)?)))
+            m!(1, |v, cx, cf| ret_opt(
+                cf,
+                v.get_part_by_index(int_arg(cf, 1)?)
+            ))
         }
         "getPartById" => {
-            m!(1, |v, cx, cf| ret_opt(cf, v.get_part_by_id(string_arg(cf, 1)?.as_deref())))
+            m!(1, |v, cx, cf| ret_opt(
+                cf,
+                v.get_part_by_id(string_arg(cf, 1)?.as_deref())
+            ))
         }
         "getBattery" => m!(0, |v, cx, cf| ret_opt(cf, v.battery())),
         "getEngine" => m!(0, |v, cx, cf| ret_opt(cf, v.engine_part())),
@@ -429,7 +459,10 @@ fn method(name: &str) -> Option<Imp> {
             ret_opt(cf, p)
         }),
         "getPartForSeatContainer" => {
-            m!(1, |v, cx, cf| ret_opt(cf, v.get_part_for_seat_container(int_arg(cf, 1)?)))
+            m!(1, |v, cx, cf| ret_opt(
+                cf,
+                v.get_part_for_seat_container(int_arg(cf, 1)?)
+            ))
         }
         "canAccessContainer" => m!(2, |v, cx, cf| {
             let ok = v.can_access_container(cx, int_arg(cf, 1)?, cf.get(2))?;
@@ -467,8 +500,12 @@ fn method(name: &str) -> Option<Imp> {
         }),
         "getMass" => m!(0, |v, cx, cf| ret_float(cf, v.get_mass())),
         "getInsideTemperature" => m!(0, |v, cx, cf| ret_float(cf, v.get_inside_temperature())),
-        "transmitPartCondition" | "transmitPartItem" | "transmitPartModData"
-        | "transmitPartUsedDelta" | "transmitPartDoor" | "transmitPartWindow" => {
+        "transmitPartCondition"
+        | "transmitPartItem"
+        | "transmitPartModData"
+        | "transmitPartUsedDelta"
+        | "transmitPartDoor"
+        | "transmitPartWindow" => {
             m!(1, |v, cx, cf| Ok(0))
         }
         "transmitRust" | "transmitAlarmed" | "transmitColorHSV" | "transmitSkinIndex"
@@ -501,15 +538,30 @@ fn method(name: &str) -> Option<Imp> {
 
         // ---- seats ----
         "getMaxPassengers" => m!(0, |v, cx, cf| ret_int(cf, v.get_max_passengers())),
-        "getCharacter" => m!(1, |v, cx, cf| ret_item(cf, v.get_character(int_arg(cf, 1)?))),
+        "getCharacter" => m!(1, |v, cx, cf| ret_item(
+            cf,
+            v.get_character(int_arg(cf, 1)?)
+        )),
         "getDriver" => m!(0, |v, cx, cf| ret_item(cf, v.get_driver())),
-        "getSeat" => m!(1, |v, cx, cf| ret_int(cf, v.get_seat(player_arg(cf, 1)?.as_ref()))),
+        "getSeat" => m!(1, |v, cx, cf| ret_int(
+            cf,
+            v.get_seat(player_arg(cf, 1)?.as_ref())
+        )),
         "isDriver" => {
-            m!(1, |v, cx, cf| ret_bool(cf, v.get_seat(player_arg(cf, 1)?.as_ref()) == 0))
+            m!(1, |v, cx, cf| ret_bool(
+                cf,
+                v.get_seat(player_arg(cf, 1)?.as_ref()) == 0
+            ))
         }
-        "getPassengerDoor" => m!(1, |v, cx, cf| ret_opt(cf, v.get_passenger_door(int_arg(cf, 1)?))),
+        "getPassengerDoor" => m!(1, |v, cx, cf| ret_opt(
+            cf,
+            v.get_passenger_door(int_arg(cf, 1)?)
+        )),
         "getPassengerDoor2" => {
-            m!(1, |v, cx, cf| ret_opt(cf, v.get_passenger_door2(int_arg(cf, 1)?)))
+            m!(1, |v, cx, cf| ret_opt(
+                cf,
+                v.get_passenger_door2(int_arg(cf, 1)?)
+            ))
         }
         "getPassengerArea" => m!(1, |v, cx, cf| {
             let area = v.script_passenger(int_arg(cf, 1)?, |p| p.area.clone());
@@ -584,7 +636,10 @@ fn method(name: &str) -> Option<Imp> {
             let b = v.is_seat_occupied(cx, int_arg(cf, 1)?)?;
             ret_bool(cf, b)
         }),
-        "isSeatInstalled" => m!(1, |v, cx, cf| ret_bool(cf, v.is_seat_installed(int_arg(cf, 1)?))),
+        "isSeatInstalled" => m!(1, |v, cx, cf| ret_bool(
+            cf,
+            v.is_seat_installed(int_arg(cf, 1)?)
+        )),
         "isSeatHoldingItems" => m!(1, |v, cx, cf| {
             let part = match cf.get(1) {
                 Object::Number(seat) => v.get_part_for_seat_container(seat as i32),
@@ -601,7 +656,10 @@ fn method(name: &str) -> Option<Imp> {
             let Object::Userdata(u) = cf.get(1) else {
                 return Err(npe());
             };
-            let l = u.as_any().downcast_ref::<ArrayListObject>().ok_or_else(npe)?;
+            let l = u
+                .as_any()
+                .downcast_ref::<ArrayListObject>()
+                .ok_or_else(npe)?;
             *l.0.borrow_mut() = all;
             ret(cf, cf.get(1))
         }),
@@ -730,8 +788,11 @@ fn method(name: &str) -> Option<Imp> {
             ret_vector3(cf, 2, p)
         }),
         "getPlayerTrailerWorldPos" => m!(3, |v, cx, cf| {
-            let p =
-                v.get_player_trailer_world_pos(cx, string_arg(cf, 1)?.as_deref(), bool_arg(cf, 2)?)?;
+            let p = v.get_player_trailer_world_pos(
+                cx,
+                string_arg(cf, 1)?.as_deref(),
+                bool_arg(cf, 2)?,
+            )?;
             ret_vector3(cf, 3, p)
         }),
         "getAngleX" => m!(0, |v, cx, cf| ret_float(cf, v.get_angles()[0])),
@@ -802,7 +863,10 @@ fn method(name: &str) -> Option<Imp> {
         "isKeyIsOnDoor" => get!(ret_bool, key_is_on_door),
         "setKeyIsOnDoor" => set!(bool_arg, key_is_on_door),
         "getCurrentKey" => {
-            m!(0, |v, cx, cf| ret_item(cf, v.ignition_switch.borrow().first().cloned()))
+            m!(0, |v, cx, cf| ret_item(
+                cf,
+                v.ignition_switch.borrow().first().cloned()
+            ))
         }
         "setCurrentKey" => m!(1, |v, cx, cf| {
             let key = item_arg(cf, 1)?;
@@ -874,17 +938,25 @@ fn method(name: &str) -> Option<Imp> {
             ret_float(cf, f)
         }),
         "leftSideFuel" => {
-            m!(0, |v, cx, cf| ret_bool(cf, v.get_area("GasTank").is_some_and(|a| !(a.x < 0.0))))
+            m!(0, |v, cx, cf| ret_bool(
+                cf,
+                v.get_area("GasTank").is_some_and(|a| !(a.x < 0.0))
+            ))
         }
         "rightSideFuel" => {
-            m!(0, |v, cx, cf| ret_bool(cf, v.get_area("GasTank").is_some_and(|a| !(a.x > 0.0))))
+            m!(0, |v, cx, cf| ret_bool(
+                cf,
+                v.get_area("GasTank").is_some_and(|a| !(a.x > 0.0))
+            ))
         }
         "getBatteryCharge" => m!(0, |v, cx, cf| {
             let c = v.get_battery_charge(cx)?;
             ret_float(cf, c)
         }),
         "hasLiveBattery" => m!(0, |v, cx, cf| {
-            let has = v.part("Battery").is_some_and(|p| p.get_inventory_item().is_some());
+            let has = v
+                .part("Battery")
+                .is_some_and(|p| p.get_inventory_item().is_some());
             let live = has && v.get_battery_charge(cx)? > 0.0;
             ret_bool(cf, live)
         }),
@@ -899,7 +971,10 @@ fn method(name: &str) -> Option<Imp> {
         }),
         "getCurrentSpeedKmHour" => m!(0, |v, cx, cf| ret_float(cf, v.get_current_speed_km_hour())),
         "getCurrentAbsoluteSpeedKmHour" => {
-            m!(0, |v, cx, cf| ret_float(cf, v.get_current_absolute_speed_km_hour()))
+            m!(0, |v, cx, cf| ret_float(
+                cf,
+                v.get_current_absolute_speed_km_hour()
+            ))
         }
         "getSpeed2D" => m!(0, |v, cx, cf| ret_float(cf, v.get_speed_2d())),
         "isStopped" => m!(0, |v, cx, cf| ret_bool(cf, v.is_stopped())),
@@ -914,19 +989,27 @@ fn method(name: &str) -> Option<Imp> {
         "getRegulatorSpeed" => get!(ret_float, regulator_speed),
         "setRegulatorSpeed" => set!(float_arg, regulator_speed),
         "getCurrentSpeedForRegulator" => {
-            m!(0, |v, cx, cf| ret_float(cf, v.get_current_speed_for_regulator()))
+            m!(0, |v, cx, cf| ret_float(
+                cf,
+                v.get_current_speed_for_regulator()
+            ))
         }
         "setForceBrake" => m!(0, |v, cx, cf| {
             v.controller.force_brake.set(cx.world().now_ms.get());
             Ok(0)
         }),
         "setTireInflation" => m!(2, |v, cx, cf| {
-            let c = BulletCall::SetTireInflation(v.vehicle_id.get(), int_arg(cf, 1)?, float_arg(cf, 2)?);
+            let c = BulletCall::SetTireInflation(
+                v.vehicle_id.get(),
+                int_arg(cf, 1)?,
+                float_arg(cf, 2)?,
+            );
             cx.world().call(c);
             Ok(0)
         }),
         "setTireRemoved" => m!(2, |v, cx, cf| {
-            let c = BulletCall::SetTireRemoved(v.vehicle_id.get(), int_arg(cf, 1)?, bool_arg(cf, 2)?);
+            let c =
+                BulletCall::SetTireRemoved(v.vehicle_id.get(), int_arg(cf, 1)?, bool_arg(cf, 2)?);
             cx.world().call(c);
             Ok(0)
         }),
@@ -984,7 +1067,10 @@ fn method(name: &str) -> Option<Imp> {
             Ok(0)
         }),
         "getSirenStartTime" => {
-            m!(0, |v, cx, cf| ret(cf, Object::Number(v.siren_start_time.get())))
+            m!(0, |v, cx, cf| ret(
+                cf,
+                Object::Number(v.siren_start_time.get())
+            ))
         }
         "setSirenStartTime" => m!(1, |v, cx, cf| {
             let Object::Number(t) = cf.get(1) else {
@@ -993,7 +1079,10 @@ fn method(name: &str) -> Option<Imp> {
             v.siren_start_time.set(t);
             Ok(0)
         }),
-        "hasHorn" => m!(0, |v, cx, cf| ret_bool(cf, v.need_script()?.sound.horn_enable)),
+        "hasHorn" => m!(0, |v, cx, cf| ret_bool(
+            cf,
+            v.need_script()?.sound.horn_enable
+        )),
         "onHornStart" => m!(0, |v, cx, cf| {
             v.on_horn_start(cx);
             Ok(0)
@@ -1036,16 +1125,25 @@ fn method(name: &str) -> Option<Imp> {
         "getVehicleTowing" => m!(0, |v, cx, cf| ret_opt(cf, v.towing.borrow().upgrade())),
         "getVehicleTowedBy" => m!(0, |v, cx, cf| ret_opt(cf, v.towed_by.borrow().upgrade())),
         "getTowAttachmentSelf" => {
-            m!(0, |v, cx, cf| ret_str(cf, v.tow_attachment_self.borrow().as_deref()))
+            m!(0, |v, cx, cf| ret_str(
+                cf,
+                v.tow_attachment_self.borrow().as_deref()
+            ))
         }
         "getTowAttachmentOther" => {
-            m!(0, |v, cx, cf| ret_str(cf, v.tow_attachment_other.borrow().as_deref()))
+            m!(0, |v, cx, cf| ret_str(
+                cf,
+                v.tow_attachment_other.borrow().as_deref()
+            ))
         }
         "canAttachTrailer" => m!(3..4, |v, cx, cf, n| {
             let other = vehicle_arg(cf, 1)?.ok_or_else(npe)?;
             let (a, b) = (string_arg(cf, 2)?, string_arg(cf, 3)?);
             let reconnect = n == 4 && bool_arg(cf, 4)?;
-            ret_bool(cf, v.can_attach_trailer(cx, &other, a.as_deref(), b.as_deref(), reconnect))
+            ret_bool(
+                cf,
+                v.can_attach_trailer(cx, &other, a.as_deref(), b.as_deref(), reconnect),
+            )
         }),
         "addPointConstraint" => m!(4..5, |v, cx, cf, n| {
             let _ = n;
@@ -1116,7 +1214,11 @@ impl VehicleObject {
 }
 
 /// The vehicles of the loaded chunks `min..max`, chunk by chunk (rows first), as the callers walk `chunk.vehicles`
-pub(super) fn in_chunks(cx: &Cx, (x0, y0): (i32, i32), (x1, y1): (i32, i32)) -> Vec<Rc<VehicleObject>> {
+pub(super) fn in_chunks(
+    cx: &Cx,
+    (x0, y0): (i32, i32),
+    (x1, y1): (i32, i32),
+) -> Vec<Rc<VehicleObject>> {
     let all = cx.world().vehicles.borrow();
     let mut out: Vec<_> = all
         .iter()
@@ -1175,7 +1277,8 @@ pub fn get_vehicle_container(cx: &Cx, (x, y, z): (i32, i32, i32)) -> Option<Rc<V
     let min = |v: i32| pz_math::fastfloor((v as f32 - 4.0) / 8.0);
     let max = |v: i32| f64::from((v as f32 + 4.0) / 8.0).ceil() as i32;
     let all = in_chunks(cx, (min(x), min(y)), (max(x), max(y)));
-    all.into_iter().find(|v| v.is_intersecting_square(cx, x, y, z))
+    all.into_iter()
+        .find(|v| v.is_intersecting_square(cx, x, y, z))
 }
 
 fn part_of(cf: &FrameRef) -> Option<Rc<VehiclePartObject>> {
@@ -1186,7 +1289,9 @@ fn part_of(cf: &FrameRef) -> Option<Rc<VehiclePartObject>> {
 }
 
 /// zombie.inventory.ItemContainer.getVehiclePart
-pub fn container_part(u: &Rc<dyn crate::se::krka::kahlua::vm::object::Userdata>) -> Option<Rc<VehiclePartObject>> {
+pub fn container_part(
+    u: &Rc<dyn crate::se::krka::kahlua::vm::object::Userdata>,
+) -> Option<Rc<VehiclePartObject>> {
     let c = u.as_any().downcast_ref::<MapContainerObject>()?;
     let part = c.vehicle_part.borrow().upgrade();
     part

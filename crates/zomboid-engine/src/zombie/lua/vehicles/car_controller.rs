@@ -210,7 +210,11 @@ impl VehicleObject {
             c.pedals(dot >= 0.0, false, dot < 0.0);
         }
         if c.backward.get() {
-            c.pedals(false, c.is_gas_r.get() || dot <= 0.0, c.is_break.get() || dot > 0.0);
+            c.pedals(
+                false,
+                c.is_gas_r.get() || dot <= 0.0,
+                c.is_break.get() || dot > 0.0,
+            );
         }
         if c.brake.get() || c.forward.get() && c.backward.get() {
             c.pedals(false, false, true);
@@ -380,8 +384,11 @@ impl VehicleObject {
         if c.forward.get() && c.regulator_timer.get() <= 0.0 {
             if speed < self.max_speed.get() + 20.0 && may {
                 let now = self.get_current_speed_for_regulator();
-                self.regulator_speed
-                    .set(if speed == 0.0 && now != speed { now } else { speed + 5.0 });
+                self.regulator_speed.set(if speed == 0.0 && now != speed {
+                    now
+                } else {
+                    speed + 5.0
+                });
             }
             self.regulator.set(true);
             c.regulator_timer.set(20.0);
@@ -555,7 +562,7 @@ impl VehicleObject {
         let k = if fast_driver { 0.06 } else { 0.02 };
         self.add_engine_speed(-(k * (es - 7000.0)).min(f64::from(30.0 - speed)) * fps);
         let es = self.engine.speed.get();
-        let power = -1.0f32 * self.engine.power.get() as f32;
+        let power = -(self.engine.power.get() as f32);
         let mut force = (f64::from(power) * (0.75 + es / 24000.0)) as f32;
         if es > 6000.0 {
             force = (f64::from(force) * ((7000.0 - es) / 1000.0)) as f32;
@@ -566,7 +573,7 @@ impl VehicleObject {
                 force *= (15.0 + speed) / 10.0;
             }
         }
-        if speed < -1.0 * script.max_speed_reverse {
+        if speed < -script.max_speed_reverse {
             force = 0.0;
         }
         self.controller.engine_force.set(force);
@@ -762,7 +769,8 @@ impl VehicleObject {
         }
         // Vector2.angleBetween
         let dot = (to.x * forward.x + to.y * forward.y) / (to.get_length() * forward.get_length());
-        let mut angle = f64::from(dot.clamp(-1.0, 1.0)).acos() as f32 * (180.0 / std::f32::consts::PI);
+        let mut angle =
+            f64::from(dot.clamp(-1.0, 1.0)).acos() as f32 * (180.0 / std::f32::consts::PI);
         angle = pz_math::clamp(angle / 2.0, 0.0, 45.0) / 45.0;
         let (x, y, _) = self.xyz();
         if is_left(x, y, x + f.x, y + f.z, bx, by_y) > 0.0 {

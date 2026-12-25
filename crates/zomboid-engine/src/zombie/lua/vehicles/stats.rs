@@ -8,15 +8,15 @@ use super::{BulletCall, Cx};
 use crate::se::krka::kahlua::vm::object::{Object, Userdata};
 use crate::zombie::characters::body_damage::body_damage::BodyDamage;
 use crate::zombie::characters::body_damage::body_part_type::BODY_PART_TYPES;
+use crate::zombie::lua::container_items::with_script_and_all;
 use crate::zombie::lua::exposed_doors::as_player;
 use crate::zombie::lua::exposed_methods::npe;
 use crate::zombie::lua::exposed_player::{
     actual_weight, capacity_weight, contents_weight, has_trait, IsoPlayerObject,
 };
-use crate::zombie::lua::timed_action::play_sound;
 use crate::zombie::lua::exposer::Fail;
 use crate::zombie::lua::item_place::not_ported;
-use crate::zombie::lua::container_items::with_script_and_all;
+use crate::zombie::lua::timed_action::play_sound;
 
 /// The loot of a new vehicle, for the host whose loot tables fill it (`BaseVehicle.randomizeContainers`).
 pub struct LootRequest {
@@ -216,7 +216,10 @@ impl VehicleObject {
                 .is_some_and(|c| !c.c.borrow().explored)
         });
         let request = LootRequest {
-            vehicle: self.me.upgrade().ok_or_else(crate::zombie::lua::exposed_methods::npe)?,
+            vehicle: self
+                .me
+                .upgrade()
+                .ok_or_else(crate::zombie::lua::exposed_methods::npe)?,
             script_type,
             skin: self.skin_index.get(),
             special_loot_chance: if chance > 0 { chance } else { 8 },
@@ -234,7 +237,11 @@ impl VehicleObject {
         let script_type = name.split_once('.').map_or(&*name, |(_, n)| n).to_string();
         let r#type = c.c.borrow().r#type.clone();
         let o: Rc<dyn Userdata> = c.clone();
-        let args = [Object::str(&script_type), Object::str(&r#type), Object::Userdata(o)];
+        let args = [
+            Object::str(&script_type),
+            Object::str(&r#type),
+            Object::Userdata(o),
+        ];
         cx.trigger("OnFillContainer", &args)?;
         c.c.borrow_mut().explored = true;
         self.update_total_mass(cx)
@@ -351,8 +358,7 @@ impl VehicleObject {
         }
         self.hurt(cx, "EngineDoor", dmg, 10, 3)?;
         let hood = self.part("EngineDoor");
-        let open = hood
-            .is_some_and(|p| p.condition.get() <= 0 || p.get_inventory_item().is_none());
+        let open = hood.is_some_and(|p| p.condition.get() <= 0 || p.get_inventory_item().is_none());
         if open && cx.rand(|r| r.next_bool(4))? {
             if let Some(engine) = self.part("Engine") {
                 let amount = Self::roll(cx, 2, 4)?;
@@ -364,7 +370,11 @@ impl VehicleObject {
         }
         if cx.rand(|r| r.next(5))? < dmg {
             let left = cx.rand(|r| r.next_bool(2))?;
-            let id = if left { "TireFrontLeft" } else { "TireFrontRight" };
+            let id = if left {
+                "TireFrontLeft"
+            } else {
+                "TireFrontRight"
+            };
             if let Some(p) = self.installed(id) {
                 let amount = Self::roll(cx, 1, 3)?;
                 p.damage(cx, amount)?;
@@ -395,7 +405,11 @@ impl VehicleObject {
         }
         if cx.rand(|r| r.next(5))? < dmg {
             let left = cx.rand(|r| r.next_bool(2))?;
-            let id = if left { "TireRearLeft" } else { "TireRearRight" };
+            let id = if left {
+                "TireRearLeft"
+            } else {
+                "TireRearRight"
+            };
             if let Some(p) = self.installed(id) {
                 let amount = Self::roll(cx, 1, 3)?;
                 p.damage(cx, amount)?;
@@ -423,7 +437,8 @@ impl VehicleObject {
             return Ok(());
         }
         let left = self.current_front_end_durability.get();
-        self.current_front_end_durability.set(left.wrapping_sub(dmg));
+        self.current_front_end_durability
+            .set(left.wrapping_sub(dmg));
         self.hurt(cx, "EngineDoor", dmg, 5, 5)?;
         let hood = self.installed("EngineDoor");
         if hood.is_none_or(|p| p.condition.get() < 25) {
@@ -517,9 +532,8 @@ impl VehicleObject {
             parts = Self::roll(cx, 2, 4)?;
         }
         let all = self.part_list();
-        let broken = |p: &&Rc<VehiclePartObject>| {
-            p.window.borrow().is_some() && p.condition.get() < 15
-        };
+        let broken =
+            |p: &&Rc<VehiclePartObject>| p.window.borrow().is_some() && p.condition.get() < 15;
         let broken_glass = all.iter().filter(broken).count() as i32;
         let severity = cx.sandbox_int("InjurySeverity")?;
         let fractures = cx.sandbox_bool("BoneFracture")?;
@@ -571,9 +585,8 @@ impl VehicleObject {
                 }
             }
             if real > 30.0 && cx.rand(|r| r.next(12 - broken_glass))? == 0 {
-                let cut = cx.rand(|r| {
-                    on_body(p, |b| b.set_scratched_window(r, fast, slow, severity))
-                })?;
+                let cut =
+                    cx.rand(|r| on_body(p, |b| b.set_scratched_window(r, fast, slow, severity)))?;
                 let cut = cut.map_err(|e| not_ported(&e))?;
                 if cx.rand(|r| r.next(5))? == 0 {
                     deep_wound(cx, cut)?;

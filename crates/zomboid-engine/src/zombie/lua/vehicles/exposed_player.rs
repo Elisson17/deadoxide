@@ -11,8 +11,8 @@ use crate::zombie::lua::container_items::free_capacity_of;
 use crate::zombie::lua::exposed_doors::player_arg;
 use crate::zombie::lua::exposed_global_objects::{send_client_command, send_mechanic_action_done};
 use crate::zombie::lua::exposed_methods::{
-    bool_arg, int_arg, npe, ret, ret_bool, ret_float, ret_int, ret_opt, string_arg_nn,
-    this, ud, want_args,
+    bool_arg, int_arg, npe, ret, ret_bool, ret_float, ret_int, ret_opt, string_arg_nn, this, ud,
+    want_args,
 };
 use crate::zombie::lua::exposed_player::player_receiver;
 use crate::zombie::lua::exposed_world::enum_arg;
@@ -173,17 +173,33 @@ pub fn player_method(name: &str) -> Option<Imp> {
                     }
                 }
                 let xp = Cx { s, t }.rand(|r| r.next_range(min, max))?;
-                crate::zombie::lua::exposed_xp::add_xp(s, t, &p, "Mechanics", xp as f32, true, false)?;
+                crate::zombie::lua::exposed_xp::add_xp(
+                    s,
+                    t,
+                    &p,
+                    "Mechanics",
+                    xp as f32,
+                    true,
+                    false,
+                )?;
             }
-            p.player.borrow_mut().mechanics_item.insert(id, milli as i64);
+            p.player
+                .borrow_mut()
+                .mechanics_item
+                .insert(id, milli as i64);
             Ok(0)
         },
         // IsoObject.sendObjectChange(change, table): SinglePlayerServer's packet to the client. NOT PORTED: the other
         // changes of a player
         "sendObjectChange" => |s, _, cf, n| {
             let p = player_receiver(cf)?;
-            let change = enum_arg(cf, 1, "zombie.core.properties.IsoObjectChange", "IsoObjectChange")?
-                .ok_or_else(npe)?;
+            let change = enum_arg(
+                cf,
+                1,
+                "zombie.core.properties.IsoObjectChange",
+                "IsoObjectChange",
+            )?
+            .ok_or_else(npe)?;
             let change = change.as_any().downcast_ref::<JavaEnum>().ok_or_else(npe)?;
             if change.name == "MECHANIC_ACTION_DONE" && n == 3 {
                 let Object::Table(t) = cf.get(2) else {

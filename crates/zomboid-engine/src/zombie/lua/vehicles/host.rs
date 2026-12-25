@@ -251,12 +251,7 @@ impl VehicleHost {
 
     /// The end of BaseVehicle.randomizeContainers, once the containers' loot was drawn: `filled` has the bytes of those
     /// of `request`'s parts that got some.
-    pub fn fill(
-        &self,
-        m: &mut MenuSession,
-        request: &LootRequest,
-        filled: &[(usize, Vec<u8>)],
-    ) {
+    pub fn fill(&self, m: &mut MenuSession, request: &LootRequest, filled: &[(usize, Vec<u8>)]) {
         let s = Rc::clone(&m.lm.statics);
         let cx = &mut Cx {
             s: &s,
@@ -457,11 +452,7 @@ fn init_types(cx: &Cx) -> Result<(), Fail> {
 }
 
 /// A vehicle of IsoChunk.AddVehicles, then BaseVehicle.addToWorld
-fn spawn(
-    cx: &mut Cx,
-    at: (i32, i32),
-    sv: SpawnedVehicle,
-) -> Result<Rc<VehicleObject>, Fail> {
+fn spawn(cx: &mut Cx, at: (i32, i32), sv: SpawnedVehicle) -> Result<Rc<VehicleObject>, Fail> {
     let v = VehicleObject::from_saved(cx, &sv.vehicle, false)?;
     *v.zone.borrow_mut() = sv.zone;
     *v.vehicle_type.borrow_mut() = sv.vehicle_type.unwrap_or_default();

@@ -1,6 +1,7 @@
 //! zombie.radio.devices.DeviceData of a vehicle's radio and of a Radio item, as far as `Vehicles.Create.Radio` and
 //! `Vehicles.InstallComplete.Radio` use it. NOT PORTED: signals, sounds, media, headphones, the device window's
 //! presets list.
+#![allow(clippy::neg_cmp_op_on_partial_ord)] // the comparisons as written in Java: a NaN takes the same branch
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
@@ -9,7 +10,9 @@ use super::part::{Item, VehiclePartObject};
 use super::Cx;
 use crate::se::krka::kahlua::vm::object::{JavaClass, Userdata};
 use crate::zombie::inventory::inventory_item::ItemKind;
-use crate::zombie::inventory::item_picker_roll::{script_bool, script_float, script_int, script_str};
+use crate::zombie::inventory::item_picker_roll::{
+    script_bool, script_float, script_int, script_str,
+};
 use crate::zombie::lua::container_items::with_script_and_all;
 use crate::zombie::lua::exposed_inventory_item::write_item;
 use crate::zombie::lua::exposed_methods::{
@@ -187,13 +190,13 @@ impl DeviceObject {
     /// zombie.vehicles.VehiclePart.createSignalDevice's new DeviceData(this)
     pub fn of_part(part: &Rc<VehiclePartObject>, data: Option<DeviceData>) -> Rc<Self> {
         Rc::new(DeviceObject {
-            data: RefCell::new(data.unwrap_or_else(DeviceData::new)),
+            data: RefCell::new(data.unwrap_or_default()),
             part: Rc::downgrade(part),
             item: None,
         })
     }
     /// An item's state goes back to the item.
-    fn keep(&self) -> Result<(), Fail> {
+    pub fn keep(&self) -> Result<(), Fail> {
         let Some(item) = &self.item else {
             return Ok(());
         };
@@ -330,7 +333,8 @@ pub fn method(name: &str) -> Option<Imp> {
             set!(int_arg, |d, v| d.min_channel_range = channel_range(v, 200))
         }
         "setMaxChannelRange" => {
-            set!(int_arg, |d, v| d.max_channel_range = channel_range(v, 1_000_000))
+            set!(int_arg, |d, v| d.max_channel_range =
+                channel_range(v, 1_000_000))
         }
         "setIsBatteryPowered" => set!(bool_arg, |d, v| d.is_battery_powered = v),
         "setPower" => set!(float_arg, |d, v| d.power_delta = v.clamp(0.0, 1.0)),

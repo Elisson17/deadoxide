@@ -24,7 +24,8 @@ fn a_loaded_vehicle_saves_back_to_the_same_bytes() {
             &std::fs::read(dir.join("WorldDictionary.bin")).expect("dictionary"),
         )
         .expect("dictionary");
-        let factory = InventoryItemFactory::new(&dictionary, &scripts, RecordedMedia::default(), "");
+        let factory =
+            InventoryItemFactory::new(&dictionary, &scripts, RecordedMedia::default(), "");
         for (wx, wy) in store.chunks().expect("chunks") {
             for row in store.load_chunk(wx, wy).expect("rows") {
                 if row.world_version != WORLD_VERSION {

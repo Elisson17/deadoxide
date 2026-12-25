@@ -47,7 +47,8 @@ pub(super) fn get(
 
 /// The value of a boolean option field, for the port's own methods.
 pub(super) fn option_bool(s: &Rc<JavaStatics>, field: &'static str) -> bool {
-    let core = super::exposed_methods::singleton(s, super::exposer::class_named("zombie.core.Core"));
+    let core =
+        super::exposed_methods::singleton(s, super::exposer::class_named("zombie.core.Core"));
     let Object::Userdata(u) = &core else {
         return false;
     };

@@ -183,7 +183,11 @@ impl SpawnedVehicle {
     }
 
     /// zombie.vehicles.BaseVehicle.setScript(String) of a vehicle that no save loaded, for a script that exists.
-    pub fn set_script<J: JavaRandom>(&mut self, script: &VehicleScript, rand: &mut RandAbstract<J>) {
+    pub fn set_script<J: JavaRandom>(
+        &mut self,
+        script: &VehicleScript,
+        rand: &mut RandAbstract<J>,
+    ) {
         let v = &mut self.vehicle;
         v.script_name = script.get_full_name();
         if !self.has_script {

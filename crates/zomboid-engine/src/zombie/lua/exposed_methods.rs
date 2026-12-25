@@ -821,6 +821,9 @@ pub fn global(name: &str) -> Option<Imp> {
     if name == "callLuaBool" {
         return Some(super::crafting::call_lua_bool);
     }
+    if let Some(f) = super::vehicles::extra::global(name) {
+        return Some(f);
+    }
     if let Some(f) = super::vehicles::exposed::global(name) {
         return Some(f);
     }
@@ -1487,6 +1490,9 @@ fn location_arg(cf: &FrameRef, i: i32) -> Object {
 }
 
 fn instance_method(class: &str, name: &str) -> Option<Imp> {
+    if let Some(f) = super::vehicles::extra::instance_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::vehicles::exposed::instance_method(class, name) {
         return Some(f);
     }

@@ -8989,7 +8989,11 @@ impl Scene {
             o.ny = o.y + ty / tl;
         }
         // PolygonalMap2.resolveCollision: a character on foot along the vehicles
-        if let Some(st) = self.state.as_ref().filter(|_| is_character && traversal.is_none()) {
+        if let Some(st) = self
+            .state
+            .as_ref()
+            .filter(|_| is_character && traversal.is_none())
+        {
             (o.nx, o.ny) = st.vehicle_collision((o.x, o.y, o.z), o.current, (o.nx, o.ny));
         }
         let (onx, ony) = (o.nx, o.ny);

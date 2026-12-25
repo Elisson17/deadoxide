@@ -1,4 +1,5 @@
 //! zombie.vehicles.BaseVehicle: positions, areas, the polygons (zombie.pathfind.VehiclePoly), speed and rest.
+#![allow(clippy::neg_cmp_op_on_partial_ord)] // the comparisons as written in Java: a NaN takes the same branch
 use std::rc::Rc;
 
 use super::part::VehiclePartObject;
@@ -42,7 +43,11 @@ fn vehicle_poly(t: &Transform, script: &VehicleScript, offset: [f32; 2], radius:
         let p = get_world_pos(t, Vector3f::new(x, y, z), offset);
         Vector2::new(p.x, p.y)
     };
-    let (left, right) = if q.x < 0.0 { (0.0, height) } else { (height, 0.0) };
+    let (left, right) = if q.x < 0.0 {
+        (0.0, height)
+    } else {
+        (height, 0.0)
+    };
     let mut coords = [
         at(com.x - width, left, com.z + length),
         at(com.x + width, right, com.z + length),
@@ -194,7 +199,8 @@ impl VehicleObject {
         Some(p)
     }
     pub fn is_in_bounds(&self, cx: &Cx, x: f32, y: f32) -> bool {
-        self.polys(cx).is_some_and(|p| contains_point(&p.poly, x, y))
+        self.polys(cx)
+            .is_some_and(|p| contains_point(&p.poly, x, y))
     }
     /// zombie.vehicles.BaseVehicle.getClosestPointOnPoly(float, float, Vector2f)
     pub fn get_closest_point_on_poly(&self, cx: &Cx, x: f32, y: f32) -> (f32, Vector2) {
@@ -451,7 +457,14 @@ impl VehicleObject {
         }
         let seated = self.get_passenger_position_world_pos(cx, inside.offset)?;
         let z = pz_math::fastfloor(self.xyz().2);
-        cx.line_clear_collide([seated.x, seated.y], [exit.x, exit.y], z, self, false, false)
+        cx.line_clear_collide(
+            [seated.x, seated.y],
+            [exit.x, exit.y],
+            z,
+            self,
+            false,
+            false,
+        )
     }
     /// zombie.vehicles.BaseVehicle.isPassengerUseDoor2
     pub fn is_passenger_use_door2(&self, cx: &Cx, chr: &Chr, seat: i32) -> Result<bool, Fail> {

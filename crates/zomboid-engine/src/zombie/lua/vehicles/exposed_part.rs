@@ -92,7 +92,10 @@ pub fn part_method(name: &str) -> Option<Imp> {
             ret(cf, t.map_or(Object::Nil, Object::Table))
         }),
         "getLuaFunction" => {
-            m!(1, |v, cx, cf| ret_str(cf, v.get_lua_function(&string_arg_nn(cf, 1)?).as_deref()))
+            m!(1, |v, cx, cf| ret_str(
+                cf,
+                v.get_lua_function(&string_arg_nn(cf, 1)?).as_deref()
+            ))
         }
         "getParent" => m!(0, |v, cx, cf| ret_opt(cf, v.get_parent())),
         "getChildCount" => m!(0, |v, cx, cf| ret_int(cf, v.children.borrow().len() as i32)),
@@ -113,7 +116,10 @@ pub fn part_method(name: &str) -> Option<Imp> {
             Ok(0)
         }),
         "isInventoryItemUninstalled" => {
-            m!(0, |v, cx, cf| ret_bool(cf, v.is_inventory_item_uninstalled()))
+            m!(0, |v, cx, cf| ret_bool(
+                cf,
+                v.is_inventory_item_uninstalled()
+            ))
         }
         "doInventoryItemStats" => m!(2, |v, cx, cf| {
             v.do_inventory_item_stats(cx, item_arg(cf, 1)?.as_ref(), int_arg(cf, 2)?)?;
@@ -160,7 +166,8 @@ pub fn part_method(name: &str) -> Option<Imp> {
             let mut capacity = v.get_container_capacity()?;
             let chr = if n == 1 { player_arg(cf, 1)? } else { None };
             if let (Some(chr), Some(c)) = (chr, v.get_item_container()) {
-                let class = crate::zombie::lua::exposer::class_named("zombie.inventory.ItemContainer");
+                let class =
+                    crate::zombie::lua::exposer::class_named("zombie.inventory.ItemContainer");
                 let f = crate::zombie::lua::exposer::Invoker::new(
                     class,
                     "getEffectiveCapacity",
@@ -181,10 +188,16 @@ pub fn part_method(name: &str) -> Option<Imp> {
             Ok(0)
         }),
         "getContainerContentType" => {
-            m!(0, |v, cx, cf| ret_str(cf, v.get_container_content_type().as_deref()))
+            m!(0, |v, cx, cf| ret_str(
+                cf,
+                v.get_container_content_type().as_deref()
+            ))
         }
         "getContainerContentAmount" => {
-            m!(0, |v, cx, cf| ret_float(cf, v.get_container_content_amount()))
+            m!(0, |v, cx, cf| ret_float(
+                cf,
+                v.get_container_content_amount()
+            ))
         }
         "setContainerContentAmount" => m!(1..3, |v, cx, cf, n| {
             let (force, no_update) = if n == 3 {
@@ -381,7 +394,10 @@ pub fn light_method(name: &str) -> Option<Imp> {
         "getOffset" => light!(0, |l, cf| {
             let [x, y, z] = l.offset;
             let v = crate::org::joml::vector3f::Vector3f::new(x, y, z);
-            ret_opt(cf, Some(Rc::new(Vector3fObject(std::cell::RefCell::new(v)))))
+            ret_opt(
+                cf,
+                Some(Rc::new(Vector3fObject(std::cell::RefCell::new(v)))),
+            )
         }),
         _ => return None,
     })

@@ -389,14 +389,19 @@ pub fn road_material(
         if floor.is_none() && sprite.properties.has(IsoFlagType::solidfloor) {
             floor = Some(sprite);
         }
-        if sprite.name.as_ref().is_some_and(|n| n.starts_with("industry_railroad_")) {
+        if sprite
+            .name
+            .as_ref()
+            .is_some_and(|n| n.starts_with("industry_railroad_"))
+        {
             return 9;
         }
     }
     let Some(name) = floor.and_then(|f| f.name.as_deref()) else {
         return 0;
     };
-    let ends = |tiles: &str, of: [i32; 4]| of.iter().any(|n| name.ends_with(&format!("{tiles}{n}")));
+    let ends =
+        |tiles: &str, of: [i32; 4]| of.iter().any(|n| name.ends_with(&format!("{tiles}{n}")));
     if ends("blends_natural_01_", [5, 6, 7, 0]) {
         8
     } else if ends("blends_natural_01_", [64, 69, 70, 71]) {

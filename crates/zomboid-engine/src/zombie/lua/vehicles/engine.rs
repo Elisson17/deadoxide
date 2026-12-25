@@ -7,8 +7,8 @@ use super::Cx;
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
 use crate::se::krka::kahlua::vm::object::Object;
 use crate::zombie::core::math::pz_math;
-use crate::zombie::lua::exposer::Fail;
 use crate::zombie::lua::exposed_methods::npe;
+use crate::zombie::lua::exposer::Fail;
 use crate::zombie::lua::item_uses::{current_uses_float, set_used_delta};
 use crate::zombie::vehicles::vehicle_part as saved;
 
@@ -77,7 +77,10 @@ impl VehicleEngine {
     }
     pub fn is_starting(&self) -> bool {
         use EngineState::{Starting, StartingFailed, StartingSuccess};
-        matches!(self.state.get(), Starting | StartingFailed | StartingSuccess)
+        matches!(
+            self.state.get(),
+            Starting | StartingFailed | StartingSuccess
+        )
     }
     pub fn is_started(&self) -> bool {
         self.is_starting() || self.state.get() == EngineState::RetryingStarting
@@ -104,7 +107,12 @@ impl VehicleObject {
     pub fn engine_do_idle(&self, cx: &Cx) {
         self.set_state(cx, EngineState::Idle);
     }
-    pub fn engine_do(&self, cx: &mut Cx, state: EngineState, reason: Option<Reason>) -> Result<(), Fail> {
+    pub fn engine_do(
+        &self,
+        cx: &mut Cx,
+        state: EngineState,
+        reason: Option<Reason>,
+    ) -> Result<(), Fail> {
         self.set_state(cx, state);
         if reason.is_some() {
             self.engine.reason.set(reason);
@@ -157,7 +165,8 @@ impl VehicleObject {
             return Ok(false);
         }
         let age = cx.world_age_hours();
-        self.siren_start_time.set(self.siren_start_time.get().min(age));
+        self.siren_start_time
+            .set(self.siren_start_time.get().min(age));
         Ok(self.siren_start_time.get() + hours < age)
     }
     pub fn get_remaining_fuel_percentage(&self) -> Result<f32, Fail> {
@@ -512,7 +521,14 @@ impl VehicleObject {
     pub fn set_headlights_on(&self, cx: &Cx, on: bool) {
         if self.headlights_on.get() != on {
             self.headlights_on.set(on);
-            self.play_sound(cx, if on { "VehicleHeadlightsOn" } else { "VehicleHeadlightsOff" });
+            self.play_sound(
+                cx,
+                if on {
+                    "VehicleHeadlightsOn"
+                } else {
+                    "VehicleHeadlightsOff"
+                },
+            );
         }
     }
     /// zombie.vehicles.BaseVehicle.getHeadlightCanEmmitLight
@@ -520,7 +536,10 @@ impl VehicleObject {
         if self.get_battery_charge(cx)? <= 0.0 {
             return Ok(false);
         }
-        let has = |id| self.part(id).is_some_and(|p| p.get_inventory_item().is_some());
+        let has = |id| {
+            self.part(id)
+                .is_some_and(|p| p.get_inventory_item().is_some())
+        };
         Ok(has("HeadlightLeft") || has("HeadlightRight"))
     }
     /// zombie.vehicles.BaseVehicle.onHornStart

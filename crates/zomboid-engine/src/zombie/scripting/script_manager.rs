@@ -9,10 +9,10 @@ use super::entity::components::crafting::craft_recipe::{CraftRecipe, LoadContext
 use super::item::{Item, Value};
 use super::model_script::ModelScript;
 use super::objects::base_script_object::ScriptObject;
+use super::objects::fixing::Fixing;
 use super::objects::game_sound_script::GameSoundScript;
 use super::objects::sound_timeline_script::SoundTimelineScript;
 use super::objects::timed_action_script::TimedActionScript;
-use super::objects::fixing::Fixing;
 use super::objects::vehicle_script::VehicleScript;
 use super::objects::vehicle_template::{TemplateContext, VehicleTemplate};
 use super::objects::xui_colors_script::XuiColorsScript;
@@ -1157,7 +1157,11 @@ impl ScriptManager {
         let tag = "fixing".to_string();
         let mut all = Vec::new();
         for module in &self.module_list {
-            let names = module.names.get(&tag).map(Vec::as_slice).unwrap_or_default();
+            let names = module
+                .names
+                .get(&tag)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
             let refs: Vec<&str> = names.iter().map(String::as_str).collect();
             let mut kept: Vec<Fixing> = Vec::new();
             for k in java::hash_map_order(&refs) {

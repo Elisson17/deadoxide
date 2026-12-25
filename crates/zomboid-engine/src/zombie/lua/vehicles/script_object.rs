@@ -94,9 +94,7 @@ impl ScriptPiece {
             PieceAt::Position(p, i) => Some(s.passengers.get(p)?.positions.get(i)?.offset),
             PieceAt::Wheel(i) => Some(s.wheels.get(i)?.offset),
             PieceAt::Model(i) => Some(s.models.get(i)?.offset),
-            PieceAt::PartModel(p, i) => {
-                Some(s.parts.get(p)?.models.as_ref()?.get(i)?.offset)
-            }
+            PieceAt::PartModel(p, i) => Some(s.parts.get(p)?.models.as_ref()?.get(i)?.offset),
             PieceAt::Shape(i) => Some(s.physics_shapes.get(i)?.offset),
             _ => None,
         }
@@ -106,9 +104,7 @@ impl ScriptPiece {
         match self.at {
             PieceAt::Position(p, i) => Some(s.passengers.get(p)?.positions.get(i)?.rotate),
             PieceAt::Model(i) => Some(s.models.get(i)?.rotate),
-            PieceAt::PartModel(p, i) => {
-                Some(s.parts.get(p)?.models.as_ref()?.get(i)?.rotate)
-            }
+            PieceAt::PartModel(p, i) => Some(s.parts.get(p)?.models.as_ref()?.get(i)?.rotate),
             PieceAt::Shape(i) => Some(s.physics_shapes.get(i)?.rotate),
             _ => None,
         }
@@ -177,7 +173,10 @@ fn script_method(name: &str) -> Option<Imp> {
         "getName" => s!(0, |s, cf| ret_str(cf, s.name.as_deref())),
         "getFullName" | "getFullType" => s!(0, |s, cf| ret_str(cf, Some(&s.get_full_name()))),
         "getScriptObjectFullType" => {
-            s!(0, |s, cf| ret_str(cf, Some(&s.get_script_object_full_type())))
+            s!(0, |s, cf| ret_str(
+                cf,
+                Some(&s.get_script_object_full_type())
+            ))
         }
         "getFileName" => s!(0, |s, cf| ret_str(cf, s.file_name.as_deref())),
         "getCarModelName" => s!(0, |s, cf| ret_str(cf, s.car_model_name.as_deref())),
@@ -200,11 +199,19 @@ fn script_method(name: &str) -> Option<Imp> {
         "getCenterOfMassOffset" => s!(0, |s, cf| vector(cf, s.center_of_mass_offset)),
         "getPhysicsChassisShape" => s!(0, |s, cf| vector(cf, s.physics_chassis_shape)),
         "getModel" => {
-            s!(0, |s, cf| piece(cf, s, (!s.models.is_empty()).then_some(PieceAt::Model(0))))
+            s!(0, |s, cf| piece(
+                cf,
+                s,
+                (!s.models.is_empty()).then_some(PieceAt::Model(0))
+            ))
         }
         "getAreaCount" => s!(0, |s, cf| ret_int(cf, s.areas.len() as i32)),
         "getArea" => {
-            s!(1, |s, cf| piece(cf, s, Some(PieceAt::Area(index(cf, s.areas.len())?))))
+            s!(1, |s, cf| piece(
+                cf,
+                s,
+                Some(PieceAt::Area(index(cf, s.areas.len())?))
+            ))
         }
         "getAreaById" => s!(1, |s, cf| {
             let id = string_arg(cf, 1)?;
@@ -213,11 +220,19 @@ fn script_method(name: &str) -> Option<Imp> {
         }),
         "getPartCount" => s!(0, |s, cf| ret_int(cf, s.parts.len() as i32)),
         "getPart" => {
-            s!(1, |s, cf| piece(cf, s, Some(PieceAt::Part(index(cf, s.parts.len())?))))
+            s!(1, |s, cf| piece(
+                cf,
+                s,
+                Some(PieceAt::Part(index(cf, s.parts.len())?))
+            ))
         }
         "getPartById" => s!(1, |s, cf| {
             let id = string_arg(cf, 1)?;
-            piece(cf, s, s.get_index_of_part_by_id(id.as_deref()).map(PieceAt::Part))
+            piece(
+                cf,
+                s,
+                s.get_index_of_part_by_id(id.as_deref()).map(PieceAt::Part),
+            )
         }),
         "getPassengerCount" => s!(0, |s, cf| ret_int(cf, s.passengers.len() as i32)),
         "getPassenger" => s!(1, |s, cf| {
@@ -226,7 +241,11 @@ fn script_method(name: &str) -> Option<Imp> {
         }),
         "getWheelCount" => s!(0, |s, cf| ret_int(cf, s.wheels.len() as i32)),
         "getWheel" => {
-            s!(1, |s, cf| piece(cf, s, Some(PieceAt::Wheel(index(cf, s.wheels.len())?))))
+            s!(1, |s, cf| piece(
+                cf,
+                s,
+                Some(PieceAt::Wheel(index(cf, s.wheels.len())?))
+            ))
         }
         "getSkinCount" => s!(0, |s, cf| ret_int(cf, s.skins.len() as i32)),
         "getPhysicsShapeCount" => s!(0, |s, cf| ret_int(cf, s.physics_shapes.len() as i32)),
@@ -261,15 +280,27 @@ fn area_method(name: &str) -> Option<Imp> {
 fn part_method(name: &str) -> Option<Imp> {
     Some(match name {
         "isMechanicRequireKey" => {
-            p!(0, |p, cf| ret_bool(cf, p.part().ok_or_else(npe)?.mechanic_require_key))
+            p!(0, |p, cf| ret_bool(
+                cf,
+                p.part().ok_or_else(npe)?.mechanic_require_key
+            ))
         }
         "isRepairMechanic" => {
-            p!(0, |p, cf| ret_bool(cf, p.part().ok_or_else(npe)?.repair_mechanic))
+            p!(0, |p, cf| ret_bool(
+                cf,
+                p.part().ok_or_else(npe)?.repair_mechanic
+            ))
         }
         "getMechanicArea" => {
-            p!(0, |p, cf| ret_str(cf, p.part().ok_or_else(npe)?.mechanic_area.as_deref()))
+            p!(0, |p, cf| ret_str(
+                cf,
+                p.part().ok_or_else(npe)?.mechanic_area.as_deref()
+            ))
         }
-        "getDurability" => p!(0, |p, cf| ret_float(cf, p.part().ok_or_else(npe)?.durability)),
+        "getDurability" => p!(0, |p, cf| ret_float(
+            cf,
+            p.part().ok_or_else(npe)?.durability
+        )),
         "getModelCount" => p!(0, |p, cf| {
             let models = p.part().ok_or_else(npe)?.models.as_ref();
             ret_int(cf, models.map_or(0, |m| m.len() as i32))
@@ -289,7 +320,10 @@ fn part_method(name: &str) -> Option<Imp> {
 fn passenger_method(name: &str) -> Option<Imp> {
     Some(match name {
         "getPositionCount" => {
-            p!(0, |p, cf| ret_int(cf, p.passenger().ok_or_else(npe)?.positions.len() as i32))
+            p!(0, |p, cf| ret_int(
+                cf,
+                p.passenger().ok_or_else(npe)?.positions.len() as i32
+            ))
         }
         "getPosition" => p!(1, |p, cf| {
             let i = index(cf, p.passenger().ok_or_else(npe)?.positions.len())?;

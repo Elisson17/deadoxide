@@ -12,15 +12,15 @@ use crate::zombie::inventory::item_picker_roll::has_tag;
 use crate::zombie::lua::container_items::{have_this_key_id, inner, with_script_and_all};
 use crate::zombie::lua::container_search::item_has_tag;
 use crate::zombie::lua::exposed_doors::{as_player, map_object};
-use crate::zombie::lua::exposed_player::{square_object, MapObjectObject};
 use crate::zombie::lua::exposed_inventory_item::write_item;
 use crate::zombie::lua::exposed_methods::{npe, translator_get_text};
+use crate::zombie::lua::exposed_player::{square_object, MapObjectObject};
 use crate::zombie::lua::exposer::Fail;
-use crate::zombie::scripting::item::Value;
 use crate::zombie::lua::item_place::{
     add_item, container_of, containing_item, do_remove_item, id_of, is_bag, item_of, read_item,
     values_of,
 };
+use crate::zombie::scripting::item::Value;
 
 const KEY_RING: &str = "Base.KeyRing";
 
@@ -619,7 +619,7 @@ impl VehicleObject {
 
     /// zombie.vehicles.BaseVehicle.tryHotwire
     pub fn try_hotwire(&self, cx: &mut Cx, electricity_level: i32) -> Result<(), Fail> {
-        let quality = (100 - self.engine.quality.get()).max(5).min(50);
+        let quality = (100 - self.engine.quality.get()).clamp(5, 50);
         let chance = quality + electricity_level * 4;
         let mut sound = "VehicleHotwireFail";
         if cx.rand(|r| r.next(100))? <= 11 - electricity_level && self.alarmed.get() {

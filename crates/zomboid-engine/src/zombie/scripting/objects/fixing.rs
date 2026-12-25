@@ -109,7 +109,8 @@ impl Fixing {
                             skill_level: level.ok_or("java.lang.NumberFormatException")?,
                         });
                     }
-                    self.fixers.push(fixer(java::trim(at(&parts, 0)?), Some(skills))?);
+                    self.fixers
+                        .push(fixer(java::trim(at(&parts, 0)?), Some(skills))?);
                 }
                 _ => {}
             }
@@ -130,14 +131,22 @@ mod tests {
                     ConditionModifier = 1.2, Fixer = Base.SheetMetal; MetalWelding=3;Mechanics=2,\
                     Fixer = Base.DuctTape=4, }";
         f.load("Fix A", body).expect("a fixing");
-        assert_eq!(f.require.as_deref(), Some(&["Base.A1".into(), "Base.A2".into()][..]));
+        assert_eq!(
+            f.require.as_deref(),
+            Some(&["Base.A1".into(), "Base.A2".into()][..])
+        );
         assert_eq!(f.global_item.as_ref().map(|g| g.number_of_use), Some(2));
         assert_eq!(f.condition_modifier, 1.2);
         assert_eq!(f.fixers.len(), 2);
         assert_eq!(f.fixers[0].fixer_name, "Base.SheetMetal");
         let skills = f.fixers[0].skills.as_ref().expect("skills");
-        assert_eq!((skills[1].skill_name.as_str(), skills[1].skill_level), ("Mechanics", 2));
+        assert_eq!(
+            (skills[1].skill_name.as_str(), skills[1].skill_level),
+            ("Mechanics", 2)
+        );
         assert_eq!((f.fixers[1].number_of_use, &f.fixers[1].skills), (4, &None));
-        assert!(f.load("Fix A", "fixing Fix A { Fixer = Base.X=two, }").is_err());
+        assert!(f
+            .load("Fix A", "fixing Fix A { Fixer = Base.X=two, }")
+            .is_err());
     }
 }

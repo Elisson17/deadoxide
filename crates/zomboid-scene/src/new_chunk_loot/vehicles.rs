@@ -33,15 +33,13 @@ impl NewChunkLoot {
         };
         let mut draws = std::mem::replace(rand, RandAbstract::new(java::Random::new(0)));
         let specific = &distribution.specific;
-        let room = if do_specific
-            && draws.next(100) <= v.special_loot_chance
-            && !specific.is_empty()
-        {
-            // PZArrayUtil.pickRandom
-            specific.get(draws.next(specific.len() as i32) as usize)
-        } else {
-            distribution.normal.as_ref()
-        };
+        let room =
+            if do_specific && draws.next(100) <= v.special_loot_chance && !specific.is_empty() {
+                // PZArrayUtil.pickRandom
+                specific.get(draws.next(specific.len() as i32) as usize)
+            } else {
+                distribution.normal.as_ref()
+            };
         let mut roller = LootRoller::new(
             &self.tables.startup,
             &self.tables.picker,

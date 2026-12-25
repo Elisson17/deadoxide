@@ -2,8 +2,8 @@
 //! own (`VehicleWorld::next_constraint`): the physics library gives its own when `WorldSimulation` runs the call.
 use std::rc::{Rc, Weak};
 
-use super::vehicle::VehicleObject;
 use super::sounds::play_world_sound;
+use super::vehicle::VehicleObject;
 use super::{BulletCall, Cx};
 use crate::org::joml::vector3f::Vector3f;
 use crate::se::krka::kahlua::vm::object::Userdata;
@@ -88,7 +88,13 @@ impl VehicleObject {
     }
 
     /// zombie.vehicles.BaseVehicle.setVehicleTowing (`towing`) / setVehicleTowedBy
-    fn set_vehicle(&self, other: &Rc<VehicleObject>, own: Option<&str>, its: Option<&str>, towing: bool) {
+    fn set_vehicle(
+        &self,
+        other: &Rc<VehicleObject>,
+        own: Option<&str>,
+        its: Option<&str>,
+        towing: bool,
+    ) {
         if std::ptr::eq(&**other, self) {
             return;
         }
@@ -139,7 +145,10 @@ impl VehicleObject {
         self.begin_attach_trailer_ms.set(w.now_ms.get());
         w.call(BulletCall::SetConstraintErp(handle, 0.02));
         other.constraint_towing.set(handle);
-        let me = self.me.upgrade().ok_or_else(crate::zombie::lua::exposed_methods::npe)?;
+        let me = self
+            .me
+            .upgrade()
+            .ok_or_else(crate::zombie::lua::exposed_methods::npe)?;
         self.set_vehicle(other, attachment_a, attachment_b, true);
         other.set_vehicle(&me, attachment_b, attachment_a, false);
         self.constraint_changed(cx);

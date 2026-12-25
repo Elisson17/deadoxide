@@ -17,7 +17,10 @@ pub mod vehicles_db2;
 use crate::zombie::scripting::objects::vehicle_script::VehicleScript;
 
 /// zombie.scripting.ScriptManager.getVehicle: a name without a module is looked for in "Base".
-pub fn vehicle_script_of<'a>(scripts: &'a [VehicleScript], name: &str) -> Option<&'a VehicleScript> {
+pub fn vehicle_script_of<'a>(
+    scripts: &'a [VehicleScript],
+    name: &str,
+) -> Option<&'a VehicleScript> {
     let (module, name) = name.split_once('.').unwrap_or(("Base", name));
     let mut scripts = scripts.iter();
     scripts.find(|s| s.module == module && s.name.as_deref() == Some(name))

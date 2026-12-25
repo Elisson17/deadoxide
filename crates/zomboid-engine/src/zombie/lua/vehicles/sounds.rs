@@ -173,7 +173,8 @@ impl VehicleObject {
     /// zombie.vehicles.BaseVehicle.playSoundImpl, and `getEmitter().playSound`: 0 when nothing plays
     pub fn play_sound(&self, cx: &Cx, name: &str) -> i64 {
         let v = self.emitter(cx);
-        self.on(cx, v, |e, core| e.play_sound(core, name)).unwrap_or(0)
+        self.on(cx, v, |e, core| e.play_sound(core, name))
+            .unwrap_or(0)
     }
     /// zombie.vehicles.BaseVehicle.stopSound
     pub fn stop_sound(&self, cx: &Cx, sound: i64) {
@@ -262,7 +263,8 @@ impl VehicleObject {
     /// zombie.vehicles.BaseVehicle.isSirenActive, and LightbarSirenMode.getSoundName
     fn siren(&self, cx: &mut Cx) -> Result<Option<String>, Fail> {
         let mode = self.lightbar_siren_mode.get();
-        if !self.is_listener_in_range(cx, 500.0) || mode <= 0 || self.get_battery_charge(cx)? <= 0.0 {
+        if !self.is_listener_in_range(cx, 500.0) || mode <= 0 || self.get_battery_charge(cx)? <= 0.0
+        {
             return Ok(None);
         }
         let bar = self.need_script()?.lightbar.clone();
@@ -323,12 +325,16 @@ impl VehicleObject {
                     return 0.0;
                 }
                 // the original starts from 0, so this never tells of a skid
-                let least = infos.iter().fold(0.0f32, |v, w| pz_math::min(v, w.skid_info));
+                let least = infos
+                    .iter()
+                    .fold(0.0f32, |v, w| pz_math::min(v, w.skid_info));
                 (100.0 - pz_math::clamp(least, 0.0, 1.0) * 100.0) as i32 as f32 / 100.0
             }
             "VehicleSkid" => {
                 let start = if script.is_none() { 0.0 } else { 1.0f32 };
-                let least = infos.iter().fold(start, |v, w| pz_math::min(v, w.skid_info));
+                let least = infos
+                    .iter()
+                    .fold(start, |v, w| pz_math::min(v, w.skid_info));
                 pz_math::round_float(1.0 - pz_math::clamp_01(least), 2)
             }
             "VehicleSpeed" => f64::from(self.get_current_speed_km_hour().abs()).floor() as f32,
@@ -336,7 +342,9 @@ impl VehicleObject {
                 if !self.is_engine_running() {
                     return 0.0;
                 }
-                let most = infos.iter().fold(0.0f32, |v, w| pz_math::max(v, w.steering.abs()));
+                let most = infos
+                    .iter()
+                    .fold(0.0f32, |v, w| pz_math::max(v, w.steering.abs()));
                 (pz_math::clamp(most, 0.0, 1.0) * 100.0) as i32 as f32 / 100.0
             }
             "VehicleTireMissing" => one(script.is_some_and(|s| {
@@ -361,7 +369,8 @@ impl VehicleObject {
         };
         let now = {
             let a = h.system.borrow();
-            v.parameters.map(|p| a.core.parameters[p].get_current_value())
+            v.parameters
+                .map(|p| a.core.parameters[p].get_current_value())
         };
         let (x, y, z) = self.xyz();
         let next: Vec<f32> = names
@@ -441,10 +450,24 @@ impl VehicleObject {
             on.then(|| name.cloned().flatten().unwrap_or_default())
         };
         let beeps = near(cx, 150.0) && self.sound_back_move_on.get();
-        let beep = sound.filter(|s| s.back_signal_enable).map(|s| &s.back_signal);
-        self.update_loop(cx, 1, named(beeps && beep.is_some(), beep), false, Some(false));
+        let beep = sound
+            .filter(|s| s.back_signal_enable)
+            .map(|s| &s.back_signal);
+        self.update_loop(
+            cx,
+            1,
+            named(beeps && beep.is_some(), beep),
+            false,
+            Some(false),
+        );
         let door = self.is_door_alarm_sounding(cx);
-        self.update_loop(cx, 2, door.then(|| "VehicleDoorAlarm".into()), false, outside);
+        self.update_loop(
+            cx,
+            2,
+            door.then(|| "VehicleDoorAlarm".into()),
+            false,
+            outside,
+        );
         let engine = self.is_engine_sounding(cx);
         self.update_loop(cx, 3, engine.then(|| self.engine_sound()), false, None);
         let horns = near(cx, 500.0) && self.sound_horn_on.get();
@@ -517,9 +540,8 @@ impl VehicleObject {
     }
     /// zombie.vehicles.BaseVehicle.updateHandBrakeSound
     fn update_hand_brake_sound(&self, cx: &Cx) {
-        let play = self.is_engine_running()
-            && self.get_driver().is_some()
-            && self.controller.brake.get();
+        let play =
+            self.is_engine_running() && self.get_driver().is_some() && self.controller.brake.get();
         let s = &self.sounds;
         if play == s.hand_brake_active.get() {
             return;
@@ -530,7 +552,11 @@ impl VehicleObject {
         let next = self.on(cx, s.own.get(), |e, core| {
             let playing = e.is_playing(sound);
             if play {
-                return if playing { sound } else { e.play_sound(core, &name) };
+                return if playing {
+                    sound
+                } else {
+                    e.play_sound(core, &name)
+                };
             }
             if playing {
                 e.stop_or_trigger_sound(core, sound);
@@ -569,7 +595,8 @@ impl VehicleObject {
         self.on(cx, s.own.get(), |e, core| {
             if !e.is_playing(s.scrape.get()) {
                 e.set_pos(at.0 as f32 + 0.5, at.1 as f32 + 0.5, at.2 as f32);
-                s.scrape.set(e.play_sound_impl_square(core, "VehicleScrapePastPlant", at));
+                s.scrape
+                    .set(e.play_sound_impl_square(core, "VehicleScrapePastPlant", at));
             }
         });
         s.hitting_plant.set(true);

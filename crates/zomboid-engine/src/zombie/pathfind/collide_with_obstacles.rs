@@ -2,6 +2,7 @@
 //! vehicles, and along the walls next to them. The original's object pools are indices into `Vec`s here, new for each
 //! call; the debug lines are left out. NOT PORTED: the overload with a radius (IsoGameCharacter.slideAwayFromWalls).
 //! NÃO RODADO: no oracle case compares this with the original yet.
+#![allow(clippy::neg_cmp_op_on_partial_ord)] // the comparisons as written in Java: a NaN takes the same branch
 use crate::zombie::core::math::pz_math::fastfloor;
 use crate::zombie::iso::iso_grid_square::GetSquare;
 use crate::zombie::iso::sprite_details::iso_flag_type::IsoFlagType as F;
@@ -149,11 +150,9 @@ struct Intersection {
     node_split: usize,
 }
 
-/// CollideWithObstacles.CCObjectOutline
+/// CollideWithObstacles.CCObjectOutline; its `x`, `y` are its place in `oo`
 #[derive(Clone, Copy, Default)]
 struct Outline {
-    x: i32,
-    y: i32,
     nw: bool,
     nw_w: bool,
     nw_n: bool,
@@ -425,11 +424,7 @@ impl Collider {
         let (right, bottom) = (chr_x + 2 + 1, chr_y + 2 + 1);
         for x in 0..5i32 {
             for y in 0..5i32 {
-                self.oo[x as usize][y as usize] = Outline {
-                    x,
-                    y,
-                    ..Outline::default()
-                };
+                self.oo[x as usize][y as usize] = Outline::default();
             }
         }
         for y in top..bottom - 1 {
@@ -1096,7 +1091,12 @@ mod tests {
     fn vehicle() -> CollidingVehicle {
         // the corner order VehiclePoly.init leaves: the normals point out
         let at = |x, y| Vector2::new(x, y);
-        let poly = [at(20.0, 20.0), at(20.0, 24.0), at(22.0, 24.0), at(22.0, 20.0)];
+        let poly = [
+            at(20.0, 20.0),
+            at(20.0, 24.0),
+            at(22.0, 24.0),
+            at(22.0, 20.0),
+        ];
         let mut sum = 0.0;
         for i in 0..4 {
             let (a, b) = (poly[i], poly[(i + 1) % 4]);
@@ -1116,12 +1116,19 @@ mod tests {
     #[test]
     fn a_step_into_a_vehicle_stops_at_its_side_and_slides() {
         let v = [vehicle()];
-        let at = |from: (f32, f32), to| resolve_collision(&Empty, &v, (from.0, from.1, 0.0), false, to);
+        let at =
+            |from: (f32, f32), to| resolve_collision(&Empty, &v, (from.0, from.1, 0.0), false, to);
         // straight in, and obliquely: only the part along the side is left
         let (x, y) = at((19.95, 22.0), (20.05, 22.0));
-        assert!((x - 20.0).abs() < 1.0e-4 && (y - 22.0).abs() < 1.0e-4, "{x} {y}");
+        assert!(
+            (x - 20.0).abs() < 1.0e-4 && (y - 22.0).abs() < 1.0e-4,
+            "{x} {y}"
+        );
         let (x, y) = at((19.95, 22.0), (20.05, 22.1));
-        assert!((x - 20.0).abs() < 1.0e-4 && (y - 22.1).abs() < 1.0e-4, "{x} {y}");
+        assert!(
+            (x - 20.0).abs() < 1.0e-4 && (y - 22.1).abs() < 1.0e-4,
+            "{x} {y}"
+        );
         // away from it, or on another floor, nothing changes
         assert_eq!(at((19.95, 22.0), (19.85, 22.0)), (19.85, 22.0));
         let up = resolve_collision(&Empty, &v, (19.95, 22.0, 1.0), false, (20.05, 22.0));

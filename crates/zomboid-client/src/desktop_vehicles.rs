@@ -16,7 +16,7 @@ use zomboid_engine::zombie::lua::client_boot::MenuSession;
 use zomboid_engine::zombie::lua::vehicles::car_controller::DrivingKeys;
 use zomboid_engine::zombie::lua::vehicles::draw::VehicleDraw;
 use zomboid_engine::zombie::lua::vehicles::host::{ChunkShape, VehicleFrame, VehicleHost};
-use zomboid_engine::zombie::lua::vehicles::pedestrians::{CorpseAt, Pedestrian};
+use zomboid_engine::zombie::lua::vehicles::pedestrians::CorpseAt;
 use zomboid_engine::zombie::lua::vehicles::stats::LootRequest;
 use zomboid_engine::zombie::lua::vehicles::Ground;
 use zomboid_engine::zombie::pathfind::collide_with_obstacles::CollidingVehicle;
@@ -244,7 +244,10 @@ impl WorldScene for crate::App {
             let p = self.real_player.as_ref()?;
             (p.position(), p.seat_clips(), p.pedestrians())
         };
-        let size = self.live.as_ref().map(|l| (l.config.width, l.config.height))?;
+        let size = self
+            .live
+            .as_ref()
+            .map(|l| (l.config.width, l.config.height))?;
         let mut st = self.scene.state.take()?;
         let mut f = VehicleFrame::default();
         let grid = &st.world.meta_grid;
@@ -255,7 +258,10 @@ impl WorldScene for crate::App {
         f.seat_clips = seat_clips;
         f.pedestrians = pedestrians;
         // a vehicle reaches a body from less than a chunk away, and those the player does not see do not move
-        let (cx, cy) = ((player.x / 8.0).floor() as i32, (player.y / 8.0).floor() as i32);
+        let (cx, cy) = (
+            (player.x / 8.0).floor() as i32,
+            (player.y / 8.0).floor() as i32,
+        );
         for at in (-2..=2).flat_map(|y| (-2..=2).map(move |x| (cx + x, cy + y))) {
             let Some(c) = st.chunk_at(at.0, at.1) else {
                 continue;
@@ -325,7 +331,11 @@ impl WorldScene for crate::App {
         if let Some(st) = &mut self.scene.state {
             // the worker opens and closes the doors
             if st.set_live_vehicles(&did.colliding) {
-                if let Some(Err(e)) = self.async_stream.as_ref().map(|w| w.set_vehicles(did.colliding)) {
+                if let Some(Err(e)) = self
+                    .async_stream
+                    .as_ref()
+                    .map(|w| w.set_vehicles(did.colliding))
+                {
                     log::error!("{e}");
                 }
             }

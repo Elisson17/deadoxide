@@ -2,7 +2,6 @@
 //! whether one fits. The predicate searches are `container_search`, the moving itself `item_place`.
 use std::rc::Rc;
 
-use super::vehicles::exposed::container_part;
 use super::container_search::{compare_type, list_result, receiver, short_type, tag_arg};
 use super::exposed_inventory_item::{ItemsRoot, LoadedItemObject};
 use super::exposed_item_container::{effective_capacity, items_of, parent_object};
@@ -19,6 +18,7 @@ use super::item_place::{
     item_of, not_ported, read_item, remove, values_of, write_container,
 };
 use super::item_uses::{current_uses, set_current_uses};
+use super::vehicles::exposed::container_part;
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
@@ -295,10 +295,11 @@ fn has_room_for_weight(
     weight: f32,
     weight_added_to_floor: f32,
 ) -> Result<bool, Fail> {
-    if container_part(c).is_some_and(|p| p.is_seat() && !p.is_occupied_seat()) {
-        if values_of(c)?.is_empty() && floating_point_correction(weight) <= 50.0 {
-            return Ok(true);
-        }
+    if container_part(c).is_some_and(|p| p.is_seat() && !p.is_occupied_seat())
+        && values_of(c)?.is_empty()
+        && floating_point_correction(weight) <= 50.0
+    {
+        return Ok(true);
     }
     if let Some(bag) = containing_item(c)? {
         let max = with_script(s, &bag, |_, script| script_float(script, "maxItemSize"))?;
@@ -353,7 +354,9 @@ fn has_room_for_item(
     item: Option<&Value>,
 ) -> Result<bool, Fail> {
     if let (Some(_), Some(item)) = (chr, item) {
-        let mine = c.as_any().is::<super::exposed_player::PlayerInventoryObject>();
+        let mine = c
+            .as_any()
+            .is::<super::exposed_player::PlayerInventoryObject>();
         if mine
             && s.state.vehicles.player_vehicle.borrow().is_some()
             && super::container_search::item_has_tag(s, item, "base:heavyitem")?
@@ -610,7 +613,11 @@ fn number_of_item(
 }
 
 /// zombie.inventory.ItemContainer.haveThisKeyId: a key, or the key a key ring holds.
-pub(super) fn have_this_key_id(s: &Rc<JavaStatics>, c: &Value, key_id: i32) -> Result<Option<Value>, Fail> {
+pub(super) fn have_this_key_id(
+    s: &Rc<JavaStatics>,
+    c: &Value,
+    key_id: i32,
+) -> Result<Option<Value>, Fail> {
     for u in values_of(c)? {
         let key = read_item(&u, |i| {
             Ok(matches!(i.kind, ItemKind::Key(_)).then_some(i.key_id))
@@ -1087,8 +1094,8 @@ pub(super) fn free_capacity_of(
     c: &Rc<dyn Userdata>,
     chr: Option<&Rc<dyn Userdata>>,
 ) -> Result<f32, Fail> {
-    let left = effective_capacity(c, chr)? as f32
-        - floating_point_correction(capacity_weight(s, c)?);
+    let left =
+        effective_capacity(c, chr)? as f32 - floating_point_correction(capacity_weight(s, c)?);
     Ok(left.max(0.0))
 }
 

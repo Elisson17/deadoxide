@@ -126,7 +126,7 @@ impl VehicleObject {
         rot.z *= -1.0;
         let chassis = translation_rotate_scale([0.0; 3], &rot, [1.0; 3]);
         let o = body.offset;
-        let at = [o.x * -1.0, o.y, o.z];
+        let at = [-o.x, o.y, o.z];
         // `invertX` is false in every model script of the game
         let s = scale * model.scale;
         let own = translation_rotate_scale(at, &rotation(body.rotate, 1.0), [s; 3]);
@@ -155,9 +155,10 @@ impl VehicleObject {
             };
             let yz = if wheel.is_none() { -1.0 } else { 1.0 };
             let s = m.scale * model_of(&info.model_script).map_or(1.0, |m| m.scale);
-            let at = [m.offset.x * -1.0, m.offset.y, m.offset.z];
+            let at = [-m.offset.x, m.offset.y, m.offset.z];
             let own = translation_rotate_scale(at, &rotation(m.rotate, yz), [s; 3]);
-            let transform = match wheel.and_then(|i| Some((wheels.get(i)?, script.wheels.get(i)?))) {
+            let transform = match wheel.and_then(|i| Some((wheels.get(i)?, script.wheels.get(i)?)))
+            {
                 None => own,
                 Some((w, sw)) => {
                     let o = sw.offset;
@@ -166,9 +167,9 @@ impl VehicleObject {
                     } else {
                         (o.y + script.suspension_rest_length - w.suspension_length) / scale
                     };
-                    let at = [o.x / scale * -1.0, y, o.z / scale];
+                    let at = [-(o.x / scale), y, o.z / scale];
                     let mut m = translation_rotate_scale(at, &ONE, [1.0; 3]);
-                    let turn = Quaternionf::rotation_xyz(0.0, w.steering * -1.0, 0.0);
+                    let turn = Quaternionf::rotation_xyz(0.0, -w.steering, 0.0);
                     let roll = Quaternionf::rotation_xyz(w.rotation, 0.0, 0.0);
                     m.mul(&translation_rotate_scale([0.0; 3], &turn, [1.0; 3]));
                     m.mul(&translation_rotate_scale([0.0; 3], &roll, [1.0; 3]));
@@ -184,7 +185,8 @@ impl VehicleObject {
     }
 
     fn has_item(&self, id: &str) -> bool {
-        self.part(id).is_some_and(|p| p.get_inventory_item().is_some())
+        self.part(id)
+            .is_some_and(|p| p.get_inventory_item().is_some())
     }
 
     /// zombie.vehicles.BaseVehicle.checkDamage and checkDamage2, of the zones `side`
@@ -314,7 +316,12 @@ impl VehicleObject {
     }
 
     /// zombie.vehicles.BaseVehicle.updateLights, the zones that shine
-    fn lights_overlay(&self, cx: &mut Cx, script: &VehicleScript, o: &mut Overlays) -> Result<(), Fail> {
+    fn lights_overlay(
+        &self,
+        cx: &mut Cx,
+        script: &VehicleScript,
+        o: &mut Overlays,
+    ) -> Result<(), Fail> {
         let on = |b: bool| if b { 1.0 } else { 0.0 };
         if self.window_lights_on.get() {
             let has = |id| self.has_item(id);
@@ -397,11 +404,7 @@ impl VehicleObject {
     }
 
     /// The vehicle for this frame. None: it has no model.
-    pub fn draw(
-        &self,
-        cx: &mut Cx,
-        model_of: ModelOf,
-    ) -> Result<Option<VehicleDraw>, Fail> {
+    pub fn draw(&self, cx: &mut Cx, model_of: ModelOf) -> Result<Option<VehicleDraw>, Fail> {
         let Some(script) = self.script() else {
             return Ok(None);
         };
@@ -436,7 +439,10 @@ impl VehicleObject {
         let mine = cx.world().player_vehicle.borrow().clone();
         let force_seen = mine.is_some_and(|v| {
             std::ptr::eq(&*v, self)
-                || v.towing.borrow().upgrade().is_some_and(|t| std::ptr::eq(&*t, self))
+                || v.towing
+                    .borrow()
+                    .upgrade()
+                    .is_some_and(|t| std::ptr::eq(&*t, self))
         });
         Ok(Some(VehicleDraw {
             id: self.vehicle_id.get(),
@@ -445,7 +451,11 @@ impl VehicleObject {
             models,
             skin: self.skin(&script),
             overlays,
-            rust: if script.wheels.is_empty() { 0.0 } else { self.rust.get() },
+            rust: if script.wheels.is_empty() {
+                0.0
+            } else {
+                self.rust.get()
+            },
             paint: self.color.get(),
             shadow: [s2, s1, s4, s3],
             squares,

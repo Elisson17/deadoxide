@@ -340,9 +340,7 @@ impl App {
                 .core_option_text("autoZoom")
                 .starts_with("true"),
             pan_while_aiming: self.session.core_option_bool("optionPanCameraWhileAiming"),
-            pan_while_driving: self
-                .session
-                .core_option_bool("optionPanCameraWhileDriving"),
+            pan_while_driving: self.session.core_option_bool("optionPanCameraWhileDriving"),
             toggle_to_aim: self.session.core_option_bool("toggleToAim"),
             toggle_to_run: self.session.core_option_bool("toggleToRun"),
             toggle_to_sprint: self.session.core_option_bool("toggleToSprint"),

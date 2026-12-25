@@ -18,7 +18,6 @@ use std::rc::Rc;
 use super::action::action_context::ActionContext;
 use super::iso_zombie::{IsoZombie, ZombieAnim, ZombieState, ZombieWorld, ANIM_EVENT_HANDLERS};
 use crate::java::{self, Random};
-use crate::zombie::pathfind::collide_with_obstacles::CollidingVehicle;
 use crate::zombie::ai::states::attack_state::Bite;
 use crate::zombie::core::math::pz_math;
 use crate::zombie::core::random::rand_abstract::RandAbstract;
@@ -41,6 +40,7 @@ use crate::zombie::iso::iso_directions::IsoDirections;
 use crate::zombie::iso::iso_grid_square::{GetSquare, IsoGridSquare};
 use crate::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager;
 use crate::zombie::iso::vector2::Vector2;
+use crate::zombie::pathfind::collide_with_obstacles::CollidingVehicle;
 use crate::zombie::util::string_utils;
 
 /// java.lang.Boolean.parseBoolean: true for the text "true" in any case, false for null

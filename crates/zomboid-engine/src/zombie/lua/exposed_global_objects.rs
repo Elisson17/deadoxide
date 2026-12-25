@@ -627,7 +627,8 @@ pub(super) fn send_client_command(
 /// zombie.spnetwork.SinglePlayerServer.sendObjectChange of IsoObjectChange.MECHANIC_ACTION_DONE
 pub(super) fn send_mechanic_action_done(s: &JavaStatics, player: Object, success: bool) {
     let mut g = s.state.global_objects.borrow_mut();
-    g.to_client.push_back(Packet::MechanicActionDone(player, success));
+    g.to_client
+        .push_back(Packet::MechanicActionDone(player, success));
 }
 
 /// SGlobalObjectNetwork.receive / CGlobalObjectNetwork.receive and the systems' own receive methods

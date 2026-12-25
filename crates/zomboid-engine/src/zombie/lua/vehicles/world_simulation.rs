@@ -37,7 +37,10 @@ pub fn vehicle_script_params(s: &VehicleScript) -> Vec<f32> {
         s.stopping_movement_force,
         s.wheels.len() as f32,
     ];
-    let at = s.models.first().map_or(Vector3f::new(0.0, 0.0, 0.0), |m| m.offset);
+    let at = s
+        .models
+        .first()
+        .map_or(Vector3f::new(0.0, 0.0, 0.0), |m| m.offset);
     for w in &s.wheels {
         p.push(f32::from(u8::from(w.front)));
         p.push(w.offset.x + at.x);

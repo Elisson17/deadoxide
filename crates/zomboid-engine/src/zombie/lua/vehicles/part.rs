@@ -19,7 +19,9 @@ use crate::zombie::lua::exposed_item_container::MapContainerObject;
 use crate::zombie::lua::exposed_methods::{copy_table, npe, ud};
 use crate::zombie::lua::exposer::{class_named, Fail};
 use crate::zombie::lua::item_place::{item_of, read_item};
-use crate::zombie::scripting::objects::vehicle_script::{Anim, Container, Model, Part, VehicleScript};
+use crate::zombie::scripting::objects::vehicle_script::{
+    Anim, Container, Model, Part, VehicleScript,
+};
 use crate::zombie::vehicles::vehicle_part as saved;
 
 /// zombie.vehicles.VehicleDoor
@@ -90,7 +92,11 @@ impl Userdata for PieceObject {
         })
     }
     fn java_to_string(&self) -> String {
-        format!("{}@{:x}", self.class().name, crate::zombie::lua::exposed_methods::hash(self))
+        format!(
+            "{}@{:x}",
+            self.class().name,
+            crate::zombie::lua::exposed_methods::hash(self)
+        )
     }
     fn as_any(&self) -> &dyn std::any::Any {
         self
@@ -132,6 +138,7 @@ pub struct VehiclePartObject {
     /// The saved DeviceData until `device` is made from it
     pub saved_device: RefCell<Option<crate::zombie::radio::devices::device_data::DeviceData>>,
     /// `loadEntity`: kept as it was read
+    #[allow(clippy::type_complexity)]
     pub components: RefCell<Option<Vec<(i16, Vec<u8>)>>>,
     pub me: Weak<VehiclePartObject>,
 }
@@ -683,12 +690,12 @@ impl VehiclePartObject {
 
     /// zombie.vehicles.VehiclePart.setCondition
     pub fn set_condition(&self, cx: &mut Cx, condition: i32) -> Result<(), Fail> {
-        let condition = condition.min(100).max(0);
+        let condition = condition.clamp(0, 100);
         let owner = self.owner()?;
         let before = self.condition.get();
         if let Some(driver) = owner.get_driver_regardless_of_tow() {
             if before > 60 && condition < 60 && condition > 40 {
-                cx.trigger("OnVehicleDamageTexture", &[driver.clone()])?;
+                cx.trigger("OnVehicleDamageTexture", std::slice::from_ref(&driver))?;
             }
             if before > 40 && condition < 40 {
                 cx.trigger("OnVehicleDamageTexture", &[driver])?;
@@ -804,7 +811,10 @@ impl VehiclePartObject {
                 set_current_uses(cx.s, &item, max)?;
             }
         }
-        if self.get_id().is_some_and(|id| id.eq_ignore_ascii_case("Engine")) {
+        if self
+            .get_id()
+            .is_some_and(|id| id.eq_ignore_ascii_case("Engine"))
+        {
             if let Some(script) = v.script() {
                 let attraction = cx.sandbox_double("ZombieAttractionMultiplier")?;
                 let loudness = (f64::from(script.engine_loudness) * attraction) as i32;
@@ -817,7 +827,10 @@ impl VehiclePartObject {
 
     /// zombie.vehicles.VehiclePart.load, from the fields a save (or the spawner) holds: `item` and `container` become
     /// the values Lua shares.
-    pub fn from_saved(vehicle: &Weak<VehicleObject>, p: &saved::VehiclePart) -> Result<Rc<Self>, Fail> {
+    pub fn from_saved(
+        vehicle: &Weak<VehicleObject>,
+        p: &saved::VehiclePart,
+    ) -> Result<Rc<Self>, Fail> {
         let o = VehiclePartObject::new(vehicle.clone());
         *o.part_id.borrow_mut() = Some(p.part_id.clone());
         o.created.set(p.created);
@@ -870,7 +883,11 @@ impl VehiclePartObject {
             _ => None,
         };
         // the live device, or the saved one Lua never asked for
-        let live = self.device.borrow().as_ref().map(|d| d.data.borrow().clone());
+        let live = self
+            .device
+            .borrow()
+            .as_ref()
+            .map(|d| d.data.borrow().clone());
         let engine = self.is_id("Engine").then(|| {
             let e = self.vehicle.upgrade().map(|v| v.engine.saved());
             e.unwrap_or_default()

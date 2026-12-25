@@ -20,10 +20,10 @@ use crate::java_fdlibm;
 use crate::zombie::core::math::pz_math::{clamp, fastfloor};
 use crate::zombie::core::random::rand_abstract::RandAbstract;
 use crate::zombie::sandbox_options::{SandboxOptions, Value};
-use crate::zombie::vehicles::spawned_vehicle::SpawnedVehicle;
-use crate::zombie::vehicles::vehicle_type::{VehicleType, VehicleTypes};
-use crate::zombie::vehicles::vehicle_script_of;
 use crate::zombie::scripting::objects::vehicle_script::VehicleScript;
+use crate::zombie::vehicles::spawned_vehicle::SpawnedVehicle;
+use crate::zombie::vehicles::vehicle_script_of;
+use crate::zombie::vehicles::vehicle_type::{VehicleType, VehicleTypes};
 
 /// `(float) Math.PI`
 const PI_F: f32 = PI as f32;
@@ -149,7 +149,8 @@ impl<W: LoadedChunks, J: JavaRandom> AddVehicles<'_, W, J> {
             }
             if !name.to_lowercase().contains("trafficjam") {
                 if name == "TestVehicles" {
-                    self.log.push("not ported: IsoChunk.AddVehicles_ForTest".into());
+                    self.log
+                        .push("not ported: IsoChunk.AddVehicles_ForTest".into());
                 } else if self.types.has_type_for_zone(&name) {
                     if z.is_polyline() {
                         self.on_zone_polyline(z, &name);
@@ -267,7 +268,10 @@ impl<W: LoadedChunks, J: JavaRandom> AddVehicles<'_, W, J> {
                 }
                 let mut v = self.new_vehicle(zone_name, ty, true);
                 if !self.randomize_model(&mut v, zone_name, ty) {
-                    self.log.push(format!("Problem with Vehicle spawning: {zone_name} {}", ty.name));
+                    self.log.push(format!(
+                        "Problem with Vehicle spawning: {zone_name} {}",
+                        ty.name
+                    ));
                     return;
                 }
                 let alarm_chance = self.alarm_chance();
@@ -371,7 +375,10 @@ impl<W: LoadedChunks, J: JavaRandom> AddVehicles<'_, W, J> {
                 };
                 let mut v = self.new_vehicle(zone_name, ty, true);
                 if !self.randomize_model(&mut v, zone_name, ty) {
-                    self.log.push(format!("Problem with Vehicle spawning: {zone_name} {}", ty.name));
+                    self.log.push(format!(
+                        "Problem with Vehicle spawning: {zone_name} {}",
+                        ty.name
+                    ));
                     return;
                 }
                 let alarm_chance = self.alarm_chance();
@@ -454,7 +461,8 @@ impl<W: LoadedChunks, J: JavaRandom> AddVehicles<'_, W, J> {
     /// zombie.iso.IsoChunk.RandomizeModel
     fn randomize_model(&mut self, v: &mut SpawnedVehicle, name: &str, ty: &VehicleType) -> bool {
         if ty.vehicles_definition.is_empty() {
-            self.log.push(format!("no vehicle definition found for {name}"));
+            self.log
+                .push(format!("no vehicle definition found for {name}"));
             return false;
         }
         let rand = self.rand.next_float(0.0, 100.0);
@@ -469,7 +477,9 @@ impl<W: LoadedChunks, J: JavaRandom> AddVehicles<'_, W, J> {
         }
         let script_name = &definition.vehicle_type;
         let Some(script) = vehicle_script_of(self.scripts, script_name) else {
-            self.log.push(format!("no such vehicle script \"{script_name}\" in IsoChunk.RandomizeModel"));
+            self.log.push(format!(
+                "no such vehicle script \"{script_name}\" in IsoChunk.RandomizeModel"
+            ));
             return false;
         };
         v.set_script(script, self.rand);
@@ -490,11 +500,7 @@ impl<W: LoadedChunks, J: JavaRandom> AddVehicles<'_, W, J> {
         let types = self.types;
         let along_x = matches!(dir, W | E);
         let (wx, wy) = (self.chunk.wx, self.chunk.wy);
-        let (first_y, step_y, first_x, step_x) = if along_x {
-            (1, 3, 3, 6)
-        } else {
-            (3, 6, 1, 3)
-        };
+        let (first_y, step_y, first_x, step_x) = if along_x { (1, 3, 3, 6) } else { (3, 6, 1, 3) };
         let mut y_offset = zone.y - wy * 8 + first_y;
         while y_offset < 0 {
             y_offset += step_y;
@@ -534,8 +540,8 @@ impl<W: LoadedChunks, J: JavaRandom> AddVehicles<'_, W, J> {
                             let mut dist = dist.abs() as f32;
                             dist /= 20.0;
                             dist = dist.min(2.0);
-                            let angle = v.dir().to_angle() + PI_F - 0.25
-                                + self.rand.next_float(0.0, dist);
+                            let angle =
+                                v.dir().to_angle() + PI_F - 0.25 + self.rand.next_float(0.0, dist);
                             v.set_angle(unwind(angle));
                             self.add_if_valid(v);
                         }
@@ -653,8 +659,7 @@ impl<W: LoadedChunks, J: JavaRandom> AddVehicles<'_, W, J> {
         else {
             return;
         };
-        let Some(ty) =
-            types.get_random_vehicle_type(&format!("{zone_name}W"), true, self.rand)
+        let Some(ty) = types.get_random_vehicle_type(&format!("{zone_name}W"), true, self.rand)
         else {
             self.cant_find(zone_name);
             return;

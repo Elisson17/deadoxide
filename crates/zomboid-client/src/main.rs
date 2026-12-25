@@ -9,7 +9,6 @@ mod desktop_corpses;
 mod desktop_inventory;
 mod desktop_player;
 mod desktop_vehicles;
-mod vehicle_renderer;
 mod desktop_zombie_paths;
 mod desktop_zombies;
 mod display;
@@ -32,6 +31,7 @@ mod player_shove_trace;
 mod saved_player_keys;
 mod session_ui;
 mod ui_gpu;
+mod vehicle_renderer;
 mod zombie_outfit_visual;
 use character_renderer::{CharacterRenderer, CharacterView};
 use desktop_player::DesktopPlayer;
@@ -5534,7 +5534,9 @@ impl ApplicationHandler for App {
                         let vehicle = CameraVehicle {
                             forward: s.forward,
                             speed_km_hour: s.speed_km_hour,
-                            pan_while_driving: options.as_ref().is_some_and(|o| o.pan_while_driving),
+                            pan_while_driving: options
+                                .as_ref()
+                                .is_some_and(|o| o.pan_while_driving),
                             lock_fps: options.as_ref().map_or(60, |o| o.lock_fps),
                         };
                         camera.update_in_vehicle(
