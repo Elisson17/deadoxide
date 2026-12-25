@@ -13,6 +13,7 @@ use zomboid_engine::zombie::inventory::item_container::ItemContainer;
 use zomboid_engine::zombie::iso::chunk_save::{ClassSave, ObjectSave, WorldInventorySave};
 use zomboid_engine::zombie::iso::iso_grid_square::IsoGridSquare;
 use zomboid_engine::zombie::iso::iso_object::{IsoObject, IsoThumpable, ObjectKind};
+use zomboid_engine::zombie::iso::sprite::iso_sprite_manager::SpriteRef;
 use zomboid_engine::zombie::lua::building::PlacedObject;
 use zomboid_engine::zombie::lua::exposed_doors::WorldRequest as R;
 use zomboid_engine::zombie::radio::media::recorded_media::RecordedMedia;
@@ -131,6 +132,8 @@ fn built_crate() -> Box<PlacedObject> {
         is_thumpable: true,
         health: 321,
         max_health: 500,
+        // the place of the closed sprite, found by its name in `others`
+        closed_sprite: Some(SpriteRef(0)),
         ..IsoThumpable::default()
     }));
     let mut object = IsoObject::new(kind, None);
@@ -147,8 +150,7 @@ fn built_crate() -> Box<PlacedObject> {
     Box::new(PlacedObject {
         object,
         sprite: Some(name.into()),
-        closed: Some(name.into()),
-        open: None,
+        others: vec![Some(name.into())],
     })
 }
 
