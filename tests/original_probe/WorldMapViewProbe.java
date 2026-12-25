@@ -210,6 +210,21 @@ public class WorldMapViewProbe {
             set(r, "transitionToStartMs", 0L);
             r.updateView();
             view(s + ":transition", ui, r, images);
+            // the 175 ms slerp between the flat and the isometric view, at chosen ages: again when the clock moved on
+            for (int isometric = 1; isometric >= 0; isometric--) {
+                api.setBoolean("Isometric", isometric == 1);
+                r.updateView();
+                for (long age : new long[] {0L, 40L, 90L, 150L, 175L}) {
+                    long now;
+                    do {
+                        now = System.currentTimeMillis();
+                        set(r, "viewChangeTime", now - age);
+                        r.updateView();
+                    } while (System.currentTimeMillis() != now);
+                    view(s + ":isometric" + isometric + ":" + age, ui, r, images);
+                }
+                set(r, "viewChangeTime", 0L);
+            }
         }
         System.out.print(out);
     }

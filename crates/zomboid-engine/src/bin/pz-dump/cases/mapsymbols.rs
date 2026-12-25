@@ -119,6 +119,8 @@ fn mapsymbols(root: &Path) -> Result<String, String> {
                 ui.renderer.set_boolean("MiniMapSymbols", mini == 1);
                 ui.api_center_on(10200.0, 9100.0);
                 ui.api_set_zoom(zoom);
+                // the slerp to the isometric view is over, as in the probe
+                ui.renderer.view.is_isometric = iso == 1;
                 ui.renderer.update_view(&b, 16.0, NOW_MS);
                 data.check_layout(&ui, &mut symbols, &cx);
                 let _ = writeln!(

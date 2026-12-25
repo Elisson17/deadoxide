@@ -133,6 +133,7 @@ pub fn mapstreets(root: &Path) -> Result<String, String> {
         let bounds = ui.bounds;
         for _ in 0..4 {
             ui.renderer.update_view(&bounds, 1000.0, 1_800_000_000_000);
+            ui.renderer.view.view_change_time = 0; // the slerp to the new view is over, as in the probe
         }
         let _ = writeln!(
             out,

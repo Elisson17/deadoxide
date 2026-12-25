@@ -10,7 +10,6 @@ import zombie.characters.IsoPlayer;
 import zombie.core.Core;
 import zombie.core.random.RandAbstract;
 import zombie.core.random.RandStandard;
-import zombie.core.textures.MultiTextureFBO2;
 import zombie.core.textures.Texture;
 import zombie.iso.IsoCamera;
 import zombie.iso.IsoWorld;
@@ -55,8 +54,11 @@ public class WeatherFxProbe {
             IsoPlayer.setInstance(pl);
             IsoCamera.frameState.playerIndex = 0;
             IsoCamera.frameState.camCharacterSquare = null;
-            if (Core.getInstance().offscreenBuffer == null) Core.getInstance().offscreenBuffer = new MultiTextureFBO2();
             Core.getInstance().offscreenBuffer.zoomEnabled = true;
+            // WeatherFxMask.init, which a server skips: only what playerHasMaskToDraw reads
+            zombie.iso.weather.fx.WeatherFxMask.PlayerFxMask[] masks = (zombie.iso.weather.fx.WeatherFxMask.PlayerFxMask[])
+                BodyProbe.g(zombie.iso.weather.fx.WeatherFxMask.class, "playerMasks");
+            for (int i = 0; i < masks.length; i++) masks[i] = new zombie.iso.weather.fx.WeatherFxMask.PlayerFxMask();
             for (int limits = 1; limits <= 4; limits++) scenario(out, limits);
             zombie.network.GameServer.server = true;
         });

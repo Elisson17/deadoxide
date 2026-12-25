@@ -778,6 +778,15 @@ fn of_food<R>(i: &mut InventoryItem, f: impl FnOnce(&mut FoodSave) -> R) -> Resu
     }
 }
 
+/// ItemContainer.AddItem(String): `food.setHeat(getTemperature())` of the food it just made. NOT PORTED: the
+/// `itemHeat` of a cookable item with a fluid container
+pub(super) fn warm_new_food(s: &Js, container: &Value, item: &Value) -> Result<(), Fail> {
+    if food(item, |_| ()).is_err() {
+        return Ok(());
+    }
+    set_heat(item, temperature(s, container)?)
+}
+
 /// `heat = v`. In a container of the map this alone does not send the container to the world scene: the next minute of
 /// cooking or of age does.
 fn set_heat(u: &Value, v: f32) -> Result<(), Fail> {
@@ -1131,9 +1140,7 @@ fn cook(
                 let Object::Userdata(made) = made else {
                     continue;
                 };
-                // ItemContainer.AddItem(String): `food.setHeat(getTemperature())`
-                let warm = temperature(s, &container)?;
-                let is_food = write(&made, |i| of_food(i, |f| f.heat = warm))?.is_ok();
+                let is_food = food(&made, |_| ()).is_ok();
                 copy_condition_states_from(s, t, &made, item)?;
                 if is_food && microwave && food_script(s, &made)?.bad_in_microwave {
                     food_mut(&made, bad_microwave)?;
