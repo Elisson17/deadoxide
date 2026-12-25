@@ -1,9 +1,8 @@
 //! zombie.iso.objects.IsoTrap in the menu session: the devices put on the ground (noise makers, smoke bombs, pipe bombs)
 //! with their timer, their sensor, their remote control and their noise.
 //!
-//! NOT PORTED: what an explosion does around it (`drawCircleExplosion`: the hits, the fire, the smoke). The session has
-//! neither IsoFireManager nor the hits of other characters, so the device makes its sound and goes. The sensor knows only
-//! the player: zombies and animals are not the session's.
+//! NOT PORTED: the hits of an explosion on the characters around it, and the zombies that lose their target in the smoke.
+//! The sensor knows only the player: zombies and animals are not the session's.
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -388,11 +387,14 @@ fn trigger_explosion(s: &Js, t: &mut KahluaThread, trap: &Rc<Trap>) -> Result<()
     } else if v.explosion_sound.is_some() {
         noise(s, t, at, 50)?;
     }
-    if v.explosion_range > 0 || v.fire_range > 0 || v.smoke_range > 0 {
-        told(
-            s,
-            "IsoTrap.drawCircleExplosion (the hits, the fire and the smoke of a device)",
-        );
+    if v.explosion_range > 0 {
+        circle_explosion(s, t, at, &v, v.explosion_range, Mode::Explosion)?;
+    }
+    if v.fire_range > 0 {
+        circle_explosion(s, t, at, &v, v.fire_range, Mode::Fire)?;
+    }
+    if v.smoke_range > 0 {
+        circle_explosion(s, t, at, &v, v.smoke_range, Mode::Smoke)?;
     }
     if v.explosion_duration > 0 {
         if v.explosion_start_time == 0.0 {
@@ -409,6 +411,100 @@ fn trigger_explosion(s: &Js, t: &mut KahluaThread, trap: &Rc<Trap>) -> Result<()
     };
     if !reused {
         remove(s, trap)?;
+    }
+    Ok(())
+}
+
+/// zombie.iso.objects.IsoTrap.ExplosionMode
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Explosion,
+    Fire,
+    Smoke,
+}
+
+/// The distance and the line of sight drawCircleExplosion and refreshSmokeBombSmoke ask of a square.
+fn reached(s: &Js, (x, y, z): At, to: At, radius: i32) -> Result<bool, Fail> {
+    let (dx, dy) = (to.0 as f32 - x as f32, to.1 as f32 - y as f32);
+    if (f64::from(dx * dx + dy * dy)).sqrt() as f32 > radius as f32 {
+        return Ok(false);
+    }
+    let r = super::exposed_player::with_tables(s, |g, t| {
+        Ok(line_clear(
+            &t.sprites, &t.alias, g, x, y, z, to.0, to.1, to.2, false, 10000, false,
+        ))
+    })?;
+    Ok(!matches!(
+        r,
+        TestResults::Blocked | TestResults::ClearThroughClosedDoor
+    ))
+}
+
+/// zombie.iso.objects.IsoTrap.drawCircleExplosion. Outside multiplayer there is no NonPvpZone. NOT PORTED: the hits
+/// (`moving.Hit`, CombatManager.processInstantExplosion) and the zombies that lose their target in the smoke.
+fn circle_explosion(
+    s: &Js,
+    t: &mut KahluaThread,
+    at: At,
+    v: &TrapSave,
+    radius: i32,
+    mode: Mode,
+) -> Result<(), Fail> {
+    let radius = radius.min(15);
+    let (chance, power) = (v.fire_starting_chance, v.fire_starting_energy);
+    for x in at.0 - radius..=at.0 + radius {
+        for y in at.1 - radius..=at.1 + radius {
+            let to = (x, y, at.2);
+            if !reached(s, at, to, radius)? || !super::fire::has_square(s, to) {
+                continue;
+            }
+            let start_fire = super::fire::next(s, 100) < chance;
+            match mode {
+                Mode::Smoke => {
+                    if start_fire {
+                        super::fire::start_smoke(s, to, true, power, 0)?;
+                    }
+                }
+                Mode::Explosion => {
+                    let burn_square = super::fire::next(s, 100) < chance;
+                    if v.explosion_power > 0 && burn_square {
+                        super::fire::burn(s, t, to)?;
+                    }
+                    told(s, "IsoTrap.explosion (the hits of a device)");
+                    if chance > 0 {
+                        burn_player_on(s, t, to, chance)?;
+                    }
+                    if start_fire {
+                        super::fire::start_fire(s, t, to, true, power, 0)?;
+                    }
+                }
+                Mode::Fire => {
+                    if start_fire {
+                        super::fire::start_fire(s, t, to, true, power, 0)?;
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// zombie.iso.objects.IsoTrap.explosion: the burns of the player who stands on the square
+fn burn_player_on(s: &Js, t: &mut KahluaThread, at: At, chance: i32) -> Result<(), Fail> {
+    let player = s.state.iso_players.borrow().first().cloned().flatten();
+    let Some(Object::Userdata(u)) = player else {
+        return Ok(());
+    };
+    let p = u
+        .as_any()
+        .downcast_ref::<IsoPlayerObject>()
+        .ok_or_else(npe)?;
+    let on = {
+        let m = &p.player.borrow().character.moving;
+        (fastfloor(m.x), fastfloor(m.y), fastfloor(m.z)) == at
+    };
+    if on {
+        super::fire::burn_parts(s, t, p, chance)?;
     }
     Ok(())
 }
@@ -506,6 +602,19 @@ fn update(
             stop_all_sounds(&s.state, trap);
             remove(s, trap)?;
             return Ok(());
+        }
+        if v.smoke_range > 0 && on_square(o) {
+            let radius = v.smoke_range;
+            for x in o.at.0 - radius..=o.at.0 + radius {
+                for y in o.at.1 - radius..=o.at.1 + radius {
+                    let to = (x, y, o.at.2);
+                    if super::fire::fire_at(s, to).is_some_and(|f| f.smoke)
+                        && reached(s, o.at, to, radius)?
+                    {
+                        super::fire::refresh_smoke(s, to)?;
+                    }
+                }
+            }
         }
     } else if sensor && v.sensor_range > 0 && v.timer_before_explosion <= 0 && sensed(s, o, &v)? {
         trigger_explosion(s, t, trap)?;

@@ -59,7 +59,7 @@ impl JavaRandom for Rand<'_> {
     }
 }
 
-fn next(s: &Js, n: i32) -> i32 {
+pub(super) fn next(s: &Js, n: i32) -> i32 {
     Rand(s).next_int_bound(n)
 }
 
@@ -85,7 +85,7 @@ fn with_square<R>(
     })
 }
 
-fn has_square(s: &Js, at: At) -> bool {
+pub(super) fn has_square(s: &Js, at: At) -> bool {
     matches!(with_square(s, at, |_, _| ()), Ok(Some(())))
 }
 
@@ -316,6 +316,52 @@ pub(super) fn explode(s: &Js, t: &mut KahluaThread, at: At, power: i32) -> Resul
                 let energy = 100 + next(s, 250 + power - 100);
                 start_fire(s, t, v, true, energy, 0)?;
                 burn_walls(s, t, v, true)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// zombie.iso.IsoGridSquare.Burn
+pub(super) fn burn(s: &Js, t: &mut KahluaThread, at: At) -> Result<(), Fail> {
+    burn_walls(s, t, at, true)?;
+    let square = Object::Userdata(square_object(&s.state, at.0, at.1, at.2));
+    trigger(s, t, "OnGridBurnt", square)
+}
+
+/// zombie.iso.objects.IsoTrap.refreshSmokeBombSmoke, of the square's smoke
+pub(super) fn refresh_smoke(s: &Js, at: At) -> Result<(), Fail> {
+    let Some(mut f) = fire_at(s, at) else {
+        return Ok(());
+    };
+    f.energy = 40;
+    f.life = (800 + next(s, 3000 - 800)) / 5;
+    f.life_stage = 4;
+    f.life_stage_duration = f.life / 4;
+    f.life_stage_timer = f.life_stage_duration;
+    store(s, at, &f)
+}
+
+/// The burns of zombie.iso.objects.IsoTrap.explosion on a player.
+pub(super) fn burn_parts(
+    s: &Js,
+    t: &mut KahluaThread,
+    p: &IsoPlayerObject,
+    chance: i32,
+) -> Result<(), Fail> {
+    let options = super::exposed_methods::sandbox_options_instance(s, t)?;
+    let severity = options
+        .0
+        .borrow()
+        .get_int("InjurySeverity")
+        .ok_or_else(npe)?;
+    let client = s.state.client.borrow().clone().ok_or_else(npe)?;
+    for part in 0..body_part_type::MAX {
+        if next(s, 100) < chance {
+            let rand = &mut *client.rand_standard.borrow_mut();
+            let mut player = p.player.borrow_mut();
+            if let Some(part) = player.character.body_damage.body_parts.get_mut(part) {
+                part.set_burned(rand, severity);
             }
         }
     }
