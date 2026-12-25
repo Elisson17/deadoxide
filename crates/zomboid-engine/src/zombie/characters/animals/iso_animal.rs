@@ -1,6 +1,6 @@
 //! zombie.characters.animals.IsoAnimal as plain state: what a save holds of an animal, its genes, its `AnimalData` and
 //! the rules that only read them. Ownership restructured: the object the world and the Lua hold, with its targets,
-//! square, path and animation, is `zombie/lua/animals/animal.rs`; the virtual animals of the map keep this state.
+//! square, path and animation, is `live/mod.rs`; the virtual animals of the map keep this state.
 use std::rc::Rc;
 
 use super::animal_data::{AnimalData, AnimalEnv};
@@ -888,18 +888,18 @@ impl IsoAnimal {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::org::uncommons::maths::random::cellular_automaton_rng::CellularAutomatonRng;
     use crate::zombie::characters::animals::animal_definitions::AnimalGrowStage;
     use crate::zombie::characters::animals::animal_genome_definitions::AnimalGenomeDefinitions;
 
-    fn rand() -> Rand {
+    pub(crate) fn rand() -> Rand {
         Rand::new(CellularAutomatonRng::new([1, 2, 3, 4]))
     }
 
     /// A cow with one gene, wool-less, and a baby stage
-    fn definitions() -> (JavaHashMap<Rc<AnimalDefinitions>>, Genome) {
+    pub(crate) fn definitions() -> (JavaHashMap<Rc<AnimalDefinitions>>, Genome) {
         let stage = |stage: &str, next: Option<&str>| AnimalGrowStage {
             age_to_grow: 100,
             next_stage: next.map(String::from),

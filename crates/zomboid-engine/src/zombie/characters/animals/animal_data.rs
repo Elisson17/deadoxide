@@ -2,7 +2,7 @@
 //! as plain state. Ownership restructured: the data is a field of `IsoAnimal`, so the methods that read
 //! `this.parent` are methods of `IsoAnimal`, and what the original asks its singletons comes in `AnimalEnv`. The
 //! methods that reach the world (eating, drinking, eggs, babies, dung, feathers, the search for a mate) are in
-//! `zombie/lua/animals/husbandry.rs`.
+//! `live/husbandry.rs`.
 use std::rc::Rc;
 
 use super::animal_definitions::{AnimalBreed, AnimalGrowStage};

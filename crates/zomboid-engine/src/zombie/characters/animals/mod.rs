@@ -10,5 +10,6 @@ pub mod animal_tracks_definitions;
 pub mod animal_zone;
 pub mod animal_zone_junction;
 pub mod iso_animal;
+pub mod live;
 pub mod migration_group_definitions;
 pub mod virtual_animal;

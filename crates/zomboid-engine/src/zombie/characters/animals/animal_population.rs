@@ -3,7 +3,7 @@
 //!
 //! Ownership restructured: one `AnimalPopulation` holds the singletons' fields and the animal zones; the cells are made
 //! when first asked for (the original allocates the whole grid at once); what `AnimalManagerMain.fromWorker` puts in
-//! the world waits in `to_main` for the live world (`zombie/lua/animals`), which places it before anything else runs.
+//! the world waits in `to_main` for the live world (`live`), which places it before anything else runs.
 //! The original walks the chunks of `updateVirtualAnimals` in the order of their identity hashes, which differs in every
 //! run; here they go by coordinates.
 use std::cell::RefCell;
