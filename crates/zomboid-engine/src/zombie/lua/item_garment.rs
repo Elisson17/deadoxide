@@ -571,12 +571,18 @@ fn clothing_method(name: &str) -> Option<Imp> {
             })?;
             Ok(0)
         },
-        // Clothing.getWetness, setWetness: `PZMath.clamp(percent, 0.0F, 100.0F)`
-        "getWetness" => |_, _, cf, n| {
-            want_args(n, true, 0)?;
-            let v = read_item(&item_arg(cf, 0)?, |i| Ok(clothing(i)?.wetness))?;
-            ret_float(cf, v)
+        // Clothing.setDirtiness: `PZMath.clamp(delta, 0.0F, 100.0F)`
+        "setDirtiness" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = super::exposed_methods::float_arg(cf, 1)?;
+            ops::write(&item_arg(cf, 0)?, |i| {
+                if let ItemKind::Clothing(c, _) = &mut i.kind {
+                    c.dirtyness = Some(v.clamp(0.0, 100.0));
+                }
+            })?;
+            Ok(0)
         },
+        // Clothing.setWetness: `PZMath.clamp(percent, 0.0F, 100.0F)`
         "setWetness" => |_, _, cf, n| {
             want_args(n, true, 1)?;
             let v = super::exposed_methods::float_arg(cf, 1)?;

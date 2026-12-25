@@ -596,7 +596,7 @@ impl ScriptManager {
 
     /// zombie.scripting.ScriptManager.getModelScript (ScriptBucketCollection.getScript): `Module.Name`, or a name of Base.
     pub fn get_model_script(&self, name: &str) -> Option<&ModelScript> {
-        let module = self.get_module(name.contains('.').then_some(name).unwrap_or("Base"))?;
+        let module = self.get_module(if name.contains('.') { name } else { "Base" })?;
         let short = name.split_once('.').map_or(name, |(_, n)| n);
         self.models[module]
             .iter()

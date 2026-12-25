@@ -257,7 +257,12 @@ impl Drawer {
 
     /// The cells of `rasterizeXy` the player has not to discover first
     fn cells_to_draw(&self, visited: Option<&WorldMapVisited>) -> Vec<(i32, i32)> {
-        let cells = self.rasterize_xy.chunks_exact(2).map(|c| (c[0], c[1]));
+        let cells = self
+            .rasterize_xy
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| (c[0], c[1]));
         cells
             .filter(|&(x, y)| visited.is_none_or(|v| v.is_cell_visible(x, y)))
             .collect()

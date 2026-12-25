@@ -423,23 +423,23 @@ fn wash(s: &Js, t: &mut KahluaThread, c: &Value, item: &Value, minutes: i32) -> 
     if clothing {
         let amount = (minutes * 2) as f32;
         return write_item(&at, |i| {
-            let (mut blood, mut dirt) = (None, None);
+            let ItemKind::Clothing(k, _) = &mut i.kind else {
+                return;
+            };
+            // `getBloodlevel() > 0`: the total the item keeps, not its parts; removeBlood ends in calcTotalBloodLevel
             if let (Some(v), Some(parts)) = (&mut i.visual, &parts) {
                 let level =
                     |b: &Option<[i8; 18]>| part_sum(b, parts, 100.0) / parts.len().max(1) as f32;
-                if level(&v.blood) > 0.0 {
+                if k.blood_level.unwrap_or(0.0) > 0.0 {
                     remove_from_parts(&mut v.blood, amount);
+                    k.blood_level = Some(level(&v.blood));
                 }
-                if level(&v.dirt) > 0.0 {
+                if k.dirtyness.unwrap_or(0.0) > 0.0 {
                     remove_from_parts(&mut v.dirt, amount);
+                    k.dirtyness = Some(level(&v.dirt));
                 }
-                (blood, dirt) = (Some(level(&v.blood)), Some(level(&v.dirt)));
             }
-            if let ItemKind::Clothing(k, _) = &mut i.kind {
-                k.blood_level = blood.or(k.blood_level);
-                k.dirtyness = dirt.or(k.dirtyness);
-                k.wetness = 100.0;
-            }
+            k.wetness = 100.0;
         });
     }
     let Some(after) = after else {

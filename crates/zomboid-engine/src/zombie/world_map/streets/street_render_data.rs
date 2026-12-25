@@ -144,7 +144,7 @@ impl StreetRenderData {
             let a = if self.editor { 0.25 } else { 1.0 };
             vbor.start_run();
             vbor.set_mode(Mode::Triangles);
-            for t in self.triangles.chunks_exact(6) {
+            for t in self.triangles.as_chunks::<6>().0 {
                 let x = |i: usize| (t[i] - self.center_world_x) * self.world_scale;
                 let y = |i: usize| (t[i] - self.center_world_y) * self.world_scale;
                 vbor.add_triangle(
@@ -211,7 +211,7 @@ impl StreetRenderData {
         }
         vbor.start_run();
         vbor.set_mode(Mode::Lines);
-        for l in self.lines.chunks_exact(9) {
+        for l in self.lines.as_chunks::<9>().0 {
             vbor.add_line(l[0], l[1], l[2], l[3], [l[4], l[5], l[6], l[7]]);
         }
         vbor.end_run();

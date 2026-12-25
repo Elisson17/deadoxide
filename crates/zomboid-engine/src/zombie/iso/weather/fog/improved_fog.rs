@@ -298,6 +298,7 @@ impl FogCamera {
     }
 
     /// zombie.iso.IsoUtils.XToScreenExact, YToScreenExact
+    #[allow(clippy::wrong_self_convention)]
     fn to_screen_exact(&self, (x, y): (i32, i32), z: i32) -> (f32, f32) {
         let (x, y) = (x as f32, y as f32);
         let sx = x * 64.0 - y * 64.0;

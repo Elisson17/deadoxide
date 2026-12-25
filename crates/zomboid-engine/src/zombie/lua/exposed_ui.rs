@@ -1354,7 +1354,8 @@ fn ported_element_method(name: &str) -> Option<Imp> {
                 return Ok(0);
             }
             let class = "zombie.scripting.objects.Item";
-            let mut get = |name| super::world_object::call(s, t, class, name, &[item.clone()]);
+            let mut get =
+                |name| super::world_object::call(s, t, class, name, std::slice::from_ref(&item));
             let tex = get("getNormalTexture")?;
             let mut rgba = [0.0, 0.0, 0.0, v[2]];
             for (c, name) in rgba.iter_mut().zip(["getR", "getG", "getB"]) {
@@ -1789,6 +1790,7 @@ type Tiled = (
 );
 
 /// The arguments of the DrawTextureTiled methods, or None when they draw nothing
+#[allow(clippy::neg_cmp_op_on_partial_ord)]
 fn tiled_args(cf: &FrameRef, n: i32) -> Result<Option<Tiled>, Fail> {
     want_args(n, true, 9)?;
     let tex = texture_arg(cf, 1)?;

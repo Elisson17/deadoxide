@@ -279,7 +279,7 @@ fn inside_saves(s: &Rc<JavaStatics>, path: &str) -> Result<Option<PathBuf>, Fail
         return Ok(None);
     }
     let saves =
-        std::path::absolute(saves_dir(s)?).map_err(|e| Throwable::runtime(&e.to_string()))?;
+        std::path::absolute(saves_dir(s)?).map_err(|e| Throwable::runtime(e.to_string()))?;
     let saves = normal(&saves);
     let found = normal(&saves.join(p));
     Ok(fold(&found).starts_with(fold(&saves)).then_some(found))
@@ -690,7 +690,7 @@ pub fn global(name: &str) -> Option<Imp> {
             let path = format!("{}{sep}{}", string_arg_nn(cf, 0)?, string_arg_nn(cf, 1)?);
             let id = super::exposed_methods::int_arg(cf, 2)?;
             let dir = inside_saves(s, &path)?
-                .ok_or_else(|| Fail::Lua(Throwable::runtime(&format!("refused: {path}"))))?;
+                .ok_or_else(|| Fail::Lua(Throwable::runtime(format!("refused: {path}"))))?;
             if let Err(e) = player_db_helper::set_player1(&dir.to_string_lossy(), id) {
                 eprintln!("setSavefilePlayer1: {e}");
             }
@@ -707,7 +707,7 @@ pub fn global(name: &str) -> Option<Imp> {
             static_args(n, 1)?;
             let folder = string_arg_nn(cf, 0)?;
             let dir = inside_saves(s, &folder)?
-                .ok_or_else(|| Fail::Lua(Throwable::runtime(&format!("refused: {folder}"))))?;
+                .ok_or_else(|| Fail::Lua(Throwable::runtime(format!("refused: {folder}"))))?;
             if dir.is_dir() {
                 let program = if cfg!(windows) {
                     "explorer.exe"

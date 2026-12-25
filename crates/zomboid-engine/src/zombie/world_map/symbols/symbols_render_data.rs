@@ -160,6 +160,7 @@ impl SymbolsRenderData {
     }
 
     /// zombie.worldMap.symbols.WorldMapBaseSymbol.getColor
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
     fn color(&self, ui: &UIWorldMap, drawer: &Drawer, symbol: &WorldMapSymbol) -> [f32; 4] {
         let base = symbol.base();
         if base.user_defined && ui.renderer.get_boolean("DimUnsharedSymbols") {

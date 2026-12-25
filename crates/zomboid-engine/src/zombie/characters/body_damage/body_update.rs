@@ -48,7 +48,6 @@ impl<G: java::JavaRandom> PlayerBody<G> {
             ongoing_stiffness: self.ch.ongoing_stiffness,
             dirty_clothing: std::array::from_fn(|i| clothing_marked(clothes, i, |c| &c.dirty)),
             bloody_clothing: std::array::from_fn(|i| clothing_marked(clothes, i, |c| &c.bloody)),
-            ..Default::default()
         };
         WoundTick {
             bleed_blood: Some(&mut self.ch.bleed_blood),

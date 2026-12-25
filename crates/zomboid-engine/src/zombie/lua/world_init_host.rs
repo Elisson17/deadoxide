@@ -200,17 +200,6 @@ impl WorldGrid {
     }
 }
 
-impl crate::zombie::iso::iso_grid_square::GetSquare for WorldGrid {
-    fn get_grid_square(
-        &self,
-        x: i32,
-        y: i32,
-        z: i32,
-    ) -> Option<&crate::zombie::iso::iso_grid_square::IsoGridSquare> {
-        self.square((x, y, z))
-    }
-}
-
 impl crate::zombie::characters::iso_zombie_thump::SquaresMut for WorldGrid {
     fn get_grid_square_mut(
         &mut self,

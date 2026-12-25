@@ -90,7 +90,7 @@ fn drop_hand_item(
     let args = [square, it.clone(), dx, dy, dz];
     call(&s, t, SQUARE, "AddWorldInventoryItem", &args)?;
     trigger(m, "OnContainerUpdate", &[])?;
-    trigger(m, "onItemFall", &[it.clone()])?;
+    trigger(m, "onItemFall", std::slice::from_ref(&it))?;
     let args = [object(p), it];
     call(&s, &mut m.lm.thread, PLAYER, "playDropItemSound", &args)?;
     Ok(())
@@ -129,7 +129,7 @@ fn drop_hand_items(m: &mut MenuSession, p: &Rc<IsoPlayerObject>) -> Result<(), F
 fn on_death(m: &mut MenuSession, p: &Rc<IsoPlayerObject>) -> Result<(), Fail> {
     let s = m.lm.statics.clone();
     let me = object(p);
-    trigger(m, "OnCharacterDeath", &[me.clone()])?;
+    trigger(m, "OnCharacterDeath", std::slice::from_ref(&me))?;
     super::timed_action::stop_all_actions(&mut m.lm.thread, p)?;
     if p.player.borrow().character.asleep {
         let fps = s.state.performance_settings.borrow().lock_fps;

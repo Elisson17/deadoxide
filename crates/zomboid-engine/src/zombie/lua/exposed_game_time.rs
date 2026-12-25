@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use super::exposed_methods::{hash, ret, ret_bool, ret_float, ret_str, ud, want_args, with_this};
+use super::exposed_methods::{hash, ret, ret_bool, ret_float, ud, want_args, with_this};
 use super::exposer::{class_named, Imp, JavaStatics};
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, Userdata};
 use crate::zombie::game_time::GameTime;

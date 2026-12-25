@@ -96,7 +96,7 @@ const DELTAS: [f64; 17] = [
 ];
 
 fn pairs(p: &[f32]) -> Vec<(f32, f32)> {
-    p.chunks_exact(2).map(|p| (p[0], p[1])).collect()
+    p.as_chunks::<2>().0.iter().map(|p| (p[0], p[1])).collect()
 }
 
 fn coord(r: &mut Random, mode: i32) -> f32 {

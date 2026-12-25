@@ -40,7 +40,7 @@ local function machine(class, make, kind, dx)
 end
 local washer = try("washer", function() return machine("IsoClothingWasher", IsoClothingWasher.new, "clothingwasher", 1) end)
 local dryer = try("dryer", function() return machine("IsoClothingDryer", IsoClothingDryer.new, "clothingdryer", 2) end)
-local shirt, towel, gen
+local shirt, other, towel, gen
 try("power", function()
   local s = (washer or dryer):getSquare()
   gen = IsoGenerator.new(instanceItem("Base.Generator"), getCell(), s)
@@ -52,6 +52,10 @@ try("dirty shirt", function()
   local part = BloodBodyPartType.Torso_Upper
   shirt:setBlood(part, 1.0)
   shirt:setDirt(part, 1.0)
+  -- the washer looks at the totals, which setBlood does not change; a second shirt keeps them at 0
+  shirt:setBloodLevel(100) shirt:setDirtiness(100)
+  other = washer:getContainer():AddItem("Base.Tshirt_DefaultTEXTURE_TINT")
+  other:setBlood(part, 1.0)
   return shirt:getBlood(part)
 end)
 try("water", function() return washer:getFluidAmount() end)
@@ -63,6 +67,8 @@ local function report(label)
   try(label .. " water", function() return washer:getFluidAmount() end)
   try(label .. " blood", function() return shirt:getBlood(BloodBodyPartType.Torso_Upper) end)
   try(label .. " dirt", function() return shirt:getDirt(BloodBodyPartType.Torso_Upper) end)
+  try(label .. " levels", function() return f(shirt:getBloodLevel()) .. " " .. f(shirt:getDirtiness()) end)
+  try(label .. " other blood", function() return other:getBlood(BloodBodyPartType.Torso_Upper) end)
   try(label .. " wetness", function() return shirt:getWetness() end)
   try(label .. " dryer", function() return dryer:isActivated() end)
   try(label .. " towel", function() return towel and dryer:getContainer():getItems():get(dryer:getContainer():getItems():size() - 1):getFullType() end)

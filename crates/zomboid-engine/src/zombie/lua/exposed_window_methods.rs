@@ -78,10 +78,7 @@ fn text_or_null(
 }
 
 /// The years, months, days and hours that are not zero, as both getTimeSurvived join them.
-fn join_time(
-    s: &Rc<JavaStatics>,
-    [years, months, days, hours]: [i32; 4],
-) -> Result<String, Fail> {
+fn join_time(s: &Rc<JavaStatics>, [years, months, days, hours]: [i32; 4]) -> Result<String, Fail> {
     let mut total = String::new();
     for (n, one, many) in [
         (years, "year", "years"),
@@ -347,7 +344,7 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
         // UIManager.getClock: `clock`, null until UIManager.init with a player
         ("zombie.ui.UIManager", "getClock") => |s, _, cf, _| {
             let clock = s.state.clock.borrow().clone();
-            ret(cf, clock.map_or(Object::Nil, |c| ud(c)))
+            ret(cf, clock.map_or(Object::Nil, ud))
         },
         // Brochure.get / Flier.get(ResourceLocation): the registered one, null when absent
         (BROCHURE, "get") => |s, _, cf, _| super::exposed_boot::registry_get(s, cf, BROCHURE),
@@ -442,9 +439,10 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         },
         (HAIR_STYLE | BEARD_STYLE, "getTrimChoices") => |s, _, cf, n| {
             want_args(n, true, 0)?;
-            let hair = |h: &crate::zombie::core::skinnedmodel::population::hair_styles::HairStyle| {
-                h.trim_choices.clone()
-            };
+            let hair =
+                |h: &crate::zombie::core::skinnedmodel::population::hair_styles::HairStyle| {
+                    h.trim_choices.clone()
+                };
             let v = super::exposed_creation::with_style(s, cf, hair, |b| b.trim_choices.clone())?;
             ret(cf, string_list(v))
         },
@@ -513,7 +511,12 @@ fn player_method(name: &str) -> Option<Imp> {
         "getReadPrintMedia" => |_, _, cf, n| {
             want_args(n, true, 0)?;
             let p = player(cf)?;
-            ret(cf, ud(Rc::new(super::instance_item::HashSetObject::ReadPrintMedia(p))))
+            ret(
+                cf,
+                ud(Rc::new(
+                    super::instance_item::HashSetObject::ReadPrintMedia(p),
+                )),
+            )
         },
         // IsoGameCharacter.getReduceInfectionPower: `reduceInfectionPower`
         "getReduceInfectionPower" => |_, _, cf, n| {

@@ -1344,13 +1344,9 @@ fn finish_update(s: &Js, item: &Value) -> Result<bool, Fail> {
             return Ok(false);
         }
     }
-    if food(item, |f| f.off_age_max != 1_000_000_000)?
+    Ok(!(food(item, |f| f.off_age_max != 1_000_000_000)?
         && (food_script(s, item)?.replace_on_rotten.is_some()
-            || sandbox_int(s, "DaysForRottenFoodRemoval")? != -1)
-    {
-        return Ok(false);
-    }
-    Ok(true)
+            || sandbox_int(s, "DaysForRottenFoodRemoval")? != -1)))
 }
 
 // ---- the frame ----
