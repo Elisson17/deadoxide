@@ -1,25 +1,25 @@
 {
-  "generated": "2026-12-24",
+  "generated": "2026-12-25",
   "game": "Project Zomboid 42.23.0 (Steam build 27379912)",
-  "overall": 48.1,
+  "overall": 51.9,
   "note": "Area values and weighted total are subjective author estimates, not measured full-game parity. Source tests and legacy measurement dates are documented independently.",
   "methodology": {
     "authorEstimate": true,
-    "auditSource": "docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0; domain 50 and the ui area reviewed 2026-12-07 at 0f71235; domains 15, 18, 19 and 50 reviewed 2026-12-13 at e73db2b; domains 10, 16, 19, 32 and 50 reviewed 2026-12-20 at d892b3f; domain 16 reviewed 2026-12-22 at 0309ba8; domains 18 and 25 reviewed 2026-12-23 at 8cb031e + 9e41eb2; domains 6, 16, 34, 36, 37 and 45 reviewed 2026-12-24)",
+    "auditSource": "docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0; domain 50 and the ui area reviewed 2026-12-07 at 0f71235; domains 15, 18, 19 and 50 reviewed 2026-12-13 at e73db2b; domains 10, 16, 19, 32 and 50 reviewed 2026-12-20 at d892b3f; domain 16 reviewed 2026-12-22 at 0309ba8; domains 18 and 25 reviewed 2026-12-23 at 8cb031e + 9e41eb2; domains 6, 16, 34, 36, 37 and 45 reviewed 2026-12-24; domains 9, 24, 25, 26, 27, 31, 35, 40 and 46 reviewed 2026-12-25)",
     "auditedCommit": "c9dfcb08b15acce39cbc3bbef27a525f47791945",
     "auditDomains": 50,
-    "auditedPoints": 74.5,
+    "auditedPoints": 80,
     "possiblePoints": 200,
-    "auditPercent": 37.25,
+    "auditPercent": 40,
     "historicalMeasurementsDate": "2026-11-25",
     "weightsPreservedFromPreviousPanel": true
   },
   "engine": {
-    "classesTouched": 2727,
+    "classesTouched": 2742,
     "classes": 3322,
-    "methodsCited": 5442,
+    "methodsCited": 6176,
     "methods": 44634,
-    "methodPercent": 12.19,
+    "methodPercent": 13.84,
     "oracleCases": [
       "actioncontext.linux",
       "actioncontext.windows",
@@ -157,6 +157,7 @@
       "luaload.linux",
       "luaload.windows",
       "luamapstyle.windows",
+      "luameal.windows",
       "luamenu.windows",
       "luaos.linux",
       "luaos.windows",
@@ -171,6 +172,7 @@
       "luavm.linux",
       "luavm.windows",
       "mannequin.windows",
+      "mapclipper.windows",
       "mapmeta.windows",
       "mapmetasave.windows",
       "mapver.linux",
@@ -223,6 +225,7 @@
       "playercombat.windows",
       "playerconsumption.windows",
       "playercontext.windows",
+      "playerday.windows",
       "playerdrink.windows",
       "playerendurance.windows",
       "playerfootinjury.windows",
@@ -350,16 +353,16 @@
       "id": "lua",
       "name": "The game's Lua scripts run",
       "weight": 20,
-      "score": 0.3334050333405033,
+      "score": 0.45192514519251453,
       "measured": true,
-      "how": "Measured 2026-12-24 by `node tools/measure_lua_api.mjs`: of the 4649 Java functions the game's own Lua files call (by name), the share the port has written for every class that has a function of that name. Until 2026-12-22 the score was 20% times the share of files that execute, an author weighting. Written does not mean proven: a function may still refuse some arguments, and not every one has an oracle.",
+      "how": "Measured 2026-12-25 by `node tools/measure_lua_api.mjs`: of the 4649 Java functions the game's own Lua files call (by name), the share the port has written for every class that has a function of that name. Until 2026-12-22 the score was 20% times the share of files that execute, an author weighting. Written does not mean proven: a function may still refuse some arguments, and not every one has an oracle.",
       "facts": [
-        "Java functions called by media/lua: 4649; written for every class: 1550; for some class: 2379 (48001 of the 56259 call sites)",
+        "Java functions called by media/lua: 4649; written for every class: 2101; for some class: 3114 (51575 of the 56259 call sites)",
         "Measured 2026-12-22 on windows with game 42.23 (zomboid-lua built 2026-12-15): Lua files 1396/1398 executed without error under partial bindings",
         "Warning kinds identical to the real client log on the same run: 22/22",
         "Original inventory Lua menus and selected timed interactions now run in a constrained live client, but full events, Java APIs, other UI and mod callbacks are missing"
       ],
-      "percent": 33.3
+      "percent": 45.2
     },
     {
       "id": "render",
@@ -368,12 +371,13 @@
       "score": 0.58,
       "how": "Author estimate updated for the original FBO/depth GPU pipeline, animated Human, resident zombie meshes and authentic clothing assets; raised 2026-12-13 for the wall cutaways and the Lighting64.dll visibility, colour, room lights and seen memory drawn by the client, and 2026-12-20 for the character model lights and the roofs seen from outside, and 2026-12-22 for the translucent doors, windows and furniture in front of the player. Old frame comparisons are historical and NOT the formula for this score.",
       "facts": [
-        "Basis: docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0; domain 50 and the ui area reviewed 2026-12-07 at 0f71235; domains 15, 18, 19 and 50 reviewed 2026-12-13 at e73db2b; domains 10, 16, 19, 32 and 50 reviewed 2026-12-20 at d892b3f; domain 16 reviewed 2026-12-22 at 0309ba8; domains 18 and 25 reviewed 2026-12-23 at 8cb031e + 9e41eb2; domains 6, 16, 34, 36, 37 and 45 reviewed 2026-12-24); author estimate",
+        "Basis: docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0; domain 50 and the ui area reviewed 2026-12-07 at 0f71235; domains 15, 18, 19 and 50 reviewed 2026-12-13 at e73db2b; domains 10, 16, 19, 32 and 50 reviewed 2026-12-20 at d892b3f; domain 16 reviewed 2026-12-22 at 0309ba8; domains 18 and 25 reviewed 2026-12-23 at 8cb031e + 9e41eb2; domains 6, 16, 34, 36, 37 and 45 reviewed 2026-12-24; domains 9, 24, 25, 26, 27, 31, 35, 40 and 46 reviewed 2026-12-25); author estimate",
         "Live source-asset sprite, animated character and depth/FBO chunk renderer; real eight-outfit zombie GPU fixture (PLAYER_ROADMAP.md)",
         "Wall cutaways and the native lighting (visibility, per-square colour with sky, lamps and room lights, seen memory) match the original byte for byte in the cutaway, cutawaymask, lightingvis, lightingcolor and lightingmemory oracles; the client draws them per vertex with the VisibilityPolygon2 view-cone shadow",
         "Reference measurement from 2026-11-25; not rechecked in this audit: legacy frame differences 15.16 and 26.09 /255; not rerun on the current renderer",
         "Character model lights (modellights oracle) and roofs seen from the street are drawn; doors, windows and furniture in front of the player are translucent (no fade, no oracle of the picture); trees in front of the player, the edge of the darkness and the shadow under the character still differ from the original",
-        "Vehicle lights, generators, fire, temporary lights, water, hair/beard, all clothing states and exact screen parity remain incomplete"
+        "Written on 2026-12-24 and 25 and never run, so not in the score: rain, fog, falling snow and lightning, the items on the ground, the vehicles, the world map",
+        "Fire, temporary lights, water, snow on the ground, puddles, hair/beard, all clothing states and exact screen parity remain incomplete"
       ],
       "measured": false,
       "percent": 58
@@ -382,10 +386,10 @@
       "id": "sim",
       "name": "Gameplay and zombies",
       "weight": 25,
-      "score": 0.34,
-      "how": "Author estimate across gameplay scope (raised 2026-12-20 for the loot of the map's containers in new worlds and 2026-12-23 for the treatment of wounds and crafting by hand, and 2026-12-24 for the zombie population, the running clock, building on the ground and looting corpses), informed by the updated 50-domain audit and integrated combat tests; not the percent of Java method names cited. Game-wide mechanics including vehicles, building and population still weigh heavily.",
+      "score": 0.39,
+      "how": "Author estimate across gameplay scope (raised 2026-12-20 for the loot of the map's containers in new worlds and 2026-12-23 for the treatment of wounds and crafting by hand, and 2026-12-24 for the zombie population, the running clock, building on the ground and looting corpses, and 2026-12-25 for the needs, body, food and wet clothes that follow the clock, proven by oracles, and a little for vehicles, sleep, weather and appliances, which are written and compiled but have never run), informed by the updated 50-domain audit and integrated combat tests; not the percent of Java method names cited. Game-wide mechanics that are missing or never ran still weigh heavily.",
       "facts": [
-        "Basis: docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0; domain 50 and the ui area reviewed 2026-12-07 at 0f71235; domains 15, 18, 19 and 50 reviewed 2026-12-13 at e73db2b; domains 10, 16, 19, 32 and 50 reviewed 2026-12-20 at d892b3f; domain 16 reviewed 2026-12-22 at 0309ba8; domains 18 and 25 reviewed 2026-12-23 at 8cb031e + 9e41eb2; domains 6, 16, 34, 36, 37 and 45 reviewed 2026-12-24); author estimate",
+        "Basis: docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0; domain 50 and the ui area reviewed 2026-12-07 at 0f71235; domains 15, 18, 19 and 50 reviewed 2026-12-13 at e73db2b; domains 10, 16, 19, 32 and 50 reviewed 2026-12-20 at d892b3f; domain 16 reviewed 2026-12-22 at 0309ba8; domains 18 and 25 reviewed 2026-12-23 at 8cb031e + 9e41eb2; domains 6, 16, 34, 36, 37 and 45 reviewed 2026-12-24; domains 9, 24, 25, 26, 27, 31, 35, 40 and 46 reviewed 2026-12-25); author estimate",
         "Resident IsoZombie with animation/root motion, tracking, bounded hearing/attacks, hits/death and original outfit selection",
         "Player controls, inventory, needs, door/window/metal interactions, melee, stomp and six stock detachable-magazine firearms have native bounded live traces",
         "The Java original accepted 22 v249 firearm/magazine frames; this does not prove the full combat RNG or save lifecycle",
@@ -393,28 +397,30 @@
         "Crafting by hand in the game's own window (luacraft oracle); the building window lists and checks its recipes (luabuild oracle); a building is placed on the ground and taken apart (seen in the window, no oracle of the built object); broken tools and weapons leave their pieces (luabreak oracle); workbenches, sheet ropes and objects of several squares are missing",
         "A normal game has the original's zombie population on Windows, run by the game's own PZPopMan64.dll (docs/COMPATIBILITY.md, 2026-12-23); killed zombies become corpses that can be looted and are saved (corpsesave oracle; the looting has tests, no oracle)",
         "The clock runs, and the climate and erosion follow it (gametimeupdate oracle); mood icons, speech, sitting, gestures and exercises work (2026-12-24)",
-        "Missing: driving and vehicle physics, animal AI, plants that grow, sleeping, panic, stress, sickness, cold and heat in the live player, electricity and fire, ragdolls, world ballistics, multiplayer and much more"
+        "Hunger, thirst, fatigue, panic, stress, colds, nutrition, sweat and wet clothes follow the clock, and eating, drinking and medicine act on the body (playerday, body and luameal oracles, before the merge)",
+        "Written and compiled, NEVER RUN (docs/COMPATIBILITY.md, 2026-12-24 and 25): vehicles (spawning, seats, driving with the game's own PZBullet64.dll, mechanics), sleeping, weather that follows the clock, fridges, stoves, generators, food that rots and cooks, moving furniture",
+        "Missing: animal AI, plants that grow, fishing, foraging and traps, fire, ragdolls, world ballistics, multiplayer and much more"
       ],
       "measured": false,
-      "percent": 34
+      "percent": 39
     },
     {
       "id": "saves",
       "name": "Saves",
       "weight": 5,
-      "score": 0.46,
-      "how": "Author estimate (raised 2026-12-20 for new games written by the client and continued games that save the player, and 2026-12-24 for map_meta.bin and the world dictionary) updated for native v249 transactional world/player writes and independent Java fixture acceptance for admitted classes. Unsupported/opaque records are preserved, not fully interpreted.",
+      "score": 0.5,
+      "how": "Author estimate (raised 2026-12-20 for new games written by the client and continued games that save the player, and 2026-12-24 for map_meta.bin and the world dictionary, and 2026-12-25 for the chunks of continued games) updated for native v249 transactional world/player writes and independent Java fixture acceptance for admitted classes. Unsupported/opaque records are preserved, not fully interpreted.",
       "facts": [
-        "Basis: docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0; domain 50 and the ui area reviewed 2026-12-07 at 0f71235; domains 15, 18, 19 and 50 reviewed 2026-12-13 at e73db2b; domains 10, 16, 19, 32 and 50 reviewed 2026-12-20 at d892b3f; domain 16 reviewed 2026-12-22 at 0309ba8; domains 18 and 25 reviewed 2026-12-23 at 8cb031e + 9e41eb2; domains 6, 16, 34, 36, 37 and 45 reviewed 2026-12-24); author estimate",
+        "Basis: docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0; domain 50 and the ui area reviewed 2026-12-07 at 0f71235; domains 15, 18, 19 and 50 reviewed 2026-12-13 at e73db2b; domains 10, 16, 19, 32 and 50 reviewed 2026-12-20 at d892b3f; domain 16 reviewed 2026-12-22 at 0309ba8; domains 18 and 25 reviewed 2026-12-23 at 8cb031e + 9e41eb2; domains 6, 16, 34, 36, 37 and 45 reviewed 2026-12-24; domains 9, 24, 25, 26, 27, 31, 35, 40 and 46 reviewed 2026-12-25); author estimate",
         "Selected native world chunks, doors, barricades, keys, bags, eyewear and player equipment persist transactionally with restart/Java acceptance checks",
         "Six weapon and five magazine families have v249 original-Java frame roundtrip fixtures",
         "New-game save writers ported piecewise and compared byte for byte (newgamesave: map_ver, WorldDictionary, players.db row, ObjectIDManager, map_meta, map_t, the player blob components and clothing); the client writes them, and the new game can be continued",
-        "A continued game saves position, character state, the inventory, the time, the map's visited squares, and each building's alarm, key and visit (mapmetasave oracle). What changes on the map is saved only in the session that made the world: in a continued game, items in furniture or on the ground, buildings and looting are lost on leaving",
+        "A continued game saves position, character state, the inventory, the time, the map's visited squares, and each building's alarm, key and visit (mapmetasave oracle). The chunks that changed are written too (building, looting, dropped items, doors), and the original reads them (continuedsave and chunkresave oracles); a chunk the port cannot rewrite whole keeps its file. Saves whose player is of version 249 (42.21) are not written",
         "WorldDictionary.bin is brought up to the loaded scripts as the original does (dictionarysaved oracle); one save made by the port was continued by the original and came back",
-        "Not complete: chunks of a continued game, animals (map_animals.bin) and metagrid (kept, not written), reanimated.bin and vehicles (kept, not read), some item and clothing classes, arbitrary player state and complete saved-game compatibility"
+        "Not complete: animals (map_animals.bin) and metagrid (kept, not written), reanimated.bin (kept, not read), vehicles.db (its reading and writing are written, never run), periodic saving while playing, some item and clothing classes, arbitrary player state and complete saved-game compatibility"
       ],
       "measured": false,
-      "percent": 46
+      "percent": 50
     },
     {
       "id": "ui",
@@ -452,7 +458,7 @@
       "score": 0,
       "how": "No integrated, equivalent multiplayer client/server session; isolated network data does not count as gameplay.",
       "facts": [
-        "Basis: docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0; domain 50 and the ui area reviewed 2026-12-07 at 0f71235; domains 15, 18, 19 and 50 reviewed 2026-12-13 at e73db2b; domains 10, 16, 19, 32 and 50 reviewed 2026-12-20 at d892b3f; domain 16 reviewed 2026-12-22 at 0309ba8; domains 18 and 25 reviewed 2026-12-23 at 8cb031e + 9e41eb2; domains 6, 16, 34, 36, 37 and 45 reviewed 2026-12-24); author estimate",
+        "Basis: docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0; domain 50 and the ui area reviewed 2026-12-07 at 0f71235; domains 15, 18, 19 and 50 reviewed 2026-12-13 at e73db2b; domains 10, 16, 19, 32 and 50 reviewed 2026-12-20 at d892b3f; domain 16 reviewed 2026-12-22 at 0309ba8; domains 18 and 25 reviewed 2026-12-23 at 8cb031e + 9e41eb2; domains 6, 16, 34, 36, 37 and 45 reviewed 2026-12-24; domains 9, 24, 25, 26, 27, 31, 35, 40 and 46 reviewed 2026-12-25); author estimate",
         "Network data and code fragments exist, but no native multiplayer runtime has been validated"
       ],
       "measured": false,

@@ -4768,3 +4768,14 @@ cargo test --release -p zomboid-engine --lib spawned_vehicle
 cargo test --release -p zomboid-engine --lib core::physics
 sh tools/oracle.sh vehicles; sh tools/oracle.sh vehload; sh tools/oracle.sh chunkloot
 ```
+
+## Edge loot, survival, windows and vehicles, merged (2026-12-25, 42.23, Windows)
+
+`feat/edge-loot` (`3725a1ea`), `feat/player-body` (`951e0823`), `feat/ui-windows` (`e6f316f4`) and `feat/vehicles` (`1fd225ed`) on `f148cf9d`.
+RUN on the merged code: `cargo check --release --workspace --all-targets`, without error. NOT RUN: every test, every oracle, clippy, the
+window, Linux. What the sections above call identical was so on the branch they name, not here.
+
+- `Fixing` and `FixingManager` had two ports. `lua/item_repair.rs` and the `scripting/objects/fixing.rs` of `feat/ui-windows` stay; the
+  mechanics window uses them too, and nothing has run it with them.
+- `exposed_table.rs` was merged by class name (446 exposed classes): do not regenerate it.
+- The save made while the game goes on (after sleep) writes the vehicles (`host.rs`, `save_in_game`), without ending their sounds.

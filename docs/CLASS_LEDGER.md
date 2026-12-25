@@ -4,33 +4,33 @@ Source: decompiled `projectzomboid.jar` sha256 `88987df1947615122ef2e565f16ea61a
 A method counts as cited when a Rust doc comment names it. Citing is a pointer for reviewers, not proof of parity: evidence lives in docs/COMPATIBILITY.md.
 Method counts are distinct method names per top-level file (overloads and inner classes merged).
 
-**Total: 2727 of 3322 classes touched, 5442 of 44634 method names cited (12.2%), 772490 decompiled lines.**
+**Total: 2742 of 3322 classes touched, 6176 of 44634 method names cited (13.8%), 772490 decompiled lines.**
 
 | Package | Classes | Touched | Method names | Cited | Lines |
 |---|---:|---:|---:|---:|---:|
-| zombie.iso | 347 | 345 | 7271 | 1064 (14.6%) | 140591 |
-| zombie.core | 454 | 451 | 5962 | 452 (7.6%) | 93465 |
-| zombie.characters | 203 | 200 | 5116 | 456 (8.9%) | 77655 |
+| zombie.iso | 347 | 345 | 7271 | 1175 (16.2%) | 140591 |
+| zombie.core | 454 | 451 | 5962 | 503 (8.4%) | 93465 |
+| zombie.characters | 203 | 200 | 5116 | 495 (9.7%) | 77655 |
 | zombie.network | 451 | 426 | 3355 | 830 (24.7%) | 61879 |
-| zombie.scripting | 208 | 205 | 2736 | 235 (8.6%) | 55451 |
+| zombie.scripting | 208 | 205 | 2736 | 256 (9.4%) | 55451 |
 | zombie.entity | 153 | 153 | 2480 | 63 (2.5%) | 34965 |
-| zombie.inventory | 40 | 23 | 2124 | 116 (5.5%) | 28713 |
-| zombie.vehicles | 42 | 15 | 1422 | 27 (1.9%) | 28447 |
-| zombie | 60 | 24 | 1227 | 204 (16.6%) | 22346 |
+| zombie.inventory | 40 | 24 | 2124 | 165 (7.8%) | 28713 |
+| zombie.vehicles | 42 | 23 | 1422 | 262 (18.4%) | 28447 |
+| zombie | 60 | 24 | 1227 | 210 (17.1%) | 22346 |
 | zombie.randomizedWorld | 149 | 148 | 782 | 27 (3.5%) | 19505 |
-| zombie.pathfind | 90 | 30 | 824 | 137 (16.6%) | 18621 |
-| zombie.worldMap | 85 | 85 | 1326 | 159 (12.0%) | 18545 |
-| zombie.ui | 52 | 28 | 1026 | 210 (20.5%) | 16881 |
+| zombie.pathfind | 90 | 32 | 824 | 144 (17.5%) | 18621 |
+| zombie.worldMap | 85 | 85 | 1326 | 348 (26.2%) | 18545 |
+| zombie.ui | 52 | 28 | 1026 | 212 (20.7%) | 16881 |
 | zombie.Lua | 10 | 5 | 909 | 22 (2.4%) | 15050 |
-| zombie.ai | 101 | 97 | 896 | 239 (26.7%) | 14694 |
+| zombie.ai | 101 | 97 | 896 | 247 (27.6%) | 14694 |
 | zombie.erosion | 23 | 22 | 215 | 95 (44.2%) | 13295 |
 | se | 71 | 21 | 695 | 211 (30.4%) | 11289 |
 | zombie.gameStates | 18 | 10 | 430 | 182 (42.3%) | 9463 |
-| zombie.debug | 70 | 4 | 508 | 7 (1.4%) | 9416 |
+| zombie.debug | 70 | 5 | 508 | 8 (1.6%) | 9416 |
 | zombie.util | 74 | 11 | 540 | 29 (5.4%) | 8753 |
 | fmod | 102 | 102 | 650 | 6 (0.9%) | 7608 |
-| zombie.audio | 107 | 106 | 489 | 169 (34.6%) | 7036 |
-| zombie.radio | 27 | 16 | 444 | 27 (6.1%) | 5986 |
+| zombie.audio | 107 | 106 | 489 | 173 (35.4%) | 7036 |
+| zombie.radio | 27 | 16 | 444 | 31 (7.0%) | 5986 |
 | zombie.commands | 78 | 77 | 172 | 67 (39.0%) | 4765 |
 | zombie.popman | 22 | 3 | 216 | 12 (5.6%) | 4155 |
 | zombie.tileDepth | 19 | 4 | 269 | 4 (1.5%) | 4036 |
@@ -38,7 +38,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.world | 18 | 11 | 232 | 48 (20.7%) | 3415 |
 | org | 8 | 6 | 197 | 161 (81.7%) | 3034 |
 | zombie.input | 19 | 7 | 245 | 18 (7.3%) | 2598 |
-| zombie.savefile | 7 | 3 | 102 | 10 (9.8%) | 2543 |
+| zombie.savefile | 7 | 3 | 102 | 11 (10.8%) | 2543 |
 | zombie.creative | 1 | 0 | 5 | 0 (0.0%) | 2258 |
 | zombie.vispoly | 1 | 1 | 65 | 1 (1.5%) | 2151 |
 | zombie.gizmo | 13 | 0 | 97 | 0 (0.0%) | 1742 |
@@ -50,11 +50,11 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.fileSystem | 13 | 2 | 87 | 5 (5.7%) | 1197 |
 | zombie.seating | 3 | 0 | 79 | 0 (0.0%) | 1061 |
 | zombie.characterTextures | 4 | 2 | 36 | 4 (11.1%) | 1002 |
-| zombie.vehicleSound | 19 | 0 | 107 | 0 (0.0%) | 987 |
+| zombie.vehicleSound | 19 | 2 | 107 | 3 (2.8%) | 987 |
 | zombie.config | 8 | 7 | 101 | 14 (13.9%) | 965 |
 | zombie.asset | 14 | 2 | 80 | 3 (3.8%) | 819 |
 | zombie.profanity | 6 | 6 | 53 | 7 (13.2%) | 783 |
-| zombie.spnetwork | 6 | 1 | 69 | 1 (1.4%) | 711 |
+| zombie.spnetwork | 6 | 2 | 69 | 4 (5.8%) | 711 |
 | zombie.seams | 3 | 0 | 53 | 0 (0.0%) | 675 |
 | zombie.text | 10 | 6 | 39 | 7 (17.9%) | 517 |
 | astar | 11 | 4 | 49 | 6 (12.2%) | 488 |
@@ -210,30 +210,30 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.ChunkMapFilenames | 1 / 5 | crates/zomboid-engine/src/zombie/chunk_map_filenames.rs |
 | zombie.CombatManager | 6 / 128 | crates/zomboid-engine/src/zombie/audio/player_sounds.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie_hit.rs, crates/zomboid-engine/src/zombie/characters/player_combat.rs, crates/zomboid-scene/src/scene.rs |
 | zombie.DebugFileWatcher | 1 / 15 | crates/zomboid-engine/src/zombie/core/skinnedmodel/animation/debug/animation_player_recorder.rs |
-| zombie.FPSTracking | 1 / 3 | crates/zomboid-engine/src/zombie/lua/exposed_game_time.rs |
+| zombie.FPSTracking | 1 / 3 | crates/zomboid-engine/src/zombie/lua/exposed_game_time.rs, crates/zomboid-engine/src/zombie/lua/window_globals.rs |
 | zombie.FileGuidPair | 0 / 0 | crates/zomboid-engine/src/zombie/file_guid_table.rs |
 | zombie.FileGuidTable | 5 / 7 | crates/zomboid-engine/src/zombie/file_guid_table.rs |
 | zombie.GameSounds | 14 / 21 | crates/zomboid-engine/src/bin/pz-dump/cases/sounds.rs, crates/zomboid-engine/src/fmod/fmod/fmod_sound_emitter.rs, crates/zomboid-engine/src/zombie/audio/audio_system.rs, crates/zomboid-engine/src/zombie/game_sounds.rs, crates/zomboid-engine/src/zombie/lua/exposed_boot.rs, crates/zomboid-engine/src/zombie/scripting/script_manager.rs |
-| zombie.GameTime | 35 / 135 | crates/zomboid-content/src/save.rs, crates/zomboid-engine/src/zombie/audio/meta_sounds.rs, crates/zomboid-engine/src/zombie/characters/body_damage/body_update.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie.rs, crates/zomboid-engine/src/zombie/core/opengl/render_settings.rs, crates/zomboid-engine/src/zombie/game_time.rs, crates/zomboid-engine/src/zombie/inventory/runtime/food.rs, crates/zomboid-engine/src/zombie/lua/exercise.rs, crates/zomboid-engine/src/zombie/lua/exposed_game_time.rs, crates/zomboid-engine/src/zombie/lua/exposed_table.rs, crates/zomboid-engine/src/zombie/lua/ingame_time.rs, crates/zomboid-engine/src/zombie/lua/world_init_host.rs, crates/zomboid-engine/src/zombie/ui/ui_manager.rs, crates/zomboid-engine/tests/oracle_hashes.rs, crates/zomboid-scene/src/sim.rs |
-| zombie.GameWindow | 10 / 47 | crates/zomboid-client/src/new_game_save.rs, crates/zomboid-client/src/view_options.rs, crates/zomboid-engine/src/bin/pz-dump/cases/newgamesave.rs, crates/zomboid-engine/src/java_nio.rs, crates/zomboid-engine/src/zombie/audio/sound_manager.rs, crates/zomboid-engine/src/zombie/core/textures/texture.rs, crates/zomboid-engine/src/zombie/game_window.rs, crates/zomboid-engine/src/zombie/iso/world_version.rs, crates/zomboid-engine/src/zombie/lua/client_boot.rs, crates/zomboid-engine/src/zombie/lua/exposed_game.rs, crates/zomboid-engine/src/zombie/lua/exposed_methods.rs, crates/zomboid-engine/src/zombie/lua/game_save.rs |
+| zombie.GameTime | 37 / 135 | crates/zomboid-content/src/save.rs, crates/zomboid-engine/src/zombie/audio/meta_sounds.rs, crates/zomboid-engine/src/zombie/characters/body_damage/body_update.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie.rs, crates/zomboid-engine/src/zombie/core/opengl/render_settings.rs, crates/zomboid-engine/src/zombie/game_time.rs, crates/zomboid-engine/src/zombie/inventory/runtime/food.rs, crates/zomboid-engine/src/zombie/lua/appliances.rs, crates/zomboid-engine/src/zombie/lua/exposed_game_time.rs, crates/zomboid-engine/src/zombie/lua/exposed_table.rs, crates/zomboid-engine/src/zombie/lua/exposed_window_methods.rs, crates/zomboid-engine/src/zombie/lua/ingame_time.rs, crates/zomboid-engine/src/zombie/lua/world_init_host.rs, crates/zomboid-engine/src/zombie/ui/ui_manager.rs, crates/zomboid-engine/tests/oracle_hashes.rs, crates/zomboid-scene/src/sim.rs |
+| zombie.GameWindow | 10 / 47 | crates/zomboid-client/src/main.rs, crates/zomboid-client/src/new_game_save.rs, crates/zomboid-client/src/view_options.rs, crates/zomboid-engine/src/bin/pz-dump/cases/newgamesave.rs, crates/zomboid-engine/src/java_nio.rs, crates/zomboid-engine/src/zombie/audio/sound_manager.rs, crates/zomboid-engine/src/zombie/core/textures/texture.rs, crates/zomboid-engine/src/zombie/game_window.rs, crates/zomboid-engine/src/zombie/iso/world_version.rs, crates/zomboid-engine/src/zombie/lua/client_boot.rs, crates/zomboid-engine/src/zombie/lua/exposed_game.rs, crates/zomboid-engine/src/zombie/lua/exposed_methods.rs, crates/zomboid-engine/src/zombie/lua/game_save.rs |
 | zombie.IndieGL | 12 / 58 | crates/zomboid-engine/src/zombie/core/sprite_renderer.rs |
 | zombie.LoadGridsquarePerformanceWorkaround | 0 / 5 | crates/zomboid-engine/src/zombie/load_gridsquare_performance_workaround.rs |
 | zombie.Lua.Event | 4 / 6 | crates/zomboid-engine/src/zombie/lua/event.rs |
 | zombie.Lua.GameFile | 1 / 5 | crates/zomboid-engine/src/zombie/lua/exposed_io.rs |
 | zombie.Lua.LuaEventManager | 4 / 21 | crates/zomboid-engine/src/zombie/lua/lua_event_manager.rs |
-| zombie.Lua.LuaManager | 10 / 808 | crates/zomboid-engine/src/zombie/game_states/choose_game_info.rs, crates/zomboid-engine/src/zombie/iso/player_camera.rs, crates/zomboid-engine/src/zombie/lua/building.rs, crates/zomboid-engine/src/zombie/lua/character_spawn.rs, crates/zomboid-engine/src/zombie/lua/container_items.rs, crates/zomboid-engine/src/zombie/lua/crafting/logic.rs, crates/zomboid-engine/src/zombie/lua/exposed_boot.rs, crates/zomboid-engine/src/zombie/lua/exposed_io.rs, crates/zomboid-engine/src/zombie/lua/exposed_map_zones.rs, crates/zomboid-engine/src/zombie/lua/exposed_methods.rs, crates/zomboid-engine/src/zombie/lua/exposed_savefile.rs, crates/zomboid-engine/src/zombie/lua/exposed_spawn_select.rs, crates/zomboid-engine/src/zombie/lua/exposer.rs, crates/zomboid-engine/src/zombie/lua/instance_item.rs, crates/zomboid-engine/src/zombie/lua/loading_host.rs, crates/zomboid-engine/src/zombie/lua/lua_manager.rs, crates/zomboid-engine/src/zombie/savefile/account_db_helper.rs, crates/zomboid-engine/src/zombie/ui/ui_manager.rs |
+| zombie.Lua.LuaManager | 10 / 808 | crates/zomboid-engine/src/zombie/game_states/choose_game_info.rs, crates/zomboid-engine/src/zombie/iso/player_camera.rs, crates/zomboid-engine/src/zombie/lua/building.rs, crates/zomboid-engine/src/zombie/lua/character_spawn.rs, crates/zomboid-engine/src/zombie/lua/container_items.rs, crates/zomboid-engine/src/zombie/lua/crafting/logic.rs, crates/zomboid-engine/src/zombie/lua/exposed_boot.rs, crates/zomboid-engine/src/zombie/lua/exposed_io.rs, crates/zomboid-engine/src/zombie/lua/exposed_map_zones.rs, crates/zomboid-engine/src/zombie/lua/exposed_methods.rs, crates/zomboid-engine/src/zombie/lua/exposed_savefile.rs, crates/zomboid-engine/src/zombie/lua/exposed_spawn_select.rs, crates/zomboid-engine/src/zombie/lua/exposer.rs, crates/zomboid-engine/src/zombie/lua/instance_item.rs, crates/zomboid-engine/src/zombie/lua/loading_host.rs, crates/zomboid-engine/src/zombie/lua/lua_manager.rs, crates/zomboid-engine/src/zombie/lua/moveables.rs, crates/zomboid-engine/src/zombie/savefile/account_db_helper.rs, crates/zomboid-engine/src/zombie/ui/ui_manager.rs |
 | zombie.Lua.MapObjects | 3 / 12 | crates/zomboid-engine/src/zombie/lua/exposed_methods.rs, crates/zomboid-engine/src/zombie/lua/exposed_world.rs, crates/zomboid-engine/src/zombie/lua/map_objects.rs |
 | zombie.MapCollisionData | 5 / 29 | crates/zomboid-client/src/desktop_population.rs, crates/zomboid-engine/src/native/population_bridge.rs |
 | zombie.MapGroups | 13 / 23 | crates/zomboid-engine/src/zombie/lua/exposed_game.rs, crates/zomboid-engine/src/zombie/lua/exposed_savefile.rs, crates/zomboid-engine/src/zombie/map_groups.rs |
 | zombie.PersistentOutfits | 11 / 20 | crates/zomboid-engine/src/zombie/lua/world_init_host.rs, crates/zomboid-engine/src/zombie/persistent_outfits.rs |
 | zombie.ReanimatedPlayers | 2 / 4 | crates/zomboid-engine/src/zombie/lua/game_save.rs, crates/zomboid-engine/src/zombie/lua/world_systems.rs |
-| zombie.SandboxOptions | 22 / 104 | crates/zomboid-client/src/new_game_save.rs, crates/zomboid-content/src/sandbox.rs, crates/zomboid-engine/src/zombie/characters/body_damage/body_sim.rs, crates/zomboid-engine/src/zombie/iso/iso_meta_grid.rs, crates/zomboid-engine/src/zombie/lua/exposed_methods.rs, crates/zomboid-engine/src/zombie/lua/world_init_host.rs, crates/zomboid-engine/src/zombie/sandbox_options.rs, crates/zomboid-scene/src/scene.rs |
+| zombie.SandboxOptions | 24 / 104 | crates/zomboid-client/src/new_game_save.rs, crates/zomboid-content/src/sandbox.rs, crates/zomboid-engine/src/zombie/characters/body_damage/body_sim.rs, crates/zomboid-engine/src/zombie/iso/iso_meta_grid.rs, crates/zomboid-engine/src/zombie/lua/appliances.rs, crates/zomboid-engine/src/zombie/lua/exposed_methods.rs, crates/zomboid-engine/src/zombie/lua/exposed_savefile.rs, crates/zomboid-engine/src/zombie/lua/world_init_host.rs, crates/zomboid-engine/src/zombie/sandbox_options.rs, crates/zomboid-scene/src/scene.rs |
 | zombie.SharedDescriptors | 1 / 16 | crates/zomboid-engine/src/zombie/persistent_outfits.rs |
-| zombie.SoundManager | 5 / 88 | crates/zomboid-engine/src/zombie/audio/audio_system.rs, crates/zomboid-engine/src/zombie/audio/sound_manager.rs, crates/zomboid-engine/src/zombie/lua/loading_host.rs |
+| zombie.SoundManager | 6 / 88 | crates/zomboid-engine/src/zombie/audio/audio_system.rs, crates/zomboid-engine/src/zombie/audio/sound_manager.rs, crates/zomboid-engine/src/zombie/lua/loading_host.rs, crates/zomboid-engine/src/zombie/lua/sound_host.rs |
 | zombie.SystemDisabler | 1 / 16 | crates/zomboid-engine/src/zombie/lua/exposed_methods.rs, crates/zomboid-engine/src/zombie/system_disabler.rs |
 | zombie.VirtualZombieManager | 2 / 39 | crates/zomboid-engine/src/zombie/lua/world_systems.rs, crates/zomboid-engine/src/zombie/virtual_zombie_manager.rs |
 | zombie.WorldSoundManager | 8 / 18 | crates/zomboid-engine/src/zombie/world_sound_manager.rs |
-| zombie.ZomboidFileSystem | 39 / 119 | crates/zomboid-engine/src/zombie/file_guid_table.rs, crates/zomboid-engine/src/zombie/lua/exposer.rs, crates/zomboid-engine/src/zombie/lua/lua_manager.rs, crates/zomboid-engine/src/zombie/lua/world_start.rs, crates/zomboid-engine/src/zombie/zomboid_file_system.rs |
+| zombie.ZomboidFileSystem | 40 / 119 | crates/zomboid-engine/src/zombie/file_guid_table.rs, crates/zomboid-engine/src/zombie/lua/exposed_savefile.rs, crates/zomboid-engine/src/zombie/lua/exposer.rs, crates/zomboid-engine/src/zombie/lua/lua_manager.rs, crates/zomboid-engine/src/zombie/lua/world_start.rs, crates/zomboid-engine/src/zombie/zomboid_file_system.rs |
 | zombie.ZomboidGlobals | 2 / 2 | crates/zomboid-engine/src/zombie/lua/exposed_methods.rs, crates/zomboid-engine/src/zombie/lua/world_init_host.rs, crates/zomboid-engine/src/zombie/zomboid_globals.rs |
 | zombie.ai.AIBrainPlayerControlVars | 0 / 0 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
 | zombie.ai.IStateCharacter | 0 / 8 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
@@ -249,8 +249,8 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.ai.astar.IPathfinder | 0 / 0 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
 | zombie.ai.astar.Mover | 0 / 0 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
 | zombie.ai.astar.Path | 0 / 13 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
-| zombie.ai.sadisticAIDirector.SleepingEvent | 0 / 13 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
-| zombie.ai.sadisticAIDirector.SleepingEventData | 0 / 2 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.sadisticAIDirector.SleepingEvent | 7 / 13 | crates/zomboid-engine/src/zombie/ai/sadistic_ai_director/sleeping_event.rs, crates/zomboid-engine/src/zombie/ai/states_catalog.rs, crates/zomboid-engine/src/zombie/lua/sleep.rs |
+| zombie.ai.sadisticAIDirector.SleepingEventData | 1 / 2 | crates/zomboid-engine/src/zombie/ai/sadistic_ai_director/sleeping_event.rs, crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
 | zombie.ai.states.AttackNetworkState | 3 / 7 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
 | zombie.ai.states.AttackState | 5 / 9 | crates/zomboid-engine/src/zombie/ai/states/attack_state.rs, crates/zomboid-engine/src/zombie/ai/states_catalog.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie.rs |
 | zombie.ai.states.BumpedState | 3 / 11 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie.rs |
@@ -345,7 +345,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.audio.FMODParameter | 6 / 7 | crates/zomboid-engine/src/fmod/fmod/fmod_sound_emitter.rs, crates/zomboid-engine/src/zombie/audio/fmod_parameter.rs |
 | zombie.audio.FMODParameterId | 0 / 0 | crates/zomboid-engine/src/zombie/audio/fmod_parameter.rs |
 | zombie.audio.FMODParameterList | 3 / 3 | crates/zomboid-engine/src/fmod/fmod/fmod_sound_emitter.rs, crates/zomboid-engine/src/zombie/audio/fmod_parameter.rs |
-| zombie.audio.FMODParameterUtils | 1 / 3 | crates/zomboid-engine/src/zombie/audio/fmod_parameter.rs |
+| zombie.audio.FMODParameterUtils | 3 / 3 | crates/zomboid-engine/src/zombie/audio/fmod_parameter.rs, crates/zomboid-engine/src/zombie/lua/vehicles/sounds.rs |
 | zombie.audio.GameSound | 5 / 10 | crates/zomboid-engine/src/fmod/fmod/fmod_sound_emitter.rs, crates/zomboid-engine/src/zombie/audio/game_sound.rs |
 | zombie.audio.GameSoundClip | 7 / 16 | crates/zomboid-engine/src/fmod/fmod/fmod_sound_emitter.rs, crates/zomboid-engine/src/zombie/audio/game_sound.rs |
 | zombie.audio.LoopedRangedWeaponSounds | 0 / 14 | crates/zomboid-engine/src/zombie/audio/fmod_parameter.rs, crates/zomboid-engine/src/zombie/audio/player_sounds.rs |
@@ -426,10 +426,10 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.audio.parameters.ParameterVehicleBrake | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
 | zombie.audio.parameters.ParameterVehicleEngineCondition | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
 | zombie.audio.parameters.ParameterVehicleGear | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
-| zombie.audio.parameters.ParameterVehicleHitLocation | 1 / 6 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterVehicleHitLocation | 2 / 6 | crates/zomboid-engine/src/zombie/audio/parameters.rs, crates/zomboid-engine/src/zombie/lua/vehicles/sounds.rs |
 | zombie.audio.parameters.ParameterVehicleLoad | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
 | zombie.audio.parameters.ParameterVehicleRPM | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
-| zombie.audio.parameters.ParameterVehicleRoadMaterial | 1 / 4 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterVehicleRoadMaterial | 2 / 4 | crates/zomboid-engine/src/zombie/audio/footstep.rs, crates/zomboid-engine/src/zombie/audio/parameters.rs, crates/zomboid-engine/src/zombie/lua/vehicles/mod.rs |
 | zombie.audio.parameters.ParameterVehicleSkid | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
 | zombie.audio.parameters.ParameterVehicleSpeed | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
 | zombie.audio.parameters.ParameterVehicleSteer | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
@@ -449,7 +449,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.buildingRooms.BuildingRoomsEditor | 1 / 26 | crates/zomboid-engine/src/zombie/lua/world_init_host.rs |
 | zombie.buildingRooms.PlayerRoomsFile | 1 / 4 | crates/zomboid-engine/src/zombie/building_rooms/player_rooms_file.rs |
 | zombie.buildingRooms.RemovedBuilding | 0 / 1 | crates/zomboid-engine/src/zombie/building_rooms/player_rooms_file.rs |
-| zombie.characterTextures.BloodBodyPartType | 0 / 7 | crates/zomboid-engine/src/zombie/core/skinnedmodel/visual/item_visual.rs, crates/zomboid-engine/src/zombie/inventory/runtime/clothing.rs |
+| zombie.characterTextures.BloodBodyPartType | 0 / 7 | crates/zomboid-engine/src/zombie/characters/clothing_wetness.rs, crates/zomboid-engine/src/zombie/core/skinnedmodel/visual/item_visual.rs, crates/zomboid-engine/src/zombie/inventory/runtime/clothing.rs |
 | zombie.characterTextures.BloodClothingType | 4 / 11 | crates/zomboid-engine/src/zombie/inventory/runtime/clothing.rs |
 | zombie.characters.AnimStateTriggerXmlFile | 0 / 0 | crates/zomboid-engine/src/zombie/characters/catalog.rs |
 | zombie.characters.AnimalFootstepManager | 0 / 3 | crates/zomboid-engine/src/zombie/characters/catalog.rs |
@@ -468,15 +468,15 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.characters.BaseAnimalSoundManager | 1 / 5 | crates/zomboid-engine/src/zombie/characters/catalog.rs |
 | zombie.characters.BaseCharacterSoundEmitter | 0 / 1 | crates/zomboid-engine/src/zombie/characters/catalog.rs |
 | zombie.characters.BaseZombieSoundManager | 1 / 5 | crates/zomboid-engine/src/zombie/audio/zombie_sounds.rs, crates/zomboid-engine/src/zombie/characters/catalog.rs |
-| zombie.characters.BodyDamage.BodyDamage | 30 / 204 | crates/zomboid-engine/src/zombie/characters/body_damage/body_damage.rs, crates/zomboid-engine/src/zombie/characters/body_damage/body_update.rs, crates/zomboid-engine/src/zombie/characters/catalog.rs, crates/zomboid-engine/src/zombie/characters/iso_player_combat.rs, crates/zomboid-engine/src/zombie/characters/player_runtime.rs |
+| zombie.characters.BodyDamage.BodyDamage | 31 / 204 | crates/zomboid-engine/src/zombie/characters/body_damage/body_damage.rs, crates/zomboid-engine/src/zombie/characters/body_damage/body_update.rs, crates/zomboid-engine/src/zombie/characters/catalog.rs, crates/zomboid-engine/src/zombie/characters/iso_player_combat.rs, crates/zomboid-engine/src/zombie/characters/player_runtime.rs, crates/zomboid-engine/src/zombie/lua/vehicles/extra.rs |
 | zombie.characters.BodyDamage.BodyPart | 37 / 130 | crates/zomboid-engine/src/zombie/characters/body_damage/body_part.rs, crates/zomboid-engine/src/zombie/characters/body_damage/body_update.rs, crates/zomboid-engine/src/zombie/characters/catalog.rs, crates/zomboid-engine/src/zombie/characters/iso_player_combat.rs, crates/zomboid-engine/src/zombie/characters/player_runtime.rs, crates/zomboid-engine/src/zombie/lua/exposed_body.rs |
 | zombie.characters.BodyDamage.BodyPartContacts | 0 / 8 | crates/zomboid-engine/src/zombie/characters/catalog.rs |
 | zombie.characters.BodyDamage.BodyPartLast | 0 / 6 | crates/zomboid-engine/src/zombie/characters/catalog.rs |
-| zombie.characters.BodyDamage.BodyPartType | 7 / 19 | crates/zomboid-engine/src/zombie/characters/body_damage/body_part_type.rs, crates/zomboid-engine/src/zombie/characters/catalog.rs |
+| zombie.characters.BodyDamage.BodyPartType | 8 / 19 | crates/zomboid-engine/src/zombie/characters/body_damage/body_part_type.rs, crates/zomboid-engine/src/zombie/characters/catalog.rs |
 | zombie.characters.BodyDamage.Fitness | 13 / 27 | crates/zomboid-engine/src/zombie/characters/body_damage/fitness.rs, crates/zomboid-engine/src/zombie/characters/catalog.rs, crates/zomboid-engine/src/zombie/lua/exercise.rs, crates/zomboid-engine/src/zombie/lua/new_game_player.rs |
 | zombie.characters.BodyDamage.Metabolics | 0 / 8 | crates/zomboid-engine/src/zombie/characters/body_damage/metabolics.rs, crates/zomboid-engine/src/zombie/characters/catalog.rs, crates/zomboid-engine/src/zombie/scripting/objects/timed_action_script.rs |
 | zombie.characters.BodyDamage.Nutrition | 5 / 26 | crates/zomboid-engine/src/zombie/characters/body_damage/nutrition.rs, crates/zomboid-engine/src/zombie/characters/catalog.rs, crates/zomboid-engine/src/zombie/lua/exposed_character.rs, crates/zomboid-engine/src/zombie/lua/exposed_xp.rs, crates/zomboid-engine/src/zombie/lua/new_game_player.rs |
-| zombie.characters.BodyDamage.Thermoregulator | 18 / 90 | crates/zomboid-engine/src/zombie/characters/body_damage/body_update.rs, crates/zomboid-engine/src/zombie/characters/body_damage/thermoregulator.rs, crates/zomboid-engine/src/zombie/characters/catalog.rs, crates/zomboid-engine/src/zombie/lua/exposed_body.rs, crates/zomboid-engine/src/zombie/lua/session_player.rs |
+| zombie.characters.BodyDamage.Thermoregulator | 18 / 90 | crates/zomboid-engine/src/zombie/characters/body_damage/body_update.rs, crates/zomboid-engine/src/zombie/characters/body_damage/thermoregulator.rs, crates/zomboid-engine/src/zombie/characters/catalog.rs, crates/zomboid-engine/src/zombie/characters/clothing_wetness.rs, crates/zomboid-engine/src/zombie/lua/exposed_body.rs |
 | zombie.characters.BodyDamage.Thermoregulator_tryouts | 3 / 92 | crates/zomboid-engine/src/zombie/characters/catalog.rs |
 | zombie.characters.Capability | 0 / 0 | crates/zomboid-engine/src/zombie/characters/catalog.rs |
 | zombie.characters.CharacterActionAnims | 0 / 0 | crates/zomboid-engine/src/zombie/characters/catalog.rs |
@@ -495,7 +495,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.characters.CharacterTimedActions.LuaTimedAction | 1 / 6 | crates/zomboid-engine/src/zombie/characters/catalog.rs |
 | zombie.characters.CharacterTimedActions.LuaTimedActionNew | 2 / 22 | crates/zomboid-engine/src/zombie/characters/catalog.rs, crates/zomboid-engine/src/zombie/lua/timed_action.rs |
 | zombie.characters.CheatType | 0 / 7 | crates/zomboid-engine/src/zombie/characters/catalog.rs, crates/zomboid-engine/src/zombie/characters/player_cheats.rs |
-| zombie.characters.ClothingWetness | 1 / 3 | crates/zomboid-engine/src/zombie/characters/body_damage/body_update.rs, crates/zomboid-engine/src/zombie/characters/catalog.rs |
+| zombie.characters.ClothingWetness | 1 / 3 | crates/zomboid-engine/src/zombie/characters/catalog.rs, crates/zomboid-engine/src/zombie/characters/clothing_wetness.rs |
 | zombie.characters.ClothingWetnessSync | 1 / 3 | crates/zomboid-engine/src/zombie/characters/catalog.rs |
 | zombie.characters.ContextualAction | 2 / 6 | crates/zomboid-engine/src/zombie/characters/catalog.rs, crates/zomboid-engine/src/zombie/characters/player_context.rs |
 | zombie.characters.DamageModifier | 0 / 1 | crates/zomboid-engine/src/zombie/characters/catalog.rs |
@@ -520,12 +520,12 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.characters.InjurySeverity | 0 / 1 | crates/zomboid-engine/src/zombie/characters/catalog.rs |
 | zombie.characters.Invite | 0 / 3 | crates/zomboid-engine/src/zombie/characters/catalog.rs |
 | zombie.characters.IsoDummyCameraCharacter | 1 / 2 | crates/zomboid-engine/src/zombie/characters/catalog.rs |
-| zombie.characters.IsoGameCharacter | 71 / 1315 | crates/zomboid-engine/src/zombie/audio/footstep.rs, crates/zomboid-engine/src/zombie/characters/body_damage/body_sim.rs, crates/zomboid-engine/src/zombie/characters/body_damage/body_update.rs, crates/zomboid-engine/src/zombie/characters/catalog.rs, crates/zomboid-engine/src/zombie/characters/iso_game_character.rs, crates/zomboid-engine/src/zombie/characters/iso_player_combat.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie_climb.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie_hit.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie_sense.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie_sp.rs, crates/zomboid-engine/src/zombie/characters/player_combat.rs, crates/zomboid-engine/src/zombie/characters/player_controller.rs, crates/zomboid-engine/src/zombie/characters/player_landing.rs, crates/zomboid-engine/src/zombie/characters/player_rope.rs, crates/zomboid-engine/src/zombie/characters/player_runtime.rs, crates/zomboid-engine/src/zombie/characters/player_wall_climb.rs, crates/zomboid-engine/src/zombie/characters/player_window.rs, crates/zomboid-engine/src/zombie/core/skinnedmodel/animation/animation_player.rs, crates/zomboid-engine/src/zombie/inventory/runtime/dress_up.rs, crates/zomboid-engine/src/zombie/iso/iso_grid_square.rs, crates/zomboid-engine/src/zombie/iso/lighting_jni.rs, crates/zomboid-engine/src/zombie/lua/crafting/item_ops.rs, crates/zomboid-engine/src/zombie/lua/eat.rs, crates/zomboid-engine/src/zombie/lua/exercise.rs, crates/zomboid-engine/src/zombie/lua/exposed_body.rs, crates/zomboid-engine/src/zombie/lua/exposed_boot.rs, crates/zomboid-engine/src/zombie/lua/exposed_doors.rs, crates/zomboid-engine/src/zombie/lua/exposed_inventory_item.rs, crates/zomboid-engine/src/zombie/lua/exposed_xp.rs, crates/zomboid-engine/src/zombie/lua/ingame_time.rs, crates/zomboid-engine/src/zombie/lua/item_place.rs, crates/zomboid-engine/src/zombie/lua/item_tooltip.rs, crates/zomboid-engine/src/zombie/lua/item_wear.rs, crates/zomboid-engine/src/zombie/lua/new_game_player.rs, crates/zomboid-engine/src/zombie/lua/overhead_text.rs, crates/zomboid-engine/src/zombie/lua/timed_action.rs, crates/zomboid-engine/src/zombie/lua/world_object.rs, crates/zomboid-scene/src/scene.rs |
+| zombie.characters.IsoGameCharacter | 88 / 1315 | crates/zomboid-engine/src/zombie/audio/footstep.rs, crates/zomboid-engine/src/zombie/characters/body_damage/body_sim.rs, crates/zomboid-engine/src/zombie/characters/body_damage/body_update.rs, crates/zomboid-engine/src/zombie/characters/catalog.rs, crates/zomboid-engine/src/zombie/characters/clothing_wetness.rs, crates/zomboid-engine/src/zombie/characters/iso_game_character.rs, crates/zomboid-engine/src/zombie/characters/iso_player_combat.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie_climb.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie_hit.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie_sense.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie_sp.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie_vehicle.rs, crates/zomboid-engine/src/zombie/characters/player_combat.rs, crates/zomboid-engine/src/zombie/characters/player_controller.rs, crates/zomboid-engine/src/zombie/characters/player_landing.rs, crates/zomboid-engine/src/zombie/characters/player_rope.rs, crates/zomboid-engine/src/zombie/characters/player_runtime.rs, crates/zomboid-engine/src/zombie/characters/player_wall_climb.rs, crates/zomboid-engine/src/zombie/characters/player_window.rs, crates/zomboid-engine/src/zombie/core/skinnedmodel/animation/animation_player.rs, crates/zomboid-engine/src/zombie/inventory/runtime/dress_up.rs, crates/zomboid-engine/src/zombie/iso/iso_grid_square.rs, crates/zomboid-engine/src/zombie/iso/lighting_jni.rs, crates/zomboid-engine/src/zombie/lua/crafting/item_ops.rs, crates/zomboid-engine/src/zombie/lua/drink.rs, crates/zomboid-engine/src/zombie/lua/eat.rs, crates/zomboid-engine/src/zombie/lua/evolved_recipe.rs, crates/zomboid-engine/src/zombie/lua/exercise.rs, crates/zomboid-engine/src/zombie/lua/exposed_body.rs, crates/zomboid-engine/src/zombie/lua/exposed_boot.rs, crates/zomboid-engine/src/zombie/lua/exposed_doors.rs, crates/zomboid-engine/src/zombie/lua/exposed_window_methods.rs, crates/zomboid-engine/src/zombie/lua/exposed_xp.rs, crates/zomboid-engine/src/zombie/lua/ingame_time.rs, crates/zomboid-engine/src/zombie/lua/item_place.rs, crates/zomboid-engine/src/zombie/lua/item_tooltip.rs, crates/zomboid-engine/src/zombie/lua/item_wear.rs, crates/zomboid-engine/src/zombie/lua/new_game_player.rs, crates/zomboid-engine/src/zombie/lua/overhead_text.rs, crates/zomboid-engine/src/zombie/lua/player_death.rs, crates/zomboid-engine/src/zombie/lua/timed_action.rs, crates/zomboid-engine/src/zombie/lua/vehicles/pedestrians.rs, crates/zomboid-engine/src/zombie/lua/world_object.rs, crates/zomboid-scene/src/scene.rs |
 | zombie.characters.IsoLivingCharacter | 0 / 16 | crates/zomboid-engine/src/zombie/characters/catalog.rs |
 | zombie.characters.IsoLuaCharacter | 1 / 2 | crates/zomboid-engine/src/zombie/characters/catalog.rs |
-| zombie.characters.IsoPlayer | 28 / 499 | crates/zomboid-engine/src/zombie/audio/footstep.rs, crates/zomboid-engine/src/zombie/characters/body_damage/body_sim.rs, crates/zomboid-engine/src/zombie/characters/catalog.rs, crates/zomboid-engine/src/zombie/characters/character_input.rs, crates/zomboid-engine/src/zombie/characters/iso_player.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie_sp.rs, crates/zomboid-engine/src/zombie/characters/player_aim.rs, crates/zomboid-engine/src/zombie/characters/player_combat.rs, crates/zomboid-engine/src/zombie/characters/player_context.rs, crates/zomboid-engine/src/zombie/characters/player_controller.rs, crates/zomboid-engine/src/zombie/characters/player_fidget.rs, crates/zomboid-engine/src/zombie/characters/player_landing.rs, crates/zomboid-engine/src/zombie/characters/player_runtime.rs, crates/zomboid-engine/src/zombie/iso/iso_chunk_map.rs, crates/zomboid-engine/src/zombie/lua/container_follow.rs, crates/zomboid-engine/src/zombie/lua/crafting/manager.rs, crates/zomboid-engine/src/zombie/lua/exercise.rs, crates/zomboid-engine/src/zombie/lua/exposed_player.rs, crates/zomboid-engine/src/zombie/lua/exposed_table.rs, crates/zomboid-engine/src/zombie/lua/exposed_xp.rs, crates/zomboid-engine/src/zombie/lua/ingame_time.rs, crates/zomboid-engine/src/zombie/lua/overhead_text.rs, crates/zomboid-engine/src/zombie/lua/world_init_host.rs, crates/zomboid-scene/src/scene.rs |
+| zombie.characters.IsoPlayer | 43 / 499 | crates/zomboid-client/src/desktop_body.rs, crates/zomboid-engine/src/zombie/audio/footstep.rs, crates/zomboid-engine/src/zombie/characters/body_damage/body_sim.rs, crates/zomboid-engine/src/zombie/characters/catalog.rs, crates/zomboid-engine/src/zombie/characters/character_input.rs, crates/zomboid-engine/src/zombie/characters/iso_player.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie_sp.rs, crates/zomboid-engine/src/zombie/characters/live_body.rs, crates/zomboid-engine/src/zombie/characters/player_aim.rs, crates/zomboid-engine/src/zombie/characters/player_combat.rs, crates/zomboid-engine/src/zombie/characters/player_context.rs, crates/zomboid-engine/src/zombie/characters/player_controller.rs, crates/zomboid-engine/src/zombie/characters/player_fidget.rs, crates/zomboid-engine/src/zombie/characters/player_landing.rs, crates/zomboid-engine/src/zombie/characters/player_runtime.rs, crates/zomboid-engine/src/zombie/iso/iso_chunk_map.rs, crates/zomboid-engine/src/zombie/lua/container_follow.rs, crates/zomboid-engine/src/zombie/lua/crafting/manager.rs, crates/zomboid-engine/src/zombie/lua/exercise.rs, crates/zomboid-engine/src/zombie/lua/exposed_player.rs, crates/zomboid-engine/src/zombie/lua/exposed_table.rs, crates/zomboid-engine/src/zombie/lua/exposed_window_methods.rs, crates/zomboid-engine/src/zombie/lua/exposed_xp.rs, crates/zomboid-engine/src/zombie/lua/ingame_time.rs, crates/zomboid-engine/src/zombie/lua/overhead_text.rs, crates/zomboid-engine/src/zombie/lua/player_death.rs, crates/zomboid-engine/src/zombie/lua/sleep.rs, crates/zomboid-engine/src/zombie/lua/timed_action.rs, crates/zomboid-engine/src/zombie/lua/vehicles/exposed.rs, crates/zomboid-engine/src/zombie/lua/vehicles/player.rs, crates/zomboid-engine/src/zombie/lua/world_init_host.rs, crates/zomboid-scene/src/scene.rs |
 | zombie.characters.IsoSurvivor | 0 / 4 | crates/zomboid-engine/src/zombie/characters/catalog.rs, crates/zomboid-engine/src/zombie/characters/iso_survivor.rs, crates/zomboid-engine/src/zombie/lua/exposed_boot.rs |
-| zombie.characters.IsoZombie | 40 / 259 | crates/zomboid-engine/src/zombie/audio/zombie_sounds.rs, crates/zomboid-engine/src/zombie/characters/catalog.rs, crates/zomboid-engine/src/zombie/characters/iso_player_combat.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie_eat.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie_hit.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie_sense.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie_sp.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie_thump.rs |
+| zombie.characters.IsoZombie | 44 / 259 | crates/zomboid-engine/src/zombie/audio/zombie_sounds.rs, crates/zomboid-engine/src/zombie/characters/catalog.rs, crates/zomboid-engine/src/zombie/characters/iso_player_combat.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie_eat.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie_hit.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie_sense.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie_sp.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie_thump.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie_vehicle.rs |
 | zombie.characters.MPDebugAI | 0 / 3 | crates/zomboid-engine/src/zombie/characters/catalog.rs |
 | zombie.characters.Moodles.Moodle | 1 / 10 | crates/zomboid-engine/src/zombie/characters/catalog.rs, crates/zomboid-engine/src/zombie/characters/moodles/moodle.rs |
 | zombie.characters.Moodles.MoodleStat | 0 / 12 | crates/zomboid-engine/src/zombie/characters/catalog.rs, crates/zomboid-engine/src/zombie/characters/moodles/moodle_stat.rs |
@@ -623,7 +623,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.characters.animals.pathfind.LowLevelAStar | 0 / 22 | crates/zomboid-engine/src/zombie/characters/catalog.rs |
 | zombie.characters.animals.pathfind.LowLevelGoalNode | 0 / 1 | crates/zomboid-engine/src/zombie/characters/catalog.rs |
 | zombie.characters.animals.pathfind.LowLevelSearchNode | 0 / 14 | crates/zomboid-engine/src/zombie/characters/catalog.rs |
-| zombie.characters.animals.pathfind.Mesh | 0 / 23 | crates/zomboid-engine/src/zombie/characters/catalog.rs |
+| zombie.characters.animals.pathfind.Mesh | 0 / 23 | crates/zomboid-engine/src/zombie/characters/catalog.rs, crates/zomboid-engine/src/zombie/world_map/symbols/world_map_base_symbol.rs |
 | zombie.characters.animals.pathfind.MeshList | 0 / 5 | crates/zomboid-engine/src/zombie/characters/catalog.rs |
 | zombie.characters.animals.pathfind.MeshWanderer | 0 / 2 | crates/zomboid-engine/src/zombie/characters/catalog.rs |
 | zombie.characters.animals.pathfind.NestedPath | 0 / 8 | crates/zomboid-engine/src/zombie/characters/catalog.rs |
@@ -633,7 +633,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.characters.animals.pathfind.Orientation | 0 / 3 | crates/zomboid-engine/src/zombie/characters/catalog.rs |
 | zombie.characters.animals.pathfind.RobustLineIntersector | 0 / 2 | crates/zomboid-engine/src/zombie/characters/catalog.rs |
 | zombie.characters.component.AIComponent | 1 / 5 | crates/zomboid-engine/src/zombie/characters/catalog.rs |
-| zombie.characters.component.CharacterInputComponent | 5 / 100 | crates/zomboid-engine/src/zombie/characters/catalog.rs, crates/zomboid-engine/src/zombie/characters/character_input.rs, crates/zomboid-engine/src/zombie/characters/player_runtime.rs |
+| zombie.characters.component.CharacterInputComponent | 6 / 100 | crates/zomboid-engine/src/zombie/characters/catalog.rs, crates/zomboid-engine/src/zombie/characters/character_input.rs, crates/zomboid-engine/src/zombie/characters/player_runtime.rs, crates/zomboid-engine/src/zombie/lua/vehicles/player.rs |
 | zombie.characters.component.FrameKeeperComponent | 0 / 2 | crates/zomboid-engine/src/zombie/characters/catalog.rs |
 | zombie.characters.component.NetworkComponent | 0 / 3 | crates/zomboid-engine/src/zombie/characters/catalog.rs |
 | zombie.characters.component.NetworkPlayerComponent | 0 / 5 | crates/zomboid-engine/src/zombie/characters/catalog.rs |
@@ -755,9 +755,9 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.commands.serverCommands.WorldGeneratorCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
 | zombie.config.ArrayConfigOption | 0 / 22 | crates/zomboid-engine/src/zombie/core/core_options.rs |
 | zombie.config.BooleanConfigOption | 2 / 14 | crates/zomboid-engine/src/zombie/core/core_options.rs, crates/zomboid-engine/src/zombie/sandbox_options.rs |
-| zombie.config.ConfigFile | 4 / 7 | crates/zomboid-engine/src/zombie/config/config_file.rs, crates/zomboid-engine/src/zombie/core/core_options.rs |
+| zombie.config.ConfigFile | 4 / 7 | crates/zomboid-engine/src/zombie/config/config_file.rs, crates/zomboid-engine/src/zombie/core/core_options.rs, crates/zomboid-engine/src/zombie/world_map/world_map_settings.rs |
 | zombie.config.ConfigOption | 1 / 5 | crates/zomboid-engine/src/zombie/config/config_file.rs, crates/zomboid-engine/src/zombie/core/core_options.rs |
-| zombie.config.DoubleConfigOption | 2 / 17 | crates/zomboid-engine/src/zombie/core/core_options.rs, crates/zomboid-engine/src/zombie/sandbox_options.rs |
+| zombie.config.DoubleConfigOption | 2 / 17 | crates/zomboid-engine/src/zombie/core/core_options.rs, crates/zomboid-engine/src/zombie/sandbox_options.rs, crates/zomboid-engine/src/zombie/world_map/world_map_settings.rs |
 | zombie.config.IntegerConfigOption | 2 / 16 | crates/zomboid-engine/src/zombie/core/core_options.rs, crates/zomboid-engine/src/zombie/sandbox_options.rs |
 | zombie.config.StringConfigOption | 3 / 17 | crates/zomboid-engine/src/zombie/config/config_file.rs, crates/zomboid-engine/src/zombie/core/core_options.rs |
 | zombie.core.Action | 0 / 9 | crates/zomboid-engine/src/zombie/core/catalog.rs |
@@ -768,7 +768,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.core.Color | 9 / 58 | crates/zomboid-engine/src/zombie/core/catalog.rs, crates/zomboid-engine/src/zombie/core/color.rs, crates/zomboid-engine/src/zombie/core/colors.rs, crates/zomboid-engine/src/zombie/iso/weather/climate_color_info.rs, crates/zomboid-engine/src/zombie/lua/exposed_boot.rs, crates/zomboid-engine/src/zombie/lua/inventory_ui.rs, crates/zomboid-engine/src/zombie/ui/moodles_ui.rs |
 | zombie.core.ColorMixer | 0 / 7 | crates/zomboid-engine/src/zombie/core/catalog.rs |
 | zombie.core.Colors | 18 / 33 | crates/zomboid-engine/src/bin/pz-dump/cases/xui.rs, crates/zomboid-engine/src/zombie/core/catalog.rs, crates/zomboid-engine/src/zombie/core/colors.rs, crates/zomboid-engine/src/zombie/lua/exposed_colors.rs, crates/zomboid-engine/src/zombie/lua/exposed_methods.rs, crates/zomboid-engine/src/zombie/lua/exposed_table.rs, crates/zomboid-engine/src/zombie/scripting/script_manager.rs, crates/zomboid-engine/src/zombie/scripting/ui/xui_lua_style.rs |
-| zombie.core.Core | 29 / 508 | crates/zomboid-engine/src/zombie/core/catalog.rs, crates/zomboid-engine/src/zombie/core/core.rs, crates/zomboid-engine/src/zombie/core/core_options.rs, crates/zomboid-engine/src/zombie/core/core_options_table.rs, crates/zomboid-engine/src/zombie/core/display_mode.rs, crates/zomboid-engine/src/zombie/core/frame_buffers.rs, crates/zomboid-engine/src/zombie/core/game_version.rs, crates/zomboid-engine/src/zombie/core/mod.rs, crates/zomboid-engine/src/zombie/game_states/main_screen_state.rs, crates/zomboid-engine/src/zombie/lua/exposed_boot.rs, crates/zomboid-engine/src/zombie/lua/exposed_core.rs, crates/zomboid-engine/src/zombie/lua/exposed_methods.rs, crates/zomboid-engine/src/zombie/lua/inventory_ui.rs, crates/zomboid-engine/src/zombie/lua/loading_host.rs, crates/zomboid-engine/src/zombie/lua/new_game_player.rs, crates/zomboid-engine/src/zombie/lua/world_init_host.rs, crates/zomboid-engine/src/zombie/zomboid_file_system.rs |
+| zombie.core.Core | 30 / 508 | crates/zomboid-engine/src/zombie/core/catalog.rs, crates/zomboid-engine/src/zombie/core/core.rs, crates/zomboid-engine/src/zombie/core/core_options.rs, crates/zomboid-engine/src/zombie/core/core_options_table.rs, crates/zomboid-engine/src/zombie/core/display_mode.rs, crates/zomboid-engine/src/zombie/core/frame_buffers.rs, crates/zomboid-engine/src/zombie/core/game_version.rs, crates/zomboid-engine/src/zombie/core/mod.rs, crates/zomboid-engine/src/zombie/game_states/main_screen_state.rs, crates/zomboid-engine/src/zombie/lua/exposed_boot.rs, crates/zomboid-engine/src/zombie/lua/exposed_core.rs, crates/zomboid-engine/src/zombie/lua/exposed_map_windows.rs, crates/zomboid-engine/src/zombie/lua/exposed_methods.rs, crates/zomboid-engine/src/zombie/lua/inventory_ui.rs, crates/zomboid-engine/src/zombie/lua/loading_host.rs, crates/zomboid-engine/src/zombie/lua/new_game_player.rs, crates/zomboid-engine/src/zombie/lua/world_init_host.rs, crates/zomboid-engine/src/zombie/zomboid_file_system.rs |
 | zombie.core.CreditsName | 2 / 3 | crates/zomboid-engine/src/zombie/core/catalog.rs, crates/zomboid-engine/src/zombie/core/credits_name.rs |
 | zombie.core.CreditsRole | 4 / 5 | crates/zomboid-engine/src/zombie/core/catalog.rs, crates/zomboid-engine/src/zombie/core/credits_role.rs, crates/zomboid-engine/src/zombie/lua/exposed_table.rs |
 | zombie.core.CreditsRoleGroup | 3 / 5 | crates/zomboid-engine/src/zombie/core/catalog.rs, crates/zomboid-engine/src/zombie/core/credits_role_group.rs, crates/zomboid-engine/src/zombie/lua/exposed_credits.rs |
@@ -821,7 +821,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.core.bucket.Bucket | 0 / 8 | crates/zomboid-engine/src/zombie/core/catalog.rs |
 | zombie.core.bucket.BucketManager | 0 / 2 | crates/zomboid-engine/src/zombie/core/catalog.rs |
 | zombie.core.collision.Polygon | 0 / 4 | crates/zomboid-engine/src/zombie/core/catalog.rs |
-| zombie.core.fonts.AngelCodeFont | 12 / 23 | crates/zomboid-engine/src/zombie/core/catalog.rs, crates/zomboid-engine/src/zombie/core/fonts/angel_code_font.rs, crates/zomboid-engine/src/zombie/lua/exposed_game.rs |
+| zombie.core.fonts.AngelCodeFont | 12 / 23 | crates/zomboid-engine/src/zombie/core/catalog.rs, crates/zomboid-engine/src/zombie/core/fonts/angel_code_font.rs, crates/zomboid-engine/src/zombie/lua/exposed_game.rs, crates/zomboid-engine/src/zombie/world_map/ui_world_map_draw.rs |
 | zombie.core.fonts.Font | 0 / 0 | crates/zomboid-engine/src/zombie/core/catalog.rs |
 | zombie.core.input.Input | 3 / 25 | crates/zomboid-engine/src/zombie/core/catalog.rs, crates/zomboid-engine/src/zombie/core/input/input.rs |
 | zombie.core.logger.ExceptionLogger | 1 / 3 | crates/zomboid-engine/src/zombie/core/catalog.rs, crates/zomboid-engine/src/zombie/lua/exposer.rs |
@@ -831,7 +831,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.core.logger.ZLogger | 0 / 9 | crates/zomboid-engine/src/zombie/core/catalog.rs |
 | zombie.core.logger.ZipLogs | 0 / 16 | crates/zomboid-engine/src/zombie/core/catalog.rs |
 | zombie.core.math.IInterpolator | 0 / 0 | crates/zomboid-engine/src/zombie/core/catalog.rs, crates/zomboid-engine/src/zombie/core/math/i_interpolator.rs |
-| zombie.core.math.PZMath | 27 / 68 | crates/zomboid-engine/src/zombie/audio/footstep.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie_sp.rs, crates/zomboid-engine/src/zombie/core/catalog.rs, crates/zomboid-engine/src/zombie/core/math/pz_math.rs, crates/zomboid-engine/src/zombie/core/skinnedmodel/animation/animation_player.rs, crates/zomboid-engine/src/zombie/core/textures/nine_patch_texture.rs, crates/zomboid-engine/src/zombie/core/textures/texture.rs, crates/zomboid-engine/src/zombie/iso/player_camera.rs, crates/zomboid-engine/src/zombie/lua/exposed_boot.rs, crates/zomboid-engine/src/zombie/lua/exposed_table.rs, crates/zomboid-engine/src/zombie/lua/fluid_container.rs |
+| zombie.core.math.PZMath | 32 / 68 | crates/zomboid-engine/src/zombie/audio/footstep.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie_sp.rs, crates/zomboid-engine/src/zombie/core/catalog.rs, crates/zomboid-engine/src/zombie/core/math/pz_math.rs, crates/zomboid-engine/src/zombie/core/skinnedmodel/animation/animation_player.rs, crates/zomboid-engine/src/zombie/core/textures/nine_patch_texture.rs, crates/zomboid-engine/src/zombie/core/textures/texture.rs, crates/zomboid-engine/src/zombie/iso/player_camera.rs, crates/zomboid-engine/src/zombie/lua/exposed_boot.rs, crates/zomboid-engine/src/zombie/lua/exposed_table.rs, crates/zomboid-engine/src/zombie/lua/fluid_container.rs, crates/zomboid-engine/src/zombie/lua/vehicles/geometry.rs, crates/zomboid-engine/src/zombie/pathfind/collide_with_obstacles.rs, crates/zomboid-engine/src/zombie/world_map/streets/street_points.rs |
 | zombie.core.math.VectorUtil | 0 / 2 | crates/zomboid-engine/src/zombie/core/catalog.rs |
 | zombie.core.math.interpolators.LerpEaseInQuad | 0 / 1 | crates/zomboid-engine/src/zombie/core/catalog.rs, crates/zomboid-engine/src/zombie/core/math/interpolators/mod.rs |
 | zombie.core.math.interpolators.LerpEaseOutInQuad | 0 / 1 | crates/zomboid-engine/src/zombie/core/catalog.rs, crates/zomboid-engine/src/zombie/core/math/interpolators/mod.rs |
@@ -867,12 +867,12 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.core.opengl.SharedVertexBufferObjects | 0 / 4 | crates/zomboid-engine/src/zombie/core/catalog.rs |
 | zombie.core.opengl.SmartShader | 0 / 8 | crates/zomboid-engine/src/zombie/core/catalog.rs |
 | zombie.core.opengl.VBOLinesShader | 0 / 2 | crates/zomboid-engine/src/zombie/core/catalog.rs |
-| zombie.core.opengl.VBORenderer | 0 / 69 | crates/zomboid-engine/src/zombie/core/catalog.rs |
+| zombie.core.opengl.VBORenderer | 16 / 69 | crates/zomboid-engine/src/zombie/core/catalog.rs, crates/zomboid-engine/src/zombie/core/opengl/vbo_renderer.rs, crates/zomboid-engine/src/zombie/world_map/map_features.rs |
 | zombie.core.opengl.VBORendererCommands | 0 / 26 | crates/zomboid-engine/src/zombie/core/catalog.rs |
 | zombie.core.physics.BallisticsController | 1 / 50 | crates/zomboid-engine/src/zombie/core/catalog.rs |
 | zombie.core.physics.BallisticsTarget | 0 / 22 | crates/zomboid-engine/src/zombie/core/catalog.rs |
-| zombie.core.physics.Bullet | 0 / 23 | crates/zomboid-engine/src/zombie/core/catalog.rs |
-| zombie.core.physics.CarController | 1 / 38 | crates/zomboid-engine/src/zombie/core/catalog.rs |
+| zombie.core.physics.Bullet | 2 / 23 | crates/zomboid-engine/src/native/bullet_bridge.rs, crates/zomboid-engine/src/zombie/core/catalog.rs, crates/zomboid-engine/src/zombie/lua/vehicles/world_simulation.rs |
+| zombie.core.physics.CarController | 16 / 38 | crates/zomboid-engine/src/zombie/core/catalog.rs, crates/zomboid-engine/src/zombie/lua/vehicles/car_controller.rs, crates/zomboid-engine/src/zombie/lua/vehicles/vehicle.rs |
 | zombie.core.physics.FileTask_LoadPhysicsShape | 0 / 10 | crates/zomboid-engine/src/zombie/core/catalog.rs |
 | zombie.core.physics.PhysicsDebugRenderer | 1 / 15 | crates/zomboid-engine/src/zombie/core/catalog.rs |
 | zombie.core.physics.PhysicsShape | 0 / 6 | crates/zomboid-engine/src/zombie/core/catalog.rs |
@@ -883,8 +883,8 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.core.physics.RagdollJoint | 0 / 0 | crates/zomboid-engine/src/zombie/core/catalog.rs |
 | zombie.core.physics.RagdollSettingsManager | 1 / 38 | crates/zomboid-engine/src/zombie/core/catalog.rs |
 | zombie.core.physics.RagdollStateData | 0 / 2 | crates/zomboid-engine/src/zombie/core/catalog.rs |
-| zombie.core.physics.Transform | 0 / 11 | crates/zomboid-engine/src/zombie/core/catalog.rs |
-| zombie.core.physics.WorldSimulation | 1 / 15 | crates/zomboid-engine/src/zombie/core/catalog.rs |
+| zombie.core.physics.Transform | 4 / 11 | crates/zomboid-engine/src/zombie/core/catalog.rs, crates/zomboid-engine/src/zombie/core/physics/transform.rs |
+| zombie.core.physics.WorldSimulation | 3 / 15 | crates/zomboid-engine/src/zombie/core/catalog.rs, crates/zomboid-engine/src/zombie/lua/vehicles/host.rs, crates/zomboid-engine/src/zombie/lua/vehicles/mod.rs, crates/zomboid-engine/src/zombie/lua/vehicles/world_simulation.rs |
 | zombie.core.profiling.AbstractPerformanceProfileProbe | 0 / 7 | crates/zomboid-engine/src/zombie/core/catalog.rs |
 | zombie.core.profiling.IPerformanceProbe | 0 / 1 | crates/zomboid-engine/src/zombie/core/catalog.rs |
 | zombie.core.profiling.PerformanceProfileFrameProbe | 0 / 3 | crates/zomboid-engine/src/zombie/core/catalog.rs |
@@ -910,7 +910,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.core.raknet.VoiceManagerData | 0 / 6 | crates/zomboid-engine/src/zombie/core/catalog.rs |
 | zombie.core.raknet.VoiceTest | 0 / 8 | crates/zomboid-engine/src/zombie/core/catalog.rs |
 | zombie.core.random.PZSeedGenerator | 0 / 1 | crates/zomboid-engine/src/zombie/core/catalog.rs |
-| zombie.core.random.Rand | 1 / 5 | crates/zomboid-engine/src/zombie/core/catalog.rs, crates/zomboid-engine/src/zombie/core/random/rand_abstract.rs |
+| zombie.core.random.Rand | 2 / 5 | crates/zomboid-engine/src/zombie/core/catalog.rs, crates/zomboid-engine/src/zombie/core/random/rand_abstract.rs, crates/zomboid-engine/src/zombie/lua/vehicles/engine.rs |
 | zombie.core.random.RandAbstract | 1 / 3 | crates/zomboid-content/src/rng.rs, crates/zomboid-engine/src/zombie/core/catalog.rs, crates/zomboid-engine/src/zombie/core/random/rand_abstract.rs, crates/zomboid-engine/src/zombie/inventory/inventory_item_factory.rs |
 | zombie.core.random.RandInterface | 1 / 2 | crates/zomboid-engine/src/zombie/core/catalog.rs, crates/zomboid-engine/src/zombie/core/random/rand_abstract.rs |
 | zombie.core.random.RandLocation | 0 / 1 | crates/zomboid-engine/src/zombie/core/catalog.rs |
@@ -935,7 +935,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.core.skinnedmodel.Matrix4 | 0 / 13 | crates/zomboid-engine/src/zombie/core/catalog.rs |
 | zombie.core.skinnedmodel.ModelCamera | 0 / 2 | crates/zomboid-engine/src/zombie/core/catalog.rs |
 | zombie.core.skinnedmodel.ModelCameraRenderData | 1 / 4 | crates/zomboid-engine/src/zombie/core/catalog.rs |
-| zombie.core.skinnedmodel.ModelManager | 2 / 81 | crates/zomboid-engine/src/zombie/core/catalog.rs, crates/zomboid-engine/src/zombie/lua/timed_action.rs |
+| zombie.core.skinnedmodel.ModelManager | 4 / 81 | crates/zomboid-engine/src/bin/pz-dump/cases/itemmodel.rs, crates/zomboid-engine/src/zombie/core/catalog.rs, crates/zomboid-engine/src/zombie/lua/timed_action.rs, crates/zomboid-engine/src/zombie/lua/vehicles/draw.rs |
 | zombie.core.skinnedmodel.Texture.Texture2D | 0 / 5 | crates/zomboid-engine/src/zombie/core/catalog.rs |
 | zombie.core.skinnedmodel.Vector3 | 0 / 14 | crates/zomboid-engine/src/zombie/core/catalog.rs |
 | zombie.core.skinnedmodel.Vector4 | 0 / 2 | crates/zomboid-engine/src/zombie/core/catalog.rs |
@@ -1056,7 +1056,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.core.skinnedmodel.model.HeightTerrain | 1 / 7 | crates/zomboid-engine/src/zombie/core/catalog.rs |
 | zombie.core.skinnedmodel.model.IsoObjectAnimations | 1 / 17 | crates/zomboid-engine/src/zombie/core/catalog.rs |
 | zombie.core.skinnedmodel.model.IsoObjectModelDrawer | 1 / 14 | crates/zomboid-engine/src/zombie/core/catalog.rs |
-| zombie.core.skinnedmodel.model.ItemModelRenderer | 0 / 14 | crates/zomboid-engine/src/zombie/core/catalog.rs |
+| zombie.core.skinnedmodel.model.ItemModelRenderer | 0 / 14 | crates/zomboid-engine/src/zombie/core/catalog.rs, crates/zomboid-engine/src/zombie/core/skinnedmodel/model/item_model_renderer.rs |
 | zombie.core.skinnedmodel.model.MeshAssetManager | 0 / 8 | crates/zomboid-engine/src/zombie/core/catalog.rs |
 | zombie.core.skinnedmodel.model.Model | 0 / 24 | crates/zomboid-engine/src/zombie/core/catalog.rs |
 | zombie.core.skinnedmodel.model.ModelAssetManager | 0 / 3 | crates/zomboid-engine/src/zombie/core/catalog.rs |
@@ -1123,17 +1123,17 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.core.skinnedmodel.visual.AlternateModelName | 0 / 0 | crates/zomboid-engine/src/zombie/core/catalog.rs |
 | zombie.core.skinnedmodel.visual.AnimalVisual | 2 / 16 | crates/zomboid-engine/src/zombie/core/catalog.rs |
 | zombie.core.skinnedmodel.visual.BaseVisual | 0 / 0 | crates/zomboid-engine/src/zombie/core/catalog.rs |
-| zombie.core.skinnedmodel.visual.HumanVisual | 14 / 63 | crates/zomboid-client/src/desktop_zombies.rs, crates/zomboid-engine/src/zombie/core/catalog.rs, crates/zomboid-engine/src/zombie/core/skinnedmodel/visual/human_visual.rs, crates/zomboid-engine/src/zombie/lua/exposed_table.rs, crates/zomboid-engine/src/zombie/lua/world_object.rs |
+| zombie.core.skinnedmodel.visual.HumanVisual | 15 / 63 | crates/zomboid-client/src/desktop_zombies.rs, crates/zomboid-engine/src/zombie/core/catalog.rs, crates/zomboid-engine/src/zombie/core/skinnedmodel/visual/human_visual.rs, crates/zomboid-engine/src/zombie/lua/exposed_table.rs, crates/zomboid-engine/src/zombie/lua/exposed_window_methods.rs, crates/zomboid-engine/src/zombie/lua/world_object.rs |
 | zombie.core.skinnedmodel.visual.IAnimalVisual | 0 / 0 | crates/zomboid-engine/src/zombie/core/catalog.rs |
 | zombie.core.skinnedmodel.visual.IHumanVisual | 0 / 0 | crates/zomboid-engine/src/zombie/core/catalog.rs |
-| zombie.core.skinnedmodel.visual.ItemVisual | 2 / 54 | crates/zomboid-engine/src/zombie/core/catalog.rs, crates/zomboid-engine/src/zombie/core/skinnedmodel/visual/item_visual.rs, crates/zomboid-engine/src/zombie/inventory/runtime/visual.rs |
+| zombie.core.skinnedmodel.visual.ItemVisual | 2 / 54 | crates/zomboid-engine/src/zombie/core/catalog.rs, crates/zomboid-engine/src/zombie/core/skinnedmodel/visual/item_visual.rs, crates/zomboid-engine/src/zombie/inventory/runtime/visual.rs, crates/zomboid-engine/src/zombie/lua/item_garment.rs |
 | zombie.core.skinnedmodel.visual.ItemVisuals | 2 / 6 | crates/zomboid-engine/src/zombie/core/catalog.rs |
-| zombie.core.sprite.GenericSpriteRenderState | 14 / 76 | crates/zomboid-engine/src/zombie/core/catalog.rs, crates/zomboid-engine/src/zombie/core/sprite_renderer.rs |
+| zombie.core.sprite.GenericSpriteRenderState | 15 / 76 | crates/zomboid-engine/src/zombie/core/catalog.rs, crates/zomboid-engine/src/zombie/core/sprite_renderer.rs |
 | zombie.core.sprite.RenderStateSlot | 0 / 3 | crates/zomboid-engine/src/zombie/core/catalog.rs |
 | zombie.core.sprite.SpriteRenderState | 2 / 7 | crates/zomboid-engine/src/zombie/core/catalog.rs, crates/zomboid-engine/src/zombie/core/sprite_renderer.rs |
 | zombie.core.sprite.SpriteRenderStateUI | 0 / 2 | crates/zomboid-engine/src/zombie/core/catalog.rs |
 | zombie.core.sprite.SpriteRendererStates | 0 / 12 | crates/zomboid-engine/src/zombie/core/catalog.rs |
-| zombie.core.stash.Stash | 1 / 7 | crates/zomboid-engine/src/zombie/core/catalog.rs, crates/zomboid-engine/src/zombie/core/stash/stash.rs |
+| zombie.core.stash.Stash | 2 / 7 | crates/zomboid-engine/src/zombie/core/catalog.rs, crates/zomboid-engine/src/zombie/core/stash/stash.rs, crates/zomboid-engine/src/zombie/lua/exposed_map_symbols.rs |
 | zombie.core.stash.StashAnnotation | 1 / 1 | crates/zomboid-engine/src/zombie/core/catalog.rs, crates/zomboid-engine/src/zombie/core/stash/stash.rs |
 | zombie.core.stash.StashBuilding | 0 / 2 | crates/zomboid-engine/src/zombie/core/catalog.rs, crates/zomboid-engine/src/zombie/core/stash/stash_system.rs |
 | zombie.core.stash.StashContainer | 0 / 1 | crates/zomboid-engine/src/zombie/core/catalog.rs, crates/zomboid-engine/src/zombie/core/stash/stash.rs |
@@ -1214,6 +1214,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.debug.DebugLog | 3 / 57 | crates/zomboid-engine/src/zombie/game_states/main_screen_state.rs, crates/zomboid-engine/src/zombie/iso/world_streamer.rs |
 | zombie.debug.DebugLogStream | 4 / 42 | crates/zomboid-engine/src/zombie/game_states/main_screen_state.rs |
 | zombie.debug.DebugType | 0 / 31 | crates/zomboid-engine/src/zombie/game_states/main_screen_state.rs |
+| zombie.debug.LineDrawer | 1 / 24 | crates/zomboid-engine/src/zombie/lua/placement.rs |
 | zombie.debug.LogSeverity | 0 / 4 | crates/zomboid-engine/src/zombie/game_states/main_screen_state.rs |
 | zombie.entity.CFlags | 0 / 0 | crates/zomboid-engine/src/zombie/entity/catalog.rs |
 | zombie.entity.Component | 0 / 34 | crates/zomboid-engine/src/zombie/entity/catalog.rs |
@@ -1231,7 +1232,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.entity.EntityDebugger | 0 / 13 | crates/zomboid-engine/src/zombie/entity/catalog.rs |
 | zombie.entity.EntitySimulation | 0 / 7 | crates/zomboid-engine/src/zombie/entity/catalog.rs |
 | zombie.entity.Family | 0 / 13 | crates/zomboid-engine/src/zombie/entity/catalog.rs |
-| zombie.entity.GameEntity | 2 / 66 | crates/zomboid-engine/src/zombie/entity/catalog.rs, crates/zomboid-engine/src/zombie/inventory/inventory_item.rs, crates/zomboid-engine/src/zombie/iso/chunk_save.rs, crates/zomboid-engine/src/zombie/iso/chunk_save_writer.rs |
+| zombie.entity.GameEntity | 2 / 66 | crates/zomboid-engine/src/zombie/entity/catalog.rs, crates/zomboid-engine/src/zombie/inventory/inventory_item.rs, crates/zomboid-engine/src/zombie/iso/chunk_save.rs, crates/zomboid-engine/src/zombie/iso/chunk_save_writer.rs, crates/zomboid-engine/src/zombie/vehicles/vehicle_save.rs |
 | zombie.entity.GameEntityException | 0 / 1 | crates/zomboid-engine/src/zombie/entity/catalog.rs |
 | zombie.entity.GameEntityFactory | 1 / 15 | crates/zomboid-engine/src/zombie/entity/catalog.rs, crates/zomboid-engine/src/zombie/inventory/runtime/components.rs, crates/zomboid-engine/src/zombie/lua/crafting/build.rs |
 | zombie.entity.GameEntityManager | 4 / 20 | crates/zomboid-engine/src/zombie/entity/catalog.rs, crates/zomboid-engine/src/zombie/entity/game_entity_manager.rs, crates/zomboid-engine/src/zombie/lua/world_systems.rs |
@@ -1258,7 +1259,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.entity.components.build.BuildLogic | 0 / 26 | crates/zomboid-engine/src/zombie/entity/catalog.rs |
 | zombie.entity.components.combat.Durability | 3 / 12 | crates/zomboid-engine/src/zombie/entity/catalog.rs, crates/zomboid-engine/src/zombie/inventory/runtime/components.rs, crates/zomboid-engine/src/zombie/lua/item_tooltip.rs |
 | zombie.entity.components.combat.DurabilityScript | 0 / 6 | crates/zomboid-engine/src/zombie/entity/catalog.rs, crates/zomboid-engine/src/zombie/scripting/item.rs |
-| zombie.entity.components.contextmenuconfig.ContextMenuConfig | 0 / 6 | crates/zomboid-engine/src/zombie/entity/catalog.rs |
+| zombie.entity.components.contextmenuconfig.ContextMenuConfig | 0 / 6 | crates/zomboid-engine/src/zombie/entity/catalog.rs, crates/zomboid-engine/src/zombie/lua/item_menu.rs |
 | zombie.entity.components.crafting.BaseCraftingLogic | 0 / 81 | crates/zomboid-engine/src/zombie/entity/catalog.rs, crates/zomboid-engine/src/zombie/lua/crafting/logic.rs |
 | zombie.entity.components.crafting.CraftBench | 0 / 14 | crates/zomboid-engine/src/zombie/entity/catalog.rs |
 | zombie.entity.components.crafting.CraftLogic | 0 / 70 | crates/zomboid-engine/src/zombie/entity/catalog.rs |
@@ -1416,39 +1417,40 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.input.JoypadAxis2d | 3 / 7 | crates/zomboid-engine/src/zombie/input/joypad_axis2d.rs, crates/zomboid-engine/src/zombie/lua/exposed_client.rs |
 | zombie.input.JoypadButton | 3 / 7 | crates/zomboid-engine/src/zombie/input/joypad_button.rs, crates/zomboid-engine/src/zombie/lua/exposed_client.rs |
 | zombie.input.JoypadManager | 2 / 104 | crates/zomboid-engine/src/zombie/core/core_options.rs, crates/zomboid-engine/src/zombie/lua/exposed_client.rs |
-| zombie.input.Mouse | 1 / 34 | crates/zomboid-engine/src/zombie/input/mouse.rs, crates/zomboid-engine/src/zombie/iso/fbo_render_chunk/fbo_render_cutaways.rs, crates/zomboid-engine/src/zombie/lua/exposed_methods.rs |
+| zombie.input.Mouse | 1 / 34 | crates/zomboid-engine/src/zombie/input/mouse.rs, crates/zomboid-engine/src/zombie/iso/fbo_render_chunk/fbo_render_cutaways.rs, crates/zomboid-engine/src/zombie/lua/exposed_methods.rs, crates/zomboid-engine/src/zombie/lua/ui_runtime.rs |
 | zombie.inventory.CompressIdenticalItems | 2 / 9 | crates/zomboid-engine/src/zombie/inventory/compress_identical_items.rs, crates/zomboid-engine/src/zombie/inventory/runtime/dress_up.rs, crates/zomboid-engine/src/zombie/inventory/runtime/save.rs |
-| zombie.inventory.InventoryItem | 25 / 623 | crates/zomboid-engine/src/zombie/inventory/inventory_item.rs, crates/zomboid-engine/src/zombie/inventory/item_picker_roll/world.rs, crates/zomboid-engine/src/zombie/inventory/runtime/item.rs, crates/zomboid-engine/src/zombie/inventory/runtime/save.rs, crates/zomboid-engine/src/zombie/inventory/runtime/world.rs, crates/zomboid-engine/src/zombie/lua/container_items.rs, crates/zomboid-engine/src/zombie/lua/eat.rs, crates/zomboid-engine/src/zombie/lua/exposed_inventory_item.rs, crates/zomboid-engine/src/zombie/lua/exposed_player.rs, crates/zomboid-engine/src/zombie/lua/inventory_timed.rs, crates/zomboid-engine/src/zombie/lua/inventory_ui.rs, crates/zomboid-engine/src/zombie/lua/item_on_create.rs, crates/zomboid-engine/src/zombie/lua/item_tooltip.rs, crates/zomboid-engine/src/zombie/lua/item_uses.rs, crates/zomboid-engine/src/zombie/lua/new_game_player.rs |
+| zombie.inventory.FixingManager | 4 / 6 | crates/zomboid-engine/src/zombie/lua/item_repair.rs, crates/zomboid-engine/src/zombie/scripting/objects/fixing.rs |
+| zombie.inventory.InventoryItem | 30 / 623 | crates/zomboid-engine/src/zombie/core/skinnedmodel/model/item_model_renderer.rs, crates/zomboid-engine/src/zombie/inventory/inventory_item.rs, crates/zomboid-engine/src/zombie/inventory/item_picker_roll/world.rs, crates/zomboid-engine/src/zombie/inventory/runtime/item.rs, crates/zomboid-engine/src/zombie/inventory/runtime/save.rs, crates/zomboid-engine/src/zombie/inventory/runtime/world.rs, crates/zomboid-engine/src/zombie/lua/appliances.rs, crates/zomboid-engine/src/zombie/lua/container_items.rs, crates/zomboid-engine/src/zombie/lua/evolved_recipe.rs, crates/zomboid-engine/src/zombie/lua/exposed_inventory_item.rs, crates/zomboid-engine/src/zombie/lua/exposed_player.rs, crates/zomboid-engine/src/zombie/lua/inventory_timed.rs, crates/zomboid-engine/src/zombie/lua/inventory_ui.rs, crates/zomboid-engine/src/zombie/lua/item_garment.rs, crates/zomboid-engine/src/zombie/lua/item_on_create.rs, crates/zomboid-engine/src/zombie/lua/item_tooltip.rs, crates/zomboid-engine/src/zombie/lua/item_uses.rs, crates/zomboid-engine/src/zombie/lua/new_game_player.rs, crates/zomboid-engine/src/zombie/lua/player_death.rs, crates/zomboid-engine/src/zombie/lua/vehicles/stats.rs |
 | zombie.inventory.InventoryItemFactory | 2 / 3 | crates/zomboid-engine/src/zombie/inventory/inventory_item.rs, crates/zomboid-engine/src/zombie/inventory/inventory_item_factory.rs, crates/zomboid-engine/src/zombie/inventory/runtime/world.rs, crates/zomboid-engine/src/zombie/lua/new_game_player.rs |
 | zombie.inventory.ItemConfigurator | 5 / 9 | crates/zomboid-engine/src/zombie/inventory/item_configurator.rs, crates/zomboid-engine/src/zombie/lua/world_init_host.rs |
-| zombie.inventory.ItemContainer | 24 / 308 | crates/zomboid-engine/src/zombie/audio/object_ambient_emitters.rs, crates/zomboid-engine/src/zombie/characters/iso_survivor.rs, crates/zomboid-engine/src/zombie/inventory/item_container.rs, crates/zomboid-engine/src/zombie/inventory/runtime/container.rs, crates/zomboid-engine/src/zombie/inventory/runtime/dress_up.rs, crates/zomboid-engine/src/zombie/inventory/runtime/save.rs, crates/zomboid-engine/src/zombie/lua/container_items.rs, crates/zomboid-engine/src/zombie/lua/container_search.rs, crates/zomboid-engine/src/zombie/lua/exposed_boot.rs, crates/zomboid-engine/src/zombie/lua/exposed_item_container.rs, crates/zomboid-engine/src/zombie/lua/exposed_player.rs, crates/zomboid-engine/src/zombie/lua/exposed_table.rs, crates/zomboid-engine/src/zombie/lua/inventory_timed.rs, crates/zomboid-engine/src/zombie/lua/item_place.rs, crates/zomboid-engine/src/zombie/lua/new_game_player.rs, crates/zomboid-engine/src/zombie/lua/object_power.rs, crates/zomboid-engine/src/zombie/lua/world_object.rs |
+| zombie.inventory.ItemContainer | 34 / 308 | crates/zomboid-engine/src/zombie/audio/object_ambient_emitters.rs, crates/zomboid-engine/src/zombie/characters/iso_survivor.rs, crates/zomboid-engine/src/zombie/inventory/item_container.rs, crates/zomboid-engine/src/zombie/inventory/runtime/container.rs, crates/zomboid-engine/src/zombie/inventory/runtime/dress_up.rs, crates/zomboid-engine/src/zombie/inventory/runtime/save.rs, crates/zomboid-engine/src/zombie/lua/appliances.rs, crates/zomboid-engine/src/zombie/lua/container_items.rs, crates/zomboid-engine/src/zombie/lua/container_search.rs, crates/zomboid-engine/src/zombie/lua/exposed_boot.rs, crates/zomboid-engine/src/zombie/lua/exposed_item_container.rs, crates/zomboid-engine/src/zombie/lua/exposed_player.rs, crates/zomboid-engine/src/zombie/lua/exposed_table.rs, crates/zomboid-engine/src/zombie/lua/inventory_timed.rs, crates/zomboid-engine/src/zombie/lua/item_place.rs, crates/zomboid-engine/src/zombie/lua/new_game_player.rs, crates/zomboid-engine/src/zombie/lua/object_power.rs, crates/zomboid-engine/src/zombie/lua/vehicles/exposed.rs, crates/zomboid-engine/src/zombie/lua/vehicles/keys.rs, crates/zomboid-engine/src/zombie/lua/vehicles/part.rs, crates/zomboid-engine/src/zombie/lua/world_object.rs |
 | zombie.inventory.ItemPickerJava | 2 / 53 | crates/zomboid-engine/src/zombie/inventory/item_picker_java.rs, crates/zomboid-engine/src/zombie/inventory/item_picker_roll.rs, crates/zomboid-engine/src/zombie/lua/exposed_world.rs, crates/zomboid-engine/src/zombie/lua/world_init_host.rs, crates/zomboid-engine/src/zombie/randomized_world/building_story.rs |
 | zombie.inventory.ItemUser | 4 / 4 | crates/zomboid-engine/src/zombie/lua/crafting/item_ops.rs |
 | zombie.inventory.types.AlarmClock | 5 / 32 | crates/zomboid-engine/src/zombie/inventory/runtime/alarm_clock.rs, crates/zomboid-engine/src/zombie/inventory/runtime/save.rs, crates/zomboid-engine/src/zombie/inventory/runtime/update.rs, crates/zomboid-engine/src/zombie/inventory/types/alarm_clock.rs, crates/zomboid-engine/src/zombie/lua/item_tooltip.rs |
 | zombie.inventory.types.AlarmClockClothing | 0 / 32 | crates/zomboid-engine/src/zombie/inventory/runtime/alarm_clock.rs |
-| zombie.inventory.types.Clothing | 5 / 115 | crates/zomboid-engine/src/zombie/inventory/runtime/clothing.rs, crates/zomboid-engine/src/zombie/inventory/runtime/save.rs, crates/zomboid-engine/src/zombie/inventory/types/clothing.rs, crates/zomboid-engine/src/zombie/lua/exposed_boot.rs, crates/zomboid-engine/src/zombie/lua/exposed_inventory_item.rs, crates/zomboid-engine/src/zombie/lua/item_tooltip.rs |
+| zombie.inventory.types.Clothing | 12 / 115 | crates/zomboid-engine/src/zombie/characters/clothing_wetness.rs, crates/zomboid-engine/src/zombie/inventory/runtime/clothing.rs, crates/zomboid-engine/src/zombie/inventory/runtime/save.rs, crates/zomboid-engine/src/zombie/inventory/types/clothing.rs, crates/zomboid-engine/src/zombie/lua/exposed_boot.rs, crates/zomboid-engine/src/zombie/lua/exposed_inventory_item.rs, crates/zomboid-engine/src/zombie/lua/item_garment.rs, crates/zomboid-engine/src/zombie/lua/item_tooltip.rs |
 | zombie.inventory.types.ComboItem | 0 / 1 | crates/zomboid-engine/src/zombie/inventory/runtime/item.rs |
 | zombie.inventory.types.DrainableComboItem | 1 / 49 | crates/zomboid-engine/src/zombie/inventory/runtime/item.rs, crates/zomboid-engine/src/zombie/lua/item_uses.rs |
-| zombie.inventory.types.Food | 12 / 183 | crates/zomboid-engine/src/zombie/inventory/runtime/food.rs, crates/zomboid-engine/src/zombie/inventory/runtime/item.rs, crates/zomboid-engine/src/zombie/inventory/runtime/save.rs, crates/zomboid-engine/src/zombie/inventory/types/food.rs, crates/zomboid-engine/src/zombie/lua/item_fields.rs, crates/zomboid-engine/src/zombie/lua/item_state.rs, crates/zomboid-engine/src/zombie/lua/item_tooltip.rs |
-| zombie.inventory.types.HandWeapon | 7 / 301 | crates/zomboid-engine/src/zombie/characters/iso_zombie_hit.rs, crates/zomboid-engine/src/zombie/characters/player_combat.rs, crates/zomboid-engine/src/zombie/inventory/runtime/hand_weapon.rs, crates/zomboid-engine/src/zombie/inventory/runtime/item.rs, crates/zomboid-engine/src/zombie/inventory/runtime/save.rs, crates/zomboid-engine/src/zombie/inventory/runtime/world.rs, crates/zomboid-engine/src/zombie/inventory/types/hand_weapon.rs, crates/zomboid-engine/src/zombie/lua/item_fields.rs, crates/zomboid-engine/src/zombie/lua/item_tooltip.rs |
+| zombie.inventory.types.Food | 25 / 183 | crates/zomboid-engine/src/zombie/inventory/runtime/food.rs, crates/zomboid-engine/src/zombie/inventory/runtime/item.rs, crates/zomboid-engine/src/zombie/inventory/runtime/save.rs, crates/zomboid-engine/src/zombie/inventory/types/food.rs, crates/zomboid-engine/src/zombie/lua/appliances.rs, crates/zomboid-engine/src/zombie/lua/item_fields.rs, crates/zomboid-engine/src/zombie/lua/item_state.rs, crates/zomboid-engine/src/zombie/lua/item_tooltip.rs |
+| zombie.inventory.types.HandWeapon | 12 / 301 | crates/zomboid-engine/src/zombie/characters/iso_zombie_hit.rs, crates/zomboid-engine/src/zombie/characters/player_combat.rs, crates/zomboid-engine/src/zombie/core/skinnedmodel/model/item_model_renderer.rs, crates/zomboid-engine/src/zombie/inventory/runtime/hand_weapon.rs, crates/zomboid-engine/src/zombie/inventory/runtime/item.rs, crates/zomboid-engine/src/zombie/inventory/runtime/save.rs, crates/zomboid-engine/src/zombie/inventory/runtime/world.rs, crates/zomboid-engine/src/zombie/inventory/types/hand_weapon.rs, crates/zomboid-engine/src/zombie/lua/container_search.rs, crates/zomboid-engine/src/zombie/lua/firearm.rs, crates/zomboid-engine/src/zombie/lua/item_fields.rs, crates/zomboid-engine/src/zombie/lua/item_tooltip.rs, crates/zomboid-engine/src/zombie/lua/item_weapon_parts.rs |
 | zombie.inventory.types.InventoryContainer | 3 / 34 | crates/zomboid-engine/src/zombie/inventory/inventory_item.rs, crates/zomboid-engine/src/zombie/inventory/types/mod.rs, crates/zomboid-engine/src/zombie/lua/item_tooltip.rs |
 | zombie.inventory.types.Key | 4 / 14 | crates/zomboid-engine/src/zombie/inventory/inventory_item.rs, crates/zomboid-engine/src/zombie/inventory/runtime/key.rs, crates/zomboid-engine/src/zombie/inventory/types/mod.rs, crates/zomboid-engine/src/zombie/lua/inventory_ui.rs |
 | zombie.inventory.types.KeyRing | 0 / 6 | crates/zomboid-engine/src/zombie/inventory/runtime/item.rs |
 | zombie.inventory.types.Literature | 4 / 47 | crates/zomboid-engine/src/zombie/inventory/runtime/item.rs, crates/zomboid-engine/src/zombie/inventory/runtime/save.rs, crates/zomboid-engine/src/zombie/inventory/types/literature.rs, crates/zomboid-engine/src/zombie/lua/item_fields.rs, crates/zomboid-engine/src/zombie/lua/item_tooltip.rs |
-| zombie.inventory.types.MapItem | 3 / 17 | crates/zomboid-engine/src/zombie/inventory/runtime/map_item.rs, crates/zomboid-engine/src/zombie/inventory/types/mod.rs, crates/zomboid-engine/src/zombie/world_map/symbols/world_map_symbols.rs |
-| zombie.inventory.types.Moveable | 4 / 32 | crates/zomboid-engine/src/zombie/inventory/inventory_item_factory.rs, crates/zomboid-engine/src/zombie/inventory/item_picker_roll/world.rs, crates/zomboid-engine/src/zombie/inventory/runtime/item.rs, crates/zomboid-engine/src/zombie/inventory/runtime/moveable.rs, crates/zomboid-engine/src/zombie/inventory/types/moveable.rs, crates/zomboid-engine/src/zombie/lua/exposed_inventory_item.rs |
+| zombie.inventory.types.MapItem | 6 / 17 | crates/zomboid-engine/src/zombie/inventory/runtime/map_item.rs, crates/zomboid-engine/src/zombie/inventory/types/mod.rs, crates/zomboid-engine/src/zombie/lua/exposed_map_symbols.rs, crates/zomboid-engine/src/zombie/world_map/symbols/world_map_symbols.rs |
+| zombie.inventory.types.Moveable | 4 / 32 | crates/zomboid-engine/src/zombie/inventory/inventory_item_factory.rs, crates/zomboid-engine/src/zombie/inventory/item_picker_roll/world.rs, crates/zomboid-engine/src/zombie/inventory/runtime/item.rs, crates/zomboid-engine/src/zombie/inventory/runtime/moveable.rs, crates/zomboid-engine/src/zombie/inventory/types/moveable.rs, crates/zomboid-engine/src/zombie/lua/exposed_inventory_item.rs, crates/zomboid-engine/src/zombie/lua/moveables.rs |
 | zombie.inventory.types.Radio | 2 / 28 | crates/zomboid-engine/src/zombie/inventory/runtime/item.rs, crates/zomboid-engine/src/zombie/inventory/runtime/radio.rs, crates/zomboid-engine/src/zombie/inventory/types/mod.rs |
-| zombie.inventory.types.WeaponPart | 1 / 51 | crates/zomboid-engine/src/zombie/inventory/runtime/hand_weapon.rs, crates/zomboid-engine/src/zombie/lua/item_tooltip.rs |
+| zombie.inventory.types.WeaponPart | 3 / 51 | crates/zomboid-engine/src/zombie/inventory/runtime/hand_weapon.rs, crates/zomboid-engine/src/zombie/lua/item_tooltip.rs, crates/zomboid-engine/src/zombie/lua/item_weapon_parts.rs |
 | zombie.inventory.types.WeaponType | 1 / 7 | crates/zomboid-engine/src/zombie/lua/timed_action.rs |
 | zombie.iso.Alarm | 4 / 6 | crates/zomboid-engine/src/zombie/audio/meta_sounds.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/meta_tracker.rs |
-| zombie.iso.BentFences | 8 / 35 | crates/zomboid-engine/src/zombie/iso/bent_fences.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs |
-| zombie.iso.BrokenFences | 5 / 22 | crates/zomboid-engine/src/zombie/iso/broken_fences.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/lua/world_init_host.rs |
+| zombie.iso.BentFences | 9 / 35 | crates/zomboid-engine/src/zombie/iso/bent_fences.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/lua/vehicles/object_hits.rs |
+| zombie.iso.BrokenFences | 11 / 22 | crates/zomboid-engine/src/zombie/iso/broken_fences.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/lua/vehicles/object_hits.rs, crates/zomboid-engine/src/zombie/lua/world_init_host.rs |
 | zombie.iso.BuildingDef | 18 / 67 | crates/zomboid-engine/src/zombie/iso/building_def.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/fbo_render_chunk/fbo_render_cutaways.rs, crates/zomboid-engine/src/zombie/randomized_world/building_story.rs |
 | zombie.iso.BuildingID | 5 / 5 | crates/zomboid-engine/src/zombie/iso/building_id.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.iso.CellLoader | 4 / 7 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/cell_loader.rs, crates/zomboid-engine/src/zombie/iso/iso_chunk_load.rs, crates/zomboid-engine/src/zombie/iso/iso_world.rs, crates/zomboid-engine/src/zombie/lua/world_init_host.rs, crates/zomboid-engine/tests/oracle_hashes.rs |
 | zombie.iso.ChunkSaveWorker | 0 / 12 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.iso.ContainerOverlays | 5 / 9 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/container_overlays.rs, crates/zomboid-engine/src/zombie/lua/container_follow.rs |
-| zombie.iso.CorpseCount | 0 / 12 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
+| zombie.iso.CorpseCount | 1 / 12 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-scene/src/scene/player_square.rs |
 | zombie.iso.DiamondMatrixIterator | 0 / 5 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.iso.FireShader | 0 / 3 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.iso.FishSchoolManager | 11 / 33 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/fish_school_manager.rs, crates/zomboid-lua/src/fishing.rs |
@@ -1463,16 +1465,16 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.iso.InstanceTracker | 9 / 10 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/instance_tracker.rs |
 | zombie.iso.IsoButcherHook | 2 / 23 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.iso.IsoCamera | 1 / 33 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/fbo_render_chunk/fbo_render_cutaways.rs |
-| zombie.iso.IsoCell | 13 / 182 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/fbo_render_chunk/fbo_render_cutaways.rs, crates/zomboid-engine/src/zombie/iso/iso_cell.rs, crates/zomboid-engine/src/zombie/iso/iso_chunk_map.rs, crates/zomboid-engine/src/zombie/iso/server_map.rs, crates/zomboid-engine/src/zombie/lua/building.rs, crates/zomboid-engine/src/zombie/lua/exposed_player.rs, crates/zomboid-engine/src/zombie/lua/world_init_host.rs, crates/zomboid-scene/src/scene.rs |
-| zombie.iso.IsoChunk | 36 / 191 | crates/zomboid-engine/src/bin/pz-dump/cases/chunkload.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/chunk_save.rs, crates/zomboid-engine/src/zombie/iso/chunk_save_writer.rs, crates/zomboid-engine/src/zombie/iso/do_load_gridsquare.rs, crates/zomboid-engine/src/zombie/iso/fbo_render_chunk/fbo_render_cutaways.rs, crates/zomboid-engine/src/zombie/iso/iso_chunk.rs, crates/zomboid-engine/src/zombie/iso/iso_chunk_load.rs, crates/zomboid-engine/src/zombie/iso/iso_chunk_map.rs, crates/zomboid-engine/src/zombie/iso/world_streamer.rs, crates/zomboid-engine/src/zombie/load_gridsquare_performance_workaround.rs, crates/zomboid-engine/src/zombie/lua/world_init_host.rs, crates/zomboid-engine/src/zombie/randomized_world/chunk_hooks.rs, crates/zomboid-engine/src/zombie/randomized_world/vehicle_story.rs, crates/zomboid-scene/src/scene.rs |
-| zombie.iso.IsoChunkLevel | 0 / 16 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
-| zombie.iso.IsoChunkMap | 14 / 55 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/fbo_render_chunk/fbo_render_cutaways.rs, crates/zomboid-engine/src/zombie/iso/iso_chunk_map.rs, crates/zomboid-engine/src/zombie/lua/world_init_host.rs, crates/zomboid-engine/tests/oracle_hashes.rs, crates/zomboid-scene/src/async_stream.rs |
+| zombie.iso.IsoCell | 14 / 182 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/fbo_render_chunk/fbo_render_cutaways.rs, crates/zomboid-engine/src/zombie/iso/iso_cell.rs, crates/zomboid-engine/src/zombie/iso/iso_chunk_map.rs, crates/zomboid-engine/src/zombie/iso/server_map.rs, crates/zomboid-engine/src/zombie/lua/building.rs, crates/zomboid-engine/src/zombie/lua/exposed_player.rs, crates/zomboid-engine/src/zombie/lua/vehicles/store.rs, crates/zomboid-engine/src/zombie/lua/vehicles/update.rs, crates/zomboid-engine/src/zombie/lua/world_init_host.rs, crates/zomboid-scene/src/scene.rs |
+| zombie.iso.IsoChunk | 52 / 191 | crates/zomboid-engine/src/bin/pz-dump/cases/chunkload.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/chunk_physics.rs, crates/zomboid-engine/src/zombie/iso/chunk_save.rs, crates/zomboid-engine/src/zombie/iso/chunk_save_writer.rs, crates/zomboid-engine/src/zombie/iso/do_load_gridsquare.rs, crates/zomboid-engine/src/zombie/iso/fbo_render_chunk/fbo_render_cutaways.rs, crates/zomboid-engine/src/zombie/iso/iso_chunk.rs, crates/zomboid-engine/src/zombie/iso/iso_chunk_add_vehicles.rs, crates/zomboid-engine/src/zombie/iso/iso_chunk_load.rs, crates/zomboid-engine/src/zombie/iso/iso_chunk_map.rs, crates/zomboid-engine/src/zombie/iso/world_streamer.rs, crates/zomboid-engine/src/zombie/load_gridsquare_performance_workaround.rs, crates/zomboid-engine/src/zombie/lua/vehicles/host.rs, crates/zomboid-engine/src/zombie/lua/world_init_host.rs, crates/zomboid-engine/src/zombie/randomized_world/chunk_hooks.rs, crates/zomboid-engine/src/zombie/randomized_world/vehicle_story.rs, crates/zomboid-scene/src/scene.rs |
+| zombie.iso.IsoChunkLevel | 2 / 16 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/rain_splash.rs |
+| zombie.iso.IsoChunkMap | 14 / 55 | crates/zomboid-client/src/desktop_vehicles.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/fbo_render_chunk/fbo_render_cutaways.rs, crates/zomboid-engine/src/zombie/iso/iso_chunk_map.rs, crates/zomboid-engine/src/zombie/lua/world_init_host.rs, crates/zomboid-engine/tests/oracle_hashes.rs, crates/zomboid-scene/src/async_stream.rs |
 | zombie.iso.IsoDepthHelper | 1 / 4 | crates/zomboid-client/src/world_depth.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.iso.IsoDirectionSet | 0 / 2 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.iso.IsoDirections | 17 / 19 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/iso_directions.rs, crates/zomboid-engine/src/zombie/iso/zones/vehicle_zone.rs, crates/zomboid-engine/src/zombie/lua/exposed_world.rs |
 | zombie.iso.IsoFloorBloodSplat | 2 / 3 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/chunk_save.rs |
 | zombie.iso.IsoGridOcclusionData | 2 / 7 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/fbo_render_chunk/fbo_render_cutaways.rs |
-| zombie.iso.IsoGridSquare | 118 / 585 | crates/zomboid-engine/src/zombie/audio/ambient_walls.rs, crates/zomboid-engine/src/zombie/audio/meta_sounds.rs, crates/zomboid-engine/src/zombie/audio/player_sounds.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie_thump.rs, crates/zomboid-engine/src/zombie/core/skinnedmodel/model/model_instance.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/chunk_save.rs, crates/zomboid-engine/src/zombie/iso/do_load_gridsquare.rs, crates/zomboid-engine/src/zombie/iso/fbo_render_chunk/fbo_render_cutaways.rs, crates/zomboid-engine/src/zombie/iso/iso_cell.rs, crates/zomboid-engine/src/zombie/iso/iso_grid_square.rs, crates/zomboid-engine/src/zombie/iso/iso_grid_square_cutaway.rs, crates/zomboid-engine/src/zombie/iso/lighting_jni.rs, crates/zomboid-engine/src/zombie/iso/lighting_lights.rs, crates/zomboid-engine/src/zombie/iso/objects/iso_world_inventory_object.rs, crates/zomboid-engine/src/zombie/iso/server_map.rs, crates/zomboid-engine/src/zombie/lua/building.rs, crates/zomboid-engine/src/zombie/lua/crafting/logic.rs, crates/zomboid-engine/src/zombie/lua/exposed_doors.rs, crates/zomboid-engine/src/zombie/lua/exposed_player.rs, crates/zomboid-engine/src/zombie/lua/floor_items.rs, crates/zomboid-engine/src/zombie/lua/transfer.rs, crates/zomboid-engine/src/zombie/lua/world_click.rs, crates/zomboid-engine/src/zombie/lua/world_init_host.rs, crates/zomboid-engine/src/zombie/lua/world_object.rs, crates/zomboid-engine/src/zombie/pathfind/path_map.rs, crates/zomboid-engine/src/zombie/pathfind/square_edges.rs, crates/zomboid-engine/src/zombie/randomized_world/building_story.rs, crates/zomboid-scene/src/cutaway_view.rs, crates/zomboid-scene/src/scene.rs, crates/zomboid-scene/src/sim.rs |
+| zombie.iso.IsoGridSquare | 123 / 585 | crates/zomboid-engine/src/zombie/audio/ambient_walls.rs, crates/zomboid-engine/src/zombie/audio/meta_sounds.rs, crates/zomboid-engine/src/zombie/audio/player_sounds.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie_thump.rs, crates/zomboid-engine/src/zombie/core/skinnedmodel/model/model_instance.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/chunk_save.rs, crates/zomboid-engine/src/zombie/iso/do_load_gridsquare.rs, crates/zomboid-engine/src/zombie/iso/fbo_render_chunk/fbo_render_cutaways.rs, crates/zomboid-engine/src/zombie/iso/iso_cell.rs, crates/zomboid-engine/src/zombie/iso/iso_grid_square.rs, crates/zomboid-engine/src/zombie/iso/iso_grid_square_cutaway.rs, crates/zomboid-engine/src/zombie/iso/lighting_jni.rs, crates/zomboid-engine/src/zombie/iso/lighting_lights.rs, crates/zomboid-engine/src/zombie/iso/objects/iso_world_inventory_object.rs, crates/zomboid-engine/src/zombie/iso/rain_splash.rs, crates/zomboid-engine/src/zombie/iso/server_map.rs, crates/zomboid-engine/src/zombie/lua/building.rs, crates/zomboid-engine/src/zombie/lua/crafting/logic.rs, crates/zomboid-engine/src/zombie/lua/exposed_doors.rs, crates/zomboid-engine/src/zombie/lua/exposed_player.rs, crates/zomboid-engine/src/zombie/lua/floor_items.rs, crates/zomboid-engine/src/zombie/lua/moveables.rs, crates/zomboid-engine/src/zombie/lua/object_power.rs, crates/zomboid-engine/src/zombie/lua/placement.rs, crates/zomboid-engine/src/zombie/lua/transfer.rs, crates/zomboid-engine/src/zombie/lua/vehicles/exposed.rs, crates/zomboid-engine/src/zombie/lua/vehicles/extra.rs, crates/zomboid-engine/src/zombie/lua/world_click.rs, crates/zomboid-engine/src/zombie/lua/world_init_host.rs, crates/zomboid-engine/src/zombie/lua/world_object.rs, crates/zomboid-engine/src/zombie/pathfind/path_map.rs, crates/zomboid-engine/src/zombie/pathfind/square_edges.rs, crates/zomboid-engine/src/zombie/randomized_world/building_story.rs, crates/zomboid-scene/src/cutaway_view.rs, crates/zomboid-scene/src/scene.rs, crates/zomboid-scene/src/sim.rs |
 | zombie.iso.IsoGridSquareCollisionData | 0 / 0 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.iso.IsoGridStack | 0 / 1 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.iso.IsoHeatSource | 0 / 9 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
@@ -1482,10 +1484,10 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.iso.IsoMarkers | 2 / 34 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.iso.IsoMetaCell | 9 / 28 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/iso_meta_cell.rs, crates/zomboid-engine/src/zombie/iso/iso_meta_grid.rs |
 | zombie.iso.IsoMetaChunk | 12 / 27 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/iso_meta_chunk.rs |
-| zombie.iso.IsoMetaGrid | 43 / 98 | crates/zomboid-client/src/new_game_save.rs, crates/zomboid-content/src/fishing_zones.rs, crates/zomboid-engine/src/bin/pz-dump/cases/chunkload.rs, crates/zomboid-engine/src/bin/pz-dump/save_area.rs, crates/zomboid-engine/src/zombie/audio/meta_sounds.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/do_load_gridsquare.rs, crates/zomboid-engine/src/zombie/iso/iso_meta_grid.rs, crates/zomboid-engine/src/zombie/iso/iso_world.rs, crates/zomboid-engine/src/zombie/iso/map_animals.rs, crates/zomboid-engine/src/zombie/iso/map_meta.rs, crates/zomboid-engine/src/zombie/iso/map_zone.rs, crates/zomboid-engine/src/zombie/iso/register_zones.rs, crates/zomboid-engine/src/zombie/iso/zones/zone.rs, crates/zomboid-engine/src/zombie/lua/exposed_map_zones.rs, crates/zomboid-engine/src/zombie/lua/game_save.rs, crates/zomboid-engine/src/zombie/lua/world_init_host.rs |
-| zombie.iso.IsoMovingObject | 14 / 195 | crates/zomboid-client/src/player_scene.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie.rs, crates/zomboid-engine/src/zombie/characters/player_rope.rs, crates/zomboid-engine/src/zombie/characters/player_runtime.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/iso_moving_object.rs, crates/zomboid-engine/src/zombie/lua/corpse_object.rs, crates/zomboid-engine/src/zombie/lua/exposed_player.rs, crates/zomboid-scene/src/scene.rs |
-| zombie.iso.IsoObject | 23 / 397 | crates/zomboid-engine/src/zombie/audio/footstep.rs, crates/zomboid-engine/src/zombie/audio/object_ambient_emitters.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/chunk_save.rs, crates/zomboid-engine/src/zombie/iso/fbo_render_chunk/fbo_render_cutaways.rs, crates/zomboid-engine/src/zombie/iso/iso_grid_square.rs, crates/zomboid-engine/src/zombie/iso/iso_object.rs, crates/zomboid-engine/src/zombie/lua/container_follow.rs, crates/zomboid-engine/src/zombie/lua/exposed_player.rs, crates/zomboid-engine/src/zombie/lua/inventory_ui.rs, crates/zomboid-engine/src/zombie/lua/object_power.rs, crates/zomboid-engine/src/zombie/lua/world_object.rs, crates/zomboid-engine/src/zombie/vehicles/vehicles_db2.rs, crates/zomboid-scene/src/new_chunk_loot.rs, crates/zomboid-scene/src/scene.rs |
-| zombie.iso.IsoObjectPicker | 0 / 21 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/iso_object_picker.rs, crates/zomboid-engine/src/zombie/lua/object_picker.rs |
+| zombie.iso.IsoMetaGrid | 44 / 98 | crates/zomboid-client/src/new_game_save.rs, crates/zomboid-content/src/fishing_zones.rs, crates/zomboid-engine/src/bin/pz-dump/cases/chunkload.rs, crates/zomboid-engine/src/bin/pz-dump/save_area.rs, crates/zomboid-engine/src/zombie/audio/meta_sounds.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/do_load_gridsquare.rs, crates/zomboid-engine/src/zombie/iso/iso_chunk_add_vehicles.rs, crates/zomboid-engine/src/zombie/iso/iso_meta_grid.rs, crates/zomboid-engine/src/zombie/iso/iso_world.rs, crates/zomboid-engine/src/zombie/iso/map_animals.rs, crates/zomboid-engine/src/zombie/iso/map_meta.rs, crates/zomboid-engine/src/zombie/iso/map_zone.rs, crates/zomboid-engine/src/zombie/iso/register_zones.rs, crates/zomboid-engine/src/zombie/iso/zones/zone.rs, crates/zomboid-engine/src/zombie/lua/exposed_map_zones.rs, crates/zomboid-engine/src/zombie/lua/game_save.rs, crates/zomboid-engine/src/zombie/lua/world_init_host.rs, crates/zomboid-scene/src/vehicle_ground.rs |
+| zombie.iso.IsoMovingObject | 14 / 195 | crates/zomboid-client/src/player_scene.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie.rs, crates/zomboid-engine/src/zombie/characters/player_rope.rs, crates/zomboid-engine/src/zombie/characters/player_runtime.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/iso_moving_object.rs, crates/zomboid-engine/src/zombie/lua/corpse_object.rs, crates/zomboid-engine/src/zombie/lua/exposed_player.rs, crates/zomboid-engine/src/zombie/vehicles/vehicle_save.rs, crates/zomboid-scene/src/scene.rs |
+| zombie.iso.IsoObject | 33 / 397 | crates/zomboid-engine/src/zombie/audio/footstep.rs, crates/zomboid-engine/src/zombie/audio/object_ambient_emitters.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/chunk_save.rs, crates/zomboid-engine/src/zombie/iso/fbo_render_chunk/fbo_render_cutaways.rs, crates/zomboid-engine/src/zombie/iso/iso_grid_square.rs, crates/zomboid-engine/src/zombie/iso/iso_object.rs, crates/zomboid-engine/src/zombie/lua/appliances.rs, crates/zomboid-engine/src/zombie/lua/container_follow.rs, crates/zomboid-engine/src/zombie/lua/exposed_player.rs, crates/zomboid-engine/src/zombie/lua/inventory_ui.rs, crates/zomboid-engine/src/zombie/lua/moveables.rs, crates/zomboid-engine/src/zombie/lua/object_power.rs, crates/zomboid-engine/src/zombie/lua/placement.rs, crates/zomboid-engine/src/zombie/lua/sleep.rs, crates/zomboid-engine/src/zombie/lua/vehicles/extra.rs, crates/zomboid-engine/src/zombie/lua/vehicles/object_hits.rs, crates/zomboid-engine/src/zombie/lua/vehicles/update.rs, crates/zomboid-engine/src/zombie/lua/world_object.rs, crates/zomboid-engine/src/zombie/vehicles/vehicles_db2.rs, crates/zomboid-scene/src/new_chunk_loot.rs, crates/zomboid-scene/src/scene.rs |
+| zombie.iso.IsoObjectPicker | 1 / 21 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/iso_object_picker.rs, crates/zomboid-engine/src/zombie/lua/object_picker.rs, crates/zomboid-engine/src/zombie/lua/vehicles/exposed_player.rs |
 | zombie.iso.IsoObjectUtils | 1 / 7 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/lua/building.rs |
 | zombie.iso.IsoPhysicsObject | 1 / 6 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.iso.IsoPuddles | 5 / 50 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/iso_puddles.rs, crates/zomboid-engine/src/zombie/lua/loading_host.rs |
@@ -1497,7 +1499,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.iso.IsoRoomLight | 0 / 8 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.iso.IsoSuperLot | 0 / 6 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.iso.IsoTreeJumbo | 0 / 2 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
-| zombie.iso.IsoUtils | 6 / 18 | crates/zomboid-engine/src/zombie/ai/zombie_group_manager.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie_sense.rs, crates/zomboid-engine/src/zombie/core/skinnedmodel/model/model_instance.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/fbo_render_chunk/fbo_render_levels.rs, crates/zomboid-engine/src/zombie/iso/world_streamer.rs, crates/zomboid-engine/src/zombie/lua/exposed_doors.rs, crates/zomboid-engine/src/zombie/pathfind/path.rs, crates/zomboid-engine/src/zombie/world_sound_manager.rs |
+| zombie.iso.IsoUtils | 9 / 18 | crates/zomboid-engine/src/zombie/ai/zombie_group_manager.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie_sense.rs, crates/zomboid-engine/src/zombie/core/skinnedmodel/model/model_instance.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/fbo_render_chunk/fbo_render_levels.rs, crates/zomboid-engine/src/zombie/iso/weather/fog/improved_fog.rs, crates/zomboid-engine/src/zombie/iso/world_streamer.rs, crates/zomboid-engine/src/zombie/lua/exposed_doors.rs, crates/zomboid-engine/src/zombie/pathfind/path.rs, crates/zomboid-engine/src/zombie/world_map/streets/street_points.rs, crates/zomboid-engine/src/zombie/world_sound_manager.rs |
 | zombie.iso.IsoWallBloodSplat | 3 / 6 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/chunk_save.rs |
 | zombie.iso.IsoWater | 4 / 22 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/iso_water.rs, crates/zomboid-engine/src/zombie/lua/loading_host.rs |
 | zombie.iso.IsoWaterFlow | 3 / 10 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/iso_water_flow.rs |
@@ -1507,7 +1509,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.iso.LightingThread | 1 / 10 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.iso.LosUtil | 3 / 7 | crates/zomboid-engine/src/zombie/characters/iso_zombie_thump.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/iso_grid_square.rs, crates/zomboid-engine/src/zombie/iso/los_util.rs, crates/zomboid-engine/src/zombie/lua/loading_host.rs, crates/zomboid-scene/src/scene.rs |
 | zombie.iso.LotHeader | 4 / 10 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/iso_meta_grid.rs, crates/zomboid-engine/src/zombie/iso/lot_header.rs |
-| zombie.iso.MapFiles | 9 / 14 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/map_files.rs |
+| zombie.iso.MapFiles | 10 / 14 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/map_files.rs, crates/zomboid-engine/src/zombie/lua/exposed_methods.rs |
 | zombie.iso.MetaObject | 0 / 7 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/meta_object.rs |
 | zombie.iso.MetaTracker | 2 / 3 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/meta_tracker.rs |
 | zombie.iso.NearestWalls | 1 / 13 | crates/zomboid-engine/src/zombie/audio/ambient_stream_manager.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs |
@@ -1530,8 +1532,8 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.iso.SpriteModel | 0 / 22 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.iso.SpriteModels | 0 / 11 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.iso.SpriteModelsFile | 0 / 13 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
-| zombie.iso.TileOverlays | 2 / 14 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/tile_overlays.rs |
-| zombie.iso.Vector2 | 13 / 33 | crates/zomboid-engine/src/zombie/characters/iso_zombie_sp.rs, crates/zomboid-engine/src/zombie/characters/player_combat.rs, crates/zomboid-engine/src/zombie/core/skinnedmodel/animation/animation_player.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/vector2.rs, crates/zomboid-engine/src/zombie/lua/exposed_methods.rs |
+| zombie.iso.TileOverlays | 3 / 14 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/tile_overlays.rs, crates/zomboid-engine/src/zombie/lua/moveables.rs |
+| zombie.iso.Vector2 | 13 / 33 | crates/zomboid-engine/src/zombie/characters/iso_zombie_sp.rs, crates/zomboid-engine/src/zombie/characters/player_combat.rs, crates/zomboid-engine/src/zombie/core/skinnedmodel/animation/animation_player.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/vector2.rs, crates/zomboid-engine/src/zombie/lua/exposed_methods.rs, crates/zomboid-engine/src/zombie/pathfind/collide_with_obstacles.rs |
 | zombie.iso.Vector2ObjectPool | 0 / 3 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.iso.Vector3 | 0 / 24 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.iso.WaterFlowLookup | 0 / 4 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
@@ -1547,7 +1549,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.iso.areas.DesignationZone | 2 / 31 | crates/zomboid-engine/src/zombie/iso/areas/designation_zone.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.iso.areas.DesignationZoneAnimal | 0 / 38 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/map_meta.rs, crates/zomboid-engine/src/zombie/lua/exposed_designation_zone.rs |
 | zombie.iso.areas.IsoBuilding | 4 / 36 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/fbo_render_chunk/fbo_render_cutaways.rs, crates/zomboid-engine/src/zombie/iso/iso_meta_grid.rs, crates/zomboid-engine/src/zombie/lua/world_init_host.rs |
-| zombie.iso.areas.IsoRoom | 0 / 46 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/iso_meta_grid.rs |
+| zombie.iso.areas.IsoRoom | 1 / 46 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/iso_meta_grid.rs, crates/zomboid-engine/src/zombie/lua/vehicles/keys.rs |
 | zombie.iso.areas.IsoRoomExit | 0 / 2 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.iso.areas.NonPvpZone | 2 / 22 | crates/zomboid-engine/src/zombie/iso/areas/non_pvp_zone.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/map_meta.rs |
 | zombie.iso.areas.SafeHouse | 2 / 72 | crates/zomboid-engine/src/zombie/iso/areas/safe_house.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/map_meta.rs, crates/zomboid-engine/src/zombie/lua/world_object.rs |
@@ -1582,7 +1584,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.iso.enums.MetaCellPresence | 0 / 0 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.iso.fboRenderChunk.DepthStagger | 0 / 6 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.iso.fboRenderChunk.FBORenderAreaHighlights | 1 / 14 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
-| zombie.iso.fboRenderChunk.FBORenderCell | 2 / 141 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/fbo_render_chunk/fbo_render_cutaways.rs |
+| zombie.iso.fboRenderChunk.FBORenderCell | 4 / 141 | crates/zomboid-client/src/weather_renderer.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/fbo_render_chunk/fbo_render_cutaways.rs, crates/zomboid-engine/src/zombie/iso/weather/fog/improved_fog.rs |
 | zombie.iso.fboRenderChunk.FBORenderChunk | 0 / 15 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.iso.fboRenderChunk.FBORenderChunkCamera | 0 / 7 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.iso.fboRenderChunk.FBORenderChunkManager | 0 / 21 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
@@ -1620,32 +1622,32 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.iso.objects.IsoCompost | 3 / 23 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/chunk_save.rs, crates/zomboid-engine/src/zombie/iso/chunk_save_writer.rs, crates/zomboid-engine/src/zombie/iso/iso_object.rs |
 | zombie.iso.objects.IsoCurtain | 5 / 23 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/cell_loader.rs, crates/zomboid-engine/src/zombie/iso/chunk_save.rs, crates/zomboid-engine/src/zombie/iso/iso_object.rs, crates/zomboid-engine/src/zombie/lua/exposed_doors.rs |
 | zombie.iso.objects.IsoDeadBody | 5 / 136 | crates/zomboid-engine/src/zombie/characters/iso_zombie_kill.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/objects/iso_dead_body.rs, crates/zomboid-engine/src/zombie/lua/corpse_object.rs |
-| zombie.iso.objects.IsoDoor | 21 / 133 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/cell_loader.rs, crates/zomboid-engine/src/zombie/iso/chunk_save.rs, crates/zomboid-engine/src/zombie/iso/fbo_render_chunk/fbo_render_cutaways.rs, crates/zomboid-engine/src/zombie/iso/iso_object.rs, crates/zomboid-engine/src/zombie/iso/lighting_jni.rs, crates/zomboid-engine/src/zombie/lua/exposed_doors.rs, crates/zomboid-engine/src/zombie/lua/world_click.rs, crates/zomboid-engine/src/zombie/pathfind/path_map.rs, crates/zomboid-scene/src/scene.rs, crates/zomboid-scene/src/scene/double_door.rs, crates/zomboid-scene/src/scene/garage.rs |
+| zombie.iso.objects.IsoDoor | 21 / 133 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/cell_loader.rs, crates/zomboid-engine/src/zombie/iso/chunk_save.rs, crates/zomboid-engine/src/zombie/iso/fbo_render_chunk/fbo_render_cutaways.rs, crates/zomboid-engine/src/zombie/iso/iso_object.rs, crates/zomboid-engine/src/zombie/iso/lighting_jni.rs, crates/zomboid-engine/src/zombie/lua/exposed_doors.rs, crates/zomboid-engine/src/zombie/lua/moveables.rs, crates/zomboid-engine/src/zombie/lua/world_click.rs, crates/zomboid-engine/src/zombie/pathfind/path_map.rs, crates/zomboid-scene/src/scene.rs, crates/zomboid-scene/src/scene/double_door.rs, crates/zomboid-scene/src/scene/garage.rs |
 | zombie.iso.objects.IsoFallingClothing | 2 / 7 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.iso.objects.IsoFeedingTrough | 3 / 46 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.iso.objects.IsoFire | 4 / 32 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.iso.objects.IsoFireManager | 0 / 27 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.iso.objects.IsoFireplace | 4 / 33 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/chunk_save.rs |
-| zombie.iso.objects.IsoGenerator | 3 / 47 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
+| zombie.iso.objects.IsoGenerator | 18 / 47 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/chunk_save.rs, crates/zomboid-engine/src/zombie/iso/chunk_save_writer.rs, crates/zomboid-engine/src/zombie/iso/iso_chunk.rs, crates/zomboid-engine/src/zombie/iso/iso_object.rs, crates/zomboid-engine/src/zombie/lua/generator.rs |
 | zombie.iso.objects.IsoHutch | 3 / 70 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.iso.objects.IsoJukebox | 1 / 6 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
-| zombie.iso.objects.IsoLightSwitch | 6 / 55 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/chunk_save.rs, crates/zomboid-engine/src/zombie/iso/lighting_lights.rs, crates/zomboid-engine/src/zombie/lua/exposed_doors.rs, crates/zomboid-engine/src/zombie/lua/world_click.rs, crates/zomboid-scene/src/scene/object_picker.rs |
-| zombie.iso.objects.IsoMannequin | 4 / 57 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/chunk_save.rs, crates/zomboid-engine/src/zombie/iso/chunk_save_writer.rs, crates/zomboid-engine/src/zombie/iso/objects/iso_mannequin.rs |
+| zombie.iso.objects.IsoLightSwitch | 7 / 55 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/chunk_save.rs, crates/zomboid-engine/src/zombie/iso/lighting_lights.rs, crates/zomboid-engine/src/zombie/lua/exposed_doors.rs, crates/zomboid-engine/src/zombie/lua/moveables.rs, crates/zomboid-engine/src/zombie/lua/world_click.rs, crates/zomboid-scene/src/scene/object_picker.rs |
+| zombie.iso.objects.IsoMannequin | 5 / 57 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/chunk_save.rs, crates/zomboid-engine/src/zombie/iso/chunk_save_writer.rs, crates/zomboid-engine/src/zombie/iso/objects/iso_mannequin.rs, crates/zomboid-engine/src/zombie/lua/moveables.rs |
 | zombie.iso.objects.IsoMolotovCocktail | 2 / 8 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.iso.objects.IsoRadio | 0 / 4 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.iso.objects.IsoRainSplash | 1 / 8 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.iso.objects.IsoRaindrop | 1 / 8 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.iso.objects.IsoStackedWasherDryer | 3 / 17 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
-| zombie.iso.objects.IsoStove | 3 / 36 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/chunk_save.rs |
+| zombie.iso.objects.IsoStove | 14 / 36 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/chunk_save.rs, crates/zomboid-engine/src/zombie/lua/appliances.rs |
 | zombie.iso.objects.IsoTelevision | 2 / 14 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
-| zombie.iso.objects.IsoThumpable | 9 / 170 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/chunk_save.rs, crates/zomboid-engine/src/zombie/iso/chunk_save_writer.rs, crates/zomboid-engine/src/zombie/iso/iso_object.rs, crates/zomboid-engine/src/zombie/lua/building.rs, crates/zomboid-engine/src/zombie/lua/world_click.rs, crates/zomboid-engine/src/zombie/lua/world_object.rs |
+| zombie.iso.objects.IsoThumpable | 10 / 170 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/chunk_save.rs, crates/zomboid-engine/src/zombie/iso/chunk_save_writer.rs, crates/zomboid-engine/src/zombie/iso/iso_object.rs, crates/zomboid-engine/src/zombie/lua/building.rs, crates/zomboid-engine/src/zombie/lua/moveables.rs, crates/zomboid-engine/src/zombie/lua/world_click.rs, crates/zomboid-engine/src/zombie/lua/world_object.rs |
 | zombie.iso.objects.IsoTrap | 4 / 60 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
-| zombie.iso.objects.IsoTree | 5 / 41 | crates/zomboid-engine/src/zombie/erosion/obj/erosion_obj.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/cell_loader.rs, crates/zomboid-engine/src/zombie/iso/chunk_save.rs, crates/zomboid-engine/src/zombie/iso/iso_object.rs |
-| zombie.iso.objects.IsoWaveSignal | 3 / 30 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/chunk_save.rs |
+| zombie.iso.objects.IsoTree | 7 / 41 | crates/zomboid-engine/src/zombie/erosion/obj/erosion_obj.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/cell_loader.rs, crates/zomboid-engine/src/zombie/iso/chunk_save.rs, crates/zomboid-engine/src/zombie/iso/iso_object.rs, crates/zomboid-engine/src/zombie/lua/vehicles/object_hits.rs |
+| zombie.iso.objects.IsoWaveSignal | 4 / 30 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/chunk_save.rs, crates/zomboid-engine/src/zombie/iso/chunk_save_writer.rs, crates/zomboid-engine/src/zombie/lua/moveables.rs |
 | zombie.iso.objects.IsoWheelieBin | 1 / 4 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
-| zombie.iso.objects.IsoWindow | 14 / 87 | crates/zomboid-client/src/ambience.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie_thump.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/cell_loader.rs, crates/zomboid-engine/src/zombie/iso/chunk_save.rs, crates/zomboid-engine/src/zombie/iso/iso_grid_square.rs, crates/zomboid-engine/src/zombie/iso/iso_object.rs, crates/zomboid-engine/src/zombie/lua/world_click.rs, crates/zomboid-engine/src/zombie/lua/world_object.rs, crates/zomboid-engine/src/zombie/pathfind/path_map.rs, crates/zomboid-scene/src/scene.rs |
+| zombie.iso.objects.IsoWindow | 14 / 87 | crates/zomboid-client/src/ambience.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie_thump.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/cell_loader.rs, crates/zomboid-engine/src/zombie/iso/chunk_save.rs, crates/zomboid-engine/src/zombie/iso/iso_grid_square.rs, crates/zomboid-engine/src/zombie/iso/iso_object.rs, crates/zomboid-engine/src/zombie/lua/moveables.rs, crates/zomboid-engine/src/zombie/lua/world_click.rs, crates/zomboid-engine/src/zombie/lua/world_object.rs, crates/zomboid-engine/src/zombie/pathfind/path_map.rs, crates/zomboid-scene/src/scene.rs |
 | zombie.iso.objects.IsoWindowFrame | 2 / 27 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/chunk_save.rs |
-| zombie.iso.objects.IsoWorldInventoryObject | 5 / 59 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/chunk_save.rs, crates/zomboid-engine/src/zombie/iso/chunk_save_writer.rs, crates/zomboid-engine/src/zombie/iso/iso_object.rs, crates/zomboid-engine/src/zombie/iso/objects/iso_world_inventory_object.rs, crates/zomboid-engine/src/zombie/lua/world_object.rs, crates/zomboid-scene/src/scene.rs |
+| zombie.iso.objects.IsoWorldInventoryObject | 6 / 59 | crates/zomboid-engine/src/zombie/core/skinnedmodel/model/item_model_renderer.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/chunk_save.rs, crates/zomboid-engine/src/zombie/iso/chunk_save_writer.rs, crates/zomboid-engine/src/zombie/iso/iso_object.rs, crates/zomboid-engine/src/zombie/iso/objects/iso_world_inventory_object.rs, crates/zomboid-engine/src/zombie/lua/world_object.rs, crates/zomboid-scene/src/scene.rs |
 | zombie.iso.objects.IsoZombieGiblets | 2 / 5 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.iso.objects.IsoZombieHead | 2 / 5 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.iso.objects.ObjectRenderEffects | 9 / 14 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/objects/object_render_effects.rs |
@@ -1666,7 +1668,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.iso.sprite.IsoReticleMode | 0 / 0 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.iso.sprite.IsoSprite | 17 / 100 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/sprite/iso_sprite.rs, crates/zomboid-engine/src/zombie/iso/sprite/iso_sprite_manager.rs, crates/zomboid-engine/src/zombie/lua/building.rs, crates/zomboid-engine/src/zombie/lua/world_object.rs, crates/zomboid-scene/src/scene.rs |
 | zombie.iso.sprite.IsoSpriteGrid | 15 / 16 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/sprite/iso_sprite_grid.rs |
-| zombie.iso.sprite.IsoSpriteInstance | 2 / 28 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/lua/world_object.rs |
+| zombie.iso.sprite.IsoSpriteInstance | 2 / 28 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/lua/vehicles/exposed_player.rs, crates/zomboid-engine/src/zombie/lua/world_object.rs |
 | zombie.iso.sprite.IsoSpriteManager | 3 / 6 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/iso_world.rs, crates/zomboid-engine/src/zombie/iso/sprite/iso_sprite_manager.rs |
 | zombie.iso.sprite.SkyBox | 3 / 21 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/sprite/sky_box.rs, crates/zomboid-engine/src/zombie/lua/loading_host.rs |
 | zombie.iso.sprite.SkyBoxShader | 0 / 3 | crates/zomboid-engine/src/zombie/core/scene_shader_store.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs |
@@ -1688,28 +1690,28 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.iso.weather.ClimateColorInfo | 5 / 15 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/weather/climate_color_info.rs |
 | zombie.iso.weather.ClimateForecaster | 7 / 47 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/weather/climate_forecaster.rs |
 | zombie.iso.weather.ClimateHistory | 0 / 2 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
-| zombie.iso.weather.ClimateManager | 45 / 221 | crates/zomboid-engine/src/zombie/characters/body_damage/body_sim.rs, crates/zomboid-engine/src/zombie/core/skinnedmodel/model/model_instance.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/weather/climate_manager.rs, crates/zomboid-engine/src/zombie/lua/exposed_game_time.rs, crates/zomboid-engine/src/zombie/lua/ingame_time.rs, crates/zomboid-engine/src/zombie/lua/world_start.rs, crates/zomboid-engine/src/zombie/radio/zomboid_radio.rs |
+| zombie.iso.weather.ClimateManager | 46 / 221 | crates/zomboid-engine/src/zombie/characters/body_damage/body_sim.rs, crates/zomboid-engine/src/zombie/core/skinnedmodel/model/model_instance.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/weather/climate_manager.rs, crates/zomboid-engine/src/zombie/iso/weather/fog/improved_fog.rs, crates/zomboid-engine/src/zombie/lua/exposed_game_time.rs, crates/zomboid-engine/src/zombie/lua/ingame_time.rs, crates/zomboid-engine/src/zombie/lua/world_start.rs, crates/zomboid-engine/src/zombie/radio/zomboid_radio.rs |
 | zombie.iso.weather.ClimateMoon | 5 / 9 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/weather/climate_moon.rs, crates/zomboid-engine/src/zombie/lua/exposed_game_time.rs, crates/zomboid-engine/src/zombie/lua/exposed_table.rs |
 | zombie.iso.weather.ClimateValues | 4 / 39 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/weather/climate_values.rs |
 | zombie.iso.weather.SimplexNoise | 2 / 4 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/weather/simplex_noise.rs |
 | zombie.iso.weather.Temperature | 4 / 14 | crates/zomboid-engine/src/zombie/characters/body_damage/body_sim.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/weather/temperature.rs |
-| zombie.iso.weather.ThunderStorm | 11 / 30 | crates/zomboid-engine/src/zombie/audio/meta_sounds.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/weather/thunder_storm.rs |
+| zombie.iso.weather.ThunderStorm | 13 / 30 | crates/zomboid-engine/src/zombie/audio/meta_sounds.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/weather/thunder_storm.rs |
 | zombie.iso.weather.WeatherPeriod | 23 / 87 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/weather/weather_period.rs |
 | zombie.iso.weather.WeatherShader | 0 / 8 | crates/zomboid-engine/src/zombie/core/scene_shader_store.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.iso.weather.WorldFlares | 0 / 30 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.iso.weather.dbg.ClimMngrDebug | 0 / 26 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.iso.weather.fog.FogShader | 0 / 27 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
-| zombie.iso.weather.fog.ImprovedFog | 1 / 61 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/weather/fog/improved_fog.rs |
+| zombie.iso.weather.fog.ImprovedFog | 3 / 61 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/weather/fog/improved_fog.rs |
 | zombie.iso.weather.fog.ImprovedFogDrawer | 1 / 3 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
-| zombie.iso.weather.fx.CloudParticle | 1 / 2 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
-| zombie.iso.weather.fx.FogParticle | 1 / 2 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
-| zombie.iso.weather.fx.IsoWeatherFX | 2 / 34 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
-| zombie.iso.weather.fx.ParticleRectangle | 2 / 9 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
-| zombie.iso.weather.fx.RainParticle | 2 / 13 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
-| zombie.iso.weather.fx.SnowParticle | 1 / 3 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
+| zombie.iso.weather.fx.CloudParticle | 1 / 2 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/weather/fx/iso_weather_fx.rs |
+| zombie.iso.weather.fx.FogParticle | 1 / 2 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/weather/fx/iso_weather_fx.rs |
+| zombie.iso.weather.fx.IsoWeatherFX | 16 / 34 | crates/zomboid-client/src/weather_renderer.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/weather/fx/iso_weather_fx.rs |
+| zombie.iso.weather.fx.ParticleRectangle | 4 / 9 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/weather/fx/iso_weather_fx.rs |
+| zombie.iso.weather.fx.RainParticle | 3 / 13 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/weather/fx/iso_weather_fx.rs |
+| zombie.iso.weather.fx.SnowParticle | 1 / 3 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/weather/fx/iso_weather_fx.rs |
 | zombie.iso.weather.fx.SteppedUpdateFloat | 5 / 7 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/weather/fx/stepped_update_float.rs |
-| zombie.iso.weather.fx.WeatherFxMask | 1 / 35 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/weather/fx/weather_fx_mask.rs |
-| zombie.iso.weather.fx.WeatherParticle | 2 / 6 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
+| zombie.iso.weather.fx.WeatherFxMask | 2 / 35 | crates/zomboid-client/src/weather_renderer.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/weather/fx/weather_fx_mask.rs |
+| zombie.iso.weather.fx.WeatherParticle | 4 / 6 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/weather/fx/iso_weather_fx.rs |
 | zombie.iso.weather.fx.WeatherParticleDrawer | 1 / 6 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.iso.worldgen.ChunksCache | 0 / 10 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/worldgen/chunks_cache.rs |
 | zombie.iso.worldgen.PrefabStructure | 0 / 9 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/worldgen/prefab_structure.rs |
@@ -1782,7 +1784,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.iso.zones.RoomTone | 0 / 0 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/zones/room_tone.rs |
 | zombie.iso.zones.Trigger | 0 / 2 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.iso.zones.VehicleZone | 1 / 2 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/zones/vehicle_zone.rs |
-| zombie.iso.zones.Zone | 29 / 68 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/register_zones.rs, crates/zomboid-engine/src/zombie/iso/zones/zone.rs, crates/zomboid-engine/src/zombie/randomized_world/vehicle_story.rs |
+| zombie.iso.zones.Zone | 30 / 68 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/iso_chunk_add_vehicles.rs, crates/zomboid-engine/src/zombie/iso/register_zones.rs, crates/zomboid-engine/src/zombie/iso/zones/zone.rs, crates/zomboid-engine/src/zombie/randomized_world/vehicle_story.rs |
 | zombie.iso.zones.ZoneGeometryType | 0 / 0 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/zones/zone_geometry_type.rs |
 | zombie.iso.zones.ZoneHandler | 0 / 4 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.modding.ActiveMods | 19 / 21 | crates/zomboid-engine/src/zombie/lua/exposed_methods.rs, crates/zomboid-engine/src/zombie/lua/exposed_savefile.rs, crates/zomboid-engine/src/zombie/lua/exposed_table.rs, crates/zomboid-engine/src/zombie/lua/loading_host.rs, crates/zomboid-engine/src/zombie/modding/active_mods.rs |
@@ -2217,6 +2219,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.pathfind.ChunkLevel | 1 / 10 | crates/zomboid-engine/src/zombie/pathfind/path_map.rs |
 | zombie.pathfind.ChunkUpdateTask | 2 / 6 | crates/zomboid-engine/src/zombie/pathfind/path_map.rs |
 | zombie.pathfind.ChunkUpdateTaskLevel | 0 / 2 | crates/zomboid-engine/src/zombie/pathfind/path_map.rs |
+| zombie.pathfind.CollideWithObstacles | 1 / 55 | crates/zomboid-engine/src/zombie/pathfind/collide_with_obstacles.rs |
 | zombie.pathfind.GoalNode | 1 / 2 | crates/zomboid-engine/src/zombie/pathfind/vga_star.rs |
 | zombie.pathfind.LiangBarsky | 1 / 1 | crates/zomboid-engine/src/zombie/pathfind/liang_barsky.rs |
 | zombie.pathfind.LineClearCollide | 4 / 13 | crates/zomboid-engine/src/zombie/pathfind/line_clear_collide.rs |
@@ -2224,17 +2227,18 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.pathfind.MoverType | 0 / 0 | crates/zomboid-engine/src/zombie/pathfind/path.rs |
 | zombie.pathfind.PMMover | 5 / 6 | crates/zomboid-engine/src/zombie/pathfind/path.rs, crates/zomboid-engine/src/zombie/pathfind/vga_star.rs |
 | zombie.pathfind.Path | 6 / 10 | crates/zomboid-engine/src/zombie/pathfind/path.rs |
-| zombie.pathfind.PathFindBehavior2 | 7 / 57 | crates/zomboid-engine/src/zombie/lua/exposed_doors.rs, crates/zomboid-engine/src/zombie/pathfind/path_find_behavior2.rs |
+| zombie.pathfind.PathFindBehavior2 | 10 / 57 | crates/zomboid-engine/src/zombie/lua/exposed_doors.rs, crates/zomboid-engine/src/zombie/lua/vehicles/path.rs, crates/zomboid-engine/src/zombie/pathfind/path_find_behavior2.rs |
 | zombie.pathfind.PathFindRequest | 1 / 4 | crates/zomboid-engine/src/zombie/pathfind/path.rs |
 | zombie.pathfind.PathNode | 2 / 3 | crates/zomboid-engine/src/zombie/pathfind/path.rs |
 | zombie.pathfind.PathRequestTask | 1 / 4 | crates/zomboid-engine/src/zombie/pathfind/polygonal_map2.rs |
-| zombie.pathfind.PolygonalMap2 | 18 / 59 | crates/zomboid-engine/src/zombie/pathfind/line_clear_collide.rs, crates/zomboid-engine/src/zombie/pathfind/line_clear_collide_main.rs, crates/zomboid-engine/src/zombie/pathfind/path_map.rs, crates/zomboid-engine/src/zombie/pathfind/polygonal_map2.rs, crates/zomboid-engine/src/zombie/pathfind/vga_star.rs |
+| zombie.pathfind.PolygonalMap2 | 19 / 59 | crates/zomboid-engine/src/zombie/lua/vehicles/exposed.rs, crates/zomboid-engine/src/zombie/pathfind/line_clear_collide.rs, crates/zomboid-engine/src/zombie/pathfind/line_clear_collide_main.rs, crates/zomboid-engine/src/zombie/pathfind/path_map.rs, crates/zomboid-engine/src/zombie/pathfind/polygonal_map2.rs, crates/zomboid-engine/src/zombie/pathfind/vga_star.rs |
 | zombie.pathfind.RequestQueue | 1 / 3 | crates/zomboid-engine/src/zombie/pathfind/polygonal_map2.rs |
 | zombie.pathfind.SearchNode | 8 / 15 | crates/zomboid-engine/src/zombie/pathfind/vga_star.rs |
 | zombie.pathfind.Square | 24 / 38 | crates/zomboid-engine/src/zombie/pathfind/path_map.rs |
 | zombie.pathfind.SquareUpdateTask | 6 / 11 | crates/zomboid-engine/src/zombie/pathfind/path_map.rs |
 | zombie.pathfind.Sync | 0 / 3 | crates/zomboid-client/src/desktop_zombie_paths.rs |
 | zombie.pathfind.VGAStar | 5 / 11 | crates/zomboid-engine/src/zombie/pathfind/vga_star.rs |
+| zombie.pathfind.VehiclePoly | 2 / 8 | crates/zomboid-engine/src/zombie/lua/vehicles/geometry.rs, crates/zomboid-engine/src/zombie/pathfind/collide_with_obstacles.rs |
 | zombie.pathfind.highLevel.FloodFill | 2 / 8 | crates/zomboid-engine/src/zombie/pathfind/highlevel.rs |
 | zombie.pathfind.highLevel.HLAStar | 17 / 32 | crates/zomboid-engine/src/zombie/pathfind/highlevel.rs |
 | zombie.pathfind.highLevel.HLChunkLevel | 6 / 21 | crates/zomboid-engine/src/zombie/pathfind/highlevel.rs, crates/zomboid-engine/src/zombie/pathfind/path.rs |
@@ -2258,8 +2262,8 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.radio.RadioData | 0 / 22 | crates/zomboid-engine/src/zombie/radio/radio_data.rs |
 | zombie.radio.RadioTranslationData | 0 / 13 | crates/zomboid-engine/src/zombie/radio/radio_translation_data.rs |
 | zombie.radio.ZomboidRadio | 5 / 46 | crates/zomboid-engine/src/zombie/lua/exposed_radio.rs, crates/zomboid-engine/src/zombie/lua/game_save.rs, crates/zomboid-engine/src/zombie/lua/ingame_time.rs, crates/zomboid-engine/src/zombie/radio/zomboid_radio.rs |
-| zombie.radio.devices.DeviceData | 3 / 116 | crates/zomboid-engine/src/zombie/inventory/inventory_item_factory.rs, crates/zomboid-engine/src/zombie/inventory/runtime/radio.rs, crates/zomboid-engine/src/zombie/radio/devices/device_data.rs |
-| zombie.radio.devices.DevicePresets | 2 / 16 | crates/zomboid-engine/src/zombie/radio/devices/device_data.rs |
+| zombie.radio.devices.DeviceData | 6 / 116 | crates/zomboid-engine/src/zombie/inventory/inventory_item_factory.rs, crates/zomboid-engine/src/zombie/inventory/runtime/radio.rs, crates/zomboid-engine/src/zombie/lua/vehicles/device.rs, crates/zomboid-engine/src/zombie/lua/vehicles/extra.rs, crates/zomboid-engine/src/zombie/radio/devices/device_data.rs |
+| zombie.radio.devices.DevicePresets | 3 / 16 | crates/zomboid-engine/src/zombie/lua/vehicles/device.rs, crates/zomboid-engine/src/zombie/lua/vehicles/extra.rs, crates/zomboid-engine/src/zombie/radio/devices/device_data.rs |
 | zombie.radio.media.MediaData | 1 / 37 | crates/zomboid-engine/src/zombie/lua/exposed_radio.rs, crates/zomboid-engine/src/zombie/radio/media/media_data.rs |
 | zombie.radio.media.RecordedMedia | 11 / 19 | crates/zomboid-engine/src/zombie/inventory/item_picker_roll/world.rs, crates/zomboid-engine/src/zombie/lua/item_tooltip.rs, crates/zomboid-engine/src/zombie/lua/world_systems.rs, crates/zomboid-engine/src/zombie/radio/media/recorded_media.rs |
 | zombie.radio.script.RadioScriptEntry | 0 / 9 | crates/zomboid-engine/src/zombie/radio/script/radio_script_entry.rs |
@@ -2425,20 +2429,20 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.sandbox.CustomStringSandboxOption | 1 / 2 | crates/zomboid-engine/src/zombie/sandbox/mod.rs |
 | zombie.savefile.AccountDBHelper | 4 / 16 | crates/zomboid-engine/src/zombie/savefile/account_db_helper.rs |
 | zombie.savefile.PlayerDB | 3 / 33 | crates/zomboid-engine/src/bin/pz-dump/common.rs, crates/zomboid-engine/src/zombie/characters/iso_player.rs, crates/zomboid-engine/src/zombie/lua/world_init_host.rs |
-| zombie.savefile.PlayerDBHelper | 3 / 7 | crates/zomboid-engine/src/zombie/characters/iso_player.rs, crates/zomboid-engine/src/zombie/savefile/player_db_helper.rs |
+| zombie.savefile.PlayerDBHelper | 4 / 7 | crates/zomboid-engine/src/zombie/characters/iso_player.rs, crates/zomboid-engine/src/zombie/savefile/player_db_helper.rs |
 | zombie.scripting.FileName | 0 / 5 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
 | zombie.scripting.IScriptObjectStore | 0 / 0 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
 | zombie.scripting.ScriptBucket | 2 / 17 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/script_manager.rs |
 | zombie.scripting.ScriptBucketCollection | 2 / 20 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/script_manager.rs |
 | zombie.scripting.ScriptLoadMode | 0 / 0 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
-| zombie.scripting.ScriptManager | 29 / 132 | crates/zomboid-engine/src/zombie/iso/iso_world.rs, crates/zomboid-engine/src/zombie/lua/exposed_methods.rs, crates/zomboid-engine/src/zombie/lua/loading_host.rs, crates/zomboid-engine/src/zombie/lua/new_game_player.rs, crates/zomboid-engine/src/zombie/lua/world_init_host.rs, crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/entity/components/crafting/craft_recipe.rs, crates/zomboid-engine/src/zombie/scripting/script_manager.rs |
+| zombie.scripting.ScriptManager | 33 / 132 | crates/zomboid-engine/src/zombie/iso/iso_world.rs, crates/zomboid-engine/src/zombie/lua/exposed_methods.rs, crates/zomboid-engine/src/zombie/lua/loading_host.rs, crates/zomboid-engine/src/zombie/lua/new_game_player.rs, crates/zomboid-engine/src/zombie/lua/world_init_host.rs, crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/entity/components/crafting/craft_recipe.rs, crates/zomboid-engine/src/zombie/scripting/script_manager.rs, crates/zomboid-engine/src/zombie/vehicles/mod.rs |
 | zombie.scripting.ScriptParser | 4 / 17 | crates/zomboid-engine/src/bin/pz-dump/cases/scriptparser.rs, crates/zomboid-engine/src/zombie/modding/active_mods_file.rs, crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/script_parser.rs, crates/zomboid-engine/tests/oracle_hashes.rs |
 | zombie.scripting.ScriptType | 0 / 11 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
 | zombie.scripting.entity.ComponentScript | 0 / 5 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
 | zombie.scripting.entity.GameEntityScript | 5 / 26 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/item.rs, crates/zomboid-engine/src/zombie/scripting/script_manager.rs |
 | zombie.scripting.entity.GameEntityTemplate | 1 / 3 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
 | zombie.scripting.entity.components.attributes.AttributesScript | 0 / 8 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
-| zombie.scripting.entity.components.contextmenuconfig.ContextMenuConfigScript | 0 / 14 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.entity.components.contextmenuconfig.ContextMenuConfigScript | 1 / 14 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/item.rs |
 | zombie.scripting.entity.components.crafting.CraftBenchScript | 1 / 8 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/script_manager.rs |
 | zombie.scripting.entity.components.crafting.CraftLogicScript | 0 / 11 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
 | zombie.scripting.entity.components.crafting.CraftRecipe | 20 / 126 | crates/zomboid-engine/src/zombie/lua/crafting/script_objects.rs, crates/zomboid-engine/src/zombie/lua/item_tooltip.rs, crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/entity/components/crafting/craft_recipe.rs |
@@ -2480,7 +2484,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.scripting.itemConfig.script.BucketRootScript | 0 / 10 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
 | zombie.scripting.itemConfig.script.SelectorBucketScript | 0 / 8 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
 | zombie.scripting.logic.ItemCodeOnCreate | 0 / 69 | crates/zomboid-engine/src/zombie/lua/item_on_create.rs, crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/logic/item_code_on_create.rs |
-| zombie.scripting.logic.ItemCodeOnTest | 0 / 1 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.logic.ItemCodeOnTest | 1 / 1 | crates/zomboid-engine/src/zombie/lua/item_weapon_parts.rs, crates/zomboid-engine/src/zombie/scripting/catalog.rs |
 | zombie.scripting.logic.RecipeCodeHelper | 0 / 11 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
 | zombie.scripting.logic.RecipeCodeOnCooked | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
 | zombie.scripting.logic.RecipeCodeOnCreate | 0 / 90 | crates/zomboid-engine/src/zombie/lua/crafting/recipe_code.rs, crates/zomboid-engine/src/zombie/scripting/catalog.rs |
@@ -2519,25 +2523,25 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.scripting.objects.EnergyDefinitionScript | 1 / 18 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
 | zombie.scripting.objects.EntityCategory | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
 | zombie.scripting.objects.EntityKey | 0 / 1 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
-| zombie.scripting.objects.EvolvedRecipe | 1 / 29 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.EvolvedRecipe | 9 / 29 | crates/zomboid-engine/src/zombie/lua/evolved_recipe.rs, crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/objects/evolved_recipe.rs |
 | zombie.scripting.objects.EvolvedRecipeKey | 0 / 1 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
 | zombie.scripting.objects.EvolvedRecipeTemplateKey | 0 / 1 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
 | zombie.scripting.objects.FaceType | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
-| zombie.scripting.objects.Fixing | 1 / 25 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.Fixing | 3 / 25 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/objects/fixing.rs |
 | zombie.scripting.objects.Flier | 0 / 8 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
-| zombie.scripting.objects.FluidDefinitionScript | 3 / 44 | crates/zomboid-engine/src/zombie/lua/fluid_container.rs, crates/zomboid-engine/src/zombie/lua/item_tooltip.rs, crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.FluidDefinitionScript | 3 / 44 | crates/zomboid-engine/src/zombie/core/skinnedmodel/model/item_model_renderer.rs, crates/zomboid-engine/src/zombie/lua/fluid_container.rs, crates/zomboid-engine/src/zombie/lua/item_tooltip.rs, crates/zomboid-engine/src/zombie/scripting/catalog.rs |
 | zombie.scripting.objects.FluidFilterScript | 2 / 18 | crates/zomboid-engine/src/zombie/lua/fluid_container.rs, crates/zomboid-engine/src/zombie/scripting/catalog.rs |
 | zombie.scripting.objects.FluidKey | 0 / 1 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
 | zombie.scripting.objects.FoodType | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
 | zombie.scripting.objects.GameSoundScript | 3 / 4 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/objects/game_sound_script.rs |
 | zombie.scripting.objects.IModelAttachmentOwner | 0 / 0 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
-| zombie.scripting.objects.Item | 10 / 340 | crates/zomboid-engine/src/zombie/audio/player_sounds.rs, crates/zomboid-engine/src/zombie/characters/player_combat.rs, crates/zomboid-engine/src/zombie/inventory/item_picker_roll/world.rs, crates/zomboid-engine/src/zombie/inventory/runtime/clothing.rs, crates/zomboid-engine/src/zombie/inventory/runtime/item.rs, crates/zomboid-engine/src/zombie/lua/crafting/manager.rs, crates/zomboid-engine/src/zombie/lua/exposed_game.rs, crates/zomboid-engine/src/zombie/lua/exposed_inventory_item.rs, crates/zomboid-engine/src/zombie/lua/item_tooltip.rs, crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/item.rs, crates/zomboid-engine/src/zombie/scripting/script_manager.rs |
+| zombie.scripting.objects.Item | 10 / 340 | crates/zomboid-engine/src/zombie/audio/player_sounds.rs, crates/zomboid-engine/src/zombie/characters/player_combat.rs, crates/zomboid-engine/src/zombie/inventory/item_picker_roll/world.rs, crates/zomboid-engine/src/zombie/inventory/runtime/clothing.rs, crates/zomboid-engine/src/zombie/inventory/runtime/item.rs, crates/zomboid-engine/src/zombie/lua/crafting/manager.rs, crates/zomboid-engine/src/zombie/lua/exposed_game.rs, crates/zomboid-engine/src/zombie/lua/exposed_inventory_item.rs, crates/zomboid-engine/src/zombie/lua/item_menu.rs, crates/zomboid-engine/src/zombie/lua/item_tooltip.rs, crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/item.rs, crates/zomboid-engine/src/zombie/scripting/objects/evolved_recipe.rs, crates/zomboid-engine/src/zombie/scripting/script_manager.rs |
 | zombie.scripting.objects.ItemBodyLocation | 1 / 6 | crates/zomboid-engine/src/zombie/lua/exposed_boot.rs, crates/zomboid-engine/src/zombie/scripting/catalog.rs |
 | zombie.scripting.objects.ItemDisplayCategory | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
 | zombie.scripting.objects.ItemFabricType | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
 | zombie.scripting.objects.ItemFilterScript | 1 / 16 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
 | zombie.scripting.objects.ItemKey | 0 / 19 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
-| zombie.scripting.objects.ItemRecipe | 0 / 6 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.ItemRecipe | 0 / 6 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/objects/evolved_recipe.rs |
 | zombie.scripting.objects.ItemReplacement | 0 / 0 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
 | zombie.scripting.objects.ItemTag | 1 / 6 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/objects/item_tag.rs |
 | zombie.scripting.objects.ItemType | 1 / 6 | crates/zomboid-engine/src/zombie/inventory/inventory_item.rs, crates/zomboid-engine/src/zombie/scripting/catalog.rs |
@@ -2550,10 +2554,10 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.scripting.objects.MannequinScript | 2 / 18 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
 | zombie.scripting.objects.MetaRecipe | 0 / 7 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
 | zombie.scripting.objects.ModRegistries | 0 / 1 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
-| zombie.scripting.objects.ModelAttachment | 1 / 16 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/objects/model_attachment.rs |
+| zombie.scripting.objects.ModelAttachment | 1 / 16 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/model_script.rs, crates/zomboid-engine/src/zombie/scripting/objects/model_attachment.rs |
 | zombie.scripting.objects.ModelAttachmentId | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
 | zombie.scripting.objects.ModelKey | 0 / 1 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
-| zombie.scripting.objects.ModelScript | 4 / 28 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/model_script.rs |
+| zombie.scripting.objects.ModelScript | 7 / 28 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/model_script.rs |
 | zombie.scripting.objects.ModelWeaponPart | 0 / 0 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
 | zombie.scripting.objects.MoodleType | 0 / 6 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/objects/moodle_type.rs |
 | zombie.scripting.objects.MovableRecipe | 0 / 16 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
@@ -2579,7 +2583,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.scripting.objects.RegistryReset | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
 | zombie.scripting.objects.ResourceLocation | 1 / 7 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/objects/resource_location.rs |
 | zombie.scripting.objects.RpgManual | 0 / 6 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
-| zombie.scripting.objects.ScriptModule | 3 / 50 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/script_manager.rs |
+| zombie.scripting.objects.ScriptModule | 3 / 50 | crates/zomboid-engine/src/zombie/lua/item_repair.rs, crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/script_manager.rs |
 | zombie.scripting.objects.SeasonRecipe | 0 / 7 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
 | zombie.scripting.objects.SignType | 0 / 5 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
 | zombie.scripting.objects.SoundCategory | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
@@ -2604,7 +2608,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.scripting.objects.VehiclePartModel | 0 / 0 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
 | zombie.scripting.objects.VehiclePassenger | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
 | zombie.scripting.objects.VehiclePosition | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
-| zombie.scripting.objects.VehicleScript | 35 / 181 | crates/zomboid-engine/src/bin/pz-dump/common.rs, crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/objects/vehicle_script.rs, crates/zomboid-engine/tests/oracle_hashes.rs |
+| zombie.scripting.objects.VehicleScript | 37 / 181 | crates/zomboid-engine/src/bin/pz-dump/common.rs, crates/zomboid-engine/src/zombie/lua/vehicles/car_controller.rs, crates/zomboid-engine/src/zombie/lua/vehicles/script_object.rs, crates/zomboid-engine/src/zombie/lua/vehicles/world_simulation.rs, crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/objects/vehicle_script.rs, crates/zomboid-engine/tests/oracle_hashes.rs |
 | zombie.scripting.objects.VehicleSwitchSeat | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
 | zombie.scripting.objects.VehicleTable | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
 | zombie.scripting.objects.VehicleTemplate | 1 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/objects/vehicle_template.rs |
@@ -2631,7 +2635,8 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.scripting.ui.XuiSkin | 14 / 41 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/ui/xui_skin.rs |
 | zombie.scripting.ui.XuiTableScript | 1 / 20 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
 | zombie.scripting.ui.XuiVarType | 0 / 0 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/ui/xui_var_type.rs |
-| zombie.spnetwork.SinglePlayerServer | 1 / 13 | crates/zomboid-engine/src/zombie/lua/exposed_global_objects.rs |
+| zombie.spnetwork.SinglePlayerClient | 1 / 11 | crates/zomboid-engine/src/zombie/lua/exposed_global_objects.rs |
+| zombie.spnetwork.SinglePlayerServer | 3 / 13 | crates/zomboid-engine/src/zombie/lua/exposed_global_objects.rs |
 | zombie.statistics.Achievement | 0 / 7 | crates/zomboid-engine/src/zombie/statistics/mod.rs |
 | zombie.statistics.Statistic | 0 / 7 | crates/zomboid-engine/src/zombie/statistics/mod.rs |
 | zombie.statistics.StatisticCategory | 0 / 0 | crates/zomboid-engine/src/zombie/statistics/mod.rs |
@@ -2665,10 +2670,10 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.ui.SpeedControls | 9 / 13 | crates/zomboid-engine/src/zombie/lua/exposed_speed_controls.rs, crates/zomboid-engine/src/zombie/ui/speed_controls.rs, crates/zomboid-engine/src/zombie/ui/ui_manager.rs |
 | zombie.ui.TextDrawHorizontal | 0 / 0 | crates/zomboid-engine/src/zombie/ui/text_draw_object.rs |
 | zombie.ui.TextDrawObject | 23 / 61 | crates/zomboid-engine/src/zombie/lua/overhead_text.rs, crates/zomboid-engine/src/zombie/ui/text_draw_object.rs |
-| zombie.ui.TextManager | 19 / 27 | crates/zomboid-engine/src/zombie/lua/exposed_game.rs, crates/zomboid-engine/src/zombie/ui/text_manager.rs |
+| zombie.ui.TextManager | 19 / 27 | crates/zomboid-engine/src/zombie/lua/exposed_game.rs, crates/zomboid-engine/src/zombie/ui/text_manager.rs, crates/zomboid-engine/src/zombie/world_map/symbols/text_layout.rs |
 | zombie.ui.TutorialManager | 1 / 6 | crates/zomboid-engine/src/zombie/lua/loading_host.rs, crates/zomboid-engine/src/zombie/ui/tutorial_manager.rs |
 | zombie.ui.UI3DModel | 3 / 26 | crates/zomboid-engine/src/zombie/lua/exposed_ui.rs, crates/zomboid-engine/src/zombie/ui/ui_3d_model.rs |
-| zombie.ui.UIElement | 56 / 164 | crates/zomboid-engine/src/zombie/lua/exposed_health_panel.rs, crates/zomboid-engine/src/zombie/lua/exposed_ui.rs, crates/zomboid-engine/src/zombie/lua/overhead_text.rs, crates/zomboid-engine/src/zombie/lua/ui_input.rs, crates/zomboid-engine/src/zombie/ui/moodles_ui.rs, crates/zomboid-engine/src/zombie/ui/ui_element.rs, crates/zomboid-engine/src/zombie/ui/ui_manager.rs |
+| zombie.ui.UIElement | 58 / 164 | crates/zomboid-engine/src/zombie/lua/exposed_health_panel.rs, crates/zomboid-engine/src/zombie/lua/exposed_ui.rs, crates/zomboid-engine/src/zombie/lua/exposed_window_methods.rs, crates/zomboid-engine/src/zombie/lua/overhead_text.rs, crates/zomboid-engine/src/zombie/lua/ui_input.rs, crates/zomboid-engine/src/zombie/ui/moodles_ui.rs, crates/zomboid-engine/src/zombie/ui/ui_element.rs, crates/zomboid-engine/src/zombie/ui/ui_manager.rs |
 | zombie.ui.UIFont | 1 / 1 | crates/zomboid-engine/src/zombie/ui/ui_font.rs |
 | zombie.ui.UIManager | 24 / 127 | crates/zomboid-engine/src/zombie/lua/client_boot.rs, crates/zomboid-engine/src/zombie/lua/exposed_ui.rs, crates/zomboid-engine/src/zombie/lua/loading_host.rs, crates/zomboid-engine/src/zombie/lua/overhead_text.rs, crates/zomboid-engine/src/zombie/lua/ui_input.rs, crates/zomboid-engine/src/zombie/ui/moodles_ui.rs, crates/zomboid-engine/src/zombie/ui/screen_fades.rs, crates/zomboid-engine/src/zombie/ui/ui_manager.rs |
 | zombie.ui.UITextBox2 | 10 / 91 | crates/zomboid-engine/src/zombie/lua/exposed_table.rs, crates/zomboid-engine/src/zombie/lua/exposed_ui.rs, crates/zomboid-engine/src/zombie/ui/ui_text_box2.rs |
@@ -2686,21 +2691,31 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.util.io.BitHeaderRead | 0 / 0 | crates/zomboid-engine/src/java_nio.rs |
 | zombie.util.io.BitHeaderWrite | 0 / 0 | crates/zomboid-engine/src/java_nio.rs |
 | zombie.util.list.PZArrayUtil | 2 / 48 | crates/zomboid-engine/src/zombie/characters/action/action_state.rs, crates/zomboid-engine/src/zombie/core/skinnedmodel/advancedanimation/anim_node.rs |
-| zombie.vehicles.BaseVehicle | 4 / 666 | crates/zomboid-engine/src/zombie/lua/loading_host.rs, crates/zomboid-engine/src/zombie/vehicles/base_vehicle.rs |
-| zombie.vehicles.Clipper | 2 / 6 | crates/zomboid-engine/src/zombie/vehicles/clipper.rs |
+| zombie.vehicleSound.VehicleSoundOwner | 1 / 7 | crates/zomboid-engine/src/zombie/lua/vehicles/engine.rs |
+| zombie.vehicleSound.VehicleSounds | 2 / 57 | crates/zomboid-engine/src/zombie/lua/vehicles/sounds.rs |
+| zombie.vehicles.BaseVehicle | 170 / 666 | crates/zomboid-engine/src/zombie/iso/iso_chunk_add_vehicles.rs, crates/zomboid-engine/src/zombie/lua/loading_host.rs, crates/zomboid-engine/src/zombie/lua/vehicles/car_controller.rs, crates/zomboid-engine/src/zombie/lua/vehicles/draw.rs, crates/zomboid-engine/src/zombie/lua/vehicles/engine.rs, crates/zomboid-engine/src/zombie/lua/vehicles/exposed.rs, crates/zomboid-engine/src/zombie/lua/vehicles/geometry.rs, crates/zomboid-engine/src/zombie/lua/vehicles/keys.rs, crates/zomboid-engine/src/zombie/lua/vehicles/mod.rs, crates/zomboid-engine/src/zombie/lua/vehicles/pedestrians.rs, crates/zomboid-engine/src/zombie/lua/vehicles/sounds.rs, crates/zomboid-engine/src/zombie/lua/vehicles/stats.rs, crates/zomboid-engine/src/zombie/lua/vehicles/store.rs, crates/zomboid-engine/src/zombie/lua/vehicles/towing.rs, crates/zomboid-engine/src/zombie/lua/vehicles/update.rs, crates/zomboid-engine/src/zombie/lua/vehicles/vehicle.rs, crates/zomboid-engine/src/zombie/vehicles/base_vehicle.rs, crates/zomboid-engine/src/zombie/vehicles/spawned_vehicle.rs, crates/zomboid-engine/src/zombie/vehicles/vehicle_save.rs, crates/zomboid-scene/src/new_chunk_loot/vehicles.rs |
+| zombie.vehicles.Clipper | 2 / 6 | crates/zomboid-engine/src/zombie/vehicles/clipper.rs, crates/zomboid-engine/tests/oracle_hashes.rs |
 | zombie.vehicles.ClipperOffset | 0 / 0 | crates/zomboid-engine/src/zombie/vehicles/clipper_offset.rs |
 | zombie.vehicles.EngineRPMData | 1 / 2 | crates/zomboid-engine/src/zombie/vehicles/engine_rpm_data.rs |
-| zombie.vehicles.VehicleAlarm | 0 / 20 | crates/zomboid-engine/src/zombie/vehicles/base_vehicle.rs |
+| zombie.vehicles.LightbarLightsMode | 2 / 6 | crates/zomboid-engine/src/zombie/lua/vehicles/draw.rs |
+| zombie.vehicles.QuadranglesIntersection | 6 / 8 | crates/zomboid-engine/src/zombie/vehicles/quadrangles_intersection.rs |
+| zombie.vehicles.VehicleAlarm | 4 / 20 | crates/zomboid-engine/src/zombie/lua/vehicles/engine.rs, crates/zomboid-engine/src/zombie/lua/vehicles/vehicle.rs, crates/zomboid-engine/src/zombie/vehicles/base_vehicle.rs, crates/zomboid-engine/src/zombie/vehicles/spawned_vehicle.rs |
 | zombie.vehicles.VehicleDBHelper | 1 / 1 | crates/zomboid-engine/src/zombie/vehicles/vehicle_db_helper.rs |
-| zombie.vehicles.VehicleDoor | 1 / 10 | crates/zomboid-engine/src/zombie/vehicles/vehicle_part.rs |
-| zombie.vehicles.VehicleEngine | 1 / 50 | crates/zomboid-engine/src/zombie/vehicles/vehicle_part.rs |
+| zombie.vehicles.VehicleDoor | 2 / 10 | crates/zomboid-engine/src/zombie/lua/vehicles/part.rs, crates/zomboid-engine/src/zombie/vehicles/vehicle_part.rs, crates/zomboid-engine/src/zombie/vehicles/vehicle_save.rs |
+| zombie.vehicles.VehicleEngine | 7 / 50 | crates/zomboid-engine/src/zombie/lua/vehicles/engine.rs, crates/zomboid-engine/src/zombie/vehicles/vehicle_part.rs |
 | zombie.vehicles.VehicleEngineRPM | 3 / 5 | crates/zomboid-engine/src/zombie/vehicles/vehicle_engine_rpm.rs |
+| zombie.vehicles.VehicleEngineStateChangeReason | 0 / 0 | crates/zomboid-engine/src/zombie/lua/vehicles/engine.rs |
 | zombie.vehicles.VehicleIDMap | 6 / 9 | crates/zomboid-engine/src/zombie/vehicles/vehicle_id_map.rs |
-| zombie.vehicles.VehicleLight | 1 / 11 | crates/zomboid-engine/src/zombie/vehicles/vehicle_part.rs |
-| zombie.vehicles.VehiclePart | 3 / 105 | crates/zomboid-engine/src/zombie/lua/item_tooltip.rs, crates/zomboid-engine/src/zombie/vehicles/vehicle_part.rs |
-| zombie.vehicles.VehicleParts | 1 / 38 | crates/zomboid-engine/src/zombie/vehicles/base_vehicle.rs |
-| zombie.vehicles.VehicleWindow | 1 / 15 | crates/zomboid-engine/src/zombie/vehicles/vehicle_part.rs |
-| zombie.vehicles.VehiclesDB2 | 2 / 38 | crates/zomboid-engine/src/bin/pz-dump/common.rs, crates/zomboid-engine/src/zombie/iso/world_streamer.rs, crates/zomboid-engine/src/zombie/lua/world_init_host.rs, crates/zomboid-engine/src/zombie/vehicles/vehicles_db2.rs |
+| zombie.vehicles.VehicleLight | 2 / 11 | crates/zomboid-engine/src/zombie/lua/vehicles/part.rs, crates/zomboid-engine/src/zombie/vehicles/vehicle_part.rs, crates/zomboid-engine/src/zombie/vehicles/vehicle_save.rs |
+| zombie.vehicles.VehicleManager | 0 / 17 | crates/zomboid-engine/src/zombie/lua/vehicles/mod.rs |
+| zombie.vehicles.VehiclePart | 29 / 105 | crates/zomboid-engine/src/zombie/lua/item_tooltip.rs, crates/zomboid-engine/src/zombie/lua/vehicles/device.rs, crates/zomboid-engine/src/zombie/lua/vehicles/exposed_part.rs, crates/zomboid-engine/src/zombie/lua/vehicles/part.rs, crates/zomboid-engine/src/zombie/vehicles/vehicle_part.rs, crates/zomboid-engine/src/zombie/vehicles/vehicle_save.rs |
+| zombie.vehicles.VehiclePartOwner | 2 / 22 | crates/zomboid-engine/src/zombie/lua/vehicles/engine.rs |
+| zombie.vehicles.VehicleParts | 6 / 38 | crates/zomboid-engine/src/zombie/lua/vehicles/vehicle.rs, crates/zomboid-engine/src/zombie/vehicles/base_vehicle.rs |
+| zombie.vehicles.VehiclePedestrianContactTracking | 3 / 11 | crates/zomboid-engine/src/zombie/lua/vehicles/pedestrians.rs |
+| zombie.vehicles.VehicleRunOverBodySounds | 1 / 4 | crates/zomboid-engine/src/zombie/lua/vehicles/sounds.rs |
+| zombie.vehicles.VehicleType | 7 / 12 | crates/zomboid-engine/src/zombie/lua/vehicles/exposed_player.rs, crates/zomboid-engine/src/zombie/lua/vehicles/host.rs, crates/zomboid-engine/src/zombie/lua/vehicles/mod.rs, crates/zomboid-engine/src/zombie/lua/vehicles/vehicle.rs, crates/zomboid-engine/src/zombie/vehicles/vehicle_type.rs |
+| zombie.vehicles.VehicleWindow | 5 / 15 | crates/zomboid-engine/src/zombie/lua/vehicles/engine.rs, crates/zomboid-engine/src/zombie/lua/vehicles/part.rs, crates/zomboid-engine/src/zombie/vehicles/vehicle_part.rs, crates/zomboid-engine/src/zombie/vehicles/vehicle_save.rs |
+| zombie.vehicles.VehiclesDB2 | 3 / 38 | crates/zomboid-engine/src/bin/pz-dump/common.rs, crates/zomboid-engine/src/zombie/iso/world_streamer.rs, crates/zomboid-engine/src/zombie/lua/vehicles/store.rs, crates/zomboid-engine/src/zombie/lua/world_init_host.rs, crates/zomboid-engine/src/zombie/vehicles/vehicles_db2.rs |
 | zombie.viewCone.BlurShader | 0 / 5 | crates/zomboid-engine/src/zombie/core/scene_shader_store.rs |
 | zombie.viewCone.ChunkRenderShader | 0 / 4 | crates/zomboid-engine/src/zombie/core/scene_shader_store.rs |
 | zombie.vispoly.VisibilityPolygon2 | 1 / 65 | crates/zomboid-engine/src/zombie/vispoly/visibility_polygon2.rs |
@@ -2718,88 +2733,88 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.worldMap.FileTask_LoadImagePyramidTexture | 0 / 4 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
 | zombie.worldMap.FileTask_LoadWorldMapBinary | 0 / 4 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
 | zombie.worldMap.FileTask_LoadWorldMapXML | 0 / 4 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
-| zombie.worldMap.ImagePyramid | 17 / 53 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/image_pyramid.rs |
+| zombie.worldMap.ImagePyramid | 20 / 53 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/image_pyramid.rs |
 | zombie.worldMap.MapDefinitions | 1 / 4 | crates/zomboid-engine/src/zombie/inventory/item_picker_roll/tables.rs, crates/zomboid-engine/src/zombie/world_map/catalog.rs |
 | zombie.worldMap.MapProjection | 4 / 10 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/map_projection.rs |
 | zombie.worldMap.Rasterize | 3 / 4 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/rasterize.rs |
 | zombie.worldMap.StrokeGeometry | 0 / 18 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
-| zombie.worldMap.UIWorldMap | 4 / 28 | crates/zomboid-engine/src/zombie/lua/exposed_table.rs, crates/zomboid-engine/src/zombie/lua/exposed_ui.rs, crates/zomboid-engine/src/zombie/lua/exposed_world_map.rs, crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/ui_world_map.rs |
-| zombie.worldMap.UIWorldMapV1 | 23 / 62 | crates/zomboid-engine/src/zombie/lua/exposed_map_style.rs, crates/zomboid-engine/src/zombie/lua/exposed_world_map.rs, crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/ui_world_map.rs |
+| zombie.worldMap.UIWorldMap | 11 / 28 | crates/zomboid-engine/src/zombie/lua/exposed_map_symbols.rs, crates/zomboid-engine/src/zombie/lua/exposed_map_windows.rs, crates/zomboid-engine/src/zombie/lua/exposed_table.rs, crates/zomboid-engine/src/zombie/lua/exposed_ui.rs, crates/zomboid-engine/src/zombie/lua/exposed_world_map.rs, crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/streets/world_map_streets.rs, crates/zomboid-engine/src/zombie/world_map/symbols/symbols_state.rs, crates/zomboid-engine/src/zombie/world_map/ui_world_map.rs, crates/zomboid-engine/src/zombie/world_map/ui_world_map_draw.rs |
+| zombie.worldMap.UIWorldMapV1 | 29 / 62 | crates/zomboid-engine/src/zombie/lua/exposed_map_style.rs, crates/zomboid-engine/src/zombie/lua/exposed_map_symbols.rs, crates/zomboid-engine/src/zombie/lua/exposed_map_windows.rs, crates/zomboid-engine/src/zombie/lua/exposed_world_map.rs, crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/symbols/world_map_base_symbol.rs, crates/zomboid-engine/src/zombie/world_map/ui_world_map.rs |
 | zombie.worldMap.UIWorldMapV2 | 1 / 4 | crates/zomboid-engine/src/zombie/lua/exposed_world_map.rs, crates/zomboid-engine/src/zombie/world_map/catalog.rs |
-| zombie.worldMap.UIWorldMapV3 | 3 / 18 | crates/zomboid-engine/src/zombie/lua/exposed_world_map.rs, crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/ui_world_map.rs |
-| zombie.worldMap.WorldMap | 10 / 49 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/ui_world_map.rs, crates/zomboid-engine/src/zombie/world_map/world_map_renderer.rs |
-| zombie.worldMap.WorldMapBinary | 0 / 12 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
-| zombie.worldMap.WorldMapCell | 0 / 6 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
-| zombie.worldMap.WorldMapData | 0 / 15 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
-| zombie.worldMap.WorldMapDataAssetManager | 0 / 4 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
-| zombie.worldMap.WorldMapFeature | 0 / 7 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
-| zombie.worldMap.WorldMapGeometry | 0 / 9 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.UIWorldMapV3 | 4 / 18 | crates/zomboid-engine/src/zombie/lua/exposed_map_streets.rs, crates/zomboid-engine/src/zombie/lua/exposed_world_map.rs, crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/ui_world_map.rs |
+| zombie.worldMap.WorldMap | 16 / 49 | crates/zomboid-engine/src/zombie/lua/exposed_map_windows.rs, crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/streets/world_map_streets.rs, crates/zomboid-engine/src/zombie/world_map/ui_world_map.rs, crates/zomboid-engine/src/zombie/world_map/world_map_renderer.rs |
+| zombie.worldMap.WorldMapBinary | 5 / 12 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/world_map_data.rs |
+| zombie.worldMap.WorldMapCell | 2 / 6 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/world_map_data.rs |
+| zombie.worldMap.WorldMapData | 6 / 15 | crates/zomboid-engine/src/zombie/lua/exposed_methods.rs, crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/world_map_data.rs |
+| zombie.worldMap.WorldMapDataAssetManager | 1 / 4 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/world_map_data.rs |
+| zombie.worldMap.WorldMapFeature | 3 / 7 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/world_map_data.rs |
+| zombie.worldMap.WorldMapGeometry | 5 / 9 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/world_map_data.rs |
 | zombie.worldMap.WorldMapImages | 15 / 17 | crates/zomboid-engine/src/zombie/lua/exposed_methods.rs, crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/world_map_images.rs |
 | zombie.worldMap.WorldMapJNI | 0 / 1 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
 | zombie.worldMap.WorldMapPoint | 0 / 0 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
-| zombie.worldMap.WorldMapPoints | 0 / 14 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
-| zombie.worldMap.WorldMapProperties | 0 / 0 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.WorldMapPoints | 5 / 14 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/world_map_data.rs |
+| zombie.worldMap.WorldMapProperties | 0 / 0 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/world_map_data.rs |
 | zombie.worldMap.WorldMapRemotePlayer | 0 / 18 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
 | zombie.worldMap.WorldMapRemotePlayers | 0 / 6 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
 | zombie.worldMap.WorldMapRenderCell | 0 / 1 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
 | zombie.worldMap.WorldMapRenderLayer | 0 / 0 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
-| zombie.worldMap.WorldMapRenderer | 27 / 111 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/ui_world_map.rs, crates/zomboid-engine/src/zombie/world_map/world_map_renderer.rs |
-| zombie.worldMap.WorldMapSettings | 2 / 15 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.WorldMapRenderer | 27 / 111 | crates/zomboid-engine/src/zombie/lua/exposed_map_windows.rs, crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/map_features.rs, crates/zomboid-engine/src/zombie/world_map/ui_world_map.rs, crates/zomboid-engine/src/zombie/world_map/world_map_renderer.rs |
+| zombie.worldMap.WorldMapSettings | 10 / 15 | crates/zomboid-engine/src/zombie/lua/exposed_map_windows.rs, crates/zomboid-engine/src/zombie/lua/exposed_methods.rs, crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/world_map_settings.rs |
 | zombie.worldMap.WorldMapVBOs | 0 / 8 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
-| zombie.worldMap.WorldMapVisited | 7 / 50 | crates/zomboid-engine/src/zombie/lua/exposed_map_visited.rs, crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/world_map_visited.rs |
+| zombie.worldMap.WorldMapVisited | 13 / 50 | crates/zomboid-engine/src/zombie/lua/exposed_map_visited.rs, crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/streets/world_map_streets.rs, crates/zomboid-engine/src/zombie/world_map/world_map_visited.rs |
 | zombie.worldMap.WorldMapVisitedServer | 1 / 12 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
-| zombie.worldMap.WorldMapXML | 0 / 10 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.WorldMapXML | 4 / 10 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/world_map_data.rs |
 | zombie.worldMap.editor.WorldMapEditorState | 3 / 17 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
-| zombie.worldMap.markers.WorldMapGridSquareMarker | 0 / 4 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.markers.WorldMapGridSquareMarker | 0 / 4 | crates/zomboid-engine/src/zombie/lua/exposed_map_windows.rs, crates/zomboid-engine/src/zombie/world_map/catalog.rs |
 | zombie.worldMap.markers.WorldMapMarker | 0 / 0 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
-| zombie.worldMap.markers.WorldMapMarkers | 1 / 4 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
-| zombie.worldMap.markers.WorldMapMarkersV1 | 0 / 9 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.markers.WorldMapMarkers | 1 / 4 | crates/zomboid-engine/src/zombie/lua/exposed_map_windows.rs, crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.markers.WorldMapMarkersV1 | 2 / 9 | crates/zomboid-engine/src/zombie/lua/exposed_map_windows.rs, crates/zomboid-engine/src/zombie/world_map/catalog.rs |
 | zombie.worldMap.network.HiddenAuthors | 0 / 8 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
 | zombie.worldMap.network.WorldMapClient | 0 / 21 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
 | zombie.worldMap.network.WorldMapServer | 0 / 20 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
 | zombie.worldMap.network.WorldMapSymbolNetworkInfo | 2 / 18 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
-| zombie.worldMap.streets.CharLayout | 0 / 0 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
-| zombie.worldMap.streets.ClosestPoint | 0 / 0 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.streets.CharLayout | 0 / 0 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/streets/world_map_street.rs |
+| zombie.worldMap.streets.ClosestPoint | 0 / 0 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/streets/street_points.rs |
 | zombie.worldMap.streets.EditStreetV1 | 0 / 15 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
 | zombie.worldMap.streets.EditStreetsV1 | 1 / 27 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
 | zombie.worldMap.streets.IWorldMapStreetListener | 0 / 0 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
-| zombie.worldMap.streets.Intersection | 0 / 1 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
-| zombie.worldMap.streets.PointOn | 0 / 0 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
-| zombie.worldMap.streets.StreetLookup | 0 / 17 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
-| zombie.worldMap.streets.StreetPoints | 0 / 14 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/streets/world_map_streets.rs |
-| zombie.worldMap.streets.StreetRenderData | 1 / 5 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
-| zombie.worldMap.streets.WorldMapStreet | 5 / 61 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/streets/world_map_streets.rs |
-| zombie.worldMap.streets.WorldMapStreetV1 | 0 / 2 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
-| zombie.worldMap.streets.WorldMapStreets | 3 / 33 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/streets/world_map_streets.rs |
-| zombie.worldMap.streets.WorldMapStreetsV1 | 0 / 15 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
-| zombie.worldMap.streets.WorldMapStreetsXML | 2 / 6 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/streets/world_map_streets.rs |
+| zombie.worldMap.streets.Intersection | 1 / 1 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/streets/world_map_street.rs |
+| zombie.worldMap.streets.PointOn | 0 / 0 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/streets/street_points.rs |
+| zombie.worldMap.streets.StreetLookup | 6 / 17 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/streets/street_lookup.rs |
+| zombie.worldMap.streets.StreetPoints | 8 / 14 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/streets/street_points.rs |
+| zombie.worldMap.streets.StreetRenderData | 3 / 5 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/streets/street_render_data.rs |
+| zombie.worldMap.streets.WorldMapStreet | 42 / 61 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/streets/world_map_street.rs, crates/zomboid-engine/src/zombie/world_map/streets/world_map_streets.rs |
+| zombie.worldMap.streets.WorldMapStreetV1 | 0 / 2 | crates/zomboid-engine/src/zombie/lua/exposed_map_streets.rs, crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.streets.WorldMapStreets | 19 / 33 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/streets/street_lookup.rs, crates/zomboid-engine/src/zombie/world_map/streets/world_map_streets.rs |
+| zombie.worldMap.streets.WorldMapStreetsV1 | 0 / 15 | crates/zomboid-engine/src/zombie/lua/exposed_map_streets.rs, crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/streets/world_map_streets.rs |
+| zombie.worldMap.streets.WorldMapStreetsXML | 1 / 6 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/streets/world_map_streets.rs |
 | zombie.worldMap.styles.IWorldMapStyleListener | 0 / 0 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
 | zombie.worldMap.styles.WorldMapLineStyleLayer | 1 / 4 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
-| zombie.worldMap.styles.WorldMapPolygonStyleLayer | 1 / 4 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.styles.WorldMapPolygonStyleLayer | 1 / 4 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/map_features.rs |
 | zombie.worldMap.styles.WorldMapPyramidStyleLayer | 1 / 8 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
-| zombie.worldMap.styles.WorldMapStyle | 0 / 16 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/styles.rs |
-| zombie.worldMap.styles.WorldMapStyleLayer | 3 / 15 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/styles.rs |
+| zombie.worldMap.styles.WorldMapStyle | 3 / 16 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/styles.rs |
+| zombie.worldMap.styles.WorldMapStyleLayer | 8 / 15 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/styles.rs |
 | zombie.worldMap.styles.WorldMapStyleV1 | 0 / 76 | crates/zomboid-engine/src/zombie/lua/exposed_map_style.rs, crates/zomboid-engine/src/zombie/world_map/catalog.rs |
 | zombie.worldMap.styles.WorldMapStyleV2 | 0 / 33 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
-| zombie.worldMap.styles.WorldMapTextStyleLayer | 1 / 7 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
-| zombie.worldMap.styles.WorldMapTextureStyleLayer | 1 / 7 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
-| zombie.worldMap.symbols.DoublePoint | 0 / 3 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.styles.WorldMapTextStyleLayer | 3 / 7 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/styles.rs, crates/zomboid-engine/src/zombie/world_map/symbols/text_layout.rs |
+| zombie.worldMap.styles.WorldMapTextureStyleLayer | 2 / 7 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/map_features.rs |
+| zombie.worldMap.symbols.DoublePoint | 0 / 3 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/symbols/world_map_base_symbol.rs |
 | zombie.worldMap.symbols.DoublePointPool | 0 / 2 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
 | zombie.worldMap.symbols.IWorldMapSymbolListener | 0 / 0 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
 | zombie.worldMap.symbols.MapSymbolDefinitions | 2 / 11 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/symbols/map_symbol_definitions.rs |
-| zombie.worldMap.symbols.SymbolLayout | 0 / 1 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.symbols.SymbolLayout | 0 / 1 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/symbols/symbol_layout.rs |
 | zombie.worldMap.symbols.SymbolSaveData | 2 / 4 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/symbols/world_map_symbols.rs |
-| zombie.worldMap.symbols.SymbolsLayoutData | 0 / 6 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
-| zombie.worldMap.symbols.SymbolsRenderData | 1 / 3 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
-| zombie.worldMap.symbols.TextLayout | 0 / 9 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
-| zombie.worldMap.symbols.WorldMapBaseSymbol | 2 / 45 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/symbols/world_map_symbols.rs |
-| zombie.worldMap.symbols.WorldMapSymbolCollisions | 0 / 2 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
-| zombie.worldMap.symbols.WorldMapSymbols | 2 / 23 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/symbols/world_map_symbols.rs |
+| zombie.worldMap.symbols.SymbolsLayoutData | 2 / 6 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/symbols/symbols_layout_data.rs |
+| zombie.worldMap.symbols.SymbolsRenderData | 2 / 3 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/symbols/symbols_render_data.rs |
+| zombie.worldMap.symbols.TextLayout | 4 / 9 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/symbols/text_layout.rs |
+| zombie.worldMap.symbols.WorldMapBaseSymbol | 14 / 45 | crates/zomboid-engine/src/zombie/lua/exposed_map_symbols.rs, crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/symbols/symbols_layout_data.rs, crates/zomboid-engine/src/zombie/world_map/symbols/symbols_render_data.rs, crates/zomboid-engine/src/zombie/world_map/symbols/world_map_base_symbol.rs, crates/zomboid-engine/src/zombie/world_map/symbols/world_map_symbols.rs |
+| zombie.worldMap.symbols.WorldMapSymbolCollisions | 2 / 2 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/symbols/world_map_symbol_collisions.rs |
+| zombie.worldMap.symbols.WorldMapSymbols | 13 / 23 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/symbols/symbols_layout_data.rs, crates/zomboid-engine/src/zombie/world_map/symbols/world_map_symbols.rs |
 | zombie.worldMap.symbols.WorldMapSymbolsAPI | 0 / 0 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
-| zombie.worldMap.symbols.WorldMapSymbolsV1 | 0 / 44 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
-| zombie.worldMap.symbols.WorldMapSymbolsV2 | 0 / 93 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
-| zombie.worldMap.symbols.WorldMapTextSymbol | 3 / 23 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/symbols/world_map_symbols.rs |
-| zombie.worldMap.symbols.WorldMapTextureSymbol | 3 / 12 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/symbols/world_map_symbols.rs |
+| zombie.worldMap.symbols.WorldMapSymbolsV1 | 0 / 44 | crates/zomboid-engine/src/zombie/lua/exposed_map_symbols.rs, crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.symbols.WorldMapSymbolsV2 | 1 / 93 | crates/zomboid-engine/src/zombie/lua/exposed_map_symbols.rs, crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.symbols.WorldMapTextSymbol | 8 / 23 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/symbols/symbols_render_data.rs, crates/zomboid-engine/src/zombie/world_map/symbols/world_map_base_symbol.rs, crates/zomboid-engine/src/zombie/world_map/symbols/world_map_symbols.rs |
+| zombie.worldMap.symbols.WorldMapTextureSymbol | 4 / 12 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/symbols/symbols_render_data.rs, crates/zomboid-engine/src/zombie/world_map/symbols/world_map_symbols.rs |
 
 ## Citations that match no decompiled class or method (fix the comment)
 
@@ -2961,6 +2976,8 @@ Method counts are distinct method names per top-level file (overloads and inner 
 - zombie.ai.states.ClimbSheetRopeState.exit (crates/zomboid-engine/src/zombie/ai/states_catalog.rs)
 - zombie.ai.states.ClimbSheetRopeState.setIdealDirection (crates/zomboid-engine/src/zombie/characters/player_rope.rs)
 - zombie.characters.BodyDamage.JustAteFood (crates/zomboid-engine/src/zombie/lua/eat.rs)
+- zombie.characters.BodyDamage.JustDrankBoozeFluid (crates/zomboid-engine/src/zombie/lua/drink.rs)
+- zombie.characters.BodyDamage.JustTookPill (crates/zomboid-engine/src/zombie/lua/drink.rs)
 - zombie.characters.BodyDamage.Thermoregulator.ThermalNode.insulationLayerMultiplierUI (crates/zomboid-engine/src/zombie/lua/exposed_body.rs)
 - zombie.characters.animals (crates/zomboid-engine/src/zombie/lua/exposed_animals.rs)
 - zombie.core.Core.getGameAndBuildVersion (crates/zomboid-engine/src/zombie/core/core.rs)
@@ -3014,5 +3031,6 @@ Method counts are distinct method names per top-level file (overloads and inner 
 - zombie.network.packets.hit.ZombieHit.write (crates/zomboid-engine/src/zombie/network/packets.rs)
 - zombie.radio (crates/zomboid-engine/src/zombie/lua/exposed_radio.rs)
 - zombie.savefile.PlayerDB.savePlayer (crates/zomboid-client/src/new_game_save.rs)
+- zombie.util.FileRoot.SAVES.resolveOrNull (crates/zomboid-engine/src/zombie/lua/exposed_savefile.rs)
 - zombie.vispoly (crates/zomboid-engine/src/zombie/vispoly/mod.rs)
 - zombie.worldMap.styles (crates/zomboid-engine/src/zombie/world_map/styles.rs)
