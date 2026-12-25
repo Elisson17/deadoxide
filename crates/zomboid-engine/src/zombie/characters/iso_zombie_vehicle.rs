@@ -80,6 +80,14 @@ impl IsoZombie {
         self.current_state == Some(ZombieState::GetUp)
     }
 
+    /// zombie.characters.IsoGameCharacter.isUnderVehicle
+    pub(crate) fn is_under_vehicle(&self, rd: &SpRead) -> bool {
+        rd.world.vehicles.iter().any(|v| {
+            let z = self.character.moving.z - v.z;
+            (-0.5..=0.3).contains(&z) && v.touches(self.sp.next_x, self.sp.next_y, 0.3)
+        })
+    }
+
     /// The `vehicle4testCollision` part of zombie.characters.IsoZombie.updateInternal
     pub(crate) fn update_vehicle_collision(
         &mut self,

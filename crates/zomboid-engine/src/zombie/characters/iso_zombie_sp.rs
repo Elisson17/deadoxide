@@ -734,7 +734,7 @@ impl IsoZombie {
         if self.crawling {
             // `!isUnderVehicle() && DistTo(target) < 1.3F`: IsoMovingObject.DistTo is the Manhattan distance
             let m = &self.character.moving;
-            return (p.x - m.x).abs() + (p.y - m.y).abs() < 1.3f32;
+            return !self.is_under_vehicle(rd) && (p.x - m.x).abs() + (p.y - m.y).abs() < 1.3f32;
         }
         let m = &self.character.moving;
         let current = Self::sp_square(rd.squares, m.x, m.y, m.z);
@@ -954,6 +954,7 @@ impl IsoZombie {
                 }
             }
             "turndirection" => s(self.turn_direction(rd)),
+            "bundervehicle" => b(self.is_under_vehicle(rd)),
             "isragdoll" => b(self.is_ragdoll()),
             "issimulationactive" => b(self.is_ragdoll_simulation_active(rd)),
             "isragdollfall" => b(self.sp.ragdoll_fall),

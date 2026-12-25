@@ -26,6 +26,24 @@ pub struct CollidingVehicle {
     pub shadow: [Vector2; 4],
 }
 
+impl CollidingVehicle {
+    /// zombie.vehicles.BaseVehicle.testCollisionWithCharacter, whether it finds a place: a circle that reaches the box of
+    /// the vehicle. The box is `poly` in the world here, the original turns the circle into the vehicle's space.
+    pub fn touches(&self, x: f32, y: f32, radius: f32) -> bool {
+        if contains_point(&self.poly, x, y) {
+            return true;
+        }
+        (0..4).any(|i| {
+            let (a, b) = (&self.poly[i], &self.poly[(i + 1) % 4]);
+            let (ex, ey) = (b.x - a.x, b.y - a.y);
+            let along = ((x - a.x) * ex + (y - a.y) * ey) / (ex * ex + ey * ey);
+            let along = along.clamp(0.0, 1.0);
+            let (dx, dy) = (x - (a.x + ex * along), y - (a.y + ey * along));
+            dx * dx + dy * dy < radius * radius
+        })
+    }
+}
+
 /// zombie.pathfind.VehiclePoly.containsPoint
 pub fn contains_point(q: &[Vector2; 4], x: f32, y: f32) -> bool {
     let left = |a: Vector2, b: Vector2| (b.x - a.x) * (y - a.y) - (x - a.x) * (b.y - a.y);
@@ -1173,6 +1191,15 @@ mod tests {
             plus_radius: poly,
             shadow: poly,
         }
+    }
+
+    #[test]
+    fn a_circle_reaches_a_vehicle_from_its_side_and_its_corner() {
+        let v = vehicle();
+        assert!(v.touches(21.0, 22.0, 0.3), "under it");
+        assert!(v.touches(19.8, 22.0, 0.3) && !v.touches(19.6, 22.0, 0.3));
+        // 0.2 from both sides is 0.283 from the corner, 0.25 is 0.354
+        assert!(v.touches(19.8, 19.8, 0.3) && !v.touches(19.75, 19.75, 0.3));
     }
 
     #[test]
