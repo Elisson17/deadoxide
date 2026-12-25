@@ -217,6 +217,7 @@ fn write_object(
         ObjectKind::IsoThumpable(_) => 18,
         ObjectKind::IsoBrokenGlass => 20,
         ObjectKind::IsoGenerator => 22,
+        ObjectKind::IsoFire => 32,
         ObjectKind::IsoCompost => 23,
         ObjectKind::IsoMannequin => 24,
         ObjectKind::IsoWindow(_) => 26,
@@ -778,6 +779,11 @@ fn write_object(
             w.put(byte(first));
             w.put(byte(broken));
         }
+        // zombie.iso.objects.IsoFire.save
+        ObjectKind::IsoFire => match &s.class {
+            ClassSave::Fire(f) => f.save(w),
+            _ => return Err("fire saved class is incompatible".into()),
+        },
         // zombie.iso.objects.IsoGenerator.save
         ObjectKind::IsoGenerator => {
             let v = match &s.class {
