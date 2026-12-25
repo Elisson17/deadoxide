@@ -36,6 +36,8 @@ mod zombie_outfit_visual;
 use character_renderer::{CharacterRenderer, CharacterView};
 use desktop_player::DesktopPlayer;
 use zomboid_engine::zombie::characters::player_window::WindowMutation;
+use zomboid_engine::zombie::iso::lighting_jni::VehicleFacts;
+use zomboid_engine::zombie::iso::lighting_lights::{player_torches, MovingLights};
 use zomboid_engine::zombie::iso::player_camera::{CameraVehicle, Pan};
 use zomboid_engine::zombie::lua::exposed_doors::WorldRequest;
 use zomboid_engine::zombie::lua::ui_runtime::MouseEvent as LuaMouseEvent;
@@ -1117,6 +1119,8 @@ struct Gfx {
     world_depth: Option<world_depth::WorldDepth>,
     /// The vehicles of a game started from the menu, as the session left them
     vehicles: Option<(vehicle_renderer::VehicleRenderer, Vec<VehicleDraw>)>,
+    /// and the light they throw
+    vehicle_lights: MovingLights,
     depth_error: Option<String>,
     min_level: i32,
     atlas_tex: wgpu::Texture,
@@ -1636,6 +1640,7 @@ impl Gfx {
             layered,
             world_depth,
             vehicles: None,
+            vehicle_lights: MovingLights::default(),
             depth_error: None,
             min_level: 0,
             atlas_tex: tex,
@@ -1817,7 +1822,8 @@ impl Gfx {
                 pos: player_pos,
                 angle: player_angle,
                 forward: *pc,
-                torch_strength: player.controller.player.inventory.torch_strength(),
+                // getActiveLightItem is the first of getActiveLightItems
+                torch_strength: player.light_items().first().map_or(0.0, |l| l.strength),
                 player_index: Some(0),
                 multiplier,
             },
@@ -1911,8 +1917,26 @@ impl Gfx {
                         traits: c.traits.clone(),
                         day_light_strength,
                         look_angle: a,
+                        vehicle: player.vehicle.map(|v| VehicleFacts {
+                            aiming_or_looking: c.aiming,
+                            ..v.sight
+                        }),
                     }
                 }));
+            // the torches of LightingJNI.checkLights: the player's, then the vehicles'
+            let mut torches = Vec::new();
+            if !c.is_dead() && (player.vehicle.is_none() || c.aiming) {
+                let look = [a.cos(), a.sin()];
+                torches.extend(player_torches(
+                    &player.light_items(),
+                    0,
+                    [p.x, p.y, p.z],
+                    look,
+                ));
+            }
+            torches.extend(&self.vehicle_lights.torches);
+            self.cutaway
+                .set_moving_lights(self.vehicle_lights.lamps.clone(), &torches);
             let changed = self.cutaway.update(
                 scene,
                 zomboid_scene::cutaway_view::CutawayPlayer {

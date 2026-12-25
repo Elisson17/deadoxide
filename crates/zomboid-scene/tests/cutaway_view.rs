@@ -8,6 +8,7 @@
 
 use std::path::{Path, PathBuf};
 
+use zomboid_engine::zombie::iso::lighting_lights::{player_torches, Lamp, LightItem};
 use zomboid_scene::cutaway_view::{CutawayPlayer, CutawayView};
 use zomboid_scene::scene;
 
@@ -244,4 +245,56 @@ fn a_window_reached_by_walking_equals_one_made_from_nothing() {
         control.set_lighting_thread(None).expect("no thread");
     }
     assert!(!walked.frame().flagged.is_empty());
+}
+
+/// A flashlight and a siren lamp in the dark street south of the house light the squares around them, and only while they
+/// are on; the lighting is then what it was. Not an oracle comparison (that is `lightingtorch`).
+#[test]
+fn moving_lights_light_the_street_until_they_go_out() {
+    let (root, save) = paths();
+    if !save.join("map_ver.bin").is_file() || !root.join("media").is_dir() {
+        eprintln!("skipped: no game install or save");
+        return;
+    }
+    let scene = scene::load_region_from_save(&root, Some(&save), 31, 45, 31, 45).expect("scene");
+    let mut view = CutawayView::new();
+    view.set_sky_light(Some(0));
+    let player = CutawayPlayer {
+        x: 8037.5,
+        y: 11567.5,
+        z: 0.0,
+        forward: (0.0, -1.0),
+    };
+    let mut light = |lamps: Vec<Lamp>, items: &[LightItem]| {
+        let torches = player_torches(items, 0, [player.x, player.y, 0.0], [0.0, -1.0]);
+        view.set_moving_lights(lamps, &torches);
+        view.update(&scene, player, 1_000_000);
+        let map = view.light_map().expect("light");
+        [(8037, 11565, 0), (8036, 11567, 0)].map(|at| map[&at].light_info)
+    };
+    let dark = light(Vec::new(), &[]);
+    assert_eq!(dark, [[0.0; 3]; 2]);
+    let torch = LightItem {
+        distance: 15,
+        strength: 1.0,
+        cone: true,
+        dot: 0.8,
+    };
+    let [ahead, beside] = light(Vec::new(), &[torch]);
+    assert!(
+        ahead[0] > ahead[1] && ahead[1] > ahead[2] && ahead[2] > 0.0,
+        "{ahead:?}"
+    );
+    assert_eq!(beside, [0.0; 3]);
+    let siren = Lamp {
+        x: 8036,
+        y: 11567,
+        z: 0,
+        rgb: [0.0, 0.0, 1.0],
+        radius: 8,
+        active: true,
+    };
+    let [_, beside] = light(vec![siren], &[]);
+    assert!(beside[2] > 0.0 && beside[0] == 0.0, "{beside:?}");
+    assert_eq!(light(Vec::new(), &[]), dark);
 }

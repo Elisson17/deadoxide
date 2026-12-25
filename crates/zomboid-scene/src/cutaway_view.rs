@@ -39,11 +39,14 @@ use zomboid_engine::zombie::iso::iso_grid_square_cutaway::{
 };
 use zomboid_engine::zombie::iso::iso_meta_grid::BuildingRef;
 use zomboid_engine::zombie::iso::iso_object::{IsoObject, ObjectKind};
-use zomboid_engine::zombie::iso::lighting_colour::colour_pass;
+use zomboid_engine::zombie::iso::lighting_colour::{colour_pass, Torch};
 use zomboid_engine::zombie::iso::lighting_jni::{
-    feed_colour_inputs, feed_square, update_player, PlayerSetArgs, PlayerVisionFacts, VisionLerp,
+    feed_colour_inputs, feed_square, update_player, PlayerSetArgs, PlayerVisionFacts, VehicleFacts,
+    VisionLerp,
 };
-use zomboid_engine::zombie::iso::lighting_lights::{check_lights, LightFeed, LightPower};
+use zomboid_engine::zombie::iso::lighting_lights::{
+    check_lights, Lamp, LightFeed, LightPower, MovingLights,
+};
 use zomboid_engine::zombie::iso::lighting_native::{
     LightingState, LightingVisibility, VisFlags, VisPlayer, VisSnapshot, VisSquare, LEVEL_OFFSET,
 };
@@ -84,6 +87,8 @@ pub struct CutawayVision {
     pub day_light_strength: f32,
     /// `IsoGameCharacter.getLookAngleRadians()`
     pub look_angle: f32,
+    /// the vehicle the player sits in
+    pub vehicle: Option<VehicleFacts>,
 }
 
 /// The passes of one cut wall object (`DoCutawayShader` called for it).
@@ -269,6 +274,8 @@ pub struct CutawayView {
     sky_light: Option<i32>,
     /// the power inputs of `LightingJNI.checkLights`; `None` feeds no room lights or lamps
     light_power: Option<LightPower>,
+    /// the flashlights, the headlights and the lamps of the lightbars
+    moving: MovingLights,
     light_map: Option<Arc<LightMap>>,
     /// the previous `light_map`, kept to find the chunks whose lights changed
     light_map_prev: Option<Arc<LightMap>>,
@@ -389,7 +396,7 @@ fn run_light_job(
         }
     }
     let colour = job.colour.map(|(sky, feed)| {
-        let map: LightMap = colour_pass(st, &feed.lamps, &feed.rooms, sky)
+        let map: LightMap = colour_pass(st, &feed.lamps, &feed.rooms, &feed.torches, sky)
             .into_iter()
             .map(|((x, y, z), o)| ((x, y, z - LEVEL_OFFSET), square_light(&o)))
             .collect();
@@ -414,6 +421,13 @@ fn room_light_ids(feed: &LightFeed) -> Vec<(usize, i32)> {
         .collect()
 }
 
+/// The window around a chunk in tiles: xmin, ymin, xmax, ymax
+fn window_tiles(center: (i32, i32)) -> (i32, i32, i32, i32) {
+    let width = 2 * WINDOW_RADIUS + 1;
+    let (x0, y0) = ((center.0 - width / 2) * 8, (center.1 - width / 2) * 8);
+    (x0, y0, x0 + width * 8, y0 + width * 8)
+}
+
 /// The lights `checkLights` hands to the library: the room lights and placed lamps of the window (none without power).
 fn light_feed(
     meta: &zomboid_engine::zombie::iso::iso_meta_grid::IsoMetaGrid,
@@ -427,15 +441,13 @@ fn light_feed(
     let Some(power) = power else {
         return LightFeed::default();
     };
-    let width = 2 * WINDOW_RADIUS + 1;
-    let (x0, y0) = ((center.0 - width / 2) * 8, (center.1 - width / 2) * 8);
     let chunks: Vec<&_> = st.chunks.iter().collect();
     check_lights(
         meta,
         sm,
         alias,
         &chunks,
-        (x0, y0, x0 + width * 8, y0 + width * 8),
+        window_tiles(center),
         &StaticsGrid { st, handles },
         power,
     )
@@ -492,7 +504,7 @@ fn square_at<'a>(
 /// constants without it: perception distance 3.5, fatigue 0, the 144 degree cone, the normalised forward vector).
 /// PLACEHOLDER: `getLightInfo` of the player's square and of the one in front is the day light (the per-square colour of
 /// the library is not ported yet); worn items' vision and hearing modifiers are 1 (not modelled); the vehicle branch is
-/// not asked (no vehicles); the look angle is the caller's.
+/// not asked; the look angle is the caller's.
 fn player_args(
     vision: Option<&CutawayVision>,
     lerp: &mut VisionLerp,
@@ -545,7 +557,7 @@ fn player_args(
         day_light_strength: v.day_light_strength,
         worn_vision_multiplier: 1.0,
         worn_hearing_multiplier: 1.0,
-        vehicle: None,
+        vehicle: v.vehicle,
         in_a_room: here.is_some_and(|s| s.room.is_some()),
         light_here: here.map(|_| day),
         light_ahead: ahead.map(|_| day),
@@ -756,6 +768,24 @@ impl CutawayView {
         }
     }
 
+    /// The lights of `LightingJNI.checkLights` that are not in the squares, for the following frames: the torches that are on
+    /// now and the lamps of the vehicles.
+    pub fn set_moving_lights(&mut self, lamps: Vec<Lamp>, torches: &[Torch]) {
+        let mut next = MovingLights {
+            lamps,
+            torches: self.moving.torches.clone(),
+        };
+        next.check_torches(torches);
+        if self.moving != next {
+            self.moving = next;
+            self.colour_dirty = true;
+            // the published map of the lighting thread stays on screen until its next pass
+            if self.lighting_thread.is_none() {
+                self.light_map = None;
+            }
+        }
+    }
+
     /// `IsoRoom.roomLights` ids of a room (`IsoMetaGrid.iso_rooms` index) in the last light feed: what
     /// `IsoRoom.findRoomLightByID` finds.
     pub fn room_light_ids(&self, room: usize) -> Vec<i32> {
@@ -879,7 +909,7 @@ impl CutawayView {
                     };
                     p.feed = Some((power, feed.clone()));
                     self.room_lights = room_light_ids(&feed);
-                    (sky, feed)
+                    (sky, feed.with_moving(&self.moving, window_tiles(center)))
                 });
                 if thread
                     .jobs
@@ -1036,7 +1066,8 @@ impl CutawayView {
         {
             let feed = light_feed(meta, sm, alias, &p.st, &p.handles, center, self.light_power);
             self.room_lights = room_light_ids(&feed);
-            let map: LightMap = colour_pass(lstate, &feed.lamps, &feed.rooms, sky)
+            let feed = feed.with_moving(&self.moving, window_tiles(center));
+            let map: LightMap = colour_pass(lstate, &feed.lamps, &feed.rooms, &feed.torches, sky)
                 .into_iter()
                 .map(|((x, y, z), o)| ((x, y, z - LEVEL_OFFSET), square_light(&o)))
                 .collect();

@@ -11,6 +11,8 @@ use zomboid_engine::zombie::characters::iso_player::SavedVehicle;
 use zomboid_engine::zombie::characters::iso_zombie_vehicle::VehicleHit;
 use zomboid_engine::zombie::game_states::game_loading_state::GameLoadingHost;
 use zomboid_engine::zombie::iso::chunk_physics::update_physics_for_level;
+use zomboid_engine::zombie::iso::lighting_jni::VehicleFacts;
+use zomboid_engine::zombie::iso::lighting_lights::{LightItem, MovingLights};
 use zomboid_engine::zombie::iso::vector2::Vector2;
 use zomboid_engine::zombie::lua::client_boot::MenuSession;
 use zomboid_engine::zombie::lua::vehicles::car_controller::DrivingKeys;
@@ -18,7 +20,7 @@ use zomboid_engine::zombie::lua::vehicles::draw::VehicleDraw;
 use zomboid_engine::zombie::lua::vehicles::host::{ChunkShape, VehicleFrame, VehicleHost};
 use zomboid_engine::zombie::lua::vehicles::pedestrians::CorpseAt;
 use zomboid_engine::zombie::lua::vehicles::stats::LootRequest;
-use zomboid_engine::zombie::lua::vehicles::Ground;
+use zomboid_engine::zombie::lua::vehicles::{Cx, Ground};
 use zomboid_engine::zombie::pathfind::collide_with_obstacles::CollidingVehicle;
 use zomboid_scene::new_chunk_loot::vehicles::{FilledContainers, VehicleLoot};
 use zomboid_scene::scene::SceneState;
@@ -57,6 +59,8 @@ pub struct SeatView {
     pub speed_km_hour: f32,
     /// IsoCamera.FrameState.calculateCameraZ: `jniTransform.origin.y / 2.44949`
     pub camera_z: f32,
+    /// What the lighting asks of the vehicle; the player's aiming is the scene's
+    pub sight: VehicleFacts,
 }
 
 /// What the vehicles did in a frame that the scene follows.
@@ -76,6 +80,10 @@ pub struct VehicleNews {
     pub draws: Vec<VehicleDraw>,
     /// The vehicles as those on foot, the doors and the paths meet them
     pub colliding: Vec<CollidingVehicle>,
+    /// The headlights and the lamps of the lightbars
+    pub lights: MovingLights,
+    /// IsoGameCharacter.getActiveLightItems of the player
+    pub light_items: Vec<LightItem>,
     /// IsoPlayer.mechanicsItem, which the session's Lua fills
     pub mechanics_item: Option<BTreeMap<i64, i64>>,
 }
@@ -176,12 +184,21 @@ impl DesktopVehicles {
         // with the scene's ground still here
         let draws = self.host.as_mut().map(|h| h.draw(session));
         let colliding = self.host.as_ref().map(|h| h.colliding(session));
+        let lights = self.host.as_ref().map(|h| h.lights(session));
         let state = self.ground.0.borrow_mut().take();
         let Some(state) = state else {
             return;
         };
-        let world = &session.lm.statics.state.vehicles;
+        let statics = Rc::clone(&session.lm.statics);
+        let world = &statics.state.vehicles;
         let vehicle = world.player_vehicle.borrow().clone();
+        let headlights = vehicle.as_ref().is_some_and(|v| {
+            let cx = &mut Cx {
+                s: &statics,
+                t: &mut session.lm.thread,
+            };
+            v.headlights_on.get() && v.get_headlight_can_emit_light(cx).unwrap_or(false)
+        });
         let news = VehicleNews {
             seat: vehicle.map(|v| SeatView {
                 saved: SavedVehicle {
@@ -196,6 +213,12 @@ impl DesktopVehicles {
                 forward: v.get_forward_vector(),
                 speed_km_hour: v.get_current_speed_km_hour(),
                 camera_z: v.jni_transform.get().origin.y / 2.44949,
+                sight: VehicleFacts {
+                    is_driver: v.get_driver().is_some(),
+                    reversing: v.get_current_speed_km_hour() < -1.0,
+                    headlights_light: headlights,
+                    aiming_or_looking: false,
+                },
             }),
             player_at: world.player_moved.take(),
             player_facing: world.player_facing.take(),
@@ -208,6 +231,8 @@ impl DesktopVehicles {
                 .collect(),
             draws: draws.unwrap_or_default(),
             colliding: colliding.unwrap_or_default(),
+            lights: lights.unwrap_or_default(),
+            light_items: session.active_light_items(),
             mechanics_item: session
                 .world_load
                 .player0
@@ -341,6 +366,7 @@ impl WorldScene for crate::App {
             }
         }
         p.mechanics_item = did.mechanics_item.or(p.mechanics_item.take());
+        p.light_items = Some(did.light_items);
         p.vehicle = did.seat;
         p.seated = did.seat.map(|s| Vector2::new(s.forward.x, s.forward.z));
         if let Some(at) = did.player_at {
@@ -356,6 +382,7 @@ impl WorldScene for crate::App {
         }
         if let Some(live) = &mut self.live {
             let gfx = &mut live.gfx;
+            gfx.vehicle_lights = did.lights;
             let (device, format) = (&gfx.device, gfx.format);
             let renderer = || (VehicleRenderer::new(device, format, &self.root), Vec::new());
             gfx.vehicles.get_or_insert_with(renderer).1 = did.draws;
