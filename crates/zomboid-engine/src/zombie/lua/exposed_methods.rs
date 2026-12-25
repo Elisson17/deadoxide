@@ -1600,6 +1600,9 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::item_repair::instance_method(class, name) {
         return Some(f);
     }
+    if let Some(f) = super::firearm::instance_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::window_items::instance_method(class, name) {
         return Some(f);
     }

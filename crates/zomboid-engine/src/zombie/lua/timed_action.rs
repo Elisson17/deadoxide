@@ -52,6 +52,8 @@ pub struct ActionFields {
     exercise_start: Cell<bool>,
     /// IsoGameCharacter.isOnDeathDone
     pub(super) on_death_done: Cell<bool>,
+    /// IsoGameCharacter.aimingDelay
+    pub(super) aiming_delay: Cell<f32>,
     /// IsoPlayer.alreadyReadBook once a script asked for it
     pub(super) read_books: RefCell<Option<Rc<super::exposed_methods::ArrayListObject>>>,
     /// `reportEvent` of anything else
@@ -1618,7 +1620,7 @@ pub(super) fn global(name: &str) -> Option<Imp> {
     })
 }
 
-fn variable<R>(
+pub(super) fn variable<R>(
     p: &IsoPlayerObject,
     key: &str,
     f: impl FnOnce(&crate::zombie::core::skinnedmodel::advancedanimation::animation_variable_source::AnimationVariableSlot) -> R,

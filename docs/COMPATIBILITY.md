@@ -4564,17 +4564,19 @@ oracle suite, the ignored tests, the client's window, Linux.
 ## The windows of a game (2026-12-25, branch `feat/ui-windows`, 42.23)
 
 The original Lua runs; these are the Java classes behind it. **NÃO RODADO**: nothing here was compared with the original
-except `mapclipper` (below). The code compiles on Windows; no window was opened with it.
+except `mapclipper` (below). The code and its tests compile on Windows
+(`cargo check --release --all-targets` of the engine, scene, client and web crates); no window was opened with it.
 
 | Window | Ported | Not ported |
 |---|---|---|
-| World map, minimap | map data, layers, visited areas, grid, markers, player, street names, symbols and notes, the street label | the editors (streets, debug layers), the player's 3D model (PLACEHOLDER: the square), sharing symbols, `Stash.applyAnnotations`, animal tracks |
+| World map, minimap | map data, layers, visited areas, grid, markers, player, street names, symbols and notes (a stash map's own too), the street label | the editors (streets, debug layers), the player's 3D model (PLACEHOLDER: the square), sharing symbols, animal tracks |
 | Health, character | the panels, body parts, protection, clothing, skills | the debug cheats (`addHole`, `addBlood`, `setDirt`...), another player's health (network) |
-| HUD, tooltips, inventory menu | `item_menu.rs`, `item_tooltip.rs`, `window_items.rs` | vehicles' containers and seats, `DeviceData`, ammo per shot (PLACEHOLDER), `getFreezerPosition` |
+| HUD, tooltips, inventory menu | `item_menu.rs`, `item_tooltip.rs`, `window_items.rs` | vehicles' containers and seats, ammo per shot (PLACEHOLDER), `getFreezerPosition` |
 | Item on the ground with the 3D cursor | `placement.rs`: offsets, extended placement, lines, circles | `Render3DItem` draws the item's picture (PLACEHOLDER for the model), the gizmos of `ISExtendedPlacementUI`, `disableErosion` in the scene |
 | Pause, load screen | `deleteSave`, `renameSavefile`, `manipulateSavefile`, `setSavefilePlayer1`, `loadCurrentGameBinFile` | `Core.ResetLua`, mods |
 | Death | `player_death.rs`: the events, what the hands drop, the music, `ISPostDeathUI` | the new character of `ISPostDeathUI` in the same world (`setPlayerMouse`) |
-| Firearm radial | the menu | `checkJam`, `checkUnJam` and the spent rounds of `ISReloadWeaponAction` |
+| Firearm radial | the menu; `firearm.rs`: jams, spent rounds, fire mode, `ReloadSpeed` | the shot `ISReloadWeaponAction` starts itself (`DoAttack`, `startAttackLoopSound`): the scene shoots; `aimingDelay` is kept but the scene does not read it (PLACEHOLDER) |
+| Moving furniture | `moveables.rs`: pick up, place, rotate, scrap; radio devices; the info window's text | `IsoBrokenGlass.new`, the generator, feeding trough and tree constructors, entity components of placed furniture, a mannequin item from an earlier session, regions, roof and water of `addFloor`; PLACEHOLDER: a placed lamp gives light only once its chunk is read again, breaking and switching are silent, a placed window does not reroute collision |
 
 `deleteSave` and the load screen's repairs only touch what is inside the profile's `Saves` folder; a link is removed, not followed
 (the original empties the folder a Windows junction names).
@@ -4585,7 +4587,9 @@ branch `feat/ui-map-clipper` before its last comment-only commits.
 ```sh
 export PATH="$HOME/.cargo/bin:$PATH"
 cargo test -q --release -p zomboid-engine
-cargo clippy --release -p zomboid-engine -p zomboid-client --all-targets -- -D warnings
+cargo test -q --release -p zomboid-engine --test menu_session the_map_opens_and_a_dead_player_gets_the_death_screen
+cargo test -q --release -p zomboid-scene -p zomboid-client
+cargo clippy --release -p zomboid-engine -p zomboid-scene -p zomboid-client --all-targets -- -D warnings
 sh tools/oracle.sh worldmapview
 sh tools/oracle.sh mapstreets      # probe never compiled
 sh tools/oracle.sh mapsymbols      # probe never compiled, no golden yet

@@ -380,6 +380,7 @@ impl MenuSession {
             }
         }
         super::window_items::follow_read_books(&p);
+        super::exposed_map_symbols::follow_symbols(&self.lm.statics);
         self.follow_death(&p)
     }
 }

@@ -13,6 +13,35 @@ use crate::zombie::core::textures::texture::TextureRef;
 /// The `symbols` field of one MapItem: shared with the map views that show it.
 pub type SymbolsRef = Rc<RefCell<WorldMapSymbols>>;
 
+/// The symbols as WorldMapSymbols.save writes them: what an item holds, since items cross threads and textures do not
+#[derive(Clone, Debug, PartialEq)]
+pub struct SavedSymbols(Vec<u8>);
+
+impl Default for SavedSymbols {
+    fn default() -> Self {
+        SavedSymbols::of(&WorldMapSymbols::default())
+    }
+}
+
+impl SavedSymbols {
+    pub fn of(symbols: &WorldMapSymbols) -> Self {
+        let mut w = ByteBufferWriter::new();
+        symbols.save(&mut w);
+        SavedSymbols(w.bytes().to_vec())
+    }
+    pub fn symbols(&self) -> Result<WorldMapSymbols, String> {
+        WorldMapSymbols::load(&mut ByteBuffer::wrap(&self.0))
+    }
+    /// zombie.worldMap.symbols.WorldMapSymbols.save
+    pub fn save(&self, w: &mut ByteBufferWriter) {
+        w.put_bytes(&self.0);
+    }
+    /// zombie.worldMap.symbols.WorldMapSymbols.load
+    pub fn load(b: &mut ByteBuffer) -> Result<Self, String> {
+        WorldMapSymbols::load(b).map(|s| SavedSymbols::of(&s))
+    }
+}
+
 /// The object identity the original's HashMaps and API wrappers use. Not part of a symbol's value.
 #[derive(Clone, Copy, Debug)]
 pub struct SymbolId(pub u64);

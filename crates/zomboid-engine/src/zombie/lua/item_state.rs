@@ -126,7 +126,7 @@ pub(super) fn set(
     Ok(0)
 }
 
-fn set_weapon(cf: &FrameRef, f: impl FnOnce(&mut HandWeaponSave)) -> super::exposer::Ret {
+pub(super) fn set_weapon(cf: &FrameRef, f: impl FnOnce(&mut HandWeaponSave)) -> super::exposer::Ret {
     set(cf, |i| match &mut i.kind {
         ItemKind::Weapon(w) => {
             f(w);

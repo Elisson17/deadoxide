@@ -65,6 +65,7 @@ pub mod exposed_window_methods;
 pub mod exposed_world_map;
 pub mod exposed_xp;
 pub mod exposer;
+pub mod firearm;
 pub mod floor_items;
 pub mod fluid_container;
 pub mod ingame_host;

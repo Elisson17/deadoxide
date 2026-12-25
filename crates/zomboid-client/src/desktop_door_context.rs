@@ -238,7 +238,7 @@ impl DesktopPlayer {
                 }
                 if let Some(world) = self.combat.world.as_ref() {
                     // PZMath.fastfloor of the position
-                    let at = p.position.map(|v| v.floor() as i32);
+                    let at = [p.moving.x, p.moving.y, p.moving.z].map(|v| v.floor() as i32);
                     let hearing = world.lore.hearing;
                     self.combat
                         .sounds

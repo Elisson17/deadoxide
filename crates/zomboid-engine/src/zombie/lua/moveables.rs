@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::building::{change, save, thumpable};
-use super::crafting::item_ops::{write, set_mod_data as item_set_mod_data};
+use super::crafting::item_ops::{set_mod_data as item_set_mod_data, write};
 use super::exposed_doors::{can_switch_light, map_object, on, receiver, room_index, At};
 use super::exposed_methods::{
     bool_arg, float_arg, int_arg, npe, ret, ret_bool, ret_float, ret_int, ret_str, string_arg,
@@ -38,9 +38,7 @@ use crate::zombie::iso::chunk_save::{AttachedSave, ClassSave, LightSwitchSave, O
 use crate::zombie::iso::chunk_save_writer::native_object_record;
 use crate::zombie::iso::iso_directions::IsoDirections;
 use crate::zombie::iso::iso_grid_square::GetSquare;
-use crate::zombie::iso::iso_object::{
-    IsoCurtain, IsoDoor, IsoObject, IsoWindow, ObjectKind,
-};
+use crate::zombie::iso::iso_object::{IsoCurtain, IsoDoor, IsoObject, IsoWindow, ObjectKind};
 use crate::zombie::iso::sprite::iso_sprite::get_sprite_offset;
 use crate::zombie::iso::sprite::iso_sprite_manager::SpriteRef;
 use crate::zombie::iso::sprite_details::iso_flag_type::IsoFlagType as F;
@@ -90,7 +88,11 @@ fn containers_to_save(o: &mut IsoObject) {
         }));
 }
 
-fn property(s: &JavaStatics, sprite: Option<SpriteRef>, name: &str) -> Result<Option<String>, Fail> {
+fn property(
+    s: &JavaStatics,
+    sprite: Option<SpriteRef>,
+    name: &str,
+) -> Result<Option<String>, Fail> {
     with_sprites(s, |t| {
         Ok(sprite
             .and_then(|r| t.sprites.sprite(r).properties.get(&t.alias, name))
@@ -105,7 +107,9 @@ fn has_flag(s: &JavaStatics, sprite: Option<SpriteRef>, flag: F) -> Result<bool,
 }
 
 fn offset(s: &JavaStatics, sprite: SpriteRef, by: i32) -> Result<Option<SpriteRef>, Fail> {
-    with_sprites(s, |t| get_sprite_offset(&t.sprites, sprite, by).map_err(err))
+    with_sprites(s, |t| {
+        get_sprite_offset(&t.sprites, sprite, by).map_err(err)
+    })
 }
 
 fn int_property(s: &JavaStatics, sprite: SpriteRef, name: &str) -> Result<Option<i32>, Fail> {
@@ -343,7 +347,8 @@ fn construct(
     class: &'static str,
 ) -> Ret {
     // (square, tile[, name]) or (cell, square, sprite, ..)
-    let by_square = matches!(&cf.get(0), Object::Userdata(u) if u.as_any().is::<GridSquareObject>());
+    let by_square =
+        matches!(&cf.get(0), Object::Userdata(u) if u.as_any().is::<GridSquareObject>());
     let first = i32::from(!by_square);
     if class == "IsoBrokenGlass" || n < first + 2 {
         return Err(not_ported(&format!("{class}.new with these arguments")));
@@ -800,9 +805,9 @@ fn fix_table_top_overlays(s: &Rc<JavaStatics>, _: &mut KahluaThread, cf: &FrameR
                     }
                 }
             }
-            let top = o.sprite.is_some_and(|r| {
-                t.sprites.sprite(r).properties.is_table_top(&t.alias)
-            });
+            let top = o
+                .sprite
+                .is_some_and(|r| t.sprites.sprite(r).properties.is_table_top(&t.alias));
             has_table |= surface || top;
         }
         Ok(out)
@@ -984,7 +989,10 @@ fn object_method(class: &str, name: &str) -> Option<Imp> {
     Some(match (class, name) {
         (_, "setMovedThumpable") => set!(bool_arg, |o, v| save(o).moved_thumpable = v),
         (_, "isMovedThumpable") => {
-            ask!(ret_bool, |o, _t| o.save.as_ref().is_some_and(|v| v.moved_thumpable))
+            ask!(ret_bool, |o, _t| o
+                .save
+                .as_ref()
+                .is_some_and(|v| v.moved_thumpable))
         }
         // IsoObject.satChair: set where a character sits, which is not modelled
         (_, "isSatChair") => |_, _, cf, n| {
@@ -1057,8 +1065,7 @@ fn object_method(class: &str, name: &str) -> Option<Imp> {
                 };
                 saved.resize(before, plain.clone());
                 saved.push(AttachedSave {
-                    data: (x != 0 || y != 0)
-                        .then_some([-x as f32, -y as f32, 0.0, 1.0, 1.0, 1.0]),
+                    data: (x != 0 || y != 0).then_some([-x as f32, -y as f32, 0.0, 1.0, 1.0, 1.0]),
                     ..plain
                 });
                 Ok(())
@@ -1150,12 +1157,10 @@ fn object_method(class: &str, name: &str) -> Option<Imp> {
             ret_bool(cf, false)
         },
         // a server's and a client's; in single player nothing
-        (_, "transmitUpdatedSpriteToServer" | "transmitUpdatedSpriteToClients") => {
-            |_, _, cf, _| {
-                receiver(cf)?;
-                Ok(0)
-            }
-        }
+        (_, "transmitUpdatedSpriteToServer" | "transmitUpdatedSpriteToClients") => |_, _, cf, _| {
+            receiver(cf)?;
+            Ok(0)
+        },
         (_, "transmitCompleteItemToClients" | "transmitCompleteItemToServer") => |_, _, cf, _| {
             receiver(cf)?;
             Ok(0)
@@ -1404,7 +1409,10 @@ fn fuel_type(s: &JavaStatics, o: &MapObjectObject) -> Result<Option<String>, Fai
         };
         Ok(v.light_source_fuel_id.and_then(|id| {
             let types = t.dictionary.item_types.iter();
-            types.into_iter().find(|(_, i)| **i == id).map(|(n, _)| n.clone())
+            types
+                .into_iter()
+                .find(|(_, i)| **i == id)
+                .map(|(n, _)| n.clone())
         }))
     })
 }
@@ -1458,7 +1466,9 @@ fn mannequin_to_item(s: &Rc<JavaStatics>, _: &mut KahluaThread, cf: &FrameRef, n
     want_args(n, true, 1)?;
     let u = receiver(cf)?;
     let (bytes, saved) = on(s, map_object(&u)?, |_, o, _, t| {
-        let mut bytes = crate::zombie::iso::chunk_save::WORLD_VERSION.to_be_bytes().to_vec();
+        let mut bytes = crate::zombie::iso::chunk_save::WORLD_VERSION
+            .to_be_bytes()
+            .to_vec();
         bytes.extend(native_object_record(o, &t.sprites, Some(&t.dictionary)).map_err(err)?);
         Ok((bytes, o.save.as_deref().cloned().unwrap_or_default()))
     })?;

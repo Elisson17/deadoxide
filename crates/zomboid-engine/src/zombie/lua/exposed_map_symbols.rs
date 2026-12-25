@@ -18,6 +18,7 @@ use super::exposed_player::{has_trait, IsoPlayerObject};
 use super::exposed_ui::with_tm;
 use super::exposed_world::enum_arg;
 use super::exposer::{class_named, Fail, Imp, JavaStatics, Ret};
+use super::item_place::{not_ported, read_item};
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, Throwable, Userdata};
@@ -34,7 +35,8 @@ use crate::zombie::world_map::symbols::world_map_base_symbol::{
     SymbolContext,
 };
 use crate::zombie::world_map::symbols::world_map_symbols::{
-    NewSymbol, SymbolTexture, SymbolsRef, WorldMapSymbol, WorldMapSymbols, DEFAULT_TEXT_LAYER_ID,
+    NewSymbol, SavedSymbols, SymbolTexture, SymbolsRef, WorldMapSymbol, WorldMapSymbols,
+    DEFAULT_TEXT_LAYER_ID,
 };
 use crate::zombie::world_map::ui_world_map::{UIWorldMap, UIWorldMapApi, UIWorldMapObject};
 use crate::zombie::world_map::ui_world_map_draw;
@@ -51,11 +53,20 @@ pub struct MapItemObject {
     default_annotations_loaded: Cell<bool>,
 }
 
+/// The symbols of a map item some view has shown. The item itself keeps their saved form, which `follow_symbols` updates.
+struct ShownSymbols {
+    item: Rc<dyn Userdata>,
+    id: i32,
+    symbols: SymbolsRef,
+    saved: SavedSymbols,
+}
+
 /// MapItem.worldMapInstance, and the symbols of map items made by instanceItem (which keep no MapItem data here)
 #[derive(Default)]
 pub struct MapItems {
     singleton: Option<Rc<MapItemObject>>,
     instanced: Vec<(Weak<dyn Userdata>, SymbolsRef)>,
+    shown: Vec<ShownSymbols>,
 }
 
 /// zombie.inventory.types.MapItem.getSingleton. The original gives null when the script item Base.Map is unknown.
@@ -169,6 +180,47 @@ pub(super) fn set_map_item(s: &Rc<JavaStatics>, cf: &FrameRef, n: i32) -> Ret {
     Ok(0)
 }
 
+fn shown_symbols(s: &Rc<JavaStatics>, u: Rc<dyn Userdata>) -> Result<SymbolsRef, Fail> {
+    let (id, saved) = read_item(&u, |i| match &i.kind {
+        ItemKind::Map(m) => Ok((i.id, m.symbols.clone())),
+        _ => Err(npe()),
+    })?;
+    let shown = &mut s.state.map_items.borrow_mut().shown;
+    // an id another save used holds other symbols
+    if let Some(v) = shown.iter_mut().find(|v| v.id == id && v.saved == saved) {
+        v.item = u;
+        return Ok(v.symbols.clone());
+    }
+    let symbols = saved.symbols().map_err(|e| not_ported(&e))?;
+    let symbols: SymbolsRef = Rc::new(RefCell::new(symbols));
+    shown.retain(|v| v.id != id);
+    shown.push(ShownSymbols {
+        item: u,
+        id,
+        symbols: symbols.clone(),
+        saved,
+    });
+    Ok(symbols)
+}
+
+/// What was drawn on a map since the last frame, into the item that is saved
+pub(super) fn follow_symbols(s: &JavaStatics) {
+    let shown = &mut s.state.map_items.borrow_mut().shown;
+    shown.retain_mut(|v| {
+        let now = SavedSymbols::of(&v.symbols.borrow());
+        if now == v.saved {
+            return true;
+        }
+        let written = super::crafting::item_ops::write(&v.item, |i| {
+            if let ItemKind::Map(m) = &mut i.kind {
+                m.symbols = now.clone();
+            }
+        });
+        v.saved = now;
+        written.is_ok()
+    });
+}
+
 fn map_item_symbols(s: &Rc<JavaStatics>, cf: &FrameRef, i: i32) -> Result<SymbolsRef, Fail> {
     let u = match cf.get(i) {
         Object::Userdata(u) => u,
@@ -184,10 +236,7 @@ fn map_item_symbols(s: &Rc<JavaStatics>, cf: &FrameRef, i: i32) -> Result<Symbol
     if u.as_any()
         .is::<super::exposed_inventory_item::LoadedItemObject>()
     {
-        return super::exposed_inventory_item::with_item_arg(cf, i, |item, _| match &item.kind {
-            ItemKind::Map(m) => Ok(m.symbols.clone()),
-            _ => Err(npe()),
-        });
+        return shown_symbols(s, u);
     }
     // an item of instanceItem: its symbols live as long as it does
     let mut items = s.state.map_items.borrow_mut();

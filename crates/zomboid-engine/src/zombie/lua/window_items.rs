@@ -219,6 +219,14 @@ fn covered(s: &Rc<JavaStatics>, types: &Object) -> Result<Object, Fail> {
 
 /// The class's static methods
 pub fn static_method(class: &str, name: &str) -> Option<Imp> {
+    // RecipeManager.getDismantleRecipeFor: looks among ScriptManager.getAllRecipes, the old `recipe` blocks, and no
+    // script of 42.23 has one
+    if (class, name) == ("zombie.inventory.RecipeManager", "getDismantleRecipeFor") {
+        return Some(|_, _, cf, n| {
+            super::exposed_client::static_args(n, 1)?;
+            ret(cf, Object::Nil)
+        });
+    }
     if (class, name) != (BLOOD_TYPE, "getCoveredParts") {
         return None;
     }

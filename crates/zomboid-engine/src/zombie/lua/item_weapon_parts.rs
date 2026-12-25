@@ -555,6 +555,8 @@ mod tests {
             contains_clip: false,
             round_chambered: false,
             is_jammed: false,
+            spent_round_chambered: false,
+            spent_round_count: 0,
             weapon_sprite: None,
             min_sight_range: None,
             max_sight_range: None,
