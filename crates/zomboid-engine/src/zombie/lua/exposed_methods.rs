@@ -955,11 +955,15 @@ pub fn global(name: &str) -> Option<Imp> {
         "getCore" => |s, _, cf, _| ret(cf, ud(core(s))),
         // getDebug / isDebugEnabled: `Core.debug`
         "getDebug" | "isDebugEnabled" => |s, _, cf, _| ret_bool(cf, s.debug),
+        // isAdmin: `GameClient.client && ...`, false in single player
         // isMultiplayer: `GameClient.client || GameServer.server`, both false in this single-player state
         // isSteamRunningOnSteamDeck: `SteamUtils.isSteamModeEnabled() ? ... : false`; the port runs without Steam
-        "isClient" | "isServer" | "isCoopHost" | "isMultiplayer" | "isSteamRunningOnSteamDeck" => {
-            |_, _, cf, _| ret_bool(cf, false)
-        }
+        "isAdmin"
+        | "isClient"
+        | "isServer"
+        | "isCoopHost"
+        | "isMultiplayer"
+        | "isSteamRunningOnSteamDeck" => |_, _, cf, _| ret_bool(cf, false),
         // getServerAddressFromArgs / getServerPasswordFromArgs: the system properties a `-connect`/`-password` launch
         // argument sets; the port takes no such argument, so null
         "getServerAddressFromArgs" | "getServerPasswordFromArgs" => {

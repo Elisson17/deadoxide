@@ -76,6 +76,8 @@ fn get_puddles(uv: (f32, f32), (ne, nw, all): (f32, f32, f32), size: f32) -> f32
         (ne, f64::from(u) * 1.0 + f64::from(v) * 2.0),
         (nw, f64::from(u) * 1.0 - f64::from(v) * 2.0),
     ] {
+        // the original writes 3.1415F
+        #[allow(clippy::approx_constant)]
         let t = t * f64::from(3.1415f32) * 1.0;
         s = (f64::from(s) + f64::from(dir) * java_fdlibm::sin(t) * java_fdlibm::cos(t) * 2.0)
             as f32;

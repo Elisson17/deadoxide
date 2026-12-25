@@ -501,6 +501,122 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             let t = with_this!(cf, GameTimeObject, g, g.0.borrow().time_of_day);
             ret_float(cf, t)
         },
+        // GameTime.getHour, getMinutes and daysInMonth
+        (GAME_TIME, "getHour") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_this!(cf, GameTimeObject, g, g.0.borrow().get_hour());
+            super::exposed_methods::ret_int(cf, v)
+        },
+        (GAME_TIME, "getMinutes") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_this!(cf, GameTimeObject, g, g.0.borrow().get_minutes());
+            super::exposed_methods::ret_int(cf, v)
+        },
+        (GAME_TIME, "daysInMonth") => |_, _, cf, n| {
+            want_args(n, true, 2)?;
+            let year = super::exposed_methods::int_arg(cf, 1)?;
+            let month = super::exposed_methods::int_arg(cf, 2)?;
+            let v = with_this!(
+                cf,
+                GameTimeObject,
+                g,
+                g.0.borrow().days_in_month(year, month)
+            );
+            super::exposed_methods::ret_int(cf, v)
+        },
+        (GAME_TIME, "getMinutesPerDay") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_this!(cf, GameTimeObject, g, g.0.borrow().minutes_per_day);
+            ret_float(cf, v)
+        },
+        (GAME_TIME, "getAmbientMin") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_this!(cf, GameTimeObject, g, g.0.borrow().ambient_min);
+            ret_float(cf, v)
+        },
+        (GAME_TIME, "getAmbientMax") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_this!(cf, GameTimeObject, g, g.0.borrow().ambient_max);
+            ret_float(cf, v)
+        },
+        (GAME_TIME, "getThirtyFPSMultiplier") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_this!(
+                cf,
+                GameTimeObject,
+                g,
+                g.0.borrow().get_thirty_fps_multiplier()
+            );
+            ret_float(cf, v)
+        },
+        (GAME_TIME, "getRealworldSecondsSinceLastUpdate") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_this!(
+                cf,
+                GameTimeObject,
+                g,
+                g.0.borrow().get_realworld_seconds_since_last_update()
+            );
+            ret_float(cf, v)
+        },
+        (GAME_TIME, "setMonth") => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = super::exposed_methods::int_arg(cf, 1)?;
+            with_this!(cf, GameTimeObject, g, g.0.borrow_mut().month = v);
+            Ok(0)
+        },
+        (GAME_TIME, "setYear") => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = super::exposed_methods::int_arg(cf, 1)?;
+            with_this!(cf, GameTimeObject, g, g.0.borrow_mut().year = v);
+            Ok(0)
+        },
+        (GAME_TIME, "setDusk") => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = super::exposed_methods::int_arg(cf, 1)?;
+            with_this!(cf, GameTimeObject, g, g.0.borrow_mut().dusk = v);
+            Ok(0)
+        },
+        (GAME_TIME, "setDawn") => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = super::exposed_methods::int_arg(cf, 1)?;
+            with_this!(cf, GameTimeObject, g, g.0.borrow_mut().dawn = v);
+            Ok(0)
+        },
+        (GAME_TIME, "setMinutesPerDay") => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = super::exposed_methods::float_arg(cf, 1)?;
+            with_this!(cf, GameTimeObject, g, g.0.borrow_mut().minutes_per_day = v);
+            Ok(0)
+        },
+        (GAME_TIME, "setViewDistMax") => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = super::exposed_methods::float_arg(cf, 1)?;
+            with_this!(cf, GameTimeObject, g, g.0.borrow_mut().view_dist_max = v);
+            Ok(0)
+        },
+        (GAME_TIME, "setAmbientMin") => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = super::exposed_methods::float_arg(cf, 1)?;
+            with_this!(
+                cf,
+                GameTimeObject,
+                g,
+                g.0.borrow_mut().ambient_min = v.clamp(0.0, 1.0)
+            );
+            Ok(0)
+        },
+        (GAME_TIME, "setAmbientMax") => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = super::exposed_methods::float_arg(cf, 1)?;
+            with_this!(
+                cf,
+                GameTimeObject,
+                g,
+                g.0.borrow_mut().ambient_max = v.clamp(0.0, 1.0)
+            );
+            Ok(0)
+        },
         (GAME_TIME, "getTrueMultiplier") => |_, _, cf, n| {
             want_args(n, true, 0)?;
             let m = with_this!(cf, GameTimeObject, g, g.0.borrow().get_true_multiplier());
