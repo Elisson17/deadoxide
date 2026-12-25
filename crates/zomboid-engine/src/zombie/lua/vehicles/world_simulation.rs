@@ -1,8 +1,10 @@
 //! zombie.core.physics.WorldSimulation: the calls the vehicles queued go to the physics library, the time passes in
 //! steps of 0.01 s, and every vehicle takes its new transform. The library runs in the bridge process
-//! (`native::bullet_bridge`). NOT PORTED: the other physics objects (thrown items, ragdolls).
+//! (`native::bullet_bridge`), which the ragdolls share (`core::physics::ragdoll_builder`). NOT PORTED: the thrown items.
+use std::cell::{RefCell, RefMut};
 use std::collections::HashMap;
 use std::io;
+use std::rc::Rc;
 
 use super::vehicle::WheelInfo;
 use super::{BulletCall, Cx};
@@ -10,11 +12,14 @@ use crate::native::bullet_bridge::BulletBridge;
 use crate::org::joml::quaternionf::Quaternionf;
 use crate::org::joml::vector3f::Vector3f;
 use crate::zombie::core::physics::physics_meshes::PhysicsMeshes;
+use crate::zombie::core::physics::ragdoll_builder::RagdollPhysics;
 use crate::zombie::core::physics::transform::Transform;
 use crate::zombie::scripting::objects::vehicle_script::VehicleScript;
 
 pub struct WorldSimulation {
-    bridge: BulletBridge,
+    bridge: Rc<RefCell<BulletBridge>>,
+    /// The ragdolls, once RagdollBuilder has its skeleton
+    pub ragdolls: Option<Rc<RagdollPhysics>>,
     local_time: f32,
     /// `periodSec`
     pub period_sec: f32,
@@ -116,18 +121,22 @@ impl WorldSimulation {
         w.chunk_grid_width.set(chunks[2]);
         w.created.set(true);
         Ok(WorldSimulation {
-            bridge,
+            bridge: Rc::new(RefCell::new(bridge)),
+            ragdolls: None,
             local_time: 0.0,
             period_sec: 0.0,
             constraints: HashMap::new(),
         })
     }
-    pub fn bridge(&mut self) -> &mut BulletBridge {
-        &mut self.bridge
+    pub fn bridge(&self) -> RefMut<'_, BulletBridge> {
+        self.bridge.borrow_mut()
+    }
+    pub fn shared_bridge(&self) -> Rc<RefCell<BulletBridge>> {
+        self.bridge.clone()
     }
 
     fn call(&mut self, c: BulletCall) -> io::Result<()> {
-        let b = &mut self.bridge;
+        let b = &mut *self.bridge.borrow_mut();
         match c {
             BulletCall::AddVehicle {
                 id,
@@ -215,11 +224,14 @@ impl WorldSimulation {
                     v.check_surrounding_chunks(cx);
                 }
                 self.flush(cx)?;
-                self.bridge.step()?;
+                self.bridge().step()?;
             }
             self.period_sec = steps as f32 * 0.01;
+            if let Some(r) = &self.ragdolls {
+                r.bullet_frame_no.set(r.bullet_frame_no.get() + 1);
+            }
         }
-        let (vehicles, impulses) = self.bridge.read()?;
+        let (vehicles, impulses) = self.bridge().read()?;
         for p in vehicles {
             let Some(v) = cx.world().by_id(p.id as i16) else {
                 continue;

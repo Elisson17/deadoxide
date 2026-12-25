@@ -826,6 +826,26 @@ fn actioncontext_matches_original() {
 }
 
 #[test]
+fn ragdoll_matches_original() {
+    // keep in step with tools/oracle.d/7630-ragdoll.sh; the game's own physics library runs behind tools/bullet_bridge
+    check(
+        "ragdoll",
+        &[
+            "zai:12345:150:1.5:0:force:ragdoll=1:shot=20,1,Base.Pistol",
+            "zai:1:150:1.5:0:force:ragdoll=1:shot=20,2,Base.Pistol,0",
+            "zai:2:200:0.8:0:hit20,40,60,80@Base.BaseballBat:ragdoll=1",
+            "zai:12:500:1.0:0:hit20@Base.BareHands@1.0@c:ragdoll=1",
+            "zai:100:400:1.0:0:hit20@Base.BaseballBat@100.0:ragdoll=1",
+            "zai:113:400:0.8:0.8:hit20@Base.Axe@100.0@c:ragdoll=1",
+            "zai:3:400:3.0:0:force:ragdoll=1:shot=20,1,Base.Pistol,0",
+            "zai:4:400:-2.0:1.0:force:ragdoll=1:shot=30,5,Base.Pistol,0",
+            "zai:6:400:2.0:0:force:ragdoll=1:boom=20,1,Base.PipeBomb,-1,0",
+            "zai:7:400:2.0:0:force:ragdoll=1:boom=20,4,Base.PipeBomb,0,1,1",
+        ],
+    );
+}
+
+#[test]
 fn zombieai_matches_original() {
     // ZombieAiProbe's scenarios; keep in step with the `zombieai` line of tools/oracle.sh
     check(

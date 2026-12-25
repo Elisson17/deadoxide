@@ -9,11 +9,11 @@ pub mod exposed;
 pub mod exposed_part;
 pub mod exposed_player;
 pub mod extra;
+pub mod fences_bent;
 pub mod geometry;
 pub mod host;
 pub mod keys;
 pub mod lights;
-pub mod fences_bent;
 pub mod object_hits;
 pub mod part;
 pub mod path;
@@ -37,12 +37,13 @@ use super::exposed_methods::{hash, npe, sandbox_options_instance};
 use super::exposer::{Fail, JavaStatics};
 use super::item_place::{loose_item, not_ported};
 use super::new_game_player::{client, shared};
-use crate::zombie::inventory::inventory_item::InventoryItem;
 use crate::org::uncommons::maths::random::cellular_automaton_rng::CellularAutomatonRng;
 use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
 use crate::se::krka::kahlua::vm::object::Object;
+use crate::zombie::characters::iso_zombie_ragdoll::RagdollContact;
 use crate::zombie::characters::iso_zombie_vehicle::VehicleHit;
 use crate::zombie::core::random::rand_abstract::RandAbstract;
+use crate::zombie::inventory::inventory_item::InventoryItem;
 use crate::zombie::iso::iso_directions::IsoDirections;
 use crate::zombie::iso::vector2::Vector2;
 use crate::zombie::sandbox_options::Value;
@@ -404,6 +405,9 @@ pub struct VehicleWorld {
     pub corpses: RefCell<Vec<pedestrians::CorpseAt>>,
     /// The zombies the vehicles touched, for the host
     pub pedestrian_hits: RefCell<Vec<(usize, VehicleHit)>>,
+    /// RagdollStateData.lastCollidedVehicle of the zombies that are ragdolls, and how they touch it, for the host
+    pub ragdoll_vehicles: RefCell<HashMap<usize, Rc<VehicleObject>>>,
+    pub ragdoll_contacts: RefCell<Vec<(usize, RagdollContact)>>,
     /// IsoZombie.addItemToSpawnAtDeath, for the host's zombies: the car keys
     pub death_items: RefCell<Vec<(usize, InventoryItem)>>,
     /// The zombies a collapsing fence throws down (BentFences.collapse), for the host

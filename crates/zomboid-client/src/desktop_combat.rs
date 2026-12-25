@@ -3,7 +3,9 @@
 //! retain lazy construction; the live population is still provisional.
 use super::DesktopPlayer;
 use std::{collections::HashMap, path::Path, rc::Rc};
+use zomboid_engine::zombie::characters::iso_zombie_ragdoll::RagdollContact;
 use zomboid_engine::zombie::characters::iso_zombie_thump::LiveThumpBatch;
+use zomboid_engine::zombie::core::physics::ragdoll_builder::RagdollPhysics;
 use zomboid_engine::zombie::core::random::pz_seed_generator::seed;
 use zomboid_engine::zombie::inventory::inventory_item::InventoryItem;
 use zomboid_engine::zombie::lua::vehicles::fences_bent::FenceFall;
@@ -469,6 +471,7 @@ impl DesktopPlayer {
                 attackers: Vec::new(),
                 vehicles: Default::default(),
                 dropped_items: Some(dropped_items),
+                ragdolls: None,
             }),
         });
         Ok(())
@@ -639,6 +642,7 @@ impl DesktopPlayer {
                     angle: a.anim_angle_radians(),
                     prone: a.is_prone(),
                     alive: !a.is_dead(),
+                    ragdoll: a.is_ragdoll(),
                     outfit: a.sp.live_outfit.as_ref().map(|o| o.name.clone()),
                 }
             })
@@ -652,6 +656,28 @@ impl DesktopPlayer {
                 a.sp.vehicle_hit = Some(*hit);
             }
         }
+    }
+
+    /// The physics world the ragdolls live in, and how those lying near a vehicle touch it
+    pub(crate) fn set_ragdolls(
+        &mut self,
+        physics: Option<Rc<RagdollPhysics>>,
+        contacts: &[(usize, RagdollContact)],
+    ) {
+        if let Some(sp) = self.combat.world.as_mut().and_then(|w| w.sp.as_mut()) {
+            sp.ragdolls = physics;
+        }
+        for a in self.combat.actors.iter_mut().flatten() {
+            a.sp.ragdoll_contact = None;
+        }
+        for (id, contact) in contacts {
+            if let Some(Some(a)) = self.combat.actors.get_mut(*id) {
+                a.sp.ragdoll_contact = Some(*contact);
+            }
+        }
+    }
+    pub(crate) fn ragdolls(&self) -> Option<Rc<RagdollPhysics>> {
+        self.combat.world.as_ref()?.sp.as_ref()?.ragdolls.clone()
     }
 
     /// IsoZombie.addItemToSpawnAtDeath
@@ -2979,6 +3005,10 @@ impl DesktopPlayer {
                                 | ZombieState::GetUp
                                 | ZombieState::OnGround
                                 | ZombieState::FloorHitReaction
+                                | ZombieState::RagdollOnGround
+                                | ZombieState::VehicleCollision
+                                | ZombieState::VehicleCollisionMinorStagger
+                                | ZombieState::VehicleCollisionOnGround
                         )
                     )
             };

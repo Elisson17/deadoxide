@@ -1,4 +1,4 @@
-//! Standard AnimationPlayer pose slice with resolved sublayer masks, no twist/reparent/ragdoll/parent player.
+//! Standard AnimationPlayer pose slice with resolved sublayer masks, no twist/reparent/parent player.
 //! The engine's LWJGL matrices have the game's row-vector convention (translation m03/m13/m23).
 use super::animation_track::AnimationTrack;
 use crate::org::lwjgl::util::vector::{
@@ -187,6 +187,29 @@ impl SkeletonPose {
         Self::from_local(skinning, local, weights)
     }
 
+    /// The pose of saved bones, `(bone, position xyz, rotation xyzw, scale xyz)`: IsoDeadBody.diedBoneTransforms. None
+    /// when they are not this skeleton's.
+    pub fn from_saved_bones(skinning: &SkinningData, bones: &[(i32, [f32; 10])]) -> Option<Self> {
+        let n = skinning.num_bones();
+        if bones.len() != n {
+            return None;
+        }
+        let mut local = vec![BonePose::default(); n];
+        for (i, [px, py, pz, qx, qy, qz, qw, sx, sy, sz]) in bones {
+            *local.get_mut(usize::try_from(*i).ok()?)? = BonePose {
+                position: Vector3f::of(*px, *py, *pz),
+                rotation: Quaternion {
+                    x: *qx,
+                    y: *qy,
+                    z: *qz,
+                    w: *qw,
+                },
+                scale: Vector3f::of(*sx, *sy, *sz),
+            };
+        }
+        Self::from_local(skinning, local, vec![1.0; n]).ok()
+    }
+
     pub(super) fn from_local(
         skinning: &SkinningData,
         mut local_prs: Vec<BonePose>,
@@ -269,9 +292,6 @@ pub(super) fn live_entries(
     // truncate to 32, and normalize first root layer only if sum is less than one.
     let mut entries = Vec::new();
     for track in tracks {
-        if track.blend_curve_set {
-            return Err("UNPORTED pose: track blend curve".into());
-        }
         let weight = track.get_blend_weight();
         if !weight.is_finite() {
             return Err("pose: non-finite track weight".into());
@@ -283,16 +303,13 @@ pub(super) fn live_entries(
             continue;
         }
         if track.bone_mask_unported
-            || track.is_ragdoll()
             || track.is_grappler()
             || (track.use_deferred_rotation && counter_rotation_bone.is_none())
         {
-            return Err(
-                "UNPORTED pose: mask, ragdoll, grapple or deferred counter-rotation".into(),
-            );
+            return Err("UNPORTED pose: mask, grapple or deferred counter-rotation".into());
         }
         let clip = track.current_clip.as_ref().ok_or("pose: missing clip")?;
-        if clip.get_keyframes().is_empty() {
+        if clip.get_keyframes().is_empty() && !clip.is_ragdoll {
             return Err("UNPORTED pose: duration-only clip; load full keyframes".into());
         }
         entries.push((track, weight));
@@ -361,10 +378,11 @@ pub(super) fn blend_bone(
         let weight = raw.clamp(0.0, remaining);
         remaining = (remaining - raw).max(0.0);
         let mut p = sample(track)?;
-        if counter_rotation_bone == Some(bone) && track.use_deferred_rotation {
+        let is_ragdoll = track.is_ragdoll();
+        if counter_rotation_bone == Some(bone) && !is_ragdoll && track.use_deferred_rotation {
             p.rotation = counter_rotation(p.rotation);
         }
-        if track.get_deferred_movement_bone_idx() == bone as i32 {
+        if !is_ragdoll && track.get_deferred_movement_bone_idx() == bone as i32 {
             let c = track.deferred_counter_position();
             p.position.x += c.x;
             p.position.y += c.y;

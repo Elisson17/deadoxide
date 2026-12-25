@@ -3,9 +3,11 @@
 //!
 //! The original draws a corpse once into an atlas (`DeadBodyAtlas`: animation set `zombie`, state `onground`, time 0) and
 //! puts that picture on the ground, lit by its square. Here the same pose is drawn as a model, lit as the zombies are.
-//! NOT PORTED: the atlas, the shadow, skeletons and the later rot stages, a ragdoll's own pose.
+//! NOT PORTED: the atlas, the shadow, skeletons and the later rot stages.
 use crate::desktop_zombies::VisualKey;
 use std::{collections::HashMap, rc::Rc};
+use zomboid_engine::zombie::core::skinnedmodel::animation::pose::SkeletonPose;
+use zomboid_engine::zombie::core::skinnedmodel::model::skinning_data::SkinningData;
 use zomboid_engine::zombie::iso::objects::iso_dead_body::IsoDeadBody;
 use zomboid_scene::scene::{corpses::CorpseDrop, Scene};
 
@@ -18,6 +20,8 @@ pub struct Corpse {
     /// `IsoDeadBody.angle`
     pub angle: f32,
     pub on_front: bool,
+    /// `diedBoneTransforms`: as a ragdoll stopped
+    pub ragdoll: Option<SkeletonPose>,
     pub(crate) visual: VisualKey,
 }
 
@@ -42,28 +46,36 @@ impl Corpses {
         id >= FIRST_ID
     }
 
-    fn make(&mut self, body: &IsoDeadBody, visual: VisualKey) -> Rc<Corpse> {
+    fn make(
+        &mut self,
+        body: &IsoDeadBody,
+        visual: VisualKey,
+        skin: Option<&SkinningData>,
+    ) -> Rc<Corpse> {
         self.made += 1;
+        let bones = &body.died_bone_transforms;
+        let ragdoll = skin.and_then(|s| SkeletonPose::from_saved_bones(s, bones));
         Rc::new(Corpse {
             id: FIRST_ID + self.made,
             position: [body.moving.x, body.moving.y, body.moving.z],
             angle: body.angle,
             on_front: body.fall_on_front,
+            ragdoll,
             visual,
         })
     }
 
     /// A zombie that just became a corpse: drawn from here until its chunk has it. Returns its id.
-    pub fn launch(&mut self, drop: &CorpseDrop) -> usize {
+    pub fn launch(&mut self, drop: &CorpseDrop, skin: Option<&SkinningData>) -> usize {
         let items = drop.garments.iter().map(|g| g.visual.clone()).collect();
-        let corpse = self.make(&drop.body, VisualKey::of_body(&drop.body, items));
+        let corpse = self.make(&drop.body, VisualKey::of_body(&drop.body, items), skin);
         let id = corpse.id;
         self.flying.push(corpse);
         id
     }
 
     /// Reads the chunks that changed since the last frame.
-    pub fn refresh(&mut self, scene: &Scene) {
+    pub fn refresh(&mut self, scene: &Scene, skin: Option<&SkinningData>) {
         let mut old = std::mem::take(&mut self.chunks);
         for chunk in scene
             .state
@@ -89,7 +101,7 @@ impl Corpses {
                     let i = self.flying.iter().position(|c| c.is(body))?;
                     Some(self.flying.swap_remove(i))
                 });
-                now.push(known.unwrap_or_else(|| self.make(body, look)));
+                now.push(known.unwrap_or_else(|| self.make(body, look, skin)));
             }
             self.chunks.insert(chunk, (revision, now));
         }

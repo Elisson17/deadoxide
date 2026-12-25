@@ -71,6 +71,7 @@ pub fn zombiesense(root: &Path) -> Result<String, String> {
         attackers: Vec::new(),
         vehicles: Default::default(),
         dropped_items: None,
+        ragdolls: None,
     };
 
     let make_world = |seed: i64, lore: Lore, spw: SinglePlayerWorld| {

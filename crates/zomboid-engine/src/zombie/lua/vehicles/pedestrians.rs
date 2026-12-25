@@ -8,6 +8,7 @@ use super::update::{dot, length, normalized, scaled};
 use super::vehicle::VehicleObject;
 use super::{BulletCall, Cx};
 use crate::org::joml::vector3f::Vector3f;
+use crate::zombie::characters::iso_zombie_ragdoll::RagdollContact;
 use crate::zombie::characters::iso_zombie_vehicle::VehicleHit;
 use crate::zombie::core::math::pz_math;
 use crate::zombie::iso::vector2::Vector2;
@@ -25,6 +26,8 @@ pub struct Pedestrian {
     pub angle: f32,
     pub prone: bool,
     pub alive: bool,
+    /// isRagdoll
+    pub ragdoll: bool,
     /// getOutfitName
     pub outfit: Option<String>,
 }
@@ -146,11 +149,16 @@ impl VehicleObject {
     }
 
     /// zombie.vehicles.BaseVehicle.testCollisionWithCharacter
-    fn test_collision_with_character(&self, cx: &Cx, chr: &Pedestrian) -> Option<Vector2> {
-        if !self.physics.get() || self.dist_to_proper(chr.at) > self.reach(0.3) {
+    fn test_collision_with_character(
+        &self,
+        cx: &Cx,
+        chr: &Pedestrian,
+        radius: f32,
+    ) -> Option<Vector2> {
+        if !self.physics.get() || self.dist_to_proper(chr.at) > self.reach(radius) {
             return None;
         }
-        self.circle_against_box(cx, chr.next, 0.3)
+        self.circle_against_box(cx, chr.next, radius)
     }
 
     /// zombie.vehicles.BaseVehicle.testCollisionWithProneCharacter: how many wheels are on the body, and the place of
@@ -269,7 +277,7 @@ impl VehicleObject {
             if !self.should_collide_with_characters() {
                 return None;
             }
-            self.test_collision_with_character(cx, p)?
+            self.test_collision_with_character(cx, p, 0.3)?
         };
         Some(self.hit_character(cx, p, at))
     }
@@ -375,6 +383,29 @@ impl VehicleObject {
     }
 }
 
+/// What zombie.core.physics.RagdollController.vehicleCollision asks of the vehicles
+fn ragdoll_contacts(cx: &Cx, all: &[Pedestrian], tested: &[(usize, Rc<VehicleObject>)]) {
+    let w = cx.world();
+    let mut last = w.ragdoll_vehicles.borrow_mut();
+    last.retain(|id, _| all.iter().any(|p| p.id == *id && p.ragdoll));
+    for p in all.iter().filter(|p| p.ragdoll) {
+        if let Some((_, v)) = tested.iter().find(|(id, _)| *id == p.id) {
+            last.insert(p.id, v.clone());
+        }
+        let Some(v) = last.get(&p.id) else {
+            continue;
+        };
+        // BaseVehicle.isCollided
+        let hit = v.test_collision_with_character(cx, p, 0.20000002);
+        let (x, y, z) = v.xyz();
+        let contact = RagdollContact {
+            collided: hit.is_some_and(|at| at.x != -1.0),
+            at: [x, y, z],
+        };
+        w.ragdoll_contacts.borrow_mut().push((p.id, contact));
+    }
+}
+
 /// The zombies' `vehicle4testCollision` after the vehicles' update, then BaseVehicle.postupdate; the hits go to
 /// `VehicleWorld.pedestrian_hits`.
 pub(super) fn hit_pedestrians(cx: &mut Cx, tested: &[(usize, Rc<VehicleObject>)], seconds: f32) {
@@ -385,6 +416,7 @@ pub(super) fn hit_pedestrians(cx: &mut Cx, tested: &[(usize, Rc<VehicleObject>)]
             cx.world().pedestrian_hits.borrow_mut().push((*id, hit));
         }
     }
+    ragdoll_contacts(cx, &all, tested);
     let vehicles = cx.world().vehicles.borrow().clone();
     for v in vehicles {
         if let Err(e) = v.post_update_contacts(cx, seconds) {
@@ -408,6 +440,7 @@ mod tests {
             angle: 0.0,
             prone,
             alive: true,
+            ragdoll: false,
             outfit: None,
         };
         let mut c = Contacts::default();

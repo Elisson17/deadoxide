@@ -274,6 +274,10 @@ pub fn sync_live_marker(actor: &IsoZombie, marker: &mut Zombie) {
                         | ZombieState::OnGround
                         | ZombieState::FloorHitReaction
                         | ZombieState::HitReaction
+                        | ZombieState::RagdollOnGround
+                        | ZombieState::VehicleCollision
+                        | ZombieState::VehicleCollisionMinorStagger
+                        | ZombieState::VehicleCollisionOnGround
                 )
             )
     };
@@ -591,9 +595,13 @@ impl ZombieRenderers {
         })
     }
 
+    pub fn refresh_corpses(&mut self, scene: &zomboid_scene::scene::Scene) {
+        self.corpses.refresh(scene, self.clips.skinning_data());
+    }
+
     /// A zombie that became a corpse: its model goes with it, so nothing is loaded again.
     pub fn launch_corpse(&mut self, drop: &zomboid_scene::scene::corpses::CorpseDrop) {
-        let id = self.corpses.launch(drop);
+        let id = self.corpses.launch(drop, self.clips.skinning_data());
         let generation = drop.body.desc.as_ref().map(|d| d.id);
         let slot = (self.actors.iter())
             .find(|(id, (key, _))| !Corpses::is_corpse(**id) && Some(key.generation) == generation)
@@ -764,7 +772,8 @@ impl ZombieRenderers {
         Ok((mesh, skin))
     }
 
-    /// zombie.core.skinnedmodel.DeadBodyAtlas: a corpse lies in the first frame of its `onground` animation.
+    /// zombie.core.skinnedmodel.DeadBodyAtlas: a corpse lies in the first frame of its `onground` animation, or as
+    /// its ragdoll stopped.
     #[allow(clippy::too_many_arguments)]
     pub fn draw_corpse(
         &mut self,
@@ -783,9 +792,11 @@ impl ZombieRenderers {
             .clips
             .skinning_data()
             .ok_or("missing native zombie skinning")?;
-        let pose = match &mut self.corpse_poses[usize::from(corpse.on_front)] {
-            Some(pose) => pose,
-            none => {
+        let still = &mut self.corpse_poses[usize::from(corpse.on_front)];
+        let pose = match (&corpse.ragdoll, still) {
+            (Some(pose), _) => pose,
+            (None, Some(pose)) => pose,
+            (None, none) => {
                 let name = if corpse.on_front {
                     "Zombie_Idle_FloorOnFront"
                 } else {
@@ -989,6 +1000,7 @@ mod tests {
                 attackers: Vec::new(),
                 vehicles: Default::default(),
                 dropped_items: None,
+                ragdolls: None,
             }),
         };
         let mut marker = Zombie::new(8280.5, 11670.5, 0, 0.);

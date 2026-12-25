@@ -8,7 +8,9 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use winit::application::ApplicationHandler;
 use zomboid_engine::org::joml::vector3f::Vector3f;
 use zomboid_engine::zombie::characters::iso_player::SavedVehicle;
+use zomboid_engine::zombie::characters::iso_zombie_ragdoll::RagdollContact;
 use zomboid_engine::zombie::characters::iso_zombie_vehicle::VehicleHit;
+use zomboid_engine::zombie::core::physics::ragdoll_builder::RagdollPhysics;
 use zomboid_engine::zombie::game_states::game_loading_state::GameLoadingHost;
 use zomboid_engine::zombie::inventory::inventory_item::InventoryItem;
 use zomboid_engine::zombie::iso::chunk_physics::update_physics_for_level;
@@ -60,6 +62,8 @@ pub struct SeenChunks {
     meshes: HashMap<String, i32>,
     /// The levels' commands were made without them: make them all again
     remesh: bool,
+    /// The levels with a door that waits for a ragdoll to leave its square
+    delayed: HashSet<((i32, i32), i32)>,
 }
 
 /// The vehicle the player sits in.
@@ -87,6 +91,9 @@ pub struct VehicleNews {
     pub player_facing: Option<[f32; 2]>,
     /// The zombies the vehicles touched
     pub hits: Vec<(usize, VehicleHit)>,
+    /// The physics world of the ragdolls, and the ragdolls that lie near a vehicle
+    pub ragdolls: Option<Rc<RagdollPhysics>>,
+    pub ragdoll_contacts: Vec<(usize, RagdollContact)>,
     /// The zombies a collapsing fence throws down
     pub falls: Vec<(usize, FenceFall)>,
     /// IsoZombie.addItemToSpawnAtDeath: the car keys
@@ -248,6 +255,8 @@ impl DesktopVehicles {
             player_at: world.player_moved.take(),
             player_facing: world.player_facing.take(),
             hits: world.pedestrian_hits.take(),
+            ragdolls: self.host.as_ref().and_then(VehicleHost::ragdolls),
+            ragdoll_contacts: world.ragdoll_contacts.take(),
             falls: world.fence_falls.take(),
             death_items: world.death_items.take(),
             music: world.music.take(),
@@ -313,9 +322,9 @@ impl WorldScene for crate::App {
     }
 
     fn lend(&mut self, seen: &mut SeenChunks) -> Option<(SceneState, VehicleFrame)> {
-        let (player, seat_clips, pedestrians) = {
+        let (player, seat_clips, pedestrians, ragdolls) = {
             let p = self.real_player.as_ref()?;
-            (p.position(), p.seat_clips(), p.pedestrians())
+            (p.position(), p.seat_clips(), p.pedestrians(), p.ragdolls())
         };
         let size = self
             .live
@@ -369,17 +378,24 @@ impl WorldScene for crate::App {
             if before.is_none() {
                 f.loaded.push(at);
             }
-            if before == Some(revision) && !remesh {
-                continue;
-            }
+            let same = before == Some(revision) && !remesh;
             let levels = (c.get_min_level(), c.get_max_level());
             for level in levels.0..=levels.1 {
+                if !seen.delayed.remove(&(at, level)) && same {
+                    continue;
+                }
                 let (sprites, alias) = (&st.world.sprites, &st.world.alias);
+                let ragdolls = ragdolls.as_deref();
+                let (command, delayed) =
+                    update_physics_for_level(c, level, sprites, alias, &seen.meshes, ragdolls);
+                if delayed {
+                    seen.delayed.insert((at, level));
+                }
                 f.shapes.push(ChunkShape {
                     chunk: at,
                     levels,
                     level,
-                    command: update_physics_for_level(c, level, sprites, alias, &seen.meshes),
+                    command,
                 });
             }
         }
@@ -424,6 +440,7 @@ impl WorldScene for crate::App {
             p.controller.player.base.forward_direction = Vector2::new(x, y);
         }
         p.vehicle_hits(&did.hits);
+        p.set_ragdolls(did.ragdolls, &did.ragdoll_contacts);
         p.fence_falls(&did.falls);
         p.death_items(did.death_items);
         did.music

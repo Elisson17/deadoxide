@@ -1,6 +1,7 @@
 //! zombie.core.physics.Bullet: the player's own PZBullet library, run in the game's bundled JVM (as `population_bridge`
 //! does with PZPopMan). The host is `tools/bullet_bridge`, our own sources; no game class is opened. Commands go one
-//! way and in order; only `read` and the constraint commands wait, so a frame costs one round trip.
+//! way and in order; only `read`, the constraint commands and those of the ragdolls and the ballistics that give something
+//! back wait, so a frame costs one round trip plus one for each ragdoll that moves.
 //! Deviation: `Bullet.onVehicleConstraintImpulse` runs inside the step in the original (a tow that breaks lets go
 //! there); here the impulses of a frame come back with `read`, after its last sub-step.
 use std::fs;
@@ -54,6 +55,22 @@ pub struct ConstraintImpulse {
     pub vehicle_a: i32,
     pub vehicle_b: i32,
     pub impulse: f32,
+}
+
+/// The bones of `SkeletonBone.all()` and the parts of a ragdoll's body.
+pub const RAGDOLL_BONES: usize = 35;
+pub const RAGDOLL_PARTS: usize = 11;
+
+/// The answer of `Bullet.simulateRagdollWithRigidBodyOutput`, with the `Bullet.getRagdollSimulationState` after it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RagdollOutput {
+    /// The number of bones the library filled
+    pub bones: i32,
+    /// Per bone the local position and the rotation (x, y, z, w)
+    pub skeleton: [f32; RAGDOLL_BONES * 7],
+    /// The same per rigid body
+    pub bodies: [f32; RAGDOLL_PARTS * 7],
+    pub state: i32,
 }
 
 fn invalid(message: &str) -> io::Error {
@@ -379,6 +396,196 @@ impl BulletBridge {
         self.send(27, Args::default())
     }
 
+    /// Bullet.defineRagdollBodyDynamics, defineRagdollConstraints, defineRagdollAnchors and defineRagdollBodyPartInfo
+    /// (8, 22, 5 and 10 values per entry).
+    pub fn define_ragdoll_body_dynamics(&mut self, params: &[f32], live: bool) -> io::Result<()> {
+        self.send(44, Args::default().floats(params).b(live))
+    }
+    pub fn define_ragdoll_constraints(&mut self, params: &[f32], live: bool) -> io::Result<()> {
+        self.send(45, Args::default().floats(params).b(live))
+    }
+    pub fn define_ragdoll_anchors(&mut self, params: &[f32], live: bool) -> io::Result<()> {
+        self.send(46, Args::default().floats(params).b(live))
+    }
+    pub fn define_ragdoll_body_part_info(&mut self, params: &[f32], live: bool) -> io::Result<()> {
+        self.send(47, Args::default().floats(params).b(live))
+    }
+    pub fn initialize_ragdoll_pose(
+        &mut self,
+        bones: &[f32; RAGDOLL_BONES * 7],
+        local_rotation: [f32; 4],
+    ) -> io::Result<()> {
+        let args = Args::default().i(RAGDOLL_BONES as i32).floats(bones);
+        self.send(31, args.f(&local_rotation))
+    }
+    /// RagdollBuilder's array: 7 ints per bone long, the first `RAGDOLL_BONES` of them the bones' parents, the rest 0.
+    pub fn initialize_ragdoll_skeleton(&mut self, hierarchy: &[i32]) -> io::Result<()> {
+        let args = Args::default().i(RAGDOLL_BONES as i32);
+        let args = args.i(hierarchy.len() as i32);
+        self.send(32, hierarchy.iter().fold(args, |a, v| a.i(*v)))
+    }
+    pub fn add_ragdoll(&mut self, id: i32, at: [f32; 3], rotation: [f32; 4]) -> io::Result<()> {
+        self.send(33, Args::default().i(id).f(&at).f(&rotation))
+    }
+    pub fn remove_ragdoll(&mut self, id: i32) -> io::Result<()> {
+        self.send(34, Args::default().i(id))
+    }
+    pub fn simulate_ragdoll(&mut self, id: i32) -> io::Result<RagdollOutput> {
+        self.request(REQUEST_TIMEOUT, |b| {
+            b.input.write_all(&[35])?;
+            b.input.write_all(&Args::default().i(id).0)?;
+            b.input.flush()?;
+            Ok(RagdollOutput {
+                bones: b.read_int()?,
+                skeleton: b.read_floats()?,
+                bodies: b.read_floats()?,
+                state: b.read_int()?,
+            })
+        })
+    }
+    pub fn get_ragdoll_simulation_state(&mut self, id: i32) -> io::Result<i32> {
+        self.ask(36, Args::default().i(id))
+    }
+    pub fn set_ragdoll_local_transform_rotation(
+        &mut self,
+        id: i32,
+        rotation: [f32; 4],
+    ) -> io::Result<()> {
+        self.send(37, Args::default().i(id).f(&rotation))
+    }
+    pub fn update_ragdoll(&mut self, id: i32, at: [f32; 3], rotation: [f32; 4]) -> io::Result<()> {
+        self.send(38, Args::default().i(id).f(&at).f(&rotation))
+    }
+    pub fn update_ragdoll_skeleton_transforms(
+        &mut self,
+        id: i32,
+        bones: &[f32; RAGDOLL_BONES * 7],
+    ) -> io::Result<()> {
+        let args = Args::default().i(id).i(RAGDOLL_BONES as i32);
+        self.send(39, args.floats(bones))
+    }
+    pub fn update_ragdoll_skeleton_previous_transforms(
+        &mut self,
+        id: i32,
+        seconds: f32,
+        velocities: &[f32; RAGDOLL_BONES * 7],
+    ) -> io::Result<()> {
+        let args = Args::default().i(id).i(RAGDOLL_BONES as i32);
+        self.send(40, args.f(&[seconds]).floats(velocities))
+    }
+    pub fn set_ragdoll_active(&mut self, id: i32, active: bool) -> io::Result<()> {
+        self.send(41, Args::default().i(id).b(active))
+    }
+    /// Bullet.applyImpulse: the linear impulse, then the angular one.
+    pub fn apply_impulse(&mut self, id: i32, part: i32, impulse: [f32; 6]) -> io::Result<()> {
+        self.send(42, Args::default().i(id).i(part).floats(&impulse))
+    }
+    pub fn set_ragdoll_body_dynamics(&mut self, id: i32, params: [f32; 8]) -> io::Result<()> {
+        self.send(48, Args::default().i(id).floats(&params))
+    }
+    pub fn reset_ragdoll_body_dynamics(&mut self, id: i32) -> io::Result<()> {
+        self.send(49, Args::default().i(id))
+    }
+    pub fn set_ballistics_target_adjusting_shape_scale(&mut self, v: [f32; 3]) -> io::Result<()> {
+        self.send(50, Args::default().f(&v))
+    }
+
+    pub fn update_ballistics(&mut self, id: i32, at: [f32; 3]) -> io::Result<()> {
+        self.send(51, Args::default().i(id).f(&at))
+    }
+    pub fn update_ballistics_muzzle_aim_direction(
+        &mut self,
+        id: i32,
+        direction: [f32; 3],
+    ) -> io::Result<()> {
+        self.send(52, Args::default().i(id).f(&direction))
+    }
+    pub fn set_ballistics_range(&mut self, id: i32, range: f32) -> io::Result<()> {
+        self.send(54, Args::default().i(id).f(&[range]))
+    }
+    pub fn remove_ballistics(&mut self, id: i32) -> io::Result<()> {
+        self.send(55, Args::default().i(id))
+    }
+    /// The number of records found and the `N` values the library was given to fill.
+    fn ballistics<const N: usize>(&mut self, op: u8, args: Args) -> io::Result<(i32, [f32; N])> {
+        self.request(REQUEST_TIMEOUT, |b| {
+            b.input.write_all(&[op])?;
+            b.input.write_all(&Args::default().i(N as i32).0)?;
+            b.input.write_all(&args.0)?;
+            b.input.flush()?;
+            Ok((b.read_int()?, b.read_floats()?))
+        })
+    }
+    /// Bullet.getBallisticsTargets: records of the target's id and where the shot meets it.
+    pub fn get_ballistics_targets<const N: usize>(
+        &mut self,
+        id: i32,
+        range: f32,
+        max: i32,
+    ) -> io::Result<(i32, [f32; N])> {
+        self.ballistics(56, Args::default().i(id).f(&[range]).i(max))
+    }
+    /// Bullet.getBallisticsTargetsSpreadData: the same records, one per bullet; `cone` is the range, the spread and
+    /// the weight of its centre.
+    pub fn get_ballistics_targets_spread_data<const N: usize>(
+        &mut self,
+        id: i32,
+        cone: [f32; 3],
+        bullets: i32,
+        max: i32,
+    ) -> io::Result<(i32, [f32; N])> {
+        self.ballistics(57, Args::default().i(id).f(&cone).i(bullets).i(max))
+    }
+    /// Bullet.getBallisticsCameraTargets: the records under the reticle, with the body part after the place.
+    pub fn get_ballistics_camera_targets<const N: usize>(
+        &mut self,
+        id: i32,
+        range: f32,
+        max: i32,
+        parts: bool,
+    ) -> io::Result<(i32, [f32; N])> {
+        self.ballistics(58, Args::default().i(id).f(&[range]).i(max).b(parts))
+    }
+    pub fn update_ballistics_aim_reticle_position(
+        &mut self,
+        id: i32,
+        at: [f32; 3],
+    ) -> io::Result<()> {
+        self.send(59, Args::default().i(id).f(&at))
+    }
+    pub fn update_ballistics_aim_reticle_quaternion(
+        &mut self,
+        id: i32,
+        rotation: [f32; 4],
+    ) -> io::Result<()> {
+        self.send(61, Args::default().i(id).f(&rotation))
+    }
+    pub fn update_ballistics_target_skeleton(
+        &mut self,
+        id: i32,
+        bones: &[f32; RAGDOLL_BONES * 7],
+    ) -> io::Result<()> {
+        let args = Args::default().i(id).i(RAGDOLL_BONES as i32);
+        self.send(63, args.floats(bones))
+    }
+    pub fn update_ballistics_target(
+        &mut self,
+        id: i32,
+        at: [f32; 3],
+        rotation: [f32; 4],
+    ) -> io::Result<()> {
+        self.send(64, Args::default().i(id).f(&at).f(&rotation).b(false))
+    }
+    pub fn set_ballistics_target_axis(&mut self, id: i32, axis: [f32; 3]) -> io::Result<()> {
+        self.send(65, Args::default().i(id).f(&axis))
+    }
+    pub fn add_ballistics_target(&mut self, id: i32) -> io::Result<()> {
+        self.send(66, Args::default().i(id))
+    }
+    pub fn remove_ballistics_target(&mut self, id: i32) -> io::Result<()> {
+        self.send(67, Args::default().i(id))
+    }
+
     /// Bullet.getVehiclePhysics of every vehicle, and the constraint impulses since the last read.
     pub fn read(&mut self) -> io::Result<(Vec<VehiclePhysics>, Vec<ConstraintImpulse>)> {
         self.request(REQUEST_TIMEOUT, |b| {
@@ -478,6 +685,49 @@ mod tests {
         let mut b = BulletBridge::start(&root)?;
         b.init_world([32, 45, 33, 46], [32 * 256, 45 * 256])?;
         b.activate_chunk_map(0, 1024, 1440, 13)?;
+        b.step()?;
+        assert_eq!(b.read()?, (vec![], vec![]));
+        Ok(())
+    }
+
+    /// The installed library: a ragdoll over a floor falls onto it, and one that was removed is gone.
+    #[test]
+    fn original_library_drops_a_ragdoll() -> io::Result<()> {
+        use crate::zombie::core::physics::ragdoll_builder::RagdollPhysics;
+        use crate::zombie::core::skinnedmodel::animation::animation_clips::AnimationClips;
+        use crate::zombie::zomboid_file_system::ZomboidFileSystem;
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        if !root.join("projectzomboid.jar").is_file() {
+            return Ok(());
+        }
+        let fs = ZomboidFileSystem::init_again(&root).map_err(io::Error::other)?;
+        let (scripts, reactions) = RagdollPhysics::read_scripts(&fs)?;
+        let clips =
+            AnimationClips::shared_with_keyframes(&fs, "Human").map_err(io::Error::other)?;
+        let mut b = BulletBridge::start(&root)?;
+        scripts.to_bullet(&mut b, false)?;
+        b.init_world([32, 45, 33, 46], [32 * 256, 45 * 256])?;
+        b.activate_chunk_map(0, 1024, 1440, 13)?;
+        let b = std::rc::Rc::new(std::cell::RefCell::new(b));
+        let physics = RagdollPhysics::initialize(b.clone(), &scripts, reactions, &clips)?;
+        assert!(physics.works());
+        let mut b = b.borrow_mut();
+        let at = [8240.5, 2.0, 11568.5];
+        b.add_ragdoll(7, at, [0.0, 0.0, 0.0, 1.0])?;
+        b.set_ragdoll_active(7, true)?;
+        let before = b.simulate_ragdoll(7)?;
+        for _ in 0..30 {
+            b.step()?;
+        }
+        let after = b.simulate_ragdoll(7)?;
+        assert_eq!(after.bones, RAGDOLL_BONES as i32);
+        assert!(after
+            .skeleton
+            .iter()
+            .chain(&after.bodies)
+            .all(|v| v.is_finite()));
+        assert_ne!(before.bodies, after.bodies, "30 steps move it");
+        b.remove_ragdoll(7)?;
         b.step()?;
         assert_eq!(b.read()?, (vec![], vec![]));
         Ok(())

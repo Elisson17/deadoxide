@@ -1,8 +1,7 @@
 //! A vehicle that hits the single-player zombie: the zombie's side of `BaseVehicle.hitCharacter`
 //! (`IsoZombie.onHitByVehicle` and what it reaches). The vehicle's side is `lua/vehicles/pedestrians.rs`.
 //!
-//! NOT PORTED: the ragdoll, a zombie that pretends to be dead, the push out of the other vehicles' polygons
-//! (`slideAwayFromWalls` with `includePolyCollisions`), the driver's kill count, a driver with a long blade in hand
+//! NOT PORTED: a zombie that pretends to be dead, the driver's kill count, a driver with a long blade in hand
 //! (`isKilledBySlicingWeapon`). The splats and the giblets are only their random draws, as in `iso_zombie_kill`.
 use super::iso_zombie::{IsoZombie, ZombieState, ZombieWorld};
 use super::iso_zombie_kill::make_giblets;
@@ -87,6 +86,7 @@ impl IsoZombie {
         world: &mut ZombieWorld,
         rd: &SpRead,
     ) -> Result<(), String> {
+        self.update_ragdoll_vehicle_collision();
         let hit = self.sp.vehicle_hit.take();
         if let Some(VehicleHit {
             speed: Some(speed), ..
@@ -111,15 +111,12 @@ impl IsoZombie {
             self.sp.target = true;
         }
         // shouldBePushedBackByVehicleHit
-        if !self.is_prone() && !self.is_getting_up() {
+        if !self.is_prone() && !self.is_getting_up() && !self.is_ragdoll_simulation_active(rd) {
             // PZMath.isNullOrZero
             if hit.at.x != 0.0 || hit.at.y != 0.0 {
                 self.slide_away_to_collision_pos(hit.at.x, hit.at.y, false);
             }
-            // slideAwayFromWalls(0.25F, false, true)
-            if let Some((x, y)) = self.resolve_collision_with_neighboring_squares(rd, 0.25)? {
-                self.slide_away_to_collision_pos(x, y, false);
-            }
+            self.slide_away_from_walls(rd, 0.25, false)?;
         }
         let f = self.character.forward_direction;
         self.sp.hit_dir = hit.dir;
@@ -127,7 +124,7 @@ impl IsoZombie {
         self.sp.hit_force = speed * 0.15;
         self.sp.vehicle_collision = true;
         self.on_hit_by_vehicle_apply_damage(world, rd, speed, hit.first_impact)?;
-        if !self.is_prone() && !self.is_getting_up() {
+        if !self.is_prone() && !self.is_getting_up() && !self.is_ragdoll_simulation_active(rd) {
             self.post_hit_by_vehicle_update_stance(world, speed);
         } else {
             self.sp.hit_reaction = "Floor".into();

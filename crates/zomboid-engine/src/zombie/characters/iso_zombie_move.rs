@@ -38,7 +38,7 @@ impl IsoZombie {
         rd.squares.get_grid_square(p.0, p.1, p.2)
     }
 
-    fn move_current<'a>(&self, rd: &'a SpRead) -> Option<&'a IsoGridSquare> {
+    pub(crate) fn move_current<'a>(&self, rd: &'a SpRead) -> Option<&'a IsoGridSquare> {
         self.sp.current.and_then(|p| Self::move_square(rd, p))
     }
 
@@ -216,7 +216,7 @@ impl IsoZombie {
     }
 
     /// IsoMovingObject.setZ: clamped to -32..31, `lz` follows.
-    fn set_z(&mut self, z: f32) {
+    pub(crate) fn set_z(&mut self, z: f32) {
         // Math.min(31.0F, Math.max(-32.0F, z)): the original's operand order (NaN semantics) is kept
         #[allow(clippy::manual_clamp)]
         let z = f32::min(31.0, f32::max(-32.0, z));
@@ -231,6 +231,18 @@ impl IsoZombie {
         rd: &SpRead,
         in_radius: f32,
     ) -> Result<Option<(f32, f32)>, String> {
+        let tested = self.test_neighboring_squares(rd, in_radius)?;
+        Ok(tested.and_then(|(collided, to)| collided.then_some(to)))
+    }
+
+    /// resolveCollisionWithNeighboringSquares as the original gives it: None when it leaves `newPos` alone, else
+    /// whether the zombie collided and the new `newPos` (the next position when it did not).
+    #[allow(clippy::type_complexity)] // two answers of one method, read at one place
+    pub(crate) fn test_neighboring_squares(
+        &mut self,
+        rd: &SpRead,
+        in_radius: f32,
+    ) -> Result<Option<(bool, (f32, f32))>, String> {
         let m = &self.character.moving;
         let (current_x, current_y, current_z) = (m.x, m.y, m.z);
         let (next_x, next_y) = (self.sp.next_x, self.sp.next_y);
@@ -283,7 +295,7 @@ impl IsoZombie {
                 new_y = current_square_y as f32 + 1.0f32 - in_radius;
             }
         }
-        Ok(if collided { Some((new_x, new_y)) } else { None })
+        Ok(Some((collided, (new_x, new_y))))
     }
 
     /// IsoZombie.slideHeadAwayFromWalls(instant): `slideAwayFromWalls(0.15F, instant, false)` for a zombie that is
@@ -416,7 +428,9 @@ impl IsoZombie {
     fn do_collide(&mut self, rd: &SpRead, favour: i32) -> Result<bool, String> {
         let (nx, ny, z) = (self.sp.next_x, self.sp.next_y, self.character.moving.z);
         self.set_current_square_from_position(rd, nx, ny, z);
-        // chr.isRagdollSimulationActive(): no ragdoll controller exists
+        if self.is_ragdoll_simulation_active(rd) {
+            return Ok(false);
+        }
         if let Some(cur) = self.move_current(rd) {
             if !cur.treat_as_solid_floor(&rd.world.alias) {
                 self.set_current_square_from_position(rd, nx, ny, z);
@@ -670,14 +684,18 @@ impl IsoZombie {
         self.do_stairs(world, rd);
         self.handle_sloped_surface(rd);
         self.sp.current = self.find_current_grid_square(rd);
-        self.snap_z_to_current_square(rd);
+        if !self.is_ragdoll() {
+            self.snap_z_to_current_square(rd);
+        }
         // setMovingSquare(current): the moving-object lists matter to `separate`, not ported
         if self.sp.current.is_none() && self.sp.last.is_some() {
             self.sp.current = self.sp.last;
             if let Some(c) = self.sp.current {
                 self.set_x(c.0 as f32 + 0.5);
                 self.set_y(c.1 as f32 + 0.5);
-                self.snap_z_to_current_square(rd);
+                if !self.is_ragdoll() {
+                    self.snap_z_to_current_square(rd);
+                }
             }
         }
         // ensureOnTile; `square = current`; `firstUpdate = false`
@@ -758,17 +776,24 @@ impl IsoZombie {
     /// event `OnCharacterCollide` (no handler in the game's Lua; `getThumpableFor` of a player is null).
     pub(crate) fn separate(&mut self, rd: &SpRead) -> Result<(), String> {
         use crate::zombie::iso::vector2::Vector2;
-        // IsoZombie.isSolidForSeparate: not in FallDown, OnGround or GetUp (FakeDead and HitReaction are not
-        // ported), not sitting against a wall, not a ragdoll; IsoMovingObject.isSolidForSeparate: `current != null`,
+        // IsoZombie.isSolidForSeparate: not in FallDown, OnGround or GetUp (FakeDead is not ported), nor in HitReaction
+        // unless a sprinter, not sitting against a wall, not a ragdoll; IsoMovingObject.isSolidForSeparate: `current != null`,
         // `solid`, `!isOnFloor`
         if self.sp.current.is_none()
             || self.on_floor
+            || self.sp.sit_against_wall
+            || self.is_ragdoll()
             || matches!(
                 self.current_state,
                 Some(ZombieState::FallDown)
                     | Some(ZombieState::OnGround)
                     | Some(ZombieState::GetUp)
             )
+            || (self.speed_type != 1
+                && matches!(
+                    self.current_state,
+                    Some(ZombieState::HitReaction | ZombieState::FloorHitReaction)
+                ))
         {
             return Ok(());
         }

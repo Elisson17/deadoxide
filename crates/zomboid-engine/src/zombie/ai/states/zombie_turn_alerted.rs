@@ -377,6 +377,7 @@ mod tests {
                 attackers: Vec::new(),
                 vehicles: Default::default(),
                 dropped_items: None,
+                ragdolls: None,
             }),
         };
         let mut actor = IsoZombie::new(&mut world)?;

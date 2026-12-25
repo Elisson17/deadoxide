@@ -8,7 +8,7 @@
 //! random clip of the sound script), the wielder's XP and the Lua events `OnZombieDead`, `OnCharacterDeath`,
 //! `OnContainerUpdate` and `OnDeadBodySpawn` (no handler of the game's own Lua draws or changes anything measured).
 //!
-//! NOT PORTED (UNKNOWN, each an `Err`): a dead zombie that no hit killed (`die()` would `Kill(getAttackedBy())`), a
+//! NOT PORTED (UNKNOWN, each an `Err`): a
 //! zombie that wears or carries items (`DoZombieInventory` makes them: the harness zombie is naked), a corpse of a
 //! burning or reanimated zombie, a weapon of the long blade category (`isKilledBySlicingWeapon` reads the
 //! wielder's attacking weapon), the radial blood splash of bare hands (`weapon == player.bareHands`: the stand-in's
@@ -205,13 +205,11 @@ impl IsoZombie {
 
     /// IsoGameCharacter.die(): `Kill(getAttackedBy())` when not killed yet, then `becomeCorpse()` (no client, no
     /// server), then `onDeathDone`.
-    pub(crate) fn die(&mut self, world: &mut ZombieWorld) -> Result<(), String> {
+    pub(crate) fn die(&mut self, world: &mut ZombieWorld, rd: &SpRead) -> Result<(), String> {
         if !self.sp.on_death_done || !self.sp.died_body {
             if !self.sp.on_kill_done {
-                return Err(
-                    "IsoGameCharacter.die: a zombie that no hit killed (Kill(getAttackedBy())) is not ported"
-                        .into(),
-                );
+                // without a weapon nothing in it asks who the killer was
+                self.kill(world, rd, None)?;
             }
             self.become_corpse(world)?;
             self.sp.on_death_done = true;
@@ -225,7 +223,9 @@ impl IsoZombie {
             return Ok(());
         }
         let corpse = self.new_dead_body(world)?;
-        // IsoDeadBody ctor: `died.removeFromWorld(); died.removeFromSquare()`: `current = last = null`
+        // IsoDeadBody ctor: `died.removeFromWorld(); died.removeFromSquare()`: the ragdoll goes, `current = last = null`
+        self.release_ragdoll_controller();
+        self.sp.ballistics_target = None;
         self.sp.current = None;
         self.sp.last = None;
         let sp = world
@@ -286,8 +286,8 @@ impl IsoZombie {
             skel_inv_icon: None,
             crawling: self.crawling,
             fake_dead: false,
-            ragdoll_fall: false,
-            died_bone_transforms: Vec::new(),
+            ragdoll_fall: self.sp.ragdoll_fall,
+            died_bone_transforms: self.died_bone_transforms(),
         };
         Ok(Corpse {
             body,

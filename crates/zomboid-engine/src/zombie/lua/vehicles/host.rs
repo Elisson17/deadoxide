@@ -19,6 +19,8 @@ use super::Cx;
 use crate::native::bullet_bridge::BulletBridge;
 use crate::zombie::core::math::pz_math;
 use crate::zombie::core::physics::physics_meshes::init_physics_meshes;
+use crate::zombie::core::physics::ragdoll_builder::RagdollPhysics;
+use crate::zombie::core::skinnedmodel::animation::animation_clips::AnimationClips;
 use crate::zombie::inventory::item_container::ItemContainer;
 use crate::zombie::iso::lighting_lights::MovingLights;
 use crate::zombie::lua::client_boot::MenuSession;
@@ -31,6 +33,7 @@ use crate::zombie::vehicles::base_vehicle as saved;
 use crate::zombie::vehicles::spawned_vehicle::SpawnedVehicle;
 use crate::zombie::vehicles::vehicle_type::VehicleTypes;
 use crate::zombie::vehicles::vehicles_db2::SqlStore;
+use crate::zombie::zomboid_file_system::ZomboidFileSystem;
 
 /// `IsoChunkLevel.physicsCheck` of a level, with what the library then asks for (`iso::chunk_physics`)
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -79,6 +82,8 @@ type Stored = (i32, Box<saved::BaseVehicle>);
 
 pub struct VehicleHost {
     physics: Physics,
+    /// The installation
+    root: PathBuf,
     /// The levels of the loaded chunks, and the chunks the library has to be told of
     shapes: HashMap<(i32, i32), Vec<ChunkShape>>,
     changed: HashSet<(i32, i32)>,
@@ -117,7 +122,10 @@ impl VehicleHost {
     /// `game_root`: the installation, `save`: the save's folder, `writes`: the game writes its save
     pub fn new(game_root: &Path, save: &Path, writes: bool) -> Self {
         let root: PathBuf = game_root.into();
-        let start = std::thread::spawn(move || BulletBridge::start(&root));
+        let start = std::thread::spawn({
+            let root = root.clone();
+            move || BulletBridge::start(&root)
+        });
         let mut log = Vec::new();
         let store = VehicleStore::new(save, writes, &mut log);
         let file = save.join("vehicles.db");
@@ -128,6 +136,7 @@ impl VehicleHost {
         }
         VehicleHost {
             physics: Physics::Starting(start),
+            root,
             shapes: HashMap::new(),
             changed: HashSet::new(),
             window: None,
@@ -147,6 +156,13 @@ impl VehicleHost {
     /// Whether the physics library answers
     pub fn has_physics(&self) -> bool {
         matches!(self.physics, Physics::Running(_))
+    }
+    /// The ragdolls of the physics world, while it answers
+    pub fn ragdolls(&self) -> Option<Rc<RagdollPhysics>> {
+        match &self.physics {
+            Physics::Running(sim) => sim.ragdolls.clone(),
+            _ => None,
+        }
     }
 
     /// One frame of the game.
@@ -302,6 +318,9 @@ impl VehicleHost {
 
     fn fail(&mut self, cx: &Cx, e: &io::Error) {
         log(cx, format!("PZBullet: {e}"));
+        if let Some(r) = self.ragdolls() {
+            r.close();
+        }
         self.physics = Physics::Failed;
     }
 
@@ -316,15 +335,24 @@ impl VehicleHost {
         let bridge = h
             .join()
             .unwrap_or_else(|_| Err(io::Error::other("the bridge's thread panicked")));
-        let made = bridge.and_then(|b| {
+        let made = bridge.and_then(|mut b| {
             let c = client(cx.s).map_err(|e| io::Error::other(format!("{e:?}")))?;
             let all = shared(&c).map_err(|e| io::Error::other(format!("{e:?}")))?;
             let meshes = init_physics_meshes(&all.scripts, &all.scripts.vehicles);
             meshes.errors.iter().for_each(|e| log(cx, e.clone()));
-            let made =
-                WorldSimulation::create(cx, b, &all.scripts.vehicles, &meshes, f.bounds, f.window);
+            let fs = ZomboidFileSystem::init_again(&self.root).map_err(io::Error::other)?;
+            let (ragdoll, hit_reactions) = RagdollPhysics::read_scripts(&fs)?;
+            ragdoll.to_bullet(&mut b, false)?;
+            let scripts = &all.scripts.vehicles;
+            let mut sim = WorldSimulation::create(cx, b, scripts, &meshes, f.bounds, f.window)?;
+            // RagdollBuilder.Initialize
+            let clips =
+                AnimationClips::shared_with_keyframes(&fs, "Human").map_err(io::Error::other)?;
+            let bridge = sim.shared_bridge();
+            let ragdolls = RagdollPhysics::initialize(bridge, &ragdoll, hit_reactions, &clips)?;
+            sim.ragdolls = Some(Rc::new(ragdolls));
             self.mesh_names = Some(meshes.names);
-            made
+            Ok(sim)
         });
         match made {
             Ok(sim) => {
@@ -347,7 +375,7 @@ impl VehicleHost {
         let Physics::Running(sim) = &mut self.physics else {
             return Ok(());
         };
-        let b = sim.bridge();
+        let mut b = sim.bridge();
         if let Some([x, y, w]) = self.window.filter(|w| *w != to) {
             let (dx, dy) = (to[0] - x, to[1] - y);
             if w != to[2] || dx.abs() >= w || dy.abs() >= w {

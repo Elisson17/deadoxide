@@ -245,6 +245,11 @@ impl ZombieWorld {
         self.multiplier / 1.6
     }
 
+    /// zombie.GameTime.getMultiplierFromTimeDelta
+    pub fn multiplier_from_time_delta(&self, time_delta: f32) -> f32 {
+        time_delta * 0.8 * 1.0 * 60.0
+    }
+
     /// zombie.GameTime.getTimeDelta: `getTimeDeltaFromMultiplier(getMultiplier())`, `multiplier / 0.8F /
     /// multiplierBias / 60.0F` (`multiplierBias` 1.0).
     pub fn time_delta(&self) -> f32 {
@@ -295,6 +300,14 @@ pub enum ZombieState {
     EatBody,
     /// zombie.ai.states.ZombieSittingState
     Sitting,
+    /// zombie.ai.states.ZombieRagdollOnGroundState
+    RagdollOnGround,
+    /// zombie.ai.states.VehicleCollisionState
+    VehicleCollision,
+    /// zombie.ai.states.VehicleCollisionMinorStaggerState
+    VehicleCollisionMinorStagger,
+    /// zombie.ai.states.VehicleCollisionOnGroundState
+    VehicleCollisionOnGround,
 }
 
 impl ZombieState {
@@ -322,6 +335,10 @@ impl ZombieState {
             ZombieState::Bumped => "BumpedState",
             ZombieState::EatBody => "ZombieEatBodyState",
             ZombieState::Sitting => "ZombieSittingState",
+            ZombieState::RagdollOnGround => "ZombieRagdollOnGroundState",
+            ZombieState::VehicleCollision => "VehicleCollisionState",
+            ZombieState::VehicleCollisionMinorStagger => "VehicleCollisionMinorStaggerState",
+            ZombieState::VehicleCollisionOnGround => "VehicleCollisionOnGroundState",
         }
     }
 }
@@ -431,6 +448,14 @@ pub struct SpState {
     pub can_walk: bool,
     pub crawler_states: bool,
     pub use_physic_hit_reaction: bool,
+    /// AnimationPlayer `ragdollController`, IsoGameCharacter `ragdollFall`, the unprocessed `BallisticsTarget`
+    /// CombatDamageData, and the last vehicle a ragdoll met
+    pub ragdoll: Option<crate::zombie::core::physics::ragdoll_controller::RagdollController>,
+    pub ragdoll_fall: bool,
+    pub combat_damage: Option<crate::zombie::core::physics::ragdoll_controller::CombatDamage>,
+    pub ragdoll_contact: Option<super::iso_zombie_ragdoll::RagdollContact>,
+    /// IsoGameCharacter `ballisticsTarget`, once a blast hit the zombie
+    pub ballistics_target: Option<crate::zombie::core::physics::ballistics::BallisticsTarget>,
     pub fall_on_front: bool,
     pub last_hit_part: i32,
     /// IsoGameCharacter `blockTurning` (set while falling down) and `reanimateTimer`; ZombieGetUpState's `PREV_STATE`
@@ -566,6 +591,11 @@ impl Default for SpState {
             can_walk: true,
             crawler_states: false,
             use_physic_hit_reaction: false,
+            ragdoll: None,
+            ragdoll_fall: false,
+            combat_damage: None,
+            ragdoll_contact: None,
+            ballistics_target: None,
             fall_on_front: false,
             last_hit_part: 0,
             block_turning: false,

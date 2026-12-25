@@ -6,7 +6,9 @@
 //! 1, weapon level 0, `Strength` level 0 (`getShovingMod` 0.75), not shoving, not aiming at the floor, facing west
 //! `(-1, 0)`, both hands empty (`isItemInBothHands` false), `ZombieHitReaction` unset.
 //!
-//! NOT PORTED (UNKNOWN, each an `Err`): ranged and explosive weapons (the ballistics path), a shove, traits, perk
+//! A device's explosion is `explode_sp`; a bullet's reaction is `player_firearm_hit`.
+//!
+//! NOT PORTED (UNKNOWN, each an `Err`): ranged and explosive weapons through the melee entry, a shove, traits, perk
 //! levels, a Sharpness other than the scripts' 1.0, the `Kill`/`die` path until the corpse is ported, the wielder's
 //! XP (`AddXP` of the knock-back bonus is invisible to the zombie), the `OnHitZombie` Lua handler's texture damage
 //! (visual only; it draws no random number in any scenario measured), the wall blood splats a hit leaves
@@ -15,6 +17,7 @@ use super::iso_zombie::{IsoZombie, ZombieState, ZombieWorld};
 use super::iso_zombie_sp::{SpRead, Sq};
 use crate::java;
 use crate::zombie::core::math::pz_math;
+use crate::zombie::core::physics::ragdoll_controller::CombatDamage;
 use crate::zombie::iso::iso_directions::IsoDirections;
 use crate::zombie::iso::iso_grid_square::IsoGridSquare;
 use crate::zombie::iso::sprite_details::iso_flag_type::IsoFlagType;
@@ -82,6 +85,10 @@ pub struct HitWeapon {
     pub two_hand_weapon: bool,
     /// `getDamageCategory()`: the script's `DamageCategory` ("Slash", "Blunt" ...), which `DamageModelDefinitions` reads
     pub damage_category: Option<String>,
+    /// `getAmmoType()`
+    pub ammo_type: Option<String>,
+    /// `getPhysicsObject()`
+    pub physics_object: Option<String>,
     /// `isDamageMakeHole()`
     pub damage_make_hole: bool,
     /// The size of the `WeaponSpritesByIndex` list, else the larger of the `StaticModelsByIndex` and
@@ -92,14 +99,22 @@ pub struct HitWeapon {
 impl HitWeapon {
     /// Item.InstanceItem (weapon branch) for the hit chain's fields. `Err` for what the port does not model.
     pub fn from_item(item: &Item) -> Result<HitWeapon, String> {
-        Self::from_item_mode(item, false)
+        Self::from_item_mode(item, false, false)
     }
     /// Restricted live firearm path; the melee oracle keeps rejecting ranged scripts.
     pub fn from_live_pistol(item: &Item) -> Result<Self, String> {
         super::player_firearm_hit::PistolShot::from_item(item)?;
-        Self::from_item_mode(item, true)
+        Self::from_item_mode(item, true, false)
     }
-    fn from_item_mode(item: &Item, allow_pistol: bool) -> Result<HitWeapon, String> {
+    /// The weapon of an IsoTrap
+    pub fn from_explosive(item: &Item) -> Result<Self, String> {
+        Self::from_item_mode(item, false, true)
+    }
+    fn from_item_mode(
+        item: &Item,
+        allow_pistol: bool,
+        allow_explosive: bool,
+    ) -> Result<HitWeapon, String> {
         let f = |name: &str| match item.get(name) {
             Some(Value::F32(v)) => Ok(*v),
             _ => Err(format!("Item field {name} is not a float")),
@@ -129,7 +144,7 @@ impl HitWeapon {
         let explosive =
             matches!(item.get("displayCategory"), Some(Value::Str(Some(s))) if s == "Explosives");
         let ranged = b("ranged")?;
-        if (ranged && !allow_pistol) || explosive {
+        if (ranged && !allow_pistol) || (explosive && !allow_explosive) {
             return Err(format!(
                 "{}: a ranged or explosive weapon's hit (ballistics) is not ported",
                 item.full_name()
@@ -165,6 +180,14 @@ impl HitWeapon {
             // `(float) Math.toRadians(hitAngleMod)`
             hit_angle_mod: f64::from(f("hitAngleMod")?).to_radians() as f32,
             two_hand_weapon: b("twoHandWeapon")?,
+            ammo_type: {
+                let named = item.unported.iter().find(|(k, _)| k == "ammotype");
+                named.map(|(_, v)| v.trim().to_string())
+            },
+            physics_object: match item.get("physicsObject") {
+                Some(Value::Str(Some(s))) => Some(s.clone()),
+                _ => None,
+            },
             damage_category: match item.get("damageCategory") {
                 Some(Value::Str(Some(s))) => Some(s.clone()),
                 _ => None,
@@ -420,6 +443,56 @@ impl IsoZombie {
         Ok(damage)
     }
 
+    /// zombie.iso.objects.IsoTrap.explosion of a zombie on the square, then CombatManager.processInstantExplosion.
+    /// `weapon` of `HitWeapon::from_explosive`; `modifiers` has the thrower's facts; `part` is
+    /// RagdollBodyPart.getRandomPart, drawn from a java.util.Random the original seeds by the clock.
+    pub fn explode_sp(
+        &mut self,
+        world: &mut ZombieWorld,
+        squares: &dyn crate::zombie::iso::iso_grid_square::GetSquare,
+        weapon: &HitWeapon,
+        (power, extra_damage): (i32, f32),
+        part: usize,
+        modifiers: HitModifiers,
+    ) -> Result<f32, String> {
+        let spw = world.sp.clone().ok_or("blast: no single-player world")?;
+        let rd = SpRead::new(squares, &spw);
+        let power = power.min(100) as f32 / 20.0;
+        let split = world.rand.next_float(power, power * 2.0) + extra_damage;
+        let damage = self.hit(world, &rd, weapon, split, modifiers)?;
+        // processInstantExplosion: setUsePhysicHitReaction(!canRagdoll()), then the settings' draw replaces it
+        self.sp.use_physic_hit_reaction = world.rand.next_float(0.0, 100.0) <= 100.0;
+        self.sp.hit_reaction = "ShotChest".into();
+        self.add_ballistics_target(world, &rd);
+        // createCombatData
+        if self.sp.anim_player.is_some() && self.can_ragdoll(&rd) {
+            let named = weapon.ammo_type.clone();
+            self.sp.combat_damage = Some(CombatDamage {
+                body_part: part,
+                // a trap read from the save has no target square: the original throws before the impulse
+                source: named
+                    .or_else(|| weapon.physics_object.clone())
+                    .filter(|_| modifiers.attack_target.is_some()),
+                from: modifiers.attack_target.unwrap_or_default(),
+            });
+        }
+        rd.check()?;
+        Ok(damage)
+    }
+
+    /// zombie.iso.objects.IsoTrap.smoke of a zombie on the square
+    pub fn smoke_sp(
+        &mut self,
+        world: &mut ZombieWorld,
+        squares: &dyn crate::zombie::iso::iso_grid_square::GetSquare,
+    ) -> Result<(), String> {
+        let spw = world.sp.clone().ok_or("smoke: no single-player world")?;
+        let rd = SpRead::new(squares, &spw);
+        self.sp.target = false;
+        self.change_state(ZombieState::Idle, world, &rd)?;
+        rd.check()
+    }
+
     /// Live wielder attributes, using the same native hit pipeline as hit_sp.
     /// Named hit reactions and clothing defence remain outside this entry point.
     pub fn hit_live_sp(
@@ -475,7 +548,7 @@ impl IsoZombie {
         };
         // Record the hit sound for the headless oracle; the live sound manager owns actual sound dispatch.
         self.sp.world_sound_made = true;
-        self.calculate_hit_direction(weapon, rd);
+        self.calculate_hit_direction(weapon, rd, modifiers.attack_target);
         // setAttackedBy(wielder): the stand-in
         let damage = if modifiers.remote {
             damage_split
@@ -488,13 +561,19 @@ impl IsoZombie {
 
     /// IsoGameCharacter.calculateHitDirection: from the wielder through the zombie, scaled by the push back and
     /// turned by `hitAngleMod`.
-    fn calculate_hit_direction(&mut self, weapon: &HitWeapon, rd: &SpRead) {
+    fn calculate_hit_direction(
+        &mut self,
+        weapon: &HitWeapon,
+        rd: &SpRead,
+        attack_target: Option<[f32; 3]>,
+    ) {
         let m = &self.character.moving;
         let p = &rd.world.player;
         let mut dir = Vector2::new(m.x, m.y);
         // `handWeapon.getAttackTargetSquare(null)` is null for a hand weapon that is not a trap
-        dir.x -= p.x;
-        dir.y -= p.y;
+        let from = attack_target.map_or((p.x, p.y), |a| (a[0], a[1]));
+        dir.x -= from.0;
+        dir.y -= from.1;
         dir.normalize();
         dir.x *= weapon.push_back_mod;
         dir.y *= weapon.push_back_mod;
@@ -511,8 +590,11 @@ impl IsoZombie {
         modifiers: HitModifiers,
     ) -> f32 {
         let p = &rd.world.player;
-        // weapon.isExplosive() is refused by HitWeapon::from_item
         let mut damage = damage_split * modifiers.mod_delta;
+        if weapon.explosive {
+            // processInstantExplosionHitDamage
+            return damage;
+        }
         let mut dmg_test = damage;
         if modifiers.ignore_damage {
             dmg_test = damage / 2.7f32;
@@ -622,11 +704,14 @@ impl IsoZombie {
         if !modifiers.remote {
             if let Some(part) = modifiers.ranged_part {
                 use super::player_firearm_hit::{shot_direction, targeted_reaction};
-                if self.sp.anim_player.is_some() && self.current_state.is_some() {
-                    let _ = world.rand.next_float(0.0, 100.0);
-                }
-                // Physics ragdolls are not implemented: use the original named animation branch.
-                self.sp.use_physic_hit_reaction = false;
+                // CombatManager.setUsePhysicHitReaction, RagdollSettingsManager.usePhysicHitReaction with the default
+                // `globalImpulse`/chance settings: every ranged hit
+                self.sp.use_physic_hit_reaction =
+                    if self.sp.anim_player.is_some() && self.can_ragdoll(rd) {
+                        world.rand.next_float(0.0, 100.0) <= 100.0
+                    } else {
+                        false
+                    };
                 let f = self.character.forward_direction;
                 let direction = shot_direction(
                     [modifiers.wielder.forward.0, modifiers.wielder.forward.1],
@@ -644,6 +729,15 @@ impl IsoZombie {
                 self.sp.hit_reaction =
                     targeted_reaction(part, direction, self.sp.hit_from_behind, &mut world.rand)?
                         .into();
+                // createCombatData
+                if self.sp.use_physic_hit_reaction && self.can_ragdoll(rd) {
+                    let p = &rd.world.player;
+                    self.sp.combat_damage = Some(CombatDamage {
+                        body_part: part as usize,
+                        source: weapon.ammo_type.clone(),
+                        from: [p.x, p.y, p.z],
+                    });
+                }
             } else {
                 self.process_hit(world, weapon, rd, modifiers.wielder.forward)?;
             }
@@ -778,9 +872,7 @@ impl IsoZombie {
         // setUsePhysicHitReaction: `canRagdoll()` (the zombie has its animation player and a state that allows it: not
         // while it climbs), then
         // RagdollSettingsManager.usePhysicHitReaction: `Rand.Next(0.0F, 100.0F)`; only a ranged weapon uses it
-        let can_ragdoll = self.sp.anim_player.is_some()
-            && self.current_state.is_some()
-            && self.can_current_state_ragdoll();
+        let can_ragdoll = self.sp.anim_player.is_some() && self.can_ragdoll(rd);
         if !can_ragdoll {
             self.sp.use_physic_hit_reaction = false;
         } else {
@@ -1053,6 +1145,8 @@ pub struct HitModifiers {
     pub mod_delta: f32,
     pub remote: bool,
     pub wielder: HitWielder,
+    /// handWeapon.getAttackTargetSquare: only a trap's weapon has one
+    pub attack_target: Option<[f32; 3]>,
 }
 
 impl Default for HitModifiers {
@@ -1066,6 +1160,7 @@ impl Default for HitModifiers {
             mod_delta: 1.0,
             remote: false,
             wielder: HitWielder::default(),
+            attack_target: None,
         }
     }
 }

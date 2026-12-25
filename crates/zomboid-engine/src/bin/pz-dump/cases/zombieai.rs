@@ -1,5 +1,9 @@
-//! pz-dump zombieai, zombieattack, zombieattackx, zombieclimb, zombiecrawl, zombiecrawlmove, zombiehit, zombiekill, zombiestep, zombiethump: moved out of pz-dump.rs unchanged (see `route` for the arms).
+//! pz-dump zombieai, zombieattack, zombieattackx, zombieclimb, zombiecrawl, zombiecrawlmove, zombiehit, zombiekill, zombiestep, zombiethump, ragdoll: moved out of pz-dump.rs unchanged (see `route` for the arms).
 
+use crate::common::{
+    anim_options_line, zombie_anim_assets, zombie_chunks_blocks, zombie_sandbox, zombie_survivors,
+    zomboid_globals, ZombieGrid,
+};
 use std::fmt::Write as _;
 use std::path::Path;
 use zomboid_engine::zombie::core::random::rand_abstract::RandAbstract;
@@ -7,7 +11,6 @@ use zomboid_engine::zombie::iso::iso_chunk::IsoChunk;
 use zomboid_engine::zombie::iso::iso_grid_square::GetSquare;
 use zomboid_engine::zombie::iso::iso_grid_square::IsoGridSquare;
 use zomboid_engine::zombie::iso::iso_object::ObjectKind;
-use crate::common::{ZombieGrid, anim_options_line, zombie_anim_assets, zombie_chunks_blocks, zombie_sandbox, zombie_survivors, zomboid_globals};
 
 /// The player of a `see=1` scenario as `ZombieAiProbe.java` makes it: a newly made `IsoPlayer` outdoors on the ground
 /// floor, in the single-player game's clock and the scenario's fixed weather.
@@ -286,7 +289,12 @@ pub fn zombieai(root: &Path, scenarios: &[String]) -> Result<String, String> {
     // the scripts, only when a scenario hits the zombie with a weapon of them, thumps, or stands on its own chunks (the
     // climbs play sounds)
     let scripts = if scenarios.iter().any(|s| {
-        s.contains(":hit") || s.contains(":thump=") || s.contains(":chunks=") || s.contains(":see=")
+        s.contains(":hit")
+            || s.contains(":shot=")
+            || s.contains(":boom=")
+            || s.contains(":thump=")
+            || s.contains(":chunks=")
+            || s.contains(":see=")
     }) {
         Some(zomboid_engine::zombie::scripting::script_manager::ScriptManager::load(root)?)
     } else {
@@ -299,6 +307,7 @@ pub fn zombieai(root: &Path, scenarios: &[String]) -> Result<String, String> {
     } else {
         None
     };
+    let mut ragdolls = None;
     for spec in scenarios {
         let (bx, by) = zombie_block(spec)?.unwrap_or((1034, 1458));
         let block: Vec<IsoChunk> = chunks
@@ -309,6 +318,14 @@ pub fn zombieai(root: &Path, scenarios: &[String]) -> Result<String, String> {
         if spec == "zsq" {
             zombie_square_matrices(&mut sb, &block);
         } else {
+            let physics = if spec.contains(":ragdoll=") {
+                if ragdolls.is_none() {
+                    ragdolls = Some(start_ragdolls(root, &assets, &block, &sprites, &alias)?);
+                }
+                ragdolls.as_ref()
+            } else {
+                None
+            };
             zombie_ai_scenario(
                 &mut sb,
                 spec,
@@ -321,6 +338,7 @@ pub fn zombieai(root: &Path, scenarios: &[String]) -> Result<String, String> {
                 &bent_fence_tiles,
                 globals.as_ref(),
                 &damage_assets,
+                physics,
             )?;
         }
     }
@@ -376,19 +394,22 @@ fn zombie_ai_scenario(
             zomboid_engine::zombie::characters::iso_zombie_hit::DamageAsset,
         >,
     >,
+    physics: Option<&Physics>,
 ) -> Result<(), String> {
     use zomboid_engine::java::{float_to_string as fl, Random};
     use zomboid_engine::zombie::characters::iso_zombie::{IsoZombie, Lore, ZombieWorld};
     use zomboid_engine::zombie::characters::iso_zombie_eat::EatableBody;
     use zomboid_engine::zombie::characters::iso_zombie_hit::item_model_index_count;
-    use zomboid_engine::zombie::characters::iso_zombie_hit::HitWeapon;
+    use zomboid_engine::zombie::characters::iso_zombie_hit::{HitModifiers, HitWeapon};
     use zomboid_engine::zombie::characters::iso_zombie_sp::{
         PlayerStandIn, SinglePlayerWorld, SpRead,
     };
     use zomboid_engine::zombie::characters::iso_zombie_thump::{
         add_barricade, SquaresMut, ThumpTarget, DOOR_DROPS,
     };
+    use zomboid_engine::zombie::core::physics::ragdoll_controller::CombatDamage;
     use zomboid_engine::zombie::core::skinnedmodel::population::outfit_rng::OutfitRng;
+    use zomboid_engine::zombie::scripting::item::Value as ItemValue;
 
     const VARS: [&str; 33] = [
         "bLunge",
@@ -464,6 +485,11 @@ fn zombie_ai_scenario(
     let mut moves: Vec<(i32, f32, f32)> = Vec::new();
     // `barricade=<planks>,<opposite>[,<health>]`: planks on the thumped object's square (0) or the opposite one (1)
     let mut barricade = None;
+    // `shot=<tick>,<body part>,<gun>[,<health>]`: before that tick the reaction and the impulse of a bullet
+    let mut shot = None;
+    // `boom=<tick>,<body part>,<device>,<dx>,<dy>[,<power>]`: before that tick the explosion of a device lying on the
+    // square (dx, dy) from the zombie's reaches it
+    let mut boom = None;
     for field in &p[6..] {
         let (key, value) = field
             .split_once('=')
@@ -510,6 +536,23 @@ fn zombie_ai_scenario(
             "barricade" => {
                 let health = if v.len() > 2 { Some(int(2)?) } else { None };
                 barricade = Some((int(0)?, int(1)?, health));
+            }
+            // read by `zombieai`: the zombie is drawn and the physics library holds the block
+            "ragdoll" => {}
+            "shot" => {
+                let health = if v.len() > 3 { Some(float(3)?) } else { None };
+                shot = Some((int(0)? as usize, int(1)? as usize, v[2].to_string(), health));
+            }
+            "boom" => {
+                let power = if v.len() > 5 { Some(int(5)?) } else { None };
+                boom = Some((
+                    int(0)? as usize,
+                    int(1)? as usize,
+                    v[2].to_string(),
+                    int(3)?,
+                    int(4)?,
+                    power,
+                ));
             }
             "strength" => strength = Some(int(0)?),
             "speed" => speed = Some(int(0)?),
@@ -630,7 +673,7 @@ fn zombie_ai_scenario(
         blood_level: sandbox
             .get_int("BloodLevel")
             .ok_or("zombieai: the sandbox has no BloodLevel")?,
-        corpses:Default::default(),
+        corpses: Default::default(),
         thump: Default::default(),
         thump_no_chasing: bool_option("ZombieLore.ThumpNoChasing")?,
         trigger_house_alarm: bool_option("ZombieLore.TriggerHouseAlarm")?,
@@ -643,6 +686,7 @@ fn zombie_ai_scenario(
             .ok_or("zombieai: the sandbox has no ZombieLore.FenceThumpersRequired")?,
         bent_fence_tiles: Some(bent_fence_tiles.clone()),
         dropped_items,
+        ragdolls: physics.map(|p| p.ragdolls.clone()),
     };
     let mut outfit_rng = OutfitRng::default();
     outfit_rng.set_seed(seed);
@@ -793,9 +837,69 @@ fn zombie_ai_scenario(
             z.sp_set_bool("bPathfind", false)?;
             z.sp_set_bool("bMoving", true)?;
         }
-        z.tick_sp_update(&mut world, &ZombieGrid::new(&chunks))?;
-        apply_square_edits(&spw, &mut chunks)?;
-        z.tick_sp_postupdate(&mut world, &ZombieGrid::new(&chunks))?;
+        if let Some(p) = physics {
+            p.step()?;
+        }
+        if let Some((_, part, gun, health)) = shot.as_ref().filter(|s| s.0 == n) {
+            let item = scripts
+                .ok_or("zombieai: the item scripts are not loaded")?
+                .items
+                .iter()
+                .find(|i| i.full_name() == *gun)
+                .ok_or_else(|| format!("{spec}: no item {gun}"))?;
+            z.sp.use_physic_hit_reaction = true;
+            z.sp.hit_reaction = "ShotChest".into();
+            if let Some(h) = health {
+                z.character.health = *h;
+            }
+            z.add_ballistics_target(&world, &SpRead::new(&ZombieGrid::new(&chunks), &spw));
+            z.sp.combat_damage = Some(CombatDamage {
+                body_part: *part,
+                source: HitWeapon::from_live_pistol(item)?.ammo_type,
+                from: [spw.player.x, spw.player.y, spw.player.z],
+            });
+        }
+        if let Some((_, part, device, bx, by, power)) = boom.as_ref().filter(|b| b.0 == n) {
+            let item = scripts
+                .ok_or("zombieai: the item scripts are not loaded")?
+                .items
+                .iter()
+                .find(|i| i.full_name() == *device)
+                .ok_or_else(|| format!("{spec}: no item {device}"))?;
+            let power = match (power, item.get("explosionPower")) {
+                (Some(p), _) => *p,
+                (None, Some(ItemValue::I32(p))) => *p,
+                _ => return Err(format!("{device}: no explosionPower")),
+            };
+            let extra = match item.get("extraDamage") {
+                Some(ItemValue::F32(v)) => *v,
+                _ => return Err(format!("{device}: no extraDamage")),
+            };
+            let (qx, qy, qz) = z.sp.current.ok_or("boom: the zombie has no square")?;
+            let modifiers = HitModifiers {
+                attack_target: Some([(qx + bx) as f32, (qy + by) as f32, qz as f32]),
+                ..Default::default()
+            };
+            let weapon = HitWeapon::from_explosive(item)?;
+            let grid = ZombieGrid::new(&chunks);
+            z.explode_sp(&mut world, &grid, &weapon, (power, extra), *part, modifiers)?;
+            let _ = writeln!(
+                sb,
+                "BOOM T {n} health={} reaction={} knockedDown={} staggerBack={} draws={}",
+                zomboid_engine::java::float_to_string(z.character.health),
+                z.sp.hit_reaction,
+                z.sp.knocked_down,
+                z.sp.stagger_back,
+                world.rand.id()
+            );
+        }
+        if physics.is_some() {
+            z.tick_live_visual_sp(&mut world, &ZombieGrid::new(&chunks), 1.0)?;
+        } else {
+            z.tick_sp_update(&mut world, &ZombieGrid::new(&chunks))?;
+            apply_square_edits(&spw, &mut chunks)?;
+            z.tick_sp_postupdate(&mut world, &ZombieGrid::new(&chunks))?;
+        }
         apply_square_edits(&spw, &mut chunks)?;
         let grid = ZombieGrid::new(&chunks);
         let rd = SpRead::new(&grid, &spw);
@@ -857,6 +961,9 @@ fn zombie_ai_scenario(
             vars.trim_end()
         );
         prev = draws;
+        if physics.is_some() {
+            let _ = writeln!(sb, "RAG T {n} {}", ragdoll_state(&z, &rd));
+        }
         // the player and what the zombie eats, printed when they change
         if let Some(c) = world.player_combat.as_deref_mut() {
             let line = player_state_line(&z, c, &spw.bodies)?;
@@ -878,6 +985,10 @@ fn zombie_ai_scenario(
             while corpses_printed < sp.corpses.len() {
                 let _ = writeln!(sb, "{}", corpse_line(n, &sp.corpses[corpses_printed]));
                 corpses_printed += 1;
+            }
+            // the game ticks no zombie that left its corpse
+            if physics.is_some() && corpses_printed > 0 {
+                break;
             }
         }
     }
@@ -902,12 +1013,120 @@ fn zombie_ai_scenario(
             }
         }
     }
+    z.release_ragdoll_controller();
+    z.sp.ballistics_target = None;
     // where the outfit generator stands (the blood draws on the player and on the zombie)
     if see {
         let _ = writeln!(sb, "OUTFIT {}", world.outfit_rng.next(1_000_000));
     }
     let _ = writeln!(sb, "END {spec} draws={}", world.rand.id());
     Ok(())
+}
+
+/// The physics library of the `ragdoll=1` scenarios.
+struct Physics {
+    bridge: std::rc::Rc<std::cell::RefCell<zomboid_engine::native::bullet_bridge::BulletBridge>>,
+    ragdolls: std::rc::Rc<zomboid_engine::zombie::core::physics::ragdoll_builder::RagdollPhysics>,
+}
+
+impl Physics {
+    /// WorldSimulation.updatePhysic with three steps
+    fn step(&self) -> Result<(), String> {
+        for _ in 0..3 {
+            self.bridge.borrow_mut().step().map_err(|e| e.to_string())?;
+        }
+        let frame = &self.ragdolls.bullet_frame_no;
+        frame.set(frame.get() + 1);
+        Ok(())
+    }
+}
+
+/// ZombieAiProbe.startRagdolls
+fn start_ragdolls(
+    root: &Path,
+    assets: &zomboid_engine::zombie::characters::iso_zombie::ZombieAnimAssets,
+    chunks: &[IsoChunk],
+    sprites: &zomboid_engine::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager,
+    alias: &zomboid_engine::zombie::core::tile_property_alias_map::TilePropertyAliasMap,
+) -> Result<Physics, String> {
+    use zomboid_engine::native::bullet_bridge::BulletBridge;
+    use zomboid_engine::zombie::core::physics::ragdoll_builder::RagdollPhysics;
+    use zomboid_engine::zombie::iso::chunk_physics::update_physics_for_level;
+    let fs = zomboid_engine::zombie::zomboid_file_system::ZomboidFileSystem::init(root)?;
+    let start = || -> std::io::Result<Physics> {
+        let (scripts, reactions) = RagdollPhysics::read_scripts(&fs)?;
+        let mut b = BulletBridge::start(root)?;
+        scripts.to_bullet(&mut b, false)?;
+        b.init_world([32, 45, 33, 46], [32 * 256, 45 * 256])?;
+        b.activate_chunk_map(0, 1034 - 6, 1458 - 6, 13)?;
+        for c in chunks {
+            let (min, max) = (c.get_min_level(), c.get_max_level());
+            b.set_chunk_min_max_level(c.wx, c.wy, min, max)?;
+            for level in min..=max {
+                let (command, _) =
+                    update_physics_for_level(c, level, sprites, alias, &Default::default(), None);
+                b.level_changed(c.wx, c.wy, level, &command)?;
+            }
+        }
+        let bridge = std::rc::Rc::new(std::cell::RefCell::new(b));
+        let ragdolls =
+            RagdollPhysics::initialize(bridge.clone(), &scripts, reactions, &assets.clips)?;
+        Ok(Physics {
+            bridge,
+            ragdolls: std::rc::Rc::new(ragdolls),
+        })
+    };
+    start().map_err(|e| format!("the physics library: {e}"))
+}
+
+/// ZombieAiProbe.ragdollState
+fn ragdoll_state(
+    z: &zomboid_engine::zombie::characters::iso_zombie::IsoZombie,
+    rd: &zomboid_engine::zombie::characters::iso_zombie_sp::SpRead,
+) -> String {
+    use zomboid_engine::java::float_to_string as fl;
+    let mut s = format!(
+        "ragdoll={} fall={} active={} floor={} front={}",
+        z.is_ragdoll(),
+        z.sp.ragdoll_fall,
+        z.is_ragdoll_simulation_active(rd),
+        z.on_floor,
+        z.sp.fall_on_front
+    );
+    if let Some(c) = &z.sp.ragdoll {
+        let p = c.pelvis_position();
+        let _ = write!(
+            s,
+            " upright={} back={} pelvis={},{},{}",
+            c.is_upright(),
+            c.is_on_back(),
+            fl(p[0]),
+            fl(p[1]),
+            fl(p[2])
+        );
+    }
+    let mut hash = 0i32;
+    let bones = z.live_visual_pose().map_or(&[][..], |p| &p.local_prs);
+    for (i, b) in bones.iter().enumerate() {
+        let (p, q, k) = (b.position, b.rotation, b.scale);
+        let all = [p.x, p.y, p.z, q.x, q.y, q.z, q.w, k.x, k.y, k.z];
+        for f in all {
+            hash = hash.wrapping_mul(31).wrapping_add(f.to_bits() as i32);
+        }
+        if i < 4 {
+            let _ = write!(
+                s,
+                " b{i}={}",
+                all[..7]
+                    .iter()
+                    .map(|f| fl(*f))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            );
+        }
+    }
+    let _ = write!(s, " bones={hash:x}");
+    s
 }
 
 /// The squares of a scenario's own chunks, writable for the changes a thump makes.
@@ -1072,6 +1291,7 @@ pub fn route(a: &[String]) -> Option<Result<String, String>> {
         | Some("zombieclimbhit")
         | Some("zombieattack")
         | Some("zombieattackx")
+        | Some("ragdoll")
             if a.len() >= 4 =>
         {
             zombieai(Path::new(&a[2]), &a[3..])

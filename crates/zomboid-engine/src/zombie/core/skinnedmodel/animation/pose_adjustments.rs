@@ -34,6 +34,8 @@ pub struct PoseAdjustments {
     pub twist_bones: Vec<String>,
     pub reparent_bones: Vec<(String, String)>,
     pub aiming: bool,
+    /// AnimationPlayer.isRagdolling
+    pub ragdolling: bool,
 }
 
 impl PoseAdjustments {
@@ -45,6 +47,7 @@ impl PoseAdjustments {
                 .map(|(a, b)| ((*a).to_owned(), (*b).to_owned()))
                 .collect(),
             aiming: false,
+            ragdolling: false,
         }
     }
 }
@@ -248,6 +251,40 @@ fn reparent_sample(
     Ok(prs(&result))
 }
 
+/// SkeletonBone.Bip01.index()
+const BIP01: usize = 1;
+
+/// AnimationPlayer.getTrackTransform of a bone that is not reparented. A track that starts while the character ragdolls
+/// keeps Bip01 where it is first seen at the origin (`KeepAtOrigin`, a debug option that is on), for its whole life.
+fn track_transform(
+    skin: &SkinningData,
+    track: &AnimationTrack,
+    bone: usize,
+    interpolate: bool,
+    ragdolling: bool,
+) -> Result<BonePose, String> {
+    let mut pose = track.sample_bone(bone, interpolate)?;
+    if bone == BIP01 && !track.is_ragdoll() {
+        let adjustment = match track.initial_adjustment.get() {
+            Some(a) => a,
+            None => {
+                let mut a = Vector3f::of(0.0, 0.0, 0.0);
+                if ragdolling {
+                    let m = model_chain(skin, BIP01, |i| {
+                        Ok(track.sample_bone(i, interpolate)?.matrix())
+                    })?;
+                    a = Vector3f::of(a.x - m.m03, a.y - m.m13, a.z - m.m23);
+                }
+                track.initial_adjustment.set(Some(a));
+                a
+            }
+        };
+        pose.position.x += adjustment.x;
+        pose.position.y -= adjustment.z;
+    }
+    Ok(pose)
+}
+
 /// The ordinary blend and both visual stages, in the original order. Missing
 /// configured bindings and singular reparent inverses are explicit errors.
 /// No ragdoll/parent player/debug override or per-bone diagnostic twist scalar.
@@ -296,7 +333,7 @@ pub fn sample_adjusted_pose(
                 i,
                 previous.map(|p| p.local_prs[i]),
                 counter,
-                |t| t.sample_bone(i, interpolate),
+                |t| track_transform(skin, t, i, interpolate, adjustments.ragdolling),
             )?;
             pose.local_transforms[i] = key.matrix();
             pose.local_prs[i] = key;

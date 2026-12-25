@@ -146,11 +146,15 @@ impl IsoZombie {
     }
 
     /// zombie.ai.states.ZombieOnGroundState.enter
-    pub(crate) fn on_ground_enter(&mut self, world: &mut ZombieWorld) -> Result<(), String> {
+    pub(crate) fn on_ground_enter(
+        &mut self,
+        world: &mut ZombieWorld,
+        rd: &SpRead,
+    ) -> Result<(), String> {
         // setCollidable(false): `IsoZombie.updateInternal` sets it back to true before anything reads it
         if self.is_dead() {
             // `!isDead()` guards `setOnFloor(true)` and the whole branch: `die()` (the corpse)
-            return self.die(world);
+            return self.die(world, rd);
         }
         self.on_floor = true;
         // `!isDead() && !isFakeDead()`
@@ -174,8 +178,10 @@ impl IsoZombie {
         rd: &SpRead,
     ) -> Result<(), String> {
         if self.is_dead() {
-            // `!isRagdollSimulationActive()` (no ragdoll is simulated): `die()`
-            return self.die(world);
+            if self.is_ragdoll_simulation_active(rd) {
+                return Ok(());
+            }
+            return self.die(world, rd);
         }
         if self.sp.become_crawler {
             // isBeingSteppedOn / isUnderVehicle, then setCrawler(true), setCanWalk(false), setReanimate(true)
@@ -212,7 +218,8 @@ impl IsoZombie {
                 ZombieState::OnGround
                 | ZombieState::FallDown
                 | ZombieState::Sitting
-                | ZombieState::EatBody,
+                | ZombieState::EatBody
+                | ZombieState::RagdollOnGround,
             )
             | None => {}
             Some(other) => {
@@ -242,6 +249,9 @@ impl IsoZombie {
 }
 
 /// zombie.ai.states.ZombieOnGroundState.startReanimateTimer: `Rand.Next(60) + 30`
-fn start_reanimate_timer(z: &mut IsoZombie, rand: &mut RandAbstract<crate::java::Random>) {
+pub(super) fn start_reanimate_timer(
+    z: &mut IsoZombie,
+    rand: &mut RandAbstract<crate::java::Random>,
+) {
     z.sp.reanimate_timer = (rand.next(60) + 30) as f32;
 }

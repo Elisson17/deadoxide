@@ -89,6 +89,7 @@ pub fn adjustedpose() -> Result<String, String> {
                 vec![]
             },
             aiming: false,
+            ragdolling: false,
         };
         let mut tracks = Vec::new();
         for i in 0..2 {
