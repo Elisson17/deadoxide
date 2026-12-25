@@ -63,6 +63,16 @@ fn next(s: &Js, n: i32) -> i32 {
     Rand(s).next_int_bound(n)
 }
 
+/// The request to the scene; the square's Lua list of objects is made again, as the original's is the square's own.
+fn changed(s: &Js, r: WorldRequest) {
+    if let WorldRequest::AddObject { at, .. } | WorldRequest::RemoveObject { at, .. } = &r {
+        if let Some(q) = s.state.squares.borrow().get(at) {
+            q.forget_objects();
+        }
+    }
+    request(s, r);
+}
+
 fn with_square<R>(
     s: &Js,
     at: At,
@@ -135,7 +145,7 @@ fn tell(s: &Js, at: At, add: bool) -> Result<(), Fail> {
         fire_index(q).map(|i| (i, placed(s, &q.objects[i], sm)))
     })?;
     if let Some(Some((index, object))) = found {
-        request(
+        changed(
             s,
             if add {
                 WorldRequest::AddObject { at, index, object }
@@ -179,7 +189,7 @@ fn extinct(s: &Js, at: At) -> Result<(), Fail> {
         i
     })?;
     if let Some(Some(index)) = removed {
-        request(s, WorldRequest::RemoveObject { at, index });
+        changed(s, WorldRequest::RemoveObject { at, index });
     }
     s.state.fires.0.borrow_mut().retain(|&v| v != at);
     Ok(())
@@ -346,7 +356,7 @@ pub(super) fn burn_walls(s: &Js, t: &mut KahluaThread, at: At, explodes: bool) -
         return Ok(());
     };
     for r in requests {
-        request(s, r);
+        changed(s, r);
     }
     if power > 0 && explodes {
         // NOT PORTED: the sound "BurnedObjectExploded"
@@ -907,7 +917,7 @@ fn update_heater(s: &Js, at: At, accumulator: f32) -> Result<Option<f32>, Fail> 
         return Ok(None);
     };
     if let Some((index, object)) = told {
-        request(s, WorldRequest::SetObject { at, index, object });
+        changed(s, WorldRequest::SetObject { at, index, object });
     }
     Ok(Some(accumulator))
 }

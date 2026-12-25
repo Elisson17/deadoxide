@@ -1,6 +1,7 @@
 //! zombie.characters.IsoPlayer as a Lua value: the session's players[0] (`IsoCell.LoadPlayer`), with the methods the
 //! game's Lua calls on it written so far. Every other method is reported as not ported.
 use crate::zombie::iso::iso_directions::IsoDirections;
+use crate::zombie::iso::iso_object::ObjectKind;
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
@@ -1974,6 +1975,36 @@ macro_rules! map_object {
     };
 }
 
+/// The `getObjectName` of each IsoObject subclass.
+fn object_name(k: &ObjectKind) -> &'static str {
+    match k {
+        ObjectKind::IsoObject => "IsoObject",
+        ObjectKind::IsoDoor(_) => "Door",
+        ObjectKind::IsoThumpable(_) => "Thumpable",
+        ObjectKind::IsoWindow(_) => "Window",
+        ObjectKind::IsoWindowFrame { .. } => "IsoWindowFrame",
+        ObjectKind::IsoCurtain(_) => "Curtain",
+        ObjectKind::IsoBarricade(_) => "Barricade",
+        ObjectKind::IsoLightSwitch => "LightSwitch",
+        ObjectKind::IsoFireplace => "Fireplace",
+        ObjectKind::IsoCombinationWasherDryer => "CombinationWasherDryer",
+        ObjectKind::IsoClothingDryer => "ClothingDryer",
+        ObjectKind::IsoClothingWasher => "ClothingWasher",
+        ObjectKind::IsoStove => "Stove",
+        ObjectKind::IsoGenerator => "IsoGenerator",
+        ObjectKind::IsoCompost => "IsoCompost",
+        ObjectKind::IsoBarbecue { .. } => "Barbecue",
+        ObjectKind::IsoJukebox => "Jukebox",
+        ObjectKind::IsoRadio => "Radio",
+        ObjectKind::IsoTelevision => "Television",
+        ObjectKind::IsoMannequin => "Mannequin",
+        ObjectKind::IsoTree(_) => "Tree",
+        ObjectKind::IsoWorldInventoryObject => "WorldInventoryItem",
+        ObjectKind::IsoBrokenGlass => "IsoBrokenGlass",
+        ObjectKind::IsoFire => "Fire",
+    }
+}
+
 /// zombie.iso.IsoObject (and its subclasses, as the superclass chain is not reproduced): the container reads.
 fn map_object_method(name: &str) -> Option<Imp> {
     Some(match name {
@@ -2038,6 +2069,26 @@ fn map_object_method(name: &str) -> Option<Imp> {
                     Object::Userdata(Rc::new(l))
                 }),
             )
+        },
+        // IsoObject.getObjectName and its overrides
+        "getObjectName" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            map_object!(cf, o);
+            let name = o.with(s, |o, sm| {
+                Ok(match o.kind {
+                    ObjectKind::IsoObject => o
+                        .save
+                        .as_deref()
+                        .and_then(|v| v.name.clone())
+                        .or_else(|| {
+                            o.sprite
+                                .and_then(|r| sm.sprites.sprite(r).parent_object_name.clone())
+                        })
+                        .unwrap_or_else(|| "IsoObject".into()),
+                    ref k => object_name(k).into(),
+                })
+            })?;
+            ret(cf, Object::str(&name))
         },
         // IsoObject.getSprite: `sprite`
         "getSprite" => |s, _, cf, n| {
