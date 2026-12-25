@@ -37,6 +37,8 @@ pub struct IsoChunk {
     pub adjacent_chunk_loaded_counter: i32,
     /// zombie.iso.IsoChunk.generatorsTouchingThisChunk of a chunk without `save` (one with it keeps them there)
     generators: Vec<(i32, i32, i32)>,
+    /// zombie.iso.IsoChunk.vehicles as AddVehicles made them (the live ones are the main thread's)
+    pub vehicles: Vec<crate::zombie::vehicles::spawned_vehicle::SpawnedVehicle>,
 }
 
 /// IsoGenerator's static ranges, from the sandbox options.

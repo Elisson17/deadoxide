@@ -13,6 +13,8 @@ pub struct ViewOptions {
     pub auto_zoom: bool,
     /// `getOptionPanCameraWhileAiming`
     pub pan_while_aiming: bool,
+    /// `getOptionPanCameraWhileDriving`
+    pub pan_while_driving: bool,
     /// `isToggleToAim`, `isToggleToRun`, `isToggleToSprint`, `isOptiondblTapJogToSprint`
     pub toggle_to_aim: bool,
     pub toggle_to_run: bool,
@@ -122,6 +124,7 @@ mod tests {
             zoom_levels: String::new(),
             auto_zoom: false,
             pan_while_aiming: true,
+            pan_while_driving: false,
             toggle_to_aim: false,
             toggle_to_run: false,
             toggle_to_sprint: false,

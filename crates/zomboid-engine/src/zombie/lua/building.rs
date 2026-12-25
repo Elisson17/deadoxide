@@ -268,7 +268,7 @@ pub(super) fn save(o: &mut IsoObject) -> &mut ObjectSave {
 }
 
 /// `new IsoThumpable(cell, square, closedSprite[, openSprite], north[, table])` and `new IsoObject(square, sprite)`
-fn new_object(
+pub(super) fn new_object(
     s: &JavaStatics,
     square: &Rc<dyn Userdata>,
     class: &'static str,

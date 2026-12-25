@@ -119,6 +119,28 @@ pub fn min(a: f32, b: f32) -> f32 {
     }
 }
 
+/// zombie.core.math.PZMath.roundFloat.
+pub fn round_float(value: f32, scale: i32) -> f32 {
+    let mut pow = 10i32;
+    for _ in 1..scale {
+        pow = pow.wrapping_mul(10);
+    }
+    let tmp = value * pow as f32;
+    let tmp_sub = tmp - tmp as i32 as f32;
+    let rounded = if value >= 0.0 {
+        if tmp_sub >= 0.5 {
+            tmp + 1.0
+        } else {
+            tmp
+        }
+    } else if tmp_sub >= -0.5 {
+        tmp
+    } else {
+        tmp - 1.0
+    };
+    rounded as i32 as f32 / pow as f32
+}
+
 /// zombie.core.math.PZMath.sign (float).
 pub fn sign(val: f32) -> i32 {
     if val > 0.0 {

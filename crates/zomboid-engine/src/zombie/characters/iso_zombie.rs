@@ -419,6 +419,10 @@ pub struct SpState {
     pub shootable: bool,
     pub floor_hit_head: i32,
     pub stagger_back: bool,
+    /// IsoZombie `unbalancedLevel`, `vehicleCollision`, and what the frame's `vehicle4testCollision` did to it
+    pub unbalanced_level: f32,
+    pub vehicle_collision: bool,
+    pub vehicle_hit: Option<super::iso_zombie_vehicle::VehicleHit>,
     /// the world sound a hit makes (`wielder.addWorldSoundUnlessInvisible(5, 1, false)`) exists: a zombie answers it in `RespondToSound` once `timeSinceSeenFlesh > 240` (not ported)
     pub world_sound_made: bool,
     pub become_crawler: bool,
@@ -551,6 +555,9 @@ impl Default for SpState {
             shootable: true,
             floor_hit_head: 0,
             stagger_back: false,
+            unbalanced_level: 0.0,
+            vehicle_collision: false,
+            vehicle_hit: None,
             world_sound_made: false,
             become_crawler: false,
             reanimate: false,

@@ -636,6 +636,7 @@ fn zombie_ai_scenario(
         trigger_house_alarm: bool_option("ZombieLore.TriggerHouseAlarm")?,
         crowd: crowd.into(),
         attackers,
+        vehicles: Default::default(),
         zombies_fence_lunge: bool_option("ZombieLore.ZombiesFenceLunge")?,
         fence_thumpers_required: sandbox
             .get_int("ZombieLore.FenceThumpersRequired")

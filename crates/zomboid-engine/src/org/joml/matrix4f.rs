@@ -41,12 +41,12 @@ fn fma(a: f32, b: f32, c: f32) -> f32 {
 }
 
 /// org.joml.Math.sin(float): `(float) java.lang.Math.sin(rad)`.
-fn sin(rad: f32) -> f32 {
+pub(super) fn sin(rad: f32) -> f32 {
     java_fdlibm::sin(f64::from(rad)) as f32
 }
 
 /// org.joml.Math.cosFromSin(float, float) without `joml.fastmath` (cosFromSinInternal).
-fn cos_from_sin(sin: f32, angle: f32) -> f32 {
+pub(super) fn cos_from_sin(sin: f32, angle: f32) -> f32 {
     let cos = java_fdlibm::sqrt(f64::from(1.0f32 - sin * sin)) as f32;
     let pi2 = std::f64::consts::PI as f32 * 2.0;
     let a = angle + (std::f64::consts::FRAC_PI_2) as f32;

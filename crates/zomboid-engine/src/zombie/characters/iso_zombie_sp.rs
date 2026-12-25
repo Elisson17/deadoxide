@@ -40,6 +40,7 @@ use crate::zombie::iso::iso_directions::IsoDirections;
 use crate::zombie::iso::iso_grid_square::{GetSquare, IsoGridSquare};
 use crate::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager;
 use crate::zombie::iso::vector2::Vector2;
+use crate::zombie::pathfind::collide_with_obstacles::CollidingVehicle;
 use crate::zombie::util::string_utils;
 
 /// java.lang.Boolean.parseBoolean: true for the text "true" in any case, false for null
@@ -231,6 +232,8 @@ pub struct SinglePlayerWorld {
     pub crowd: CrowdPositions,
     /// Extra attacking zombies for the headless combat probe.
     pub attackers: Vec<(f32, f32)>,
+    /// The vehicles of the loaded chunks, which a standing zombie walks around
+    pub vehicles: Rc<[CollidingVehicle]>,
     /// the item scripts a broken door drops, each with its `modelIndex` list size (`None`: the item scripts are not
     /// loaded and a door cannot break)
     pub dropped_items: Option<Rc<super::iso_zombie_thump::DroppedItems>>,
@@ -598,7 +601,7 @@ impl IsoZombie {
     /// had their first frame, else `forwardDirection.getDirection()`. The headless player never gets that first frame
     /// (`boneTransformsNeedFirstFrame` stays true: the corpse angle of five kills equals the forward direction's angle
     /// while `getLookAngleRadians` reads the player's angle), so this is `getDirectionAngleRadians()`.
-    pub(crate) fn anim_angle_radians(&self) -> f32 {
+    pub fn anim_angle_radians(&self) -> f32 {
         self.direction_angle_radians()
     }
 
@@ -847,6 +850,8 @@ impl IsoZombie {
             "hitreaction" => s(&self.sp.hit_reaction),
             "hitheadtype" => Some(SlotValue::Float(self.sp.floor_hit_head as f32)),
             "bstaggerback" => b(self.sp.stagger_back),
+            "unbalancedlevel" => f(self.sp.unbalanced_level),
+            "isvehiclecollision" => b(self.sp.vehicle_collision),
             "beatbodytarget" => {
                 // `isForceEatingAnimation()` is false; off a server the read updates the target
                 self.update_eat_body_target(rd);
@@ -929,8 +934,9 @@ impl IsoZombie {
                     // In the played game the ragdolls (Bullet) are NOT PORTED: every fall is the animated one, as in
                     // the original with the option `usePhysicsHitReaction` off
                     "canragdoll" => b(!self.path.live_enabled && self.can_current_state_ragdoll()),
-                    // `canRagdoll() && vehicleCollision`: no vehicle ever hits the zombie here
-                    "useragdollvehiclecollision" => b(false),
+                    "useragdollvehiclecollision" => b(!self.path.live_enabled
+                        && self.can_current_state_ragdoll()
+                        && self.sp.vehicle_collision),
                     // no ragdoll controller: not upright, not on the back
                     "isupright" | "isonback" => b(false),
                     // `isPerformingAnyGrappleAnimation` / `isPerformingGrappleAnimation`: the player is never ready
@@ -1050,6 +1056,7 @@ impl IsoZombie {
                 "bbecomecrawler" => self.sp.become_crawler = v,
                 "breanimate" => self.sp.reanimate = v,
                 "usephysichitreaction" => self.sp.use_physic_hit_reaction = v,
+                "isvehiclecollision" => self.sp.vehicle_collision = v,
                 "attackdiddamage" => self.sp.attack_did_damage = v,
                 "bumpdone" => self.sp.bump.done = v,
                 "bumpfall" => self.sp.bump.fall = v,
@@ -1463,6 +1470,7 @@ impl IsoZombie {
         self.bonus_spot_time = pz_math::clamp(self.bonus_spot_time - mult, 0.0, f32::MAX);
         self.time_since_seen_flesh =
             pz_math::clamp(self.time_since_seen_flesh + mult, 0.0, f32::MAX);
+        self.update_vehicle_collision(world, rd)?;
         // IsoGameCharacter.updateInternal: `if (this.current != null)` guards all of it (a zombie whose corpse was just
         // made by `die()` -> `removeFromSquare()` has no square until the next `postupdate`)
         if self.sp.current.is_none() {
@@ -1893,6 +1901,7 @@ impl IsoZombie {
         };
         self.anim = Some(anim);
         r?;
+        self.regain_balance(world.multiplier);
         // IsoZombie.postUpdateInternal: `canSeeTarget = isTargetVisible()`: `getCurrentSquare().isCouldSee(playerIndex)`;
         if !self.path.live_enabled {
             self.sp.can_see_target =

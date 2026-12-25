@@ -21,6 +21,8 @@ enum Action {
 pub(super) struct DoorContextJob {
     action: Action,
     goal: Square,
+    /// Where a walk to a vehicle ends, past the last square
+    point: Option<[f32; 2]>,
     previous: Square,
     route: VecDeque<Square>,
     ticks: u32,
@@ -151,6 +153,7 @@ impl DesktopPlayer {
         self.door_context_job = Some(DoorContextJob {
             action,
             goal,
+            point: None,
             previous: start,
             route,
             ticks: 0,
@@ -276,11 +279,55 @@ impl DesktopPlayer {
                 self.walk_to_nearest(scene, *number, std::slice::from_ref(goal));
                 Ok(false)
             }
+            WorldRequest::WalkToPoint { number, to, direct } => {
+                self.walk_to_point(scene, *number, to, *direct);
+                Ok(false)
+            }
             WorldRequest::WalkNearest(number, goals) => {
                 self.walk_to_nearest(scene, *number, goals);
                 Ok(false)
             }
         }
+    }
+    /// A script's walk to a vehicle: straight, or the shortest of the ways to `to`.
+    fn walk_to_point(&mut self, scene: &Scene, number: u32, to: &[[f32; 3]], direct: bool) {
+        let p = self.position();
+        let keys = self.controller.player.inventory.key_ids();
+        let start = self.controller.player.current_square;
+        let start = start.filter(|_| self.context_action_available());
+        let mut best: Option<([f32; 3], Vec<Square>)> = None;
+        for &at in to {
+            let route = match start {
+                None => continue,
+                Some(_) if direct => Vec::new(),
+                // of several places, those where one can stand
+                Some(_) if to.len() > 1 && !scene.can_stand_beside_vehicle(at) => continue,
+                Some(s) => match scene.walk_path_to_point(s, [p.x, p.y], at, &keys) {
+                    Ok(r) => r,
+                    Err(_) => continue,
+                },
+            };
+            if best.as_ref().is_none_or(|b| route.len() < b.1.len()) {
+                best = Some((at, route));
+            }
+        }
+        let (Some(start), Some((at, route))) = (start, best) else {
+            log::info!("a script's walk to a vehicle at {to:?}: no way there");
+            self.lua_walk = Some((number, BehaviorResult::Failed));
+            return;
+        };
+        self.lua_walk = Some((number, BehaviorResult::Working));
+        self.door_context_job = Some(DoorContextJob {
+            action: Action::Walk(number),
+            goal: route.last().copied().unwrap_or(start),
+            point: Some([at[0], at[1]]),
+            previous: start,
+            route: route.into(),
+            ticks: 0,
+            step_ticks: 0,
+            replans: 0,
+            item: None,
+        });
     }
     /// A script's walk: the shortest of the ways to `goals`.
     fn walk_to_nearest(&mut self, scene: &Scene, number: u32, goals: &[(i32, i32, i32)]) {
@@ -311,6 +358,7 @@ impl DesktopPlayer {
                 self.door_context_job = Some(DoorContextJob {
                     action: Action::Walk(number),
                     goal,
+                    point: None,
                     previous: start,
                     route: route.into(),
                     ticks: 0,
@@ -346,10 +394,12 @@ impl DesktopPlayer {
     }
     pub(super) fn context_door_move_vector(&self) -> Option<Vector2> {
         let job = self.door_context_job.as_ref()?;
-        let q = *job.route.front()?;
+        let to = match (job.route.front(), job.point) {
+            (Some(q), _) => [q.0 as f32 + 0.5, q.1 as f32 + 0.5],
+            (None, point) => point?,
+        };
         let p = self.position();
-        let dx = q.0 as f32 + 0.5 - p.x;
-        let dy = q.1 as f32 + 0.5 - p.y;
+        let (dx, dy) = (to[0] - p.x, to[1] - p.y);
         let mut v = Vector2::new((dx - dy) * 0.5, (dx + dy) * 0.5);
         if v.get_length_squared() > 0.0 {
             v.set_length(1.95);
@@ -492,6 +542,19 @@ impl DesktopPlayer {
             }
         }
         if !job.route.is_empty() {
+            self.door_context_job = Some(job);
+            return Ok(false);
+        }
+        if let Some(to) = job.point {
+            // shortcut: arrives within a step's length, not the original's 0.05 with its last short steps
+            // (PathFindBehavior2.update); measure if a car is entered from the wrong place
+            if (p.x - to[0]).hypot(p.y - to[1]) < 0.12 {
+                return Ok(false);
+            }
+            job.step_ticks += 1;
+            if job.step_ticks > 180 {
+                return Err("the walk to the vehicle made no progress".into());
+            }
             self.door_context_job = Some(job);
             return Ok(false);
         }

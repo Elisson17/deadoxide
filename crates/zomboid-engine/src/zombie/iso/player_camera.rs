@@ -1,5 +1,6 @@
 //! zombie.iso.PlayerCamera of player 0: where the picture's corner is, and how far aiming or the pan key moves it.
-//! NOT PORTED: the pan while driving, the controller's, and `fixJigglyModels*` (a correction below one pixel).
+//! NOT PORTED: the controller's pan and `fixJigglyModels*` (a correction below one pixel).
+use crate::org::joml::vector3f::Vector3f;
 use crate::zombie::iso::vector2::Vector2;
 
 /// IsoCamera.playerOffsetY
@@ -29,6 +30,19 @@ pub struct PlayerCamera {
     right_click_yf: f32,
     pub zoom: f32,
     pan_time: i64,
+    last_vehicle_forward_direction: Vector3f,
+}
+
+/// The vehicle of the camera's character.
+#[derive(Clone, Copy, Debug)]
+pub struct CameraVehicle {
+    /// `getForwardVector`, `getCurrentSpeedKmHour`
+    pub forward: Vector3f,
+    pub speed_km_hour: f32,
+    /// `getOptionPanCameraWhileDriving`
+    pub pan_while_driving: bool,
+    /// `PerformanceSettings.getLockFPS`
+    pub lock_fps: i32,
 }
 
 impl Default for PlayerCamera {
@@ -44,6 +58,7 @@ impl Default for PlayerCamera {
             right_click_yf: 0.0,
             zoom: 0.0,
             pan_time: -1,
+            last_vehicle_forward_direction: Vector3f::new(0.0, 0.0, 0.0),
         }
     }
 }
@@ -83,7 +98,120 @@ fn y_to_screen(x: f32, y: f32, z: f32) -> f32 {
     sy + (0.0 - z) * 192.0
 }
 
+/// org.joml.Vector3f.angle
+fn angle(a: &Vector3f, b: &Vector3f) -> f32 {
+    let d = |v: f32| f64::from(v);
+    let length1_squared = d(a.x * a.x + a.y * a.y + a.z * a.z);
+    let length2_squared = d(b.x * b.x + b.y * b.y + b.z * b.z);
+    let dot = d(a.x * b.x + a.y * b.y + a.z * b.z);
+    let cos = (dot / (length1_squared * length2_squared).sqrt()) as f32;
+    f64::from(cos.clamp(-1.0, 1.0)).acos() as f32
+}
+
 impl PlayerCamera {
+    /// The vehicle's part of zombie.iso.PlayerCamera.update: whether it moved the camera, else `update` does.
+    pub fn update_in_vehicle(
+        &mut self,
+        character: (f32, f32, f32),
+        character_z: f32,
+        vehicle: &CameraVehicle,
+        screen: (i32, i32),
+        zoom: f32,
+        now: i64,
+    ) -> bool {
+        if vehicle.speed_km_hour <= 1.0 {
+            self.last_vehicle_forward_direction = vehicle.forward;
+        }
+        if !(vehicle.pan_while_driving && vehicle.speed_km_hour > 1.0) {
+            return false;
+        }
+        self.center(character, screen, zoom);
+        let pan_speed = 110.0f32;
+        let mut mult = if (self.pan_time as f32) < 0.0 {
+            1.0
+        } else {
+            (now - self.pan_time) as f32 / 1000.0 * pan_speed
+        };
+        mult = 1.0 / mult;
+        self.pan_time = now;
+        // getFakeSpeedModifier is 1 in single player
+        let mut s = vehicle.speed_km_hour * 1.0 / 10.0;
+        s *= zoom;
+        let mut forward = vehicle.forward;
+        let last = self.last_vehicle_forward_direction;
+        let angle_diff = angle(&last, &forward) * (180.0 / std::f32::consts::PI);
+        if angle_diff > 1.0 {
+            let f = angle_diff / 180.0 / vehicle.lock_fps as f32;
+            let f = f.max(0.1);
+            forward.x = last.x + (forward.x - last.x) * f;
+            forward.y = last.y + (forward.y - last.y) * f;
+            forward.z = last.z + (forward.z - last.z) * f;
+            self.last_vehicle_forward_direction = forward;
+        }
+        let truncated = |v: f32| (v as i32) as f32;
+        self.right_click_target_x = truncated(x_to_screen(forward.x * s, forward.z * s));
+        self.right_click_target_y =
+            truncated(y_to_screen(forward.x * s, forward.z * s, character_z));
+        let offscreen = |v: i32| ((v as f32 * zoom * 1.0) as i32) as f32;
+        let (w, h) = (offscreen(screen.0), offscreen(screen.1));
+        let (center_x, center_y) = (0.0 + w / 2.0, 0.0 + h / 2.0);
+        let border = 150.0 * zoom;
+        // PZMath.clamp
+        let clamp = |v: f32, min: f32, max: f32| {
+            if v < min {
+                min
+            } else if v > max {
+                max
+            } else {
+                v
+            }
+        };
+        self.right_click_target_x = truncated(clamp(
+            center_x + self.right_click_target_x,
+            border,
+            w - border,
+        )) - center_x;
+        self.right_click_target_y = truncated(clamp(
+            center_y + self.right_click_target_y,
+            border,
+            h - border,
+        )) - center_y;
+        if s.abs() < 5.0 {
+            let f = 1.0 - s.abs() / 5.0;
+            self.return_to_center(1.0 / (16.0 * mult / f));
+        } else {
+            mult /= 0.5 * zoom;
+            let (x, y, _) = character;
+            let player_x = x_to_screen(x, y) - self.get_off_x();
+            let player_y = y_to_screen(x, y, character_z) - self.get_off_y();
+            if player_x < border / 2.0
+                || player_x > w - border / 2.0
+                || player_y < border / 2.0
+                || player_y > h - border / 2.0
+            {
+                mult /= 4.0;
+            }
+            // PZMath.sign
+            let sign = |v: f32| {
+                if v > 0.0 {
+                    1.0
+                } else if v < 0.0 {
+                    -1.0
+                } else {
+                    0.0
+                }
+            };
+            let (tx, ty) = (self.right_click_target_x, self.right_click_target_y);
+            let (fx, fy) = (self.right_click_xf, self.right_click_yf);
+            self.right_click_xf = step(fx, tx, 1.875 * sign(tx - fx) / mult);
+            self.right_click_yf = step(fy, ty, 1.875 * sign(ty - fy) / mult);
+            self.right_click_x = truncated(self.right_click_xf);
+            self.right_click_y = truncated(self.right_click_yf);
+        }
+        self.zoom = zoom;
+        true
+    }
+
     /// zombie.iso.PlayerCamera.center: the character in the middle of the offscreen buffer. `getOffsetY()` and
     /// `deferedX/Y` are 0 for the player.
     pub fn center(&mut self, (x, y, z): (f32, f32, f32), screen: (i32, i32), zoom: f32) {

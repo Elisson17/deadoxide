@@ -28,6 +28,7 @@ use zomboid_engine::zombie::lua::client_boot::{
 use crate::ui_gpu::OverlayPixels;
 use zomboid_scene::ui_raster::{rasterize_with_overlays, ImageCache, UiRasterOverlay};
 
+use crate::desktop_vehicles::{DesktopVehicles, WorldScene};
 use crate::menu_avatar::MenuAvatarSystem;
 use crate::session_ui::{SessionUiFrame, SessionUiSlot};
 
@@ -148,6 +149,8 @@ struct App {
     start: std::time::Instant,
     /// `ZRS_FRAME_TIMES=1`: the mean time of the port's frame and of the rasterizing, every 60 frames (stderr)
     frame_times: FrameTimes,
+    /// The vehicles of the game under the world scene
+    vehicles: DesktopVehicles,
     /// The last menu frame: its size, its draws and its pixels
     last_menu: Option<LastMenuFrame>,
     /// `--gpu` shots: the GPU UI renderer without a window
@@ -338,6 +341,7 @@ impl App {
                 .core_option_text("autoZoom")
                 .starts_with("true"),
             pan_while_aiming: self.session.core_option_bool("optionPanCameraWhileAiming"),
+            pan_while_driving: self.session.core_option_bool("optionPanCameraWhileDriving"),
             toggle_to_aim: self.session.core_option_bool("toggleToAim"),
             toggle_to_run: self.session.core_option_bool("toggleToRun"),
             toggle_to_sprint: self.session.core_option_bool("toggleToSprint"),
@@ -371,6 +375,8 @@ impl App {
         if let Err(e) = self.session.follow_saved_world() {
             eprintln!("ingame: the saved world for the UI: {e}");
         }
+        self.vehicles
+            .step(&mut self.session, &self.root, &inp, crate::now_ms());
         let t_ui = std::time::Instant::now();
         drop(
             self.session
@@ -1075,7 +1081,7 @@ pub type WorldBuilder<'a> = dyn FnMut(
         Arc<Window>,
         Option<LoadedWorld>,
         SessionUiSlot,
-    ) -> anyhow::Result<Box<dyn ApplicationHandler>>
+    ) -> anyhow::Result<Box<dyn WorldScene>>
     + 'a;
 
 thread_local! {
@@ -1108,7 +1114,7 @@ struct Flow<'a, 'b> {
     window: Option<Arc<Window>>,
     /// `--no-preload` not given: the world scene loads under the loading screen
     preload: bool,
-    world: Option<Box<dyn ApplicationHandler>>,
+    world: Option<Box<dyn WorldScene>>,
     prepare: &'a mut WorldPreparer<'b>,
     build: &'a mut WorldBuilder<'b>,
     /// `-cachedir`
@@ -1141,7 +1147,7 @@ type MenuBoot<'a> = dyn Fn(DisplayModes, bool, Option<MenuSession>) -> anyhow::R
 /// A menu session being booted for the window in use (`Flow::reboot`)
 struct Reboot {
     /// the game's world scene and menu session, dropped one per turn before the boot's parts
-    old_world: Option<Box<dyn ApplicationHandler>>,
+    old_world: Option<Box<dyn WorldScene>>,
     old_menu: Option<App>,
     steps: MenuBootSteps,
     modes: DisplayModes,
@@ -1232,7 +1238,10 @@ impl Flow<'_, '_> {
     }
 }
 
-fn save_session(session: &mut MenuSession) {
+fn save_session(session: &mut MenuSession, vehicles: &mut DesktopVehicles) {
+    for e in vehicles.save(session) {
+        eprintln!("ingame: saving the vehicles: {e}");
+    }
     if crate::PLAYER_NOT_SAVED.take() {
         eprintln!(
             "ingame: the player was not saved, so the world's clock and state stay as they were"
@@ -1289,7 +1298,10 @@ impl ApplicationHandler for Flow<'_, '_> {
                 crate::cursor::set_lock_to_window(
                     menu.session.core_option_bool("optionLockCursorToWindow"),
                 );
-                match menu.tick() {
+                menu.vehicles.before(w.as_mut());
+                let tick = menu.tick();
+                menu.vehicles.after(w.as_mut(), &mut menu.session);
+                match tick {
                     Ok(false) => {}
                     Ok(true) => {
                         if let (Some(g), Ok(mut slot)) = (&menu.world_ui, self.ui.lock()) {
@@ -1337,7 +1349,7 @@ impl ApplicationHandler for Flow<'_, '_> {
             }
             // GameWindow.save: the files whose state the session keeps, once the scene closed
             if el.exiting() {
-                save_session(&mut menu.session);
+                save_session(&mut menu.session, &mut menu.vehicles);
             }
             if self.auto_quit == Some(self.ticks) {
                 self.auto_quit = None;
@@ -1350,7 +1362,7 @@ impl ApplicationHandler for Flow<'_, '_> {
                 // still set: the scene kept the session (a rejected save)
                 if !crate::TO_MENU.replace(false) {
                     w.exiting(el);
-                    save_session(&mut menu.session);
+                    save_session(&mut menu.session, &mut menu.vehicles);
                     if let Err(e) = menu.session.run_lua("triggerEvent('OnPostSave')") {
                         eprintln!("ingame: OnPostSave: {e}");
                     }
@@ -1585,6 +1597,7 @@ pub fn run(
             start: std::time::Instant::now(),
             frame_times: FrameTimes::default(),
             last_menu: None,
+            vehicles: DesktopVehicles::default(),
             gpu_shot: None,
             last_tick_ms: -100,
             last_tick_frame: std::time::Instant::now(),

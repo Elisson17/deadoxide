@@ -148,11 +148,11 @@ struct CharacterUniform {
 
 // Core.java:446,2547-2593. The 1920-wide projection normalization cancels
 // viewport width in world pixels. tileScale=2 matches scene::TILE_W=128.
-fn core_scale() -> f32 {
+pub(crate) fn core_scale() -> f32 {
     (2.0f64.sqrt() / 2.0 / 10.0) as f32 / 1.5
 }
 
-fn rotate_y(p: [f32; 3], angle: f32) -> [f32; 3] {
+pub(crate) fn rotate_y(p: [f32; 3], angle: f32) -> [f32; 3] {
     let (s, c) = angle.sin_cos();
     [c * p[0] + s * p[2], p[1], -s * p[0] + c * p[2]]
 }
@@ -162,7 +162,7 @@ fn rotate_x(p: [f32; 3], angle: f32) -> [f32; 3] {
     [p[0], c * p[1] - s * p[2], s * p[1] + c * p[2]]
 }
 
-fn camera_rotation(p: [f32; 3]) -> [f32; 3] {
+pub(crate) fn camera_rotation(p: [f32; 3]) -> [f32; 3] {
     rotate_x(
         rotate_y(p, (std::f64::consts::PI * 3.0 / 4.0) as f32),
         (std::f64::consts::PI / 6.0) as f32,
@@ -177,7 +177,7 @@ fn model_direction(p: [f32; 3], angle: f32) -> [f32; 3] {
     camera_rotation([-1.5 * r[0], 1.5 * r[1], 1.5 * r[2]])
 }
 
-fn anchor_world_pixels(position: [f32; 3]) -> [f32; 2] {
+pub(crate) fn anchor_world_pixels(position: [f32; 3]) -> [f32; 2] {
     // Equivalent to camera_rotation([-x, z*2.44949, -y]) times
     // 1920*Core.scale, with Y inverted. Use the sprite constants exactly
     // to avoid drift at large world coordinates.

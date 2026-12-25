@@ -109,6 +109,7 @@ mod timed_action;
 mod transfer;
 pub mod ui_input;
 pub mod ui_runtime;
+pub mod vehicles;
 pub mod window_globals;
 pub mod window_items;
 mod world_click;

@@ -138,7 +138,7 @@ impl AudioHost {
         e.play_sound(core, file)
     }
 
-    fn emitter_object(&self, id: EmitterId) -> Object {
+    pub(super) fn emitter_object(&self, id: EmitterId) -> Object {
         ud(self
             .emitters
             .borrow_mut()

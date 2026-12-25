@@ -11,6 +11,7 @@ use crate::zombie::core::tile_property_alias_map::TilePropertyAliasMap;
 use crate::zombie::iso::iso_grid_square::IsoGridSquare;
 use crate::zombie::iso::iso_object::{IsoObject, ObjectKind};
 use crate::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager;
+use crate::zombie::iso::sprite_details::iso_flag_type::IsoFlagType;
 use crate::zombie::iso::sprite_details::iso_object_type::IsoObjectType;
 
 /// zombie.characters.IsoGameCharacter.DoFootstepSound: the GameSound every footstep plays.
@@ -366,6 +367,64 @@ impl FootstepSlots {
         } else {
             self.footstep2 = inst;
         }
+    }
+}
+
+/// zombie.audio.parameters.ParameterVehicleRoadMaterial.getMaterial of a square, its label: 0 concrete, 1 grass,
+/// 2 gravel, 3 puddle, 4 snow, 5 wood, 6 carpet, 7 dirt, 8 sand, 9 railroad. `snow`: IsoCell.gridSquareIsSnow.
+pub fn road_material(
+    square: &IsoGridSquare,
+    snow: bool,
+    puddles_in_ground: f32,
+    sm: &IsoSpriteManager,
+) -> i32 {
+    if snow {
+        return 4;
+    }
+    let mut floor = None;
+    for object in &square.objects {
+        let Some(sprite) = object.sprite.map(|s| sm.sprite(s)) else {
+            continue;
+        };
+        if floor.is_none() && sprite.properties.has(IsoFlagType::solidfloor) {
+            floor = Some(sprite);
+        }
+        if sprite
+            .name
+            .as_ref()
+            .is_some_and(|n| n.starts_with("industry_railroad_"))
+        {
+            return 9;
+        }
+    }
+    let Some(name) = floor.and_then(|f| f.name.as_deref()) else {
+        return 0;
+    };
+    let ends =
+        |tiles: &str, of: [i32; 4]| of.iter().any(|n| name.ends_with(&format!("{tiles}{n}")));
+    if ends("blends_natural_01_", [5, 6, 7, 0]) {
+        8
+    } else if ends("blends_natural_01_", [64, 69, 70, 71]) {
+        7
+    } else if name.starts_with("blends_natural_01") {
+        1
+    } else if ends("blends_street_01_", [48, 53, 54, 55]) {
+        2
+    } else if let Some(index) = name.strip_prefix("floors_interior_tilesandwood_01_") {
+        let index = crate::java::parse_int(index).unwrap_or(0);
+        if index > 40 && index < 48 {
+            5
+        } else {
+            0
+        }
+    } else if name.starts_with("carpentry_02_") {
+        5
+    } else if name.contains("interior_carpet_") {
+        6
+    } else if f64::from(puddles_in_ground) > 0.1 {
+        3
+    } else {
+        0
     }
 }
 

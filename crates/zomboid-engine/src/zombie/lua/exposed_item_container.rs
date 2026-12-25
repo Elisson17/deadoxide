@@ -136,6 +136,8 @@ pub struct MapContainerObject {
     pub changed: std::cell::Cell<bool>,
     /// `customTemperature`; not saved
     custom_temperature: std::cell::Cell<f32>,
+    /// `vehiclePart`
+    pub vehicle_part: RefCell<Weak<super::vehicles::part::VehiclePartObject>>,
     me: Weak<MapContainerObject>,
 }
 
@@ -156,6 +158,7 @@ impl MapContainerObject {
             parent,
             changed: Default::default(),
             custom_temperature: Default::default(),
+            vehicle_part: RefCell::new(Weak::new()),
             me: me.clone(),
         })
     }
@@ -348,9 +351,13 @@ fn container_sound(
     ret_str(cf, v.as_deref())
 }
 
-/// ItemContainer.getCapacity of a container with no vehicle part: `min(capacity, 50)` inside an item, else
-/// `min(capacity, 100)`.
-fn get_capacity(c: &ItemContainer, owner: Owner) -> i32 {
+/// ItemContainer.getCapacity: `min(capacity, 1000)` of a vehicle part (a quarter with someone on the seat),
+/// `min(capacity, 50)` inside an item, else `min(capacity, 100)`.
+fn get_capacity(u: &Rc<dyn Userdata>, c: &ItemContainer, owner: Owner) -> i32 {
+    if let Some(p) = super::vehicles::exposed::container_part(u) {
+        let shared = if p.is_occupied_seat() { 4 } else { 1 };
+        return (c.capacity / shared).min(1000);
+    }
     match owner {
         Owner::Item => c.capacity.min(50),
         _ => c.capacity.min(100),
@@ -379,7 +386,7 @@ pub(super) fn effective_capacity(
 ) -> Result<i32, Fail> {
     let (cap, plain) = with_container_of(u, |c, owner| {
         (
-            get_capacity(c, owner),
+            get_capacity(u, c, owner),
             matches!(owner, Owner::Character(_)) || c.r#type == "floor",
         )
     })?;
@@ -424,11 +431,13 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             let b = with_container(cf, |c, _| c.explored)?;
             ret_bool(cf, b)
         },
-        // ItemContainer.isOccupiedVehicleSeat: false with `vehiclePart` null, as in every container of the session
         "isOccupiedVehicleSeat" => |_, _, cf, n| {
             want_args(n, true, 0)?;
-            with_container(cf, |_, _| ())?;
-            ret_bool(cf, false)
+            let Object::Userdata(u) = cf.get(0) else {
+                return Err(npe());
+            };
+            let part = super::vehicles::exposed::container_part(&u);
+            ret_bool(cf, part.is_some_and(|p| p.is_occupied_seat()))
         },
         "getType" => |_, _, cf, n| {
             want_args(n, true, 0)?;
@@ -437,7 +446,10 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         },
         "getCapacity" => |_, _, cf, n| {
             want_args(n, true, 0)?;
-            let v = with_container(cf, |c, o| get_capacity(c, o))?;
+            let Object::Userdata(u) = cf.get(0) else {
+                return Err(npe());
+            };
+            let v = with_container_of(&u, |c, o| get_capacity(&u, c, o))?;
             ret_int(cf, v)
         },
         "getEffectiveCapacity" => |_, _, cf, n| {
@@ -493,12 +505,6 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 outer = c;
             }
             ret(cf, Object::Userdata(outer))
-        },
-        // ItemContainer.getVehiclePart: `vehiclePart`, null for every container handed to Lua (none is a vehicle's)
-        "getVehiclePart" => |_, _, cf, n| {
-            want_args(n, true, 0)?;
-            with_container(cf, |_, _| ())?;
-            ret(cf, Object::Nil)
         },
         // ItemContainer.getParent: `parent`: the character for its inventory (IsoGameCharacter's constructor sets
         // it), the map object of its container (null once its chunk was replaced), null for a bag's inner container
@@ -617,9 +623,12 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         // ItemContainer.getMaxWeight: the parent character's getMaxWeight, else getCapacity
         "getMaxWeight" => |_, _, cf, n| {
             want_args(n, true, 0)?;
-            let v = with_container(cf, |c, owner| match owner {
+            let Object::Userdata(u) = cf.get(0) else {
+                return Err(npe());
+            };
+            let v = with_container_of(&u, |c, owner| match owner {
                 Owner::Character(w) => w,
-                _ => get_capacity(c, owner),
+                _ => get_capacity(&u, c, owner),
             })?;
             ret_float(cf, v as f32)
         },

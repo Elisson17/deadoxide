@@ -1,0 +1,179 @@
+//! What the vehicles' Lua calls of other classes and nothing else ported yet: the fuel pumps, the cut of a smashed
+//! window, the region of a square, the presets of a radio, the name of an item.
+use std::rc::Rc;
+
+use super::device::DeviceObject;
+use super::Cx;
+use crate::java_formatter::FormatArg;
+use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
+use crate::se::krka::kahlua::vm::object::{JavaClass, Object, Userdata};
+use crate::zombie::inventory::item_picker_roll::script_int;
+use crate::zombie::lua::exposed_character::{owner, part_object, BODY_DAMAGE, BODY_PART};
+use crate::zombie::lua::exposed_methods::{
+    npe, ret, ret_opt, ret_str, string_arg_nn, this, want_args,
+};
+use crate::zombie::lua::exposed_player::{has_trait, square_xyz, MapObjectObject};
+use crate::zombie::lua::exposer::{class_named, Fail, Imp};
+use crate::zombie::lua::item_place::not_ported;
+use crate::zombie::lua::new_game_player::{client, shared};
+use crate::zombie::lua::world_object::grid_power;
+use crate::zombie::radio::devices::device_data::DevicePresets;
+
+const PRESETS: &str = "zombie.radio.devices.DevicePresets";
+/// `IsoPropertyType.FUEL_AMOUNT.getName()`
+const FUEL_AMOUNT: &str = "fuelAmount";
+
+/// zombie.radio.devices.DevicePresets, a copy: the Lua here only hands it to `cloneDevicePresets`
+struct PresetsObject(DevicePresets);
+
+impl Userdata for PresetsObject {
+    fn class(&self) -> &'static JavaClass {
+        class_named(PRESETS)
+    }
+    fn java_to_string(&self) -> String {
+        super::java_name(PRESETS, self)
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+/// zombie.iso.IsoObject.getPipedFuelAmount of an object with a sprite. NOT PORTED: the "out of gas" sign beside an
+/// empty pump (its draws are taken); a generator's power (`haveElectricity`).
+pub fn piped_fuel_amount(cx: &mut Cx, o: &MapObjectObject) -> Result<i32, Fail> {
+    let table = o.mod_data(cx.s)?;
+    let key = Object::str(FUEL_AMOUNT);
+    let mut amount = match KahluaTableImpl::rawget(&table, &key).map_err(Fail::Lua)? {
+        Object::Number(v) => v,
+        _ => -1.0,
+    };
+    let Some(full) = o.property(cx.s, FUEL_AMOUNT)? else {
+        return Ok(amount as i32);
+    };
+    if cx.sandbox_bool("FuelStationGasInfinite")? {
+        return Ok(1000);
+    }
+    if amount == -1.0 && grid_power(cx.s, o.at)? {
+        let mut min = cx.sandbox_double("FuelStationGasMin")? as f32;
+        let max = cx.sandbox_double("FuelStationGasMax")? as f32;
+        if min > max {
+            min = max;
+        }
+        let full = full.trim().parse::<i32>().map_err(|_| npe())? as f32;
+        amount = f64::from(cx.rand(|r| r.next_float(full * min, full * max))? as i32);
+        let no_gas = cx.zones(o.at.0, o.at.1).iter().any(|(t, _)| t == "NoGas");
+        if no_gas || cx.rand(|r| r.next(100))? < cx.sandbox_int("FuelStationGasEmptyChance")? {
+            amount = 0.0;
+        }
+        if amount == 0.0 && cx.rand(|r| r.next_bool(2))? {
+            cx.rand(|r| r.next_bool(2))?;
+        }
+        KahluaTableImpl::rawset(&table, key, Object::Number(amount));
+    }
+    Ok(amount as i32)
+}
+
+/// zombie.iso.IsoObject.setPipedFuelAmount
+pub fn set_piped_fuel_amount(cx: &mut Cx, o: &MapObjectObject, units: i32) -> Result<(), Fail> {
+    let units = units.max(0);
+    if units != piped_fuel_amount(cx, o)? {
+        let table = o.mod_data(cx.s)?;
+        let v = Object::Number(f64::from(units));
+        KahluaTableImpl::rawset(&table, Object::str(FUEL_AMOUNT), v);
+    }
+    Ok(())
+}
+
+pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
+    Some(match (class, name) {
+        // zombie.iso.IsoGridSquare.getSquareRegion
+        ("zombie.iso.IsoGridSquare", "getSquareRegion") => |s, t, cf, n| {
+            want_args(n, true, 0)?;
+            let (x, y, _) = square_xyz(cf)?;
+            let zones = Cx { s, t }.zones(x, y);
+            let region = zones.into_iter().find(|(kind, _)| kind == "Region");
+            match region {
+                Some((_, name)) => ret_str(cf, name.as_deref()),
+                None => ret_str(cf, Some("General")),
+            }
+        },
+        // zombie.characters.BodyDamage.BodyDamage.setScratchedWindow()
+        (BODY_DAMAGE, "setScratchedWindow") => |s, t, cf, n| {
+            want_args(n, true, 0)?;
+            let p = owner(cf, BODY_DAMAGE)?;
+            let cx = &mut Cx { s, t };
+            let severity = cx.sandbox_int("InjurySeverity")?;
+            let fast = has_trait(&p, &["fasthealer"]);
+            let slow = has_trait(&p, &["slowhealer"]);
+            let cut = cx.rand(|r| {
+                let body = &mut p.player.borrow_mut().character.body_damage;
+                body.set_scratched_window(r, fast, slow, severity)
+            })?;
+            let cut = cut.map_err(|e| not_ported(&e))?;
+            ret(cf, part_object(&p, BODY_PART, cut))
+        },
+        ("zombie.radio.devices.DeviceData", "getDevicePresets") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let u = this::<DeviceObject>(cf)?;
+            let o = u.as_any().downcast_ref::<DeviceObject>().ok_or_else(npe)?;
+            let presets = o.data.borrow().presets.clone();
+            ret_opt(cf, presets.map(|p| Rc::new(PresetsObject(p))))
+        },
+        // zombie.radio.devices.DeviceData.cloneDevicePresets: DevicePresets.addPreset stops at `maxPresets`
+        ("zombie.radio.devices.DeviceData", "cloneDevicePresets") => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let u = this::<DeviceObject>(cf)?;
+            let o = u.as_any().downcast_ref::<DeviceObject>().ok_or_else(npe)?;
+            let from = match cf.get(1) {
+                Object::Userdata(p) => {
+                    let p = p.as_any().downcast_ref::<PresetsObject>();
+                    p.ok_or_else(npe)?.0.presets.clone()
+                }
+                _ => Vec::new(),
+            };
+            if let Some(own) = o.data.borrow_mut().presets.as_mut() {
+                own.presets = from;
+                own.presets.truncate(own.max_presets.max(0) as usize);
+            }
+            o.keep()?;
+            Ok(0)
+        },
+        _ => return None,
+    })
+}
+
+/// The functions of LuaManager.GlobalObject
+pub fn global(name: &str) -> Option<Imp> {
+    Some(match name {
+        "getItemName" => |s, _, cf, n| {
+            want_args(n, false, 1)?;
+            let name = string_arg_nn(cf, 0)?;
+            let c = client(s)?;
+            let Some(i) = c.find_item(&name) else {
+                return ret_str(cf, Some(&name));
+            };
+            let item = &shared(&c)?.scripts.items[i];
+            let kind = script_int(item, "vehicleType");
+            let mut t = c.translator.borrow_mut();
+            let fail = |e: String| not_ported(&e);
+            let display = t.get_item_name_from_full_type(&item.full_name(), None);
+            let display = display.map_err(fail)?;
+            if kind <= 0 {
+                return ret_str(cf, Some(&display));
+            }
+            let kind = t
+                .get_text(&format!("IGUI_VehicleType_{kind}"), &[])
+                .map_err(fail)?;
+            let args = [FormatArg::Str(display), FormatArg::Str(kind)];
+            let text = t
+                .get_text("IGUI_ItemNameMechanicalType", &args)
+                .map_err(fail)?;
+            ret_str(cf, Some(&text))
+        },
+        // GameServer.PlayWorldSound: only a server plays it
+        "playServerSound" => |_, _, _, n| want_args(n, false, 2).map(|()| 0),
+        "sendAddItemsToContainer" => |_, _, _, n| want_args(n, false, 2).map(|()| 0),
+        "emulateAnimEvent" => |_, _, _, n| want_args(n, false, 4).map(|()| 0),
+        _ => return None,
+    })
+}

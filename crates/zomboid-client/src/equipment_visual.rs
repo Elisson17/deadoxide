@@ -262,6 +262,30 @@ fn script_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     Ok(())
 }
 
+/// The file of a model script's mesh, and the mesh to take from it (`file|mesh`)
+pub(crate) fn mesh_path(root: &Path, name: &str) -> Result<(PathBuf, Option<String>), String> {
+    let (raw, selection) = name
+        .split_once('|')
+        .map_or((name, None), |(a, b)| (a, Some(b.to_owned())));
+    let raw = raw.strip_prefix("x:").unwrap_or(raw);
+    let media = if raw.starts_with("media/") {
+        raw.to_owned()
+    } else {
+        format!("media/models_X/{raw}")
+    };
+    if raw.contains('.') || raw.starts_with("media/") {
+        if let Ok(path) = asset_path(root, &media) {
+            return Ok((path, selection));
+        }
+    }
+    for ext in ["fbx", "glb", "x"] {
+        if let Ok(path) = asset_path(root, &format!("{media}.{ext}")) {
+            return Ok((path, selection));
+        }
+    }
+    Err(format!("unsupported or missing equipment mesh {name}"))
+}
+
 pub(crate) fn asset_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
     let mut path = root.to_path_buf();
     for component in relative.replace('\\', "/").split('/') {
@@ -476,32 +500,9 @@ impl EquipmentAssetLoader {
         Ok(found)
     }
 
-    fn mesh_path(&self, name: &str) -> Result<(PathBuf, Option<String>), String> {
-        let (raw, selection) = name
-            .split_once('|')
-            .map_or((name, None), |(a, b)| (a, Some(b.to_owned())));
-        let raw = raw.strip_prefix("x:").unwrap_or(raw);
-        let media = if raw.starts_with("media/") {
-            raw.to_owned()
-        } else {
-            format!("media/models_X/{raw}")
-        };
-        if raw.contains('.') || raw.starts_with("media/") {
-            if let Ok(path) = asset_path(&self.root, &media) {
-                return Ok((path, selection));
-            }
-        }
-        for ext in ["fbx", "glb", "x"] {
-            if let Ok(path) = asset_path(&self.root, &format!("{media}.{ext}")) {
-                return Ok((path, selection));
-            }
-        }
-        Err(format!("unsupported or missing equipment mesh {name}"))
-    }
-
     /// The mesh `name` of an unskinned model, and its `minXyz.x`.
     pub(crate) fn load_static_mesh(&self, name: &str) -> Result<StaticMesh, String> {
-        let (path, selection) = self.mesh_path(name)?;
+        let (path, selection) = mesh_path(&self.root, name)?;
         let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let imported = assimp::import_file(&path.to_string_lossy(), &bytes, "mesh")?;
         let mut params = ProcessedAiSceneParams::create(&imported);
@@ -541,7 +542,7 @@ impl EquipmentAssetLoader {
             .as_deref()
             .filter(|n| !n.trim().is_empty())
             .unwrap_or(name);
-        let (path, selection) = self.mesh_path(name)?;
+        let (path, selection) = mesh_path(&self.root, name)?;
         let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let imported = assimp::import_file(&path.to_string_lossy(), &bytes, "mesh")?;
         let mut params = ProcessedAiSceneParams::create(&imported);
@@ -702,7 +703,7 @@ impl EquipmentAssetLoader {
         {
             return Err("unsupported clothing model shader".into());
         }
-        let (path, selection) = self.mesh_path(name)?;
+        let (path, selection) = mesh_path(&self.root, name)?;
         let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let imported = assimp::import_file(&path.to_string_lossy(), &bytes, "mesh")?;
         let mut params = ProcessedAiSceneParams::create(&imported);
@@ -948,7 +949,7 @@ mod tests {
     fn actual_maskless_worn_meshes() {
         let root = PathBuf::from(std::env::var("DEADOXIDE_GAME_ROOT").expect("game root"));
         let loader = EquipmentAssetLoader::new(&root, false).unwrap();
-        let (path, _) = loader.mesh_path("Skinned/MaleBody").unwrap();
+        let (path, _) = mesh_path(&root, "Skinned/MaleBody").unwrap();
         let bytes = std::fs::read(&path).unwrap();
         let scene = assimp::import_file(&path.to_string_lossy(), &bytes, "mesh").unwrap();
         let sk = ProcessedAiScene::process(&ProcessedAiSceneParams::create(&scene))

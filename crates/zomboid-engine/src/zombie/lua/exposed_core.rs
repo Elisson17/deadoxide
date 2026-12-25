@@ -45,6 +45,17 @@ pub(super) fn get(
     })
 }
 
+/// The value of a boolean option field, for the port's own methods.
+pub(super) fn option_bool(s: &Rc<JavaStatics>, field: &'static str) -> bool {
+    let core =
+        super::exposed_methods::singleton(s, super::exposer::class_named("zombie.core.Core"));
+    let Object::Userdata(u) = &core else {
+        return false;
+    };
+    let c = u.as_any().downcast_ref::<CoreObject>();
+    c.is_some_and(|c| matches!(c.options.borrow().get(field), Opt::Bool(b) if b.value))
+}
+
 /// The generated setter of option field `field` (Java parameter type `ty`).
 pub(super) fn set(
     s: &Rc<JavaStatics>,

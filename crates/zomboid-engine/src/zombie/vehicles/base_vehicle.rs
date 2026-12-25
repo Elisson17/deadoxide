@@ -98,6 +98,11 @@ pub struct BaseVehicle {
     pub previously_entered: bool,
     pub previously_moved: bool,
     pub do_damage_overlay: bool,
+    /// The short of VehicleIDMap the vehicle had (-1: none); `load` in the original drops it.
+    pub vehicle_id: i16,
+    /// -1 when not towed.
+    pub vehicle_towed_by_id: i32,
+    pub attempted_key_drop: bool,
 }
 
 impl BaseVehicle {
@@ -163,7 +168,7 @@ impl BaseVehicle {
                 engine_power,
             );
         }
-        let _vehicle_id = b.get_short()?;
+        let vehicle_id = b.get_short()?;
         if world_version < 229 {
             let _count = read_string(b)?;
         }
@@ -203,9 +208,15 @@ impl BaseVehicle {
             tow_attachment_other = Some(read_string(b)?);
             row_constraint_z_offset = b.get_float()?;
         }
+        let vehicle_towed_by_id = if world_version >= 250 {
+            b.get_int()?
+        } else {
+            -1
+        };
         let regulator_speed = b.get_float()?;
         let previously_entered = b.get()? != 0;
         let previously_moved = world_version >= 196 && b.get()? != 0;
+        let attempted_key_drop = world_version >= 251 && b.get()? != 0;
         if world_version >= 212 {
             let _buffer_size = b.get_int()?;
         }
@@ -253,6 +264,9 @@ impl BaseVehicle {
             previously_entered,
             previously_moved,
             do_damage_overlay,
+            vehicle_id,
+            vehicle_towed_by_id,
+            attempted_key_drop,
         })
     }
 }

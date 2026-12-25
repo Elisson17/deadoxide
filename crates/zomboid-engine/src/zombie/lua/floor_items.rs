@@ -88,7 +88,7 @@ pub(super) fn with_factory<R>(
 }
 
 /// zombie.iso.IsoGridSquare.AddWorldInventoryItem(InventoryItem, float, float, float, boolean)
-fn add_world_inventory_item(
+pub(super) fn add_world_inventory_item(
     s: &Rc<JavaStatics>,
     q: &GridSquareObject,
     item: &Rc<dyn Userdata>,
@@ -255,7 +255,9 @@ fn remove_floor_object(
     if !ground
         && !matches!(
             obj.class().name,
-            "zombie.iso.IsoObject" | "zombie.iso.objects.IsoThumpable"
+            "zombie.iso.IsoObject"
+                | "zombie.iso.objects.IsoThumpable"
+                | "zombie.iso.objects.IsoTree"
         )
     {
         return Err(not_ported(&format!(

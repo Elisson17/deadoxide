@@ -18,6 +18,7 @@ use crate::zombie::iso::iso_directions::IsoDirections;
 use crate::zombie::iso::iso_grid_square::IsoGridSquare;
 use crate::zombie::iso::sprite_details::iso_flag_type::IsoFlagType as F;
 use crate::zombie::iso::vector2::Vector2;
+use crate::zombie::pathfind::collide_with_obstacles::{resolve_collision, CollidingVehicle};
 
 /// IsoChunkMap.chunkGridWidth (the static default; the dedicated server never calls `CalcChunkWidth`) and the chunk
 /// map's centre in the harness (`cm.worldX = 1035`, `cm.worldY = 1458`).
@@ -162,7 +163,7 @@ impl IsoZombie {
     }
 
     /// IsoMovingObject.slideAwayToCollisionPos(collNewPosX, collNewPosY, instant)
-    fn slide_away_to_collision_pos(
+    pub(crate) fn slide_away_to_collision_pos(
         &mut self,
         coll_new_pos_x: f32,
         coll_new_pos_y: f32,
@@ -225,7 +226,7 @@ impl IsoZombie {
 
     /// IsoGameCharacter.resolveCollisionWithNeighboringSquares(inRadius, newPos): whether the next position is past a
     /// wall of the square the zombie stands on, and where it is pushed to.
-    fn resolve_collision_with_neighboring_squares(
+    pub(crate) fn resolve_collision_with_neighboring_squares(
         &mut self,
         rd: &SpRead,
         in_radius: f32,
@@ -592,7 +593,30 @@ impl IsoZombie {
                     .into(),
             );
         }
-        // collidedWithVehicle = false; PolygonalMap2.resolveCollision: no vehicle exists, the position is unchanged
+        let from = (m.x, m.y, m.z);
+        if !rd.world.vehicles.is_empty() && !self.on_floor {
+            let square = |x, y| {
+                (
+                    pz_math::fastfloor(x),
+                    pz_math::fastfloor(y),
+                    pz_math::fastfloor(m.z),
+                )
+            };
+            let (now, to) = (square(m.x, m.y), square(self.sp.next_x, self.sp.next_y));
+            if !self.is_ignore_collide(now, to) {
+                // PolygonalMap2.resolveCollision. shortcut: only near vehicles, as without one the original's result
+                // differs by what CollideWithObstacles does at walls; call it always once `zombieai` covers that
+                let near = |v: &CollidingVehicle| {
+                    (v.square.0 - now.0).abs() <= 8 && (v.square.1 - now.1).abs() <= 8
+                };
+                if rd.world.vehicles.iter().any(near) {
+                    let stairs = self.move_current(rd).is_some_and(|q| q.has_stairs());
+                    let next = (self.sp.next_x, self.sp.next_y);
+                    (self.sp.next_x, self.sp.next_y) =
+                        resolve_collision(rd.squares, &rd.world.vehicles, from, stairs, next);
+                }
+            }
+        }
         let onx = self.sp.next_x;
         let ony = self.sp.next_y;
         let mut b_did_collide = false;

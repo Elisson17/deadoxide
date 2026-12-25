@@ -4713,3 +4713,56 @@ sh tools/oracle.sh gamesave
 sh tools/oracle.sh inventory
 cargo run --release -p zomboid-client -- .. --mute   # M: map, H: health, Esc: pause
 ```
+
+## Vehicles in the game (feat/vehicles, 2026-12-24, 42.23, Windows)
+
+Decision: the physics is the game's own `PZBullet64.dll`, not a port of Bullet. `native/bullet_bridge.rs` runs it in the game's own
+`jre64/bin/java.exe`, as `population_bridge.rs` runs `PZPopMan64.dll`: `tools/bullet_bridge` declares the native methods (our own source, no game
+code) and is built ahead. Why: the library is a changed Bullet (its own vehicle controller, chunk shapes, constraints) with no source, so a port could
+not be compared step by step. Everything the Java side does (forces, masses, wheels, speeds) is ported.
+
+- Measured with a probe of the bridge on this machine, before the Rust side existed: a car settles, drives to about 101 km/h and steers; 140 to 210 us a
+  frame. That is an experiment, not a comparison with the played game.
+- Known difference: `onVehicleConstraintImpulse` arrives after the frame's last sub-step, where the original breaks a tow inside the step.
+- A new chunk decides its cars as `IsoChunk.AddVehicles` does: zone, `VehicleType`, place, turn, script, skin, colour, key id. Until they are drawn
+  this changes nothing on the screen, but it takes the draws of the original from the chunk's generator.
+- `VehicleSpawner.checked` lists the cars of the chunks this run loaded, where the original keeps the ones of the loaded cell.
+
+In play (`crates/zomboid-engine/src/zombie/lua/vehicles/`, one file per part of `BaseVehicle`): vehicles of new chunks and of `vehicles.db`, their models
+with skin, rust, blood and lights; seats, doors, windows, locks, keys and hotwiring through the game's own Lua (radial and context menus); containers in
+the loot window; `CarController`, `EngineRPM`, tyres, brakes, battery, fuel, lights, horn, alarm, the dashboard; towing; repairs (`FixingManager`, in `lua/item_repair.rs` since the merge) and
+the mechanics window's Lua; `BaseVehicle.save` and the rows of `vehicles.db`. A vehicle collides with walls and vehicles (the library), objects, trees
+and fences (`object_hits.rs`), zombies and corpses (`pedestrians.rs`, `iso_zombie_vehicle.rs`); characters and zombies on foot go around it.
+
+None of it has been compared with the played game, and no test or client has run with it. Differences written on purpose:
+
+- A zombie hit by a vehicle falls with an animation, not as a ragdoll. A zombie's hit is applied in its next update.
+- Fences that bend (`BentFences`, the chain-link ones) stay standing; only those of `BrokenFences` break.
+- The car key is never on a zombie, so a crashed car's key can only lie on the ground; the shop test of a square is `SuburbsDistributions[room].isShop`.
+- The raised road ramps (90 shapes of `models_isoobject_physicsShape.txt`, `Bullet.initPhysicsMeshes`) have no shape in the physics.
+- The way around a vehicle is a search over squares, not `PolygonalMap2`'s visibility graph. Zombies run `CollideWithObstacles` only near a vehicle.
+- Sounds (`sounds.rs`): the vehicle's own emitter, the loops of `VehicleSounds` and the hits on characters and bodies. The road material never tells of
+  snow or puddles. The dashboard radio is silent, and so are the music's intensity events.
+- A fuel pump that is empty takes the draws of its "out of gas" sign, but the sign is not put on the ground; a pump fed by a generator is not told.
+- `VirtualVehicleManager`, animals in trailers, sky reflections and part animations are not ported; a car does not trample crops
+  (`checkForIntersectingCrops`) and trees do not shudder.
+- A save of version 249 (42.21) is read but its `vehicles.db` is not written.
+
+NOT RUN, everything below (`vehicle_resave` needs a save of 42.23 in `profile/Saves253/<mode>/<save>`; the zombie changes ask for `zombieai` again):
+
+```sh
+cargo test --release -p zomboid-engine --test vehicle_drive    # spawn, enter, start, drive, brake with the real library
+cargo test --release -p zomboid-engine --test vehicle_resave
+cargo test --release -p zomboid-engine --lib vehicle_save
+cargo test --release -p zomboid-engine --lib fixing
+cargo test --release -p zomboid-engine --lib iso_zombie_vehicle
+cargo test --release -p zomboid-engine --lib pedestrians
+cargo test --release -p zomboid-engine --lib collide_with_obstacles
+sh tools/oracle.sh zombieai; sh tools/oracle.sh zombiesense
+cargo test --release -p zomboid-engine --lib bullet_bridge
+cargo test --release -p zomboid-engine --lib vehicle_type
+cargo test --release -p zomboid-engine --lib quadrangles_intersection
+cargo test --release -p zomboid-engine --lib spawned_vehicle
+cargo test --release -p zomboid-engine --lib core::physics
+sh tools/oracle.sh vehicles; sh tools/oracle.sh vehload; sh tools/oracle.sh chunkloot
+```

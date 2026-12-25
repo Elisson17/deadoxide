@@ -33,6 +33,14 @@ impl PlayerCollision {
         }
     }
 
+    /// IsoMovingObject.setX, setY, setZ by the vehicle the player sits in or left, and the square there
+    pub fn place(&mut self, scene: &Scene, [x, y, z]: [f32; 3]) {
+        let m = &mut self.moving;
+        (m.x, m.y, m.z) = (x, y, z);
+        (m.nx, m.ny, m.lx, m.ly) = (x, y, x, y);
+        m.current = scene.current_square(x, y, z).or(m.current);
+    }
+
     pub fn square(&self) -> Option<(i32, i32, i32)> {
         self.moving.current
     }

@@ -101,6 +101,10 @@ pub struct Side {
 enum Packet {
     ServerCommand(String, String, Option<TableRef>),
     ClientCommand(i32, String, String, Option<TableRef>),
+    /// SinglePlayerClient.sendClientCommand: player, module, command, arguments
+    ModuleCommand(i32, String, String, Option<TableRef>),
+    /// SinglePlayerServer.sendObjectChange(player, MECHANIC_ACTION_DONE, success)
+    MechanicActionDone(Object, bool),
     NewLuaObjectAt(String, [i32; 3], TableRef),
     RemoveLuaObjectAt(String, [i32; 3]),
     UpdateLuaObjectAt(String, [i32; 3], TableRef),
@@ -587,6 +591,46 @@ pub fn single_player_update(s: &Rc<JavaStatics>, thread: &mut KahluaThread) -> R
     Ok(())
 }
 
+/// zombie.spnetwork.SinglePlayerServer.getPlayerFromConnection, getAnyPlayerFromConnection for -1
+fn player_of(s: &JavaStatics, index: i32) -> Option<Object> {
+    let players = s.state.iso_players.borrow();
+    match usize::try_from(index) {
+        Ok(i) => players.get(i).cloned().flatten(),
+        Err(_) => players.iter().flatten().next().cloned(),
+    }
+}
+
+fn trigger(
+    s: &Rc<JavaStatics>,
+    thread: &mut KahluaThread,
+    event: &str,
+    args: &[Object],
+) -> Result<(), Fail> {
+    let env = s.env()?;
+    let r = s.events.trigger_event(event, &env, thread, args);
+    r.map(drop).map_err(Fail::Lua)
+}
+
+/// zombie.spnetwork.SinglePlayerClient.sendClientCommand
+pub(super) fn send_client_command(
+    s: &JavaStatics,
+    player: i32,
+    module: String,
+    command: String,
+    args: Option<TableRef>,
+) {
+    let packet = Packet::ModuleCommand(player, module, command, command_args(args));
+    let mut g = s.state.global_objects.borrow_mut();
+    g.to_server.push_back(packet);
+}
+
+/// zombie.spnetwork.SinglePlayerServer.sendObjectChange of IsoObjectChange.MECHANIC_ACTION_DONE
+pub(super) fn send_mechanic_action_done(s: &JavaStatics, player: Object, success: bool) {
+    let mut g = s.state.global_objects.borrow_mut();
+    g.to_client
+        .push_back(Packet::MechanicActionDone(player, success));
+}
+
 /// SGlobalObjectNetwork.receive / CGlobalObjectNetwork.receive and the systems' own receive methods
 fn receive(s: &Rc<JavaStatics>, thread: &mut KahluaThread, packet: Packet) -> Result<(), Fail> {
     let table = |t: Option<TableRef>| t.map_or(Object::Nil, Object::Table);
@@ -599,13 +643,7 @@ fn receive(s: &Rc<JavaStatics>, thread: &mut KahluaThread, packet: Packet) -> Re
         }
         Packet::ClientCommand(player, name, command, args) => {
             // SinglePlayerServer.receiveGlobalObjects: `getPlayerFromConnection`, any player for -1
-            let player = {
-                let players = s.state.iso_players.borrow();
-                match usize::try_from(player) {
-                    Ok(i) => players.get(i).cloned().flatten(),
-                    Err(_) => players.iter().flatten().next().cloned(),
-                }
-            };
+            let player = player_of(s, player);
             let system = system_by_name(s, true, &name).ok_or_else(|| missing(&name))?;
             let args = [
                 Object::str(&command),
@@ -613,6 +651,23 @@ fn receive(s: &Rc<JavaStatics>, thread: &mut KahluaThread, packet: Packet) -> Re
                 table(args),
             ];
             system.call(thread, "OnClientCommand", &args)?;
+        }
+        // SinglePlayerServer.receiveClientCommand
+        Packet::ModuleCommand(player, module, command, args) => {
+            if let Some(player) = player_of(s, player) {
+                let args = [
+                    Object::str(&module),
+                    Object::str(&command),
+                    player,
+                    table(args),
+                ];
+                trigger(s, thread, "OnClientCommand", &args)?;
+            }
+        }
+        // IsoGameCharacter.loadChange
+        Packet::MechanicActionDone(player, success) => {
+            let args = [player, Object::Boolean(success)];
+            trigger(s, thread, "OnMechanicActionDone", &args)?;
         }
         Packet::NewLuaObjectAt(name, [x, y, z], args) => {
             let Some(system) = system_by_name(s, false, &name) else {

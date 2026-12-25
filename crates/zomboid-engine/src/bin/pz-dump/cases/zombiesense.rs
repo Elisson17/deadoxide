@@ -69,6 +69,7 @@ pub fn zombiesense(root: &Path) -> Result<String, String> {
         bent_fence_tiles: Some(bent_fence_tiles.clone()),
         crowd: Default::default(),
         attackers: Vec::new(),
+        vehicles: Default::default(),
         dropped_items: None,
     };
 

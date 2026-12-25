@@ -19,6 +19,7 @@ use zomboid_engine::{
             iso_zombie::{IsoZombie, Lore, ZombieAnimAssets, ZombieState, ZombieWorld},
             iso_zombie_hit::{DamageAsset, FloorHit, HitModifiers, HitWeapon, HitWielder},
             iso_zombie_sp::{PlayerStandIn, SinglePlayerWorld},
+            iso_zombie_vehicle::VehicleHit,
             player_combat::{
                 self, MeleeCritFacts, MeleeWeapon, ShoveDamageInput, ShoveOwner, ShoveTarget,
             },
@@ -37,6 +38,7 @@ use zomboid_engine::{
             },
             translator::Translator,
         },
+        lua::vehicles::pedestrians::Pedestrian,
         sandbox_options::Value,
         scripting::objects::moodle_type::MoodleType,
         zomboid_file_system::ZomboidFileSystem,
@@ -462,6 +464,7 @@ impl DesktopPlayer {
                 bent_fence_tiles: Some(bent_fence_tiles),
                 crowd: Default::default(),
                 attackers: Vec::new(),
+                vehicles: Default::default(),
                 dropped_items: Some(dropped_items),
             }),
         });
@@ -618,6 +621,33 @@ impl DesktopPlayer {
             .get(id)?
             .as_ref()
             .filter(|a| !a.sp.died_body && !a.sp.population_virtualization_pending)
+    }
+
+    /// The zombies as the vehicles meet them.
+    pub(crate) fn pedestrians(&self) -> Vec<Pedestrian> {
+        self.live_zombie_actors()
+            .filter(|(_, a)| !a.sp.died_body && a.sp.current.is_some())
+            .map(|(id, a)| {
+                let m = &a.character.moving;
+                Pedestrian {
+                    id,
+                    at: [m.x, m.y, m.z],
+                    next: [a.sp.next_x, a.sp.next_y],
+                    angle: a.anim_angle_radians(),
+                    prone: a.is_prone(),
+                    alive: !a.is_dead(),
+                }
+            })
+            .collect()
+    }
+
+    /// The vehicles' hits, for each zombie's next update.
+    pub(crate) fn vehicle_hits(&mut self, hits: &[(usize, VehicleHit)]) {
+        for (id, hit) in hits {
+            if let Some(Some(a)) = self.combat.actors.get_mut(*id) {
+                a.sp.vehicle_hit = Some(*hit);
+            }
+        }
     }
 
     pub(crate) fn live_zombie_actors(&self) -> impl Iterator<Item = (usize, &IsoZombie)> {
@@ -2562,6 +2592,7 @@ impl DesktopPlayer {
         world.multiplier = time.multiplier;
         if self.combat.live {
             if let Some(sp) = world.sp.as_mut() {
+                sp.vehicles = st.live_vehicles().into();
                 // IsoMovingObject.getSurroundingThumpers counts this zombie as
                 // well as the other resident actors, rather than an empty list.
                 sp.crowd = zombies

@@ -604,7 +604,7 @@ impl IsoZombie {
         if self.is_dead() {
             // `!isOnKillDone()`: wielder.setZombieKills(+1), then `Kill(weapon, wielder)` (no server, no client)
             if !self.sp.on_kill_done {
-                self.kill(world, rd, weapon)?;
+                self.kill(world, rd, Some(weapon))?;
             }
         } else {
             if weapon.splat_blood_on_no_death {
