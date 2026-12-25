@@ -325,6 +325,8 @@ pub enum ObjectKind {
     /// zombie.iso.objects.IsoWorldInventoryObject: an item lying on the floor (state in `IsoObject::save`).
     IsoWorldInventoryObject,
     IsoBrokenGlass,
+    /// zombie.iso.objects.IsoFire (state in `IsoObject::save`)
+    IsoFire,
 }
 
 impl ObjectKind {
@@ -353,6 +355,7 @@ impl ObjectKind {
             ObjectKind::IsoMannequin => "IsoMannequin",
             ObjectKind::IsoTree(_) => "IsoTree",
             ObjectKind::IsoWorldInventoryObject => "IsoWorldInventoryObject",
+            ObjectKind::IsoFire => "IsoFire",
             ObjectKind::IsoBrokenGlass => "IsoBrokenGlass",
         }
     }

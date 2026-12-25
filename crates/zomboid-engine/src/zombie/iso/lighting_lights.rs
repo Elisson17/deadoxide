@@ -470,6 +470,21 @@ fn collect_object(
                 });
             }
         }
+        // zombie.iso.objects.IsoFire.update: the lamppost of a fire (not of a smoke)
+        ObjectKind::IsoFire => {
+            if let Some(ClassSave::Fire(f)) = o.save.as_ref().map(|v| &v.class) {
+                if let (false, Some(radius)) = (f.smoke, f.light) {
+                    lamps.push(Lamp {
+                        x: sq.x,
+                        y: sq.y,
+                        z: sq.z,
+                        rgb: [0.61, 0.175, 0.0],
+                        radius,
+                        active: true,
+                    });
+                }
+            }
+        }
         ObjectKind::IsoObject | ObjectKind::IsoThumpable(_) if has_rgb => {
             // IsoObject.addLightSourceToWorld: not hydro powered; active = checkObjectPowered (PLACEHOLDER below)
             let street = props.has_str(alias, pt::STREETLIGHT);

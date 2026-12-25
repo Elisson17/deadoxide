@@ -264,6 +264,8 @@ impl IngameHost for MenuSession {
                 return Ok(());
             }
             "ui.UIManager.render" => {
+                super::fire::render(&self.lm.statics)
+                    .map_err(|e| format!("IsoFire.render: {e:?}"))?;
                 let env = self.lm.env.clone();
                 return super::exposed_ui::ui_manager_render(
                     &self.lm.statics,

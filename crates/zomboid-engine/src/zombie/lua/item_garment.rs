@@ -558,7 +558,7 @@ fn clothing_method(name: &str) -> Option<Imp> {
             })?;
             Ok(0)
         },
-        // Clothing.setFilterType. NOT PORTED: the improvised mask's icon
+        // Clothing.setFilterType: the improvised mask also changes its icon
         "setFilterType" => |_, _, cf, n| {
             want_args(n, true, 1)?;
             let v = super::exposed_methods::string_arg(cf, 1)?.ok_or_else(npe)?;
@@ -568,6 +568,13 @@ fn clothing_method(name: &str) -> Option<Imp> {
                     LuaValue::String("filterType".into()),
                     LuaValue::String(v),
                 );
+                if i.full_type == "Base.Hat_ImprovisedGasMask" {
+                    ops::set_mod_data(
+                        i,
+                        LuaValue::String("customInventoryIcon".into()),
+                        LuaValue::String("Item_GasMask_Crafted_Filtre".into()),
+                    );
+                }
             })?;
             Ok(0)
         },
@@ -760,7 +767,7 @@ fn patch_method(name: &str) -> Option<Imp> {
 }
 
 /// ItemVisual.setBlood / setDirt: `(byte)(Math.max(0, Math.min(1, amount)) * 255)`, the array made on first use
-fn set_part_byte(bytes: &mut Option<[i8; 18]>, part: usize, amount: f32) {
+pub(super) fn set_part_byte(bytes: &mut Option<[i8; 18]>, part: usize, amount: f32) {
     let all = bytes.get_or_insert([0; 18]);
     all[part] = (amount.clamp(0.0, 1.0) * 255.0) as u8 as i8;
 }

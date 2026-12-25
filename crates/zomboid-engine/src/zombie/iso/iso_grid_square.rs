@@ -487,6 +487,9 @@ impl IsoGridSquare {
         if force_render {
             p.set(F::forceRender);
         }
+        if self.save.as_ref().is_some_and(|v| v.burnt_out) {
+            p.set(F::burntOut);
+        }
         if !non_water_solid_trans && non_water_solid_floor && p.has(F::water) {
             p.unset(F::solidtrans);
         }
