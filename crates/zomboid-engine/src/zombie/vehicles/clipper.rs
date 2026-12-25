@@ -13,7 +13,7 @@
 //!   first, right after their parent), then every open result path a polygon of its own. Returns their count, or -1
 //!   when the clipper failed. With `delta != 0` the tree is first grown by a `ClipperOffset` (miter limit 2, default
 //!   arc tolerance, `delta * 1000`, end type polygon) over each of its paths, depth first, one group each (so holes grow
-//!   with a positive delta, as outers do). Nothing is kept between calls:
+//!   with a positive delta, as outers do); the open result paths are offset too (butt ends). Nothing is kept between calls:
 //!   each call clips the added paths again, so the deltas do not accumulate;
 //! - `getPolygon(i, buffer)`: the outer ring as `short count` and float pairs;
 //! - `triangulate2(i, buffer)`: `short count`, the points of the outer ring and the holes, then the earcut indices as
