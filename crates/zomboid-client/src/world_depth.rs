@@ -427,9 +427,11 @@ fn cut_object<'a>(
         .get(&(m.0, m.1, m.2, info.object))
         .map(|c| (c, info.sprite_index > 0))
 }
-/// The frame leaves this sprite out: its square is hidden, or its object is (`CutawayFrame::hidden`, `hidden_objects`).
+/// The frame leaves this sprite out: its square is hidden, or its object is (`CutawayFrame::hidden`, `hidden_objects`),
+/// or something else draws it (a trap shown as its item: opacity 0).
 fn hides(frame: &CutawayFrame, info: &StaticRenderInfo, m: (i32, i32, i32, i32)) -> bool {
-    frame.hidden.contains(&(m.0, m.1, m.2))
+    info.alpha <= 0.0
+        || frame.hidden.contains(&(m.0, m.1, m.2))
         || frame.hidden_objects.contains(&(m.0, m.1, m.2, info.object))
 }
 /// The object's opacity of this frame (`CutawayFrame::alphas`): a translucent object leaves the chunk's texture for the

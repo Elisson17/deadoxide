@@ -501,9 +501,39 @@ impl GroundItems {
                 };
                 let first = out.len();
                 for object in &square.objects {
-                    let Some(ClassSave::WorldInventory(w)) = object.save.as_ref().map(|s| &s.class)
-                    else {
-                        continue;
+                    let w = match object.save.as_ref().map(|s| &s.class) {
+                        Some(ClassSave::WorldInventory(w)) => w,
+                        // zombie.iso.objects.IsoTrap.render: the device's model in the middle of the square, else its
+                        // icon (a placed sprite is the scene's)
+                        Some(ClassSave::Trap(t)) => {
+                            let Some(item) = &t.item else { continue };
+                            let Some(script) = world.scripts.item(&item.full_type) else {
+                                continue;
+                            };
+                            let placed = matches!(script.get("placedSprite"), Some(Value::Str(Some(s))) if !s.is_empty());
+                            if placed && !renderer::weapon_has_model(&world.scripts, item, script) {
+                                continue;
+                            }
+                            let (x, y) = (chunk.wx * 8 + i % 8, chunk.wy * 8 + i / 8);
+                            let on_carpet = square.properties.property_equals(
+                                &world.alias,
+                                "FootstepMaterial",
+                                "Carpet",
+                            );
+                            let position = [x as f32 + 0.5, y as f32 + 0.5, z as f32];
+                            out.push(self.ground_item(
+                                world,
+                                item,
+                                script,
+                                None,
+                                position,
+                                (x, y, z),
+                                0.0,
+                                on_carpet,
+                            ));
+                            continue;
+                        }
+                        _ => continue,
                     };
                     let Some(item) = &w.item else { continue };
                     let Some(script) = world.scripts.item(&item.full_type) else {

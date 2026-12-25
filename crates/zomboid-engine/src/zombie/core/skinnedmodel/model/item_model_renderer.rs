@@ -160,6 +160,14 @@ fn get_static_model<'a>(item: &InventoryItem, script: &'a Item) -> Option<&'a st
     text(script, "staticModel").or_else(|| text(script, "weaponSprite"))
 }
 
+/// zombie.core.skinnedmodel.model.ItemModelRenderer.itemHasModel, of a HandWeapon
+pub fn weapon_has_model(scripts: &ScriptManager, item: &InventoryItem, script: &Item) -> bool {
+    let world = get_world_static_item(item, script).filter(|n| !n.is_empty());
+    world
+        .or_else(|| get_static_model(item, script))
+        .is_some_and(|name| scripts.get_model_script(name).is_some())
+}
+
 fn is_clothing(item: &InventoryItem) -> bool {
     matches!(
         item.item_type,
