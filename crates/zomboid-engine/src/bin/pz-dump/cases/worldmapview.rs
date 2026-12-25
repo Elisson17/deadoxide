@@ -42,10 +42,22 @@ fn view(out: &mut String, step: &str, ui: &UIWorldMap, cache: &WorldMapImagesCac
         f(v.center_world_y)
     );
     let (w, h) = (v.width as f32, v.height as f32);
-    let pts = [[0.0, 0.0], [w, 0.0], [w, h], [0.0, h], [w / 2.0, h / 2.0], [17.5, 301.25]];
+    let pts = [
+        [0.0, 0.0],
+        [w, 0.0],
+        [w, h],
+        [0.0, h],
+        [w / 2.0, h / 2.0],
+        [17.5, 301.25],
+    ];
     let mut sb = format!("UI2W {step}");
     for p in pts {
-        let _ = write!(sb, " {},{}", f(ui.api_ui_to_world_x(p[0], p[1])), f(ui.api_ui_to_world_y(p[0], p[1])));
+        let _ = write!(
+            sb,
+            " {},{}",
+            f(ui.api_ui_to_world_x(p[0], p[1])),
+            f(ui.api_ui_to_world_y(p[0], p[1]))
+        );
     }
     let _ = writeln!(out, "{sb}");
     let wpts = [
@@ -57,7 +69,12 @@ fn view(out: &mut String, step: &str, ui: &UIWorldMap, cache: &WorldMapImagesCac
     ];
     let mut sb = format!("W2UI {step}");
     for p in wpts {
-        let _ = write!(sb, " {},{}", f(ui.api_world_to_ui_x(p[0], p[1])), f(ui.api_world_to_ui_y(p[0], p[1])));
+        let _ = write!(
+            sb,
+            " {},{}",
+            f(ui.api_world_to_ui_x(p[0], p[1])),
+            f(ui.api_world_to_ui_y(p[0], p[1]))
+        );
     }
     let _ = writeln!(out, "{sb}");
     let Some(images) = cache.get(zip) else {
@@ -140,8 +157,18 @@ pub fn worldmapview(root: &Path) -> Result<String, String> {
             zf += 0.25;
         }
     }
-    let sizes = [[1265, 855], [1000, 700], [640, 900], [2120, 1180], [300, 200]];
-    let regions: [[f32; 3]; 3] = [[11181.0, 9725.0, 13.5], [8446.0, 11556.0, 14.5], [0.0, 0.0, 0.0]];
+    let sizes = [
+        [1265, 855],
+        [1000, 700],
+        [640, 900],
+        [2120, 1180],
+        [300, 200],
+    ];
+    let regions: [[f32; 3]; 3] = [
+        [11181.0, 9725.0, 13.5],
+        [8446.0, 11556.0, 14.5],
+        [0.0, 0.0, 0.0],
+    ];
     for size in sizes {
         let (_, mut ui) = UIWorldMap::new(None);
         let rect = UiRect {
@@ -183,7 +210,13 @@ pub fn worldmapview(root: &Path) -> Result<String, String> {
                 ui.api_reset_view();
             }
             ui.renderer.update_view(&b, 16.0, NOW_MS);
-            view(&mut out, &format!("{s}:region{}", reg[0] as i32), &ui, &cache, &zip);
+            view(
+                &mut out,
+                &format!("{s}:region{}", reg[0] as i32),
+                &ui,
+                &cache,
+                &zip,
+            );
         }
         ui.api_zoom_at(size[0] as f32 * 0.3, size[1] as f32 * 0.6, -1.0);
         for i in 0..6i64 {
@@ -209,6 +242,17 @@ pub fn worldmapview(root: &Path) -> Result<String, String> {
         ui.renderer.view.transition_to_start_ms = 0;
         ui.renderer.update_view(&b, 1000.0, NOW_MS);
         view(&mut out, &format!("{s}:transition"), &ui, &cache, &zip);
+        for isometric in [true, false] {
+            ui.renderer.set_boolean("Isometric", isometric);
+            ui.renderer.update_view(&b, 1000.0, NOW_MS);
+            for age in [0, 40, 90, 150, 175] {
+                ui.renderer.view.view_change_time = NOW_MS - age;
+                ui.renderer.update_view(&b, 1000.0, NOW_MS);
+                let step = format!("{s}:isometric{}:{age}", i32::from(isometric));
+                view(&mut out, &step, &ui, &cache, &zip);
+            }
+            ui.renderer.view.view_change_time = 0;
+        }
     }
     Ok(out)
 }

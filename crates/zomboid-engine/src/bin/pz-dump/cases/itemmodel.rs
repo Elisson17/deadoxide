@@ -65,8 +65,12 @@ fn itemmodel(root: &Path) -> Result<String, String> {
         {
             continue;
         }
+        if full == "Base.Animal" {
+            // AnimalInventoryItem, not ported: the script names no model, and the original prints nothing for it
+            continue;
+        }
         let mut world = World::new(&scripts, SandboxOptions::new(), multiplier, 0);
-        let Some(id) = world.create_item(&full)? else {
+        let Some(id) = world.create_item_for_load(&full)? else {
             continue;
         };
         let mut square = IsoGridSquare::new(0, 0, 0);

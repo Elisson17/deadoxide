@@ -6,8 +6,7 @@
 //! The Drawer's output is a list of `MapDraw` in the map's own UI pixels (sceneToUI of each vertex through the
 //! Drawer's model-view-projection), which the UI renderer turns into SpriteRenderer quads inside the map's stencil.
 //! The map data's features, the style's layers, the visited cells and the cell grids are in map_features.rs.
-//! Not ported: the zones and the other debug overlays, the players' 3D models; and the 175 ms slerp between the flat and isometric views
-//! when the `Isometric` option changes (`viewChangeTime` is kept, the model view snaps).
+//! Not ported: the zones and the other debug overlays, the players' 3D models.
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -17,6 +16,7 @@ use super::rasterize;
 use super::ui_world_map::WorldMapRenderer;
 use super::world_map_images::WorldMapImages;
 use crate::org::joml::matrix4f::Matrix4f;
+use crate::org::joml::quaternionf::Quaternionf;
 use crate::zombie::core::math::pz_math;
 use crate::zombie::core::opengl::vbo_renderer::{Run, VBORenderer};
 
@@ -89,8 +89,9 @@ pub struct WorldMapView {
     pub projection: Matrix4f,
     pub model_view: Matrix4f,
     pub model_view_projection: Matrix4f,
-    view_change_time: i64,
-    is_isometric: bool,
+    model_view_change: Quaternionf,
+    pub view_change_time: i64,
+    pub is_isometric: bool,
     first_update: bool,
     pub drop_shadow_width: i32,
     max_zoom: f32,
@@ -125,6 +126,7 @@ impl Default for WorldMapView {
             projection: Matrix4f::default(),
             model_view: Matrix4f::default(),
             model_view_projection: Matrix4f::default(),
+            model_view_change: Quaternionf::default(),
             view_change_time: 0,
             is_isometric: false,
             first_update: false,
@@ -495,7 +497,10 @@ impl WorldMapRenderer {
         }
         if self.view.is_isometric != isometric {
             self.view.is_isometric = isometric;
-            // modelViewChange.setFromUnnormalized(modelView) when the last change is over: NOT PORTED (the slerp)
+            if self.view.view_change_time + 175 < now_ms {
+                self.view.model_view_change =
+                    Quaternionf::from_unnormalized_4(&self.view.model_view);
+            }
             self.view.view_change_time = now_ms;
         }
         if self.view.transition_to {
@@ -523,8 +528,12 @@ impl WorldMapRenderer {
         let mut projection = Matrix4f::default();
         let mut model_view = Matrix4f::default();
         self.calc_matrices(&mut projection, &mut model_view);
-        // viewChangeTime + 175 > ms: the slerp from modelViewChange, NOT PORTED (the view snaps)
         let v = &mut self.view;
+        if v.view_change_time + 175 > now_ms {
+            let f = (v.view_change_time + 175 - now_ms) as f32 / 175.0;
+            let to = Quaternionf::from_unnormalized_4(&model_view);
+            model_view = Matrix4f::rotation(&v.model_view_change.slerp(&to, 1.0 - f));
+        }
         v.projection = projection;
         v.model_view = model_view;
         let mut mvp = projection;

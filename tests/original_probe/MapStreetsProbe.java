@@ -112,6 +112,8 @@ public class MapStreetsProbe {
         WorldMapRenderer r = api.getRenderer();
         float[][] views = {{10600, 9800, 14.0F, 0, 0}, {10600, 9800, 16.0F, 0, 0}, {8100, 11500, 17.5F, 1, 0},
             {10600, 9800, 15.0F, 0, 1}, {12000, 6900, 13.5F, 1, 1}};
+        Field changed = WorldMapRenderer.class.getDeclaredField("viewChangeTime");
+        changed.setAccessible(true);
         for (float[] view : views) {
             api.setBoolean("Isometric", view[3] != 0);
             api.setBoolean("OutlineStreets", view[4] != 0);
@@ -120,6 +122,7 @@ public class MapStreetsProbe {
             UIManager.uiRenderIntervalMS = 1000L;
             for (int i = 0; i < 4; i++) {
                 r.updateView();
+                changed.setLong(r, 0L); // the 175 ms slerp to the new view reads the wall clock: end it
             }
             out.append("VIEW ").append((int) view[0]).append(' ').append(f(view[2])).append(" ws=")
                 .append(f(api.getWorldScale())).append('\n');

@@ -664,7 +664,11 @@ pub(super) fn add_item_type(
         None => Ok(Object::Nil),
         Some(item) => {
             let item = super::item_place::loose_item(item)?;
-            super::item_place::add_item(s, thread, container, &item)
+            let item = super::item_place::add_item(s, thread, container, &item)?;
+            if let Object::Userdata(u) = &item {
+                super::appliances::warm_new_food(s, container, u)?;
+            }
+            Ok(item)
         }
     }
 }

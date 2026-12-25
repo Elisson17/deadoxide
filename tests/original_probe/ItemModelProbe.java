@@ -97,7 +97,12 @@ public class ItemModelProbe {
                 item.worldXRotation = 10.0F;
                 item.worldYRotation = 20.0F;
                 item.worldZRotation = 30.0F;
-                if (!ItemModelRenderer.itemHasModel(item)) continue;
+                try {
+                    if (!ItemModelRenderer.itemHasModel(item)) continue;
+                } catch (NullPointerException e) {
+                    // a weapon with neither a world model nor a static one: the original throws here and draws nothing
+                    continue;
+                }
                 one(out, "new", item, sq);
                 if (!(item instanceof Food food)) continue;
                 food.setCooked(true);

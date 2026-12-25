@@ -5248,8 +5248,13 @@ pub fn body(root: &Path, cases: &Path) -> Result<String, String> {
                 .unwrap_or_else(|| default.to_string())
         };
         let _ = writeln!(sb, "SCENARIO {spec}");
+        let mut multiplier = parse_f(&opt("mult", "1.0"))?;
+        if opt("asleep", "0") == "1" && opt("sp", "0") == "1" {
+            // GameTime.getMultiplier while every player sleeps: 200 * (30 / 60)
+            multiplier = 125.0;
+        }
         let gt = GameTime {
-            multiplier: parse_f(&opt("mult", "1.0"))?,
+            multiplier,
             minutes_per_day: parse_f(&opt("mpd", "30.0"))?,
             // the booted server's clock stands at 9:00 of night 0
             time_of_day: parse_f(&opt("tod", "9.0"))?,
@@ -5306,6 +5311,7 @@ pub fn body(root: &Path, cases: &Path) -> Result<String, String> {
         pl.world.server = !single_player;
         pl.ch.is_local_instance = single_player;
         pl.ch.sleep_blocked = !single_player;
+        pl.ch.all_players_asleep = single_player && opt("asleep", "0") == "1";
         for (k, v) in &o {
             match k.as_str() {
                 _ if k.starts_with("stat.") => {
