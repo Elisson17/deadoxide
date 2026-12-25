@@ -13,7 +13,7 @@ local R = 7
 local function at(s) return s and (s:getX() - px) .. "," .. (s:getY() - py) .. "," .. (s:getZ() - pz) or "nil" end
 local function try(label, f)
     local ok, v = pcall(f)
-    if ok then emit(label .. " = " .. tostring(v)) return v end
+    if ok then emit(label .. " = " .. (type(v) == "userdata" and "object" or tostring(v))) return v end
     emit(label .. " = ERR")
     emit("ERR " .. label .. ": " .. tostring(v))
 end

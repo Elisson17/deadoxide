@@ -11,7 +11,7 @@ local c = p:getCurrentSquare()
 local px, py, pz = c:getX(), c:getY(), c:getZ()
 local function try(label, f)
     local ok, v = pcall(f)
-    if ok then emit(label .. " = " .. tostring(v)) return v end
+    if ok then emit(label .. " = " .. (type(v) == "userdata" and "object" or tostring(v))) return v end
     emit(label .. " = ERR")
     emit("ERR " .. label .. ": " .. tostring(v))
 end
