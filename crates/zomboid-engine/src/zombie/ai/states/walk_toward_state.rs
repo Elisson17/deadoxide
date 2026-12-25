@@ -142,7 +142,8 @@ impl IsoZombie {
                 return Ok(());
             }
         }
-        // `isCollidedWithVehicle()` is false (no vehicle exists)
+        // the target is in no vehicle, so none it is adjacent to clears `isCollidedWithVehicle()`
+        let with_vehicle = self.sp.collided_with_vehicle;
         let mut collided = self.sp.collided_this_frame;
         if collided && self.sp.walk_toward_ignore_offset == Some(false) {
             // IGNORE_TIME is `System.currentTimeMillis()`: only a later `enter` reads it
@@ -152,7 +153,7 @@ impl IsoZombie {
             }
             collided = !self.walk_toward_is_path_clear(rd)?;
         }
-        if collided {
+        if collided || with_vehicle {
             self.allow_repath_delay = 0.0;
             let (tx, ty, tz) = (
                 pz_math::fastfloor(self.path.target_x),

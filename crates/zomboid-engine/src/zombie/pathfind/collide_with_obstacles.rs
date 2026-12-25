@@ -1,7 +1,6 @@
 //! zombie.pathfind.CollideWithObstacles.resolveCollision(chr, nx, ny, finalPos): a character on foot slides along the
-//! vehicles, and along the walls next to them. The original's object pools are indices into `Vec`s here, new for each
-//! call; the debug lines are left out. NOT PORTED: the overload with a radius (IsoGameCharacter.slideAwayFromWalls).
-//! NÃO RODADO: no oracle case compares this with the original yet.
+//! vehicles and the walls. The original's object pools are indices into `Vec`s here, new for each call; the debug lines
+//! are left out. The `zombieai` oracle runs it at walls, none runs it at vehicles.
 #![allow(clippy::neg_cmp_op_on_partial_ord)] // the comparisons as written in Java: a NaN takes the same branch
 use crate::zombie::core::math::pz_math::fastfloor;
 use crate::zombie::iso::iso_grid_square::GetSquare;
