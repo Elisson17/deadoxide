@@ -830,7 +830,7 @@ pub(super) fn blood_parts(script: &Item) -> Result<Option<Vec<usize>>, Fail> {
 }
 
 /// The sum of ItemVisual.getBlood or getDirt of the parts, each times `scale`.
-fn part_sum(bytes: &Option<[i8; 18]>, parts: &[usize], scale: f32) -> f32 {
+pub(super) fn part_sum(bytes: &Option<[i8; 18]>, parts: &[usize], scale: f32) -> f32 {
     let Some(b) = bytes else {
         return 0.0;
     };

@@ -282,6 +282,49 @@ pub(super) fn item_method(class: &str, name: &str) -> Option<Imp> {
         }
     }
     Some(match name {
+        // InventoryItem.getBlood, getDirt, setBlood, setDirt: the visual's; nothing without one
+        "getBlood" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let part = part_arg(cf, 1)?;
+            let v = read_item(&item_arg(cf, 0)?, |i| {
+                Ok(i.visual
+                    .as_ref()
+                    .map_or(0.0, |v| part_byte(v.blood.as_ref(), part)))
+            })?;
+            ret_float(cf, v)
+        },
+        "getDirt" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let part = part_arg(cf, 1)?;
+            let v = read_item(&item_arg(cf, 0)?, |i| {
+                Ok(i.visual
+                    .as_ref()
+                    .map_or(0.0, |v| part_byte(v.dirt.as_ref(), part)))
+            })?;
+            ret_float(cf, v)
+        },
+        "setBlood" => |_, _, cf, n| {
+            want_args(n, true, 2)?;
+            let part = part_arg(cf, 1)?;
+            let v = super::exposed_methods::float_arg(cf, 2)?;
+            ops::write(&item_arg(cf, 0)?, |i| {
+                if let Some(visual) = &mut i.visual {
+                    set_part_byte(&mut visual.blood, part, v);
+                }
+            })?;
+            Ok(0)
+        },
+        "setDirt" => |_, _, cf, n| {
+            want_args(n, true, 2)?;
+            let part = part_arg(cf, 1)?;
+            let v = super::exposed_methods::float_arg(cf, 2)?;
+            ops::write(&item_arg(cf, 0)?, |i| {
+                if let Some(visual) = &mut i.visual {
+                    set_part_byte(&mut visual.dirt, part, v);
+                }
+            })?;
+            Ok(0)
+        },
         // InventoryItem.getVisual: null without a ClothingItem asset
         "getVisual" => |_, _, cf, n| {
             want_args(n, true, 0)?;
@@ -308,11 +351,7 @@ pub(super) fn item_method(class: &str, name: &str) -> Option<Imp> {
 /// zombie.inventory.InventoryItem.getClothingItem: the script's asset. NOT PORTED: the asset of an alternate model
 /// name (LeftHand, RightHand, WithoutDrainable)
 fn clothing_item(s: &Rc<JavaStatics>, cf: &FrameRef, u: &Value) -> Ret {
-    let full_type = read_item(u, |i| {
-        Ok(i.visual
-            .is_some()
-            .then(|| i.full_type.clone()))
-    })?;
+    let full_type = read_item(u, |i| Ok(i.visual.is_some().then(|| i.full_type.clone())))?;
     let Some(full_type) = full_type else {
         return ret(cf, Object::Nil);
     };
@@ -353,14 +392,15 @@ fn clothing_method(name: &str) -> Option<Imp> {
         // Clothing.getCoveredParts: BloodClothingType.getCoveredParts(the script's BloodLocation)
         "getCoveredParts" => |s, _, cf, n| {
             want_args(n, true, 0)?;
-            let parts = with_script_and_all(s, &item_arg(cf, 0)?, |_, script, _| {
-                blood_parts(script)
-            })??;
+            let parts =
+                with_script_and_all(s, &item_arg(cf, 0)?, |_, script, _| blood_parts(script))??;
             let parts = parts.unwrap_or_default();
             let of = |p: &usize| s.field(BLOOD_PART, BLOOD_PARTS[*p]);
             ret(cf, list_result(parts.iter().map(of).collect()))
         },
-        "getScratchDefense" => garment!(ret_float, |i, script| defence(i, script, "scratchdefense")),
+        "getScratchDefense" => {
+            garment!(ret_float, |i, script| defence(i, script, "scratchdefense"))
+        }
         "getBiteDefense" => garment!(ret_float, |i, script| defence(i, script, "bitedefense")),
         "getBulletDefense" => garment!(ret_float, |i, script| defence(i, script, "bulletdefense")),
         "getCombatSpeedModifier" => garment!(ret_float, |_, script| script_float(
@@ -428,9 +468,7 @@ fn clothing_method(name: &str) -> Option<Imp> {
             let u = item_arg(cf, 0)?;
             let (chr, part, fabric) = (character_arg(cf, 1)?, part_arg(cf, 2)?, item_arg(cf, 3)?);
             let kind = with_script_and_all(s, &fabric, |_, i, _| {
-                FABRICS
-                    .iter()
-                    .position(|f| Some(f.1) == fabric_type(i))
+                FABRICS.iter().position(|f| Some(f.1) == fabric_type(i))
             })?;
             let (condition, loss, open) = with_script_and_all(s, &u, |i, script, _| {
                 Ok::<_, Fail>((
@@ -511,6 +549,35 @@ fn clothing_method(name: &str) -> Option<Imp> {
             ops::write(&item_arg(cf, 1)?, |i| {
                 if let ItemKind::Clothing(c, _) = &mut i.kind {
                     c.patches = patches;
+                }
+            })?;
+            Ok(0)
+        },
+        // Clothing.setFilterType. NOT PORTED: the improvised mask's icon
+        "setFilterType" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = super::exposed_methods::string_arg(cf, 1)?.ok_or_else(npe)?;
+            ops::write(&item_arg(cf, 0)?, |i| {
+                ops::set_mod_data(
+                    i,
+                    LuaValue::String("filterType".into()),
+                    LuaValue::String(v),
+                );
+            })?;
+            Ok(0)
+        },
+        // Clothing.getWetness, setWetness: `PZMath.clamp(percent, 0.0F, 100.0F)`
+        "getWetness" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = read_item(&item_arg(cf, 0)?, |i| Ok(clothing(i)?.wetness))?;
+            ret_float(cf, v)
+        },
+        "setWetness" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = super::exposed_methods::float_arg(cf, 1)?;
+            ops::write(&item_arg(cf, 0)?, |i| {
+                if let ItemKind::Clothing(c, _) = &mut i.kind {
+                    c.wetness = v.clamp(0.0, 100.0);
                 }
             })?;
             Ok(0)
@@ -676,6 +743,12 @@ fn patch_method(name: &str) -> Option<Imp> {
         },
         _ => return None,
     })
+}
+
+/// ItemVisual.setBlood / setDirt: `(byte)(Math.max(0, Math.min(1, amount)) * 255)`, the array made on first use
+fn set_part_byte(bytes: &mut Option<[i8; 18]>, part: usize, amount: f32) {
+    let all = bytes.get_or_insert([0; 18]);
+    all[part] = (amount.clamp(0.0, 1.0) * 255.0) as u8 as i8;
 }
 
 fn visual_method(name: &str) -> Option<Imp> {

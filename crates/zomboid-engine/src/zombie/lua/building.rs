@@ -6,6 +6,7 @@
 //! `WorldRequest`, by the names of its sprites (each side numbers its sprites itself).
 //! NOT PORTED: the props (`isProp`), the previous stage's removal when it is a multi-tile object, sheet ropes, regions.
 //! PLACEHOLDER: the ghost tile is drawn over the world, never behind a wall, and a sprite with a 3D model as its picture.
+use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -254,6 +255,30 @@ fn tell(s: &JavaStatics, o: &MapObjectObject) -> Result<(), Fail> {
     Ok(())
 }
 
+/// `new IsoClothingWasher(cell, square, sprite)` and the dryer's and the combination's
+fn machine_new(class: &str) -> Imp {
+    fn make(s: &Rc<JavaStatics>, cf: &FrameRef, class: &'static str) -> Ret {
+        let q = square_arg(cf, 1)?;
+        let r = super::exposed_sprites::sprite_ref(&cf.get(2))?;
+        let name = with_sprites(s, |t| Ok(t.sprites.sprite(r).name.clone()))?.ok_or_else(npe)?;
+        let o = new_object(s, &q, class, &name, None, false, None)?;
+        ret(cf, Object::Userdata(o))
+    }
+    macro_rules! of {
+        ($class:literal) => {
+            |s, _, cf, n| {
+                want_args(n, false, 3)?;
+                make(s, cf, $class)
+            }
+        };
+    }
+    match class {
+        "zombie.iso.objects.IsoClothingWasher" => of!("zombie.iso.objects.IsoClothingWasher"),
+        "zombie.iso.objects.IsoClothingDryer" => of!("zombie.iso.objects.IsoClothingDryer"),
+        _ => of!("zombie.iso.objects.IsoCombinationWasherDryer"),
+    }
+}
+
 pub(super) fn thumpable(o: &mut IsoObject) -> Result<&mut IsoThumpable, Fail> {
     match &mut o.kind {
         ObjectKind::IsoThumpable(t) => Ok(t),
@@ -286,6 +311,12 @@ pub(super) fn new_object(
                 north,
                 ..IsoThumpable::default()
             }))
+        } else if class.ends_with("IsoClothingWasher") {
+            ObjectKind::IsoClothingWasher
+        } else if class.ends_with("IsoClothingDryer") {
+            ObjectKind::IsoClothingDryer
+        } else if class.ends_with("IsoCombinationWasherDryer") {
+            ObjectKind::IsoCombinationWasherDryer
         } else {
             ObjectKind::IsoObject
         };
@@ -645,6 +676,12 @@ pub(super) fn static_method(class: &str, name: &str) -> Option<Imp> {
             };
             ret(cf, Object::Userdata(o))
         },
+        (
+            class @ ("zombie.iso.objects.IsoClothingWasher"
+            | "zombie.iso.objects.IsoClothingDryer"
+            | "zombie.iso.objects.IsoCombinationWasherDryer"),
+            "new",
+        ) => return Some(machine_new(class)),
         (SQUARE, "new") => |s, _, cf, n| {
             want_args(n, false, 5)?;
             let (x, y, z) = (int_arg(cf, 2)?, int_arg(cf, 3)?, int_arg(cf, 4)?);

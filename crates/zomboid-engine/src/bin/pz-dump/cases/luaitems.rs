@@ -167,7 +167,13 @@ fn luaitems(
     }
     if matches!(
         case,
-        "luatreatment" | "luacraft" | "luabuild" | "luaitemfields" | "luabreak" | "luameal" | "luafood"
+        "luatreatment"
+            | "luacraft"
+            | "luabuild"
+            | "luaitemfields"
+            | "luabreak"
+            | "luameal"
+            | "luafood"
     ) {
         let f = Object::Function(Rc::new(Global("reseed", s.lm.statics.clone())));
         KahluaTableImpl::rawset(&s.lm.env, Object::str("reseed"), f);
@@ -188,13 +194,44 @@ fn luaitems(
             KahluaTableImpl::rawset(&s.lm.env, Object::str(name), f);
         }
     }
+    if case == "luaticks" {
+        return run_ticks(&mut s, script);
+    }
     run_script(&mut s, script)
+}
+
+/// The script, then the world's frames until it sets `luaticksDone` (its `Events.OnTick` does the steps, as it does in
+/// the original's window); what the frames could not do is told at the end.
+fn run_ticks(s: &mut MenuSession, script: &Path) -> Result<String, String> {
+    enter_world(s)?;
+    let text = std::fs::read_to_string(script).map_err(|e| e.to_string())?;
+    let result = s.run_lua(&text);
+    let mut frames = 0;
+    while result.is_ok() && frames < 20000 {
+        let done = KahluaTableImpl::rawget(&s.lm.env, &Object::str("luaticksDone"));
+        if matches!(done, Ok(Object::Boolean(true))) {
+            break;
+        }
+        s.frame(false)?;
+        // the world scene takes the clock each frame, which runs what goes with it (the toxic air and a mask)
+        s.world_time();
+        frames += 1;
+    }
+    let mut out = output(s, result)?;
+    for e in &s.ingame_errors {
+        out.push_str(&format!("INGAME {e}\n"));
+    }
+    Ok(out)
 }
 
 /// What the script emitted, then its failure.
 pub fn run_script(s: &mut MenuSession, script: &Path) -> Result<String, String> {
     let script = std::fs::read_to_string(script).map_err(|e| e.to_string())?;
     let result = s.run_lua(&script);
+    output(s, result)
+}
+
+fn output(s: &mut MenuSession, result: Result<(), String>) -> Result<String, String> {
     let table = KahluaTableImpl::rawget(&s.lm.env, &Object::str("luaitemsOut"));
     let Ok(Object::Table(t)) = table else {
         return Err("no output table".into());
@@ -223,6 +260,7 @@ pub fn route(a: &[String]) -> Option<Result<String, String>> {
                     | "luameal"
                     | "luafood"
                     | "luamenu"
+                    | "luaticks"
                     | "luabody"
                     | "luatreatment"
                     | "luacraft"
