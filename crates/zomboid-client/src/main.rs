@@ -5997,6 +5997,7 @@ impl ApplicationHandler for App {
                             zomboid_engine::zombie::lua::session_player::SimulatedPlayerState {
                                 pressed_movement,
                                 walk: p.lua_walk,
+                                aiming_delay: p.aiming_delay(),
                                 ..zomboid_engine::zombie::lua::session_player::SimulatedPlayerState::of(
                                     &p.controller.player,
                                 )

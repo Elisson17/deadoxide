@@ -255,6 +255,10 @@ impl DesktopPlayer {
                 self.controller.player.sneaking = *v;
                 Ok(false)
             }
+            WorldRequest::AimingDelay(v) => {
+                self.set_aiming_delay(*v);
+                Ok(false)
+            }
             WorldRequest::NullifyAiming => {
                 let p = &mut self.controller.player;
                 p.force_aim = false;

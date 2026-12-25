@@ -56,6 +56,15 @@ fn script_int(script: &Item, key: &str) -> i32 {
 }
 
 impl DesktopPlayer {
+    /// IsoGameCharacter.aimingDelay, as the session reads and sets it
+    pub fn aiming_delay(&self) -> f32 {
+        self.firearm.aiming_delay
+    }
+
+    pub(super) fn set_aiming_delay(&mut self, v: f32) {
+        self.firearm.aiming_delay = v;
+    }
+
     /// Explicit test/demo supplies only actual script-created items.
     pub fn seed_firearm_demo(
         &mut self,

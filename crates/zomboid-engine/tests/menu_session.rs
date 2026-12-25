@@ -1883,6 +1883,7 @@ fn simulated(s: &MenuSession) -> zomboid_engine::zombie::lua::session_player::Si
         forward: (0.0, 1.0),
         asleep: c.asleep,
         max_weight: 12,
+        aiming_delay: 0.0,
         sneaking: c.sneaking,
         player_moving: true,
         running: true,
