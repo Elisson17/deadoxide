@@ -294,6 +294,12 @@ pub enum ClassSave {
     /// zombie.iso.objects.IsoFire
     Fire(Box<super::iso_fire::IsoFire>),
     Trap(Box<TrapSave>),
+    /// zombie.iso.objects.IsoFeedingTrough
+    FeedingTrough(super::objects::animal_objects::FeedingTroughSave),
+    /// zombie.iso.objects.IsoHutch
+    Hutch(super::objects::animal_objects::HutchSave),
+    /// zombie.iso.objects.IsoAnimalTrack
+    AnimalTrack(Box<super::objects::animal_objects::AnimalTrackSave>),
     /// ClothingWasherLogic
     Washer {
         activated: bool,
@@ -669,6 +675,10 @@ impl IsoObject {
             28 => ObjectKind::IsoTree(IsoTree::default()),
             29 => ObjectKind::IsoLightSwitch,
             34 => ObjectKind::IsoCombinationWasherDryer,
+            37 => ObjectKind::IsoFeedingTrough,
+            38 => ObjectKind::IsoHutch,
+            39 => ObjectKind::IsoAnimalTrack,
+            40 => ObjectKind::IsoButcherHook,
             41 => ObjectKind::IsoWindowFrame { north: false },
             0 | 25 | 42.. | i8::MIN..=-1 => ObjectKind::IsoObject,
             _ => {
@@ -1201,6 +1211,26 @@ impl IsoObject {
                 last_hour: b.get_int()?,
             }),
             ObjectKind::IsoTrap => ClassSave::Trap(Box::new(load_trap(b, world_version, ctx)?)),
+            // zombie.iso.objects.IsoFeedingTrough.load: a slave has no container
+            ObjectKind::IsoFeedingTrough => {
+                let v = super::objects::animal_objects::FeedingTroughSave::load(b)?;
+                if v.is_slave() {
+                    s.containers.clear();
+                }
+                ClassSave::FeedingTrough(v)
+            }
+            // zombie.iso.objects.IsoHutch.load
+            ObjectKind::IsoHutch => {
+                let v = super::objects::animal_objects::HutchSave::load(b, world_version)?;
+                if let Some(m) = v.master.as_deref() {
+                    self.sprite = Some(ctx.sprites.get_sprite(&m.sprite_name));
+                }
+                ClassSave::Hutch(v)
+            }
+            // zombie.iso.objects.IsoAnimalTrack.load
+            ObjectKind::IsoAnimalTrack => ClassSave::AnimalTrack(Box::new(
+                super::objects::animal_objects::AnimalTrackSave::load(b)?,
+            )),
             // zombie.iso.objects.IsoClothingWasher.load -> ClothingWasherLogic.load
             ObjectKind::IsoClothingWasher => ClassSave::Washer {
                 activated: b.get()? != 0,
@@ -1242,6 +1272,7 @@ impl IsoObject {
             ObjectKind::IsoObject
             | ObjectKind::IsoJukebox
             | ObjectKind::IsoBrokenGlass
+            | ObjectKind::IsoButcherHook
             | ObjectKind::IsoWorldInventoryObject => ClassSave::None,
         };
         Ok(())

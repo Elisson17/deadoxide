@@ -887,6 +887,57 @@ impl IsoAnimal {
     }
 }
 
+/// Reads over the bytes zombie.characters.animals.IsoAnimal.save wrote for an animal that lays eggs and has no wool (the
+/// one of a nest box), whose definition alone would tell which of the two fields are there.
+pub fn skip_saved_layer(input: &mut ByteBuffer, world_version: i32) -> Result<(), String> {
+    // the zone id, x, y, z and dir
+    input.get_bytes(16 + 12 + 4)?;
+    Stats::load(input)?;
+    for _ in 0..3 {
+        read_string(input)?;
+    }
+    KahluaTable::load(input, world_version)?;
+    // itemId, female, animalId
+    input.get_bytes(4 + 1 + 4)?;
+    for _ in 0..input.get_int()? {
+        AnimalGene::load(input)?;
+    }
+    if input.get()? != 0 {
+        input.get_bytes(8)?;
+    }
+    // age, hoursSurvived, timeSinceLastUpdate, size, attachBackToMother
+    input.get_bytes(4 + 8 + 8 + 4 + 4)?;
+    if input.get()? != 0 {
+        input.get_bytes(4)?;
+    }
+    if input.get()? != 0 {
+        input.get_bytes(4)?;
+    }
+    // canHaveMilk, milkQty, maxMilkActual, milkRemoved, preferredHutchPosition; fertilizedTime, fertilized; eggsToday;
+    // stressLevel
+    input.get_bytes(1 + 4 + 4 + 4 + 1 + 4 + 1 + 4 + 4)?;
+    for _ in 0..input.get_int()? {
+        input.get_bytes(6)?;
+    }
+    // weight, lastPregnancyTime, lastMilkTimer, lastImpregnateTime, health, virtualId
+    input.get_bytes(4 + 8 + 8 + 4 + 4 + 8)?;
+    read_string(input)?;
+    input.get_int()?;
+    if input.get()? != 0 {
+        input.get_bytes(12)?;
+    }
+    if world_version >= 236 {
+        input.get_float()?;
+    }
+    if world_version >= 245 {
+        input.get()?;
+    }
+    if world_version >= 247 {
+        input.get_short()?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;

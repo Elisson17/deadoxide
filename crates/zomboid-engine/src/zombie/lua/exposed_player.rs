@@ -423,6 +423,8 @@ impl GridSquareObject {
             .map(|(index, c)| {
                 let fq = if c == "IsoObject" {
                     "zombie.iso.IsoObject".to_string()
+                } else if c == "IsoButcherHook" {
+                    "zombie.iso.IsoButcherHook".to_string()
                 } else {
                     format!("zombie.iso.objects.{c}")
                 };
@@ -2061,6 +2063,10 @@ fn object_name(k: &ObjectKind) -> &'static str {
         ObjectKind::IsoWorldInventoryObject => "WorldInventoryItem",
         ObjectKind::IsoBrokenGlass => "IsoBrokenGlass",
         ObjectKind::IsoFire => "Fire",
+        ObjectKind::IsoFeedingTrough => "FeedingTrough",
+        ObjectKind::IsoHutch => "IsoHutch",
+        ObjectKind::IsoAnimalTrack => "IsoAnimalTrack",
+        ObjectKind::IsoButcherHook => "ButcherHook",
         ObjectKind::IsoTrap => "IsoTrap",
     }
 }

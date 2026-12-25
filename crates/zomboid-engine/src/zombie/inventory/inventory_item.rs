@@ -186,6 +186,9 @@ pub enum ItemKind {
     Moveable(MoveableSave),
     Radio(MoveableSave, RadioSave),
     Weapon(Box<HandWeaponSave>),
+    /// zombie.inventory.types.AnimalInventoryItem: the bytes of its `IsoAnimal.save(output, net, false)`. The live
+    /// animals own the animal itself while the session has it.
+    Animal(Vec<u8>),
 }
 
 /// zombie.inventory.InventoryItem, the state `load` reads or resets.
@@ -296,6 +299,8 @@ impl ItemKind {
                 r.save(w);
             }
             ItemKind::Weapon(h) => h.save(w)?,
+            // zombie.inventory.types.AnimalInventoryItem.save
+            ItemKind::Animal(a) => w.put_bytes(a),
         }
         Ok(())
     }
@@ -645,7 +650,14 @@ impl InventoryItem {
             Some(t) => {
                 let mut it = InventoryItem::new(registry_id, save_type, t);
                 match it.load(b, world_version, factory) {
-                    Ok(()) => Some(it),
+                    Ok(()) => {
+                        // zombie.inventory.types.AnimalInventoryItem.load: read when the live animals take it
+                        if let ItemKind::Animal(a) = &mut it.kind {
+                            let left = end.saturating_sub(b.position());
+                            *a = b.get_bytes(left)?.to_vec();
+                        }
+                        Some(it)
+                    }
                     Err(e) if is_not_ported(&e) => return Err(e),
                     // ExceptionLogger.logException; item = null
                     Err(_) => None,
@@ -678,7 +690,6 @@ impl InventoryItem {
         factory: &dyn ItemFactory,
     ) -> Result<(), String> {
         match self.item_type {
-            ItemType::Animal => return Err(not_ported("AnimalInventoryItem.load")),
             ItemType::KeyRing => {
                 return Err(not_ported("Item.InstanceItem for KeyRing (no class)"))
             }
@@ -718,7 +729,9 @@ impl InventoryItem {
             ItemType::Weapon => {
                 ItemKind::Weapon(Box::new(HandWeaponSave::load(b, world_version, factory)?))
             }
-            ItemType::Animal | ItemType::KeyRing => ItemKind::Plain,
+            // the rest of the item, which `load_item` cuts at its length
+            ItemType::Animal => ItemKind::Animal(Vec::new()),
+            ItemType::KeyRing => ItemKind::Plain,
         };
         // Moveable.load: ReadFromWorldSprite (Radio's own leaves the weight)
         if let ItemKind::Moveable(m) = &self.kind {
