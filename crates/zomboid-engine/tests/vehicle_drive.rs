@@ -144,7 +144,8 @@ fn a_car_is_entered_started_and_driven() {
         (((at[0] / 8.0) as i32, (at[1] / 8.0) as i32), vec![car])
     };
     let car = spawn("Base.CarNormal", [x + 3.0, y, 0.0]);
-    let police = spawn("Base.CarLightsMuldraughPolice", [x + 3.0, y + 16.0, 0.0]);
+    // behind the car, which drives towards +y: ahead of it, it is rammed within the 3 s of the throttle below
+    let police = spawn("Base.CarLightsMuldraughPolice", [x + 3.0, y - 16.0, 0.0]);
 
     let chunks: Vec<_> = (0..13 * 13)
         .map(|i| (window[0] + i % 13, window[1] + i / 13))
