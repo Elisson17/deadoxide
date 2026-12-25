@@ -89,9 +89,7 @@ impl VehicleEngine {
 
 /// zombie.core.random.Rand.AdjustForFramerate
 pub fn adjust_for_framerate(cx: &Cx, chance: i32) -> i32 {
-    let _ = cx;
-    // PerformanceSettings.getLockFPS below 30 is the only other case: this port draws at 60
-    (chance as f32 * 2.0) as i32
+    (chance as f32 * (cx.lock_fps() as f32 / 30.0)) as i32
 }
 
 impl VehicleObject {
@@ -515,12 +513,15 @@ impl VehicleObject {
     }
     fn set_alarm_lights(&self, cx: &Cx, on: bool) {
         self.alarm_lights_on.set(on);
-        self.set_headlights_on(cx, on);
+        self.set_headlights_on(cx, on, true);
     }
     /// zombie.vehicles.BaseVehicle.setHeadlightsOn
-    pub fn set_headlights_on(&self, cx: &Cx, on: bool) {
+    pub fn set_headlights_on(&self, cx: &Cx, on: bool, sound: bool) {
         if self.headlights_on.get() != on {
             self.headlights_on.set(on);
+            if !sound {
+                return;
+            }
             self.play_sound(
                 cx,
                 if on {

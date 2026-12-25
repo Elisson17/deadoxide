@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use super::engine::{EngineState, Reason};
 use super::geometry::Quad;
 use super::part::{Item, VehiclePartObject};
 use super::script_object::{PieceAt, ScriptObject, ScriptPiece};
@@ -262,6 +263,11 @@ impl VehicleObject {
             }
         }
         self.poly.set(None);
+        // VehicleEngine.scriptReloaded
+        if self.is_engine_running() {
+            self.engine_do_shutting_down(cx, Reason::ScriptReloaded)?;
+            self.engine_do(cx, EngineState::Idle, Some(Reason::ScriptReloaded))?;
+        }
         Ok(())
     }
     /// The `isInArea(String, Vector3f)` overload: an area 0.01 larger
@@ -693,8 +699,12 @@ fn method(name: &str) -> Option<Imp> {
                 Ok(0)
             })
         }
-        "isEnterBlocked" | "isEnterBlocked2" => m!(2, |v, cx, cf| {
+        "isEnterBlocked" => m!(2, |v, cx, cf| {
             let blocked = v.is_exit_blocked(cx, int_arg(cf, 2)?, false)?;
+            ret_bool(cf, blocked)
+        }),
+        "isEnterBlocked2" => m!(2, |v, cx, cf| {
+            let blocked = v.is_exit_blocked(cx, int_arg(cf, 2)?, true)?;
             ret_bool(cf, blocked)
         }),
         "isExitBlocked" => m!(1..2, |v, cx, cf, n| {
@@ -1014,8 +1024,8 @@ fn method(name: &str) -> Option<Imp> {
             Ok(0)
         }),
         "setPhysicsActive" => m!(1..2, |v, cx, cf, n| {
-            let _ = n;
-            v.set_physics_active(cx, bool_arg(cf, 1)?);
+            let set_static = n == 1 || bool_arg(cf, 2)?;
+            v.set_physics_active_static(cx, bool_arg(cf, 1)?, set_static);
             Ok(0)
         }),
         "crash" => m!(2, |v, cx, cf| {
@@ -1042,8 +1052,8 @@ fn method(name: &str) -> Option<Imp> {
         // ---- lights, alarm and sounds ----
         "getHeadlightsOn" => get!(ret_bool, headlights_on),
         "setHeadlightsOn" => m!(1..2, |v, cx, cf, n| {
-            let _ = n;
-            v.set_headlights_on(cx, bool_arg(cf, 1)?);
+            let sound = n == 1 || bool_arg(cf, 2)?;
+            v.set_headlights_on(cx, bool_arg(cf, 1)?, sound);
             Ok(0)
         }),
         "getHeadlightCanEmmitLight" => m!(0, |v, cx, cf| {
@@ -1161,7 +1171,7 @@ fn method(name: &str) -> Option<Imp> {
             Ok(0)
         }),
         "stopAttachingTrailer" => m!(0, |v, cx, cf| {
-            v.begin_attach_trailer_ms.set(-1);
+            v.begin_attach_trailer_ms.set(0);
             Ok(0)
         }),
         _ => return None,

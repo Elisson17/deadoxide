@@ -8,15 +8,19 @@ use super::{BulletCall, Cx};
 use crate::se::krka::kahlua::vm::object::{Object, Userdata};
 use crate::zombie::characters::body_damage::body_damage::BodyDamage;
 use crate::zombie::characters::body_damage::body_part_type::BODY_PART_TYPES;
+use crate::zombie::core::math::pz_math;
+use crate::zombie::inventory::inventory_item::{InventoryItem, ItemKind};
+use crate::zombie::inventory::item_picker_roll::{script_actual_weight, script_float, script_str};
 use crate::zombie::lua::container_items::with_script_and_all;
 use crate::zombie::lua::exposed_doors::as_player;
 use crate::zombie::lua::exposed_methods::npe;
 use crate::zombie::lua::exposed_player::{
-    actual_weight, capacity_weight, contents_weight, has_trait, IsoPlayerObject,
+    actual_weight, capacity_weight, has_trait, script_of, IsoPlayerObject,
 };
 use crate::zombie::lua::exposer::Fail;
 use crate::zombie::lua::item_place::not_ported;
 use crate::zombie::lua::timed_action::play_sound;
+use crate::zombie::scripting::script_manager::ScriptManager;
 
 /// The loot of a new vehicle, for the host whose loot tables fill it (`BaseVehicle.randomizeContainers`).
 pub struct LootRequest {
@@ -44,6 +48,32 @@ impl LootRequest {
     }
 }
 
+/// zombie.inventory.InventoryItem.getWeight, with the overrides of Clothing, Food and HandWeapon
+pub(super) fn get_weight(scripts: &ScriptManager, item: &InventoryItem) -> Result<f32, String> {
+    let script = script_of(scripts, item)?;
+    match &item.kind {
+        ItemKind::Weapon(_) => return actual_weight(scripts, item),
+        ItemKind::Food(_) if script_str(script, "replaceOnUse").is_some() => {
+            return actual_weight(scripts, item)
+        }
+        ItemKind::Clothing(c, _) => {
+            let weight = actual_weight(scripts, item)?;
+            let mut wet = script_float(script, "weightWet");
+            if wet <= 0.0 {
+                wet = weight * 1.25;
+            }
+            return Ok(pz_math::lerp(weight, wet, c.wetness / 100.0));
+        }
+        _ => {}
+    }
+    // `weight`: Item.InstanceItem gives it the script's actual weight (1 to a Moveable), a custom weight sets both
+    let own = match item.kind {
+        ItemKind::Moveable(_) => 1.0,
+        _ => script_actual_weight(script),
+    };
+    Ok(item.custom_weight.unwrap_or(own).max(0.0))
+}
+
 /// The character's `bodyDamage`
 fn on_body<R>(p: &IsoPlayerObject, f: impl FnOnce(&mut BodyDamage) -> R) -> R {
     f(&mut p.player.borrow_mut().character.body_damage)
@@ -68,10 +98,7 @@ impl VehicleObject {
                 plus += capacity_weight(cx.s, &c)?;
             }
             if let Some(item) = part.get_inventory_item() {
-                // InventoryItem.getWeight: the actual weight and the contents
-                let w = with_script_and_all(cx.s, &item, |i, _, all| {
-                    Ok::<f32, String>(actual_weight(all, i)? + contents_weight(all, i)?)
-                })?;
+                let w = with_script_and_all(cx.s, &item, |i, _, all| get_weight(all, i))?;
                 plus += w.map_err(|e| not_ported(&e))?;
             }
         }

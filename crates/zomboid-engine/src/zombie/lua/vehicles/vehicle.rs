@@ -882,7 +882,7 @@ impl VehicleObject {
         let weight =
             crate::zombie::lua::exposed_player::container_contents_weight(scripts, &c.c.borrow())
                 .map_err(|e| crate::zombie::lua::item_place::not_ported(&e))?;
-        let capacity = c.c.borrow().capacity as f32;
+        let capacity = part.map_or(0, |p| p.item_container_capacity()) as f32;
         Ok(weight * 4.0 > capacity)
     }
     pub fn is_seat_occupied(&self, cx: &mut Cx, seat: i32) -> Result<bool, Fail> {
@@ -1106,13 +1106,17 @@ impl VehicleObject {
             rotation: self.saved_rot.get().to_array(),
             script: script.get_full_name(),
         });
-        self.is_active.set(true);
-        self.is_static.set(false);
-        self.physics_enable.set(true);
+        let (w, id) = (cx.world(), self.vehicle_id.get());
+        w.call(BulletCall::SetStatic(id, self.is_static.get()));
+        w.call(BulletCall::SetActive(id, self.is_active.get()));
     }
 
-    /// zombie.vehicles.BaseVehicle.setPhysicsActive(boolean, true)
-    pub fn set_physics_active(&self, cx: &Cx, mut active: bool) {
+    /// zombie.vehicles.BaseVehicle.setPhysicsActive(boolean)
+    pub fn set_physics_active(&self, cx: &Cx, active: bool) {
+        self.set_physics_active_static(cx, active, true);
+    }
+    /// zombie.vehicles.BaseVehicle.setPhysicsActive(boolean, boolean)
+    pub fn set_physics_active_static(&self, cx: &Cx, mut active: bool, set_static: bool) {
         self.desire_physics_active.set(active);
         if self.no_chunks_around.get() {
             active = false;
@@ -1122,7 +1126,7 @@ impl VehicleObject {
         }
         self.physics_enable.set(active);
         let (w, id) = (cx.world(), self.vehicle_id.get());
-        if self.is_static.get() == active {
+        if set_static && self.is_static.get() == active {
             w.call(BulletCall::SetStatic(id, !active));
             self.is_static.set(!active);
         }

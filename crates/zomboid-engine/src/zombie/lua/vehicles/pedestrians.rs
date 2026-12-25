@@ -101,7 +101,7 @@ fn distance_sq_to_body([x, y]: [f32; 2], angle: f32, px: f32, py: f32) -> f32 {
 
 impl VehicleObject {
     /// zombie.vehicles.BaseVehicle.shouldCollideWithCharacters
-    fn should_collide_with_characters(&self) -> bool {
+    pub(super) fn should_collide_with_characters(&self) -> bool {
         let by = self.towed_by.borrow().upgrade();
         if let Some(by) = by.filter(|b| !std::ptr::eq(&**b, self)) {
             return by.should_collide_with_characters();

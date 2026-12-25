@@ -180,8 +180,11 @@ fn a_car_is_entered_started_and_driven() {
         step(&mut host, &mut s, VehicleFrame::default(), none);
     }
     assert!(host.has_physics(), "{:?}", world.log.borrow());
+    let parked = world.vehicles.borrow()[0].clone();
     for _ in 0..60 {
         step(&mut host, &mut s, VehicleFrame::default(), none);
+        // BaseVehicle.setPhysicsActive: a new vehicle has 3 seconds to settle
+        assert!(parked.physics_enable.get() && !parked.is_static.get());
     }
 
     // the Lua's own view of it, then the seat and the engine

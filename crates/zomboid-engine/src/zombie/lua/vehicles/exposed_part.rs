@@ -216,7 +216,14 @@ pub fn part_method(name: &str) -> Option<Imp> {
         "getDoor" => m!(0, |v, cx, cf| ret(cf, v.piece(PartPiece::Door))),
         "getWindow" => m!(0, |v, cx, cf| ret(cf, v.piece(PartPiece::Window))),
         "getLight" => m!(0, |v, cx, cf| ret(cf, v.piece(PartPiece::Light))),
-        "findWindow" | "getChildWindow" => m!(0, |v, cx, cf| ret_opt(cf, v.get_child_window())),
+        "getChildWindow" => m!(0, |v, cx, cf| ret_opt(cf, v.get_child_window())),
+        "findWindow" => m!(0, |v, cx, cf| {
+            let child = v.get_child_window();
+            ret(
+                cf,
+                child.map_or(Object::Nil, |c| c.piece(PartPiece::Window)),
+            )
+        }),
         "createSpotLight" => m!(6, |v, cx, cf| {
             let f = |i| float_arg(cf, i);
             v.create_spot_light([f(1)?, f(2)?], f(3)?, f(4)?, f(5)?, int_arg(cf, 6)?);

@@ -10,6 +10,7 @@ use crate::org::joml::vector3f::Vector3f;
 use crate::zombie::core::math::pz_math;
 use crate::zombie::iso::vector2::Vector2;
 use crate::zombie::lua::exposed_doors::as_player;
+use crate::zombie::lua::exposed_game_time::set_current_game_speed;
 use crate::zombie::lua::exposed_player::has_trait;
 use crate::zombie::lua::exposer::Fail;
 use crate::zombie::scripting::objects::vehicle_script::VehicleScript;
@@ -269,7 +270,8 @@ impl VehicleObject {
         // ControlState: Braking, Forward, Reverse, NoControl
         let (gas, gas_r, brake) = (c.is_gas.get(), c.is_gas_r.get(), c.is_break.get());
         if brake || gas != gas_r {
-            cx.world().normal_speed.set(true);
+            // UIManager.speedControls.SetCurrentGameSpeed(1)
+            set_current_game_speed(cx.s, 1);
         }
         if brake {
             self.update_back_signal();

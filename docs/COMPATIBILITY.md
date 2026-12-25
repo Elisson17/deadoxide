@@ -4734,7 +4734,7 @@ the loot window; `CarController`, `EngineRPM`, tyres, brakes, battery, fuel, lig
 the mechanics window's Lua; `BaseVehicle.save` and the rows of `vehicles.db`. A vehicle collides with walls and vehicles (the library), objects, trees
 and fences (`object_hits.rs`), zombies and corpses (`pedestrians.rs`, `iso_zombie_vehicle.rs`); characters and zombies on foot go around it.
 
-None of it has been compared with the played game, and no test or client has run with it. Differences written on purpose:
+None of it has been compared with the played game, and no test or client has run with it (everything compiles, tests included). Differences written on purpose:
 
 - A zombie hit by a vehicle falls with an animation, not as a ragdoll. A zombie's hit is applied in its next update.
 - Fences that bend (`BentFences`, the chain-link ones) stay standing; only those of `BrokenFences` break.
@@ -4743,6 +4743,8 @@ None of it has been compared with the played game, and no test or client has run
 - The way around a vehicle is a search over squares, not `PolygonalMap2`'s visibility graph. Zombies run `CollideWithObstacles` only near a vehicle.
 - Sounds (`sounds.rs`): the vehicle's own emitter, the loops of `VehicleSounds` and the hits on characters and bodies. The road material never tells of
   snow or puddles. The dashboard radio is silent, and so are the music's intensity events.
+- Headlights and the lightbar glow on the vehicle's model only: they do not light the road. The port's lighting has no torches yet
+  (`0x180007c40` of the lighting library), and `BaseVehicle`'s four siren lamps (`addLamppost`) are not in the cell.
 - A fuel pump that is empty takes the draws of its "out of gas" sign, but the sign is not put on the ground; a pump fed by a generator is not told.
 - `VirtualVehicleManager`, animals in trailers, sky reflections and part animations are not ported; a car does not trample crops
   (`checkForIntersectingCrops`) and trees do not shudder.
