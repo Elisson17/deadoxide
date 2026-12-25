@@ -52,6 +52,7 @@ fn save(s: &mut MenuSession, label: &str, out: &mut String) -> Result<(), String
 
 fn gamesave(root: &Path, scratch: &str, from: &Path, script: &Path) -> Result<String, String> {
     let mut s = session(root, scratch, from)?;
+    s.take_meta_grid();
     let mut out = String::from("== save\n");
     // the tables as the file has them, before the Lua's OnInitGlobalModData handlers
     let data = std::fs::read(from.join("global_mod_data.bin")).ok();

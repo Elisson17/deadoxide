@@ -1952,7 +1952,7 @@ mod tests {
         let mut b = ByteBufferWriter::new();
         w.save_item_with_size(k, &mut b).unwrap();
         let restored = w
-            .load_item(&mut ByteBuffer::wrap(b.bytes()), 249)
+            .load_item(&mut ByteBuffer::wrap(b.bytes()), 253)
             .unwrap()
             .unwrap();
         check(&w,restored,"0449ff0000045740260020010000000100000a637573746f6d4e616d650000034b6579000000000200000014000108000307ffffffff050000205f0600002d8c0000000f000901010009426173652e4b6579310000000000001cad00");

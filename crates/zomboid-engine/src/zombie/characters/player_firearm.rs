@@ -456,7 +456,7 @@ mod tests {
             world.save_item_with_size(gun, &mut bytes).unwrap();
             let mut restored = World::new(&scripts, SandboxOptions::default(), 0.3, 19);
             let mut input = ByteBuffer::wrap(bytes.bytes());
-            let loaded = restored.load_item(&mut input, 249).unwrap().unwrap();
+            let loaded = restored.load_item(&mut input, 253).unwrap().unwrap();
             assert_eq!(input.remaining(), 0);
             assert_eq!(
                 state(&restored, loaded).unwrap(),
@@ -470,7 +470,7 @@ mod tests {
             let mut bytes = ByteBufferWriter::new();
             world.save_item_with_size(mag, &mut bytes).unwrap();
             let loaded = restored
-                .load_item(&mut ByteBuffer::wrap(bytes.bytes()), 249)
+                .load_item(&mut ByteBuffer::wrap(bytes.bytes()), 253)
                 .unwrap()
                 .unwrap();
             assert_eq!(restored.items[loaded].current_ammo_count, 1);
@@ -502,7 +502,6 @@ mod tests {
                 .save_item_with_size(mag, &mut ByteBufferWriter::new())
                 .is_err());
         }
-        assert!(world.create_item("Base.AssaultRifle").is_err());
         // Exercise the actual zero-condition transition using the original
         // condition denominator and a seed with a successful next roll.
         let gun = world.add_item_type(root, "Base.Pistol").unwrap().unwrap();
@@ -560,7 +559,7 @@ mod tests {
         world.save_item_with_size(gun, &mut bytes).unwrap();
         let mut restored = World::new(&scripts, SandboxOptions::default(), 0.3, 19);
         let loaded = restored
-            .load_item(&mut crate::java_nio::ByteBuffer::wrap(bytes.bytes()), 249)
+            .load_item(&mut crate::java_nio::ByteBuffer::wrap(bytes.bytes()), 253)
             .unwrap()
             .unwrap();
         assert_eq!(

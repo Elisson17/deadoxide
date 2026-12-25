@@ -1466,6 +1466,37 @@ pub(super) fn actual_weight(scripts: &ScriptManager, item: &InventoryItem) -> Re
     })
 }
 
+/// zombie.inventory.InventoryItem.getWeight, and the Clothing, Food and HandWeapon overrides. The port keeps no `weight`
+/// apart from `actualWeight`: NOT PORTED is a drainable with a `WeightEmpty`, whose updateWeight leaves `weight` alone.
+pub(super) fn weight(scripts: &ScriptManager, item: &InventoryItem) -> Result<f32, String> {
+    let script = script_of(scripts, item)?;
+    match &item.kind {
+        ItemKind::Weapon(_) => actual_weight(scripts, item),
+        ItemKind::Clothing(c, _) => {
+            let weight = actual_weight(scripts, item)?;
+            let mut wet = script_float(script, "weightWet");
+            if wet <= 0.0 {
+                wet = weight * 1.25f32;
+            }
+            Ok(crate::zombie::core::math::pz_math::lerp(
+                weight,
+                wet,
+                c.wetness / 100.0f32,
+            ))
+        }
+        ItemKind::Food(_) if script_str(script, "replaceOnUse").is_some() => {
+            actual_weight(scripts, item)
+        }
+        kind => {
+            let own = match kind {
+                ItemKind::Moveable(_) => 1.0,
+                _ => script_actual_weight(script),
+            };
+            Ok(item.custom_weight.unwrap_or(own).max(0.0))
+        }
+    }
+}
+
 /// The Lua object of a hand item (`leftHandItem` for the primary hand), nil for an empty hand.
 fn hand_item(cf: &FrameRef, p: &IsoPlayerObject, primary: bool) -> super::exposer::Ret {
     let owner = p.inventory.owner.upgrade().ok_or_else(npe)?;

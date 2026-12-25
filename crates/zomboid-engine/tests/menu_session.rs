@@ -188,6 +188,7 @@ fn clicking_continue_reaches_the_loading_screen() {
     assert_eq!(s.states.current, Some(MenuState::GameLoading));
     assert!(!s.loading.game.unexpected_error);
 
+    s.take_meta_grid();
     // IsoWorld.init read the save: its version and map, and built the meta grid of that map. The grid's bounds are the
     // lowest and highest cell named by the map's lot headers (`<x>_<y>.lotheader`), read here straight from the folder,
     // widened by the saved world generator's cells (IsoMetaGrid.CreateStep1); those lie inside the map here.
@@ -308,6 +309,7 @@ fn continue_reads_a_save_the_game_wrote() {
         s.frame(false).expect("queue, then loading");
     }
     assert!(!s.loading.game.unexpected_error);
+    s.take_meta_grid();
     let w = &s.world_load;
     assert_eq!(w.world.saved_world_version, 249);
     // 42.23, Windows save version 249. MapMetaProbe on the installed jar reports the following
@@ -1111,8 +1113,10 @@ fn new_game_enters_rosewood_with_the_customized_character() {
         )
         .expect("forageSystem.init filled the loot table");
     // OnLoadMapZones ran with the meta grid and gave it back: the map's zones and basements are registered
+    session.take_meta_grid();
     let zones = |s: &MenuSession| s.world_load.meta_grid.as_ref().map(|g| g.zones.len());
     assert_eq!(zones(&session), Some(5341));
+    session.lend_meta_grid();
     assert!(!session
         .lm
         .statics
@@ -1277,12 +1281,14 @@ fn new_game_enters_rosewood_with_the_customized_character() {
     }
     // IsoBuilding.setAllExplored: no zombies come out of the rooms the character starts in
     let (x, y, z) = session.world_load.spawn_square.expect("spawn square");
+    session.take_meta_grid();
     let grid = session.world_load.meta_grid.as_ref().expect("grid");
     let room = grid.get_room_at(x, y, z).expect("spawn room");
     let building = grid.room(room).building.expect("spawn building");
     for &room in &grid.building(building).rooms {
         assert!(grid.room(room).explored, "a room of the spawn building");
     }
+    session.lend_meta_grid();
     assert!(!session.world_load.basement_placements.is_empty());
     session
         .run_lua(

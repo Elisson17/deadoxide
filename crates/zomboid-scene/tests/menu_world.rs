@@ -208,10 +208,14 @@ fn the_scene_over_the_menu_world_holds_the_same_chunks_and_the_save_s_room_flags
     for r in &rg.room_defs {
         *count.entry(r.meta_id).or_default() += 1;
     }
+    let mut saved: HashMap<i64, usize> = HashMap::new();
+    for (_, _, id) in rooms.keys() {
+        *saved.entry(*id).or_default() += 1;
+    }
     let (mut checked, mut own_differs) = (0usize, 0usize);
     for ((_, _, id), flags) in &rooms {
-        if count.get(id) != Some(&1) {
-            continue; // a duplicate meta id, or a room map_meta.bin names that no cell has
+        if count.get(id) != Some(&1) || saved[id] != 1 {
+            continue; // a meta id of two cells, or a room map_meta.bin names that no cell has
         }
         let i = rg
             .room_defs

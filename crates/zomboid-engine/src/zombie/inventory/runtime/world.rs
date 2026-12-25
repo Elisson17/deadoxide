@@ -739,8 +739,8 @@ impl<'a> World<'a> {
     }
 
     /// ISMoveableSpriteProps.instanceItem for the validated ordinary glass
-    /// sprites: custom item retains script weight (0.5 in vanilla), not
-    /// PickUpWeight/10. Caller must validate actual scene sprite properties.
+    /// sprites: Moveable.ReadFromWorldSprite gives it the sprite's PickUpWeight / 10, 0.1 for the four of them
+    /// (measured in 42.23), as a custom weight. Caller must validate actual scene sprite properties.
     pub fn create_floor_glass_item(&mut self, variant: u8) -> Result<ItemId, String> {
         if variant > 3 {
             return Err("invalid original glass sprite variant".into());
@@ -752,6 +752,10 @@ impl<'a> World<'a> {
             return Err("Base.BrokenGlass is not the original Moveable".into());
         };
         *world_sprite = variant;
+        let it = &mut self.items[id];
+        it.weight = 1.0 / 10.0;
+        it.actual_weight = 1.0 / 10.0;
+        it.custom_weight = true;
         Ok(id)
     }
 
@@ -1092,7 +1096,7 @@ impl<'a> World<'a> {
                         }
                     }
                 }
-                if let Kind::HandWeapon(gun) = &it.kind {
+                if let (Kind::HandWeapon(gun), None) = (&it.kind, &it.firearm) {
                     if gun.have_chamber && gun.round_chambered {
                         contents += ammo_weight;
                     }
@@ -1272,7 +1276,8 @@ mod window_tool_tests {
             ("Base.Plank", ItemType::Weapon, 3.0, 10, None, 2),
             ("Base.Nails", ItemType::Normal, 0.05, 10, None, 2),
             ("Base.Sheet", ItemType::Normal, 1.0, 10, None, 2),
-            ("Base.BrokenGlass", ItemType::Moveable, 0.5, 10, None, 2),
+            // no sprites here: Moveable's own 1.0
+            ("Base.BrokenGlass", ItemType::Moveable, 1.0, 10, None, 2),
         ] {
             let before = world.rand.id();
             let id = world.create_item(name).unwrap().unwrap();
@@ -1285,7 +1290,7 @@ mod window_tool_tests {
         }
         let glass = world.create_floor_glass_item(3).unwrap();
         assert!(matches!(world.items[glass].kind, Kind::BrokenGlass(3)));
-        assert_eq!(world.items[glass].actual_weight, 0.5);
+        assert_eq!(world.items[glass].actual_weight, 0.1);
         assert!(world.create_floor_glass_item(4).is_err());
     }
 

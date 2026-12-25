@@ -1834,6 +1834,24 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             })?;
             ret_float(cf, w)
         },
+        // InventoryItem.getWeight (and its Clothing, Food and HandWeapon overrides)
+        "getWeight" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let client = s
+                .state
+                .client
+                .borrow()
+                .clone()
+                .ok_or_else(|| not_ported("ScriptManager"))?;
+            let shared = client
+                .shared
+                .get()
+                .ok_or_else(|| not_ported("ScriptManager"))?;
+            let w = with_item(cf, |i, _| {
+                super::exposed_player::weight(&shared.scripts, i).map_err(|e| not_ported(&e))
+            })?;
+            ret_float(cf, w)
+        },
         // InventoryItem.getVisual / getClothingItem. PLACEHOLDER: null for a clothing or held item too (the visual and
         // getAlternateModelName's hand replacements are not Lua values yet), so a worn bag's button has no tint
         "getVisual" | "getClothingItem" => |_, _, cf, n| {

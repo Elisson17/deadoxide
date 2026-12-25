@@ -11290,6 +11290,15 @@ mod low_fence_tests {
         ] {
             let mut scene = load_streaming(&root, None, center.0, center.1, radius, false)?;
             for (p, index, expected) in cases {
+                // IsoDoor's constructor draws the lock: the case sets the one it is about
+                if expected.contains(&DoorOutcome::Locked) {
+                    let st = scene.state.as_mut().unwrap();
+                    let owner = st.square_mut(p.0, p.1, p.2).unwrap();
+                    if let ObjectKind::IsoDoor(d) = &mut owner.objects[index].kind {
+                        d.locked = true;
+                        d.locked_by_key = false;
+                    }
+                }
                 let st = scene.state.as_ref().unwrap();
                 let owner = st.get_grid_square(p.0, p.1, p.2).unwrap();
                 let obj = &owner.objects[index];

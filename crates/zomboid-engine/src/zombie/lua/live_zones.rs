@@ -52,7 +52,7 @@ impl Userdata for ZoneObject {
 
 impl MenuSession {
     /// Gives the loaded world's grid to Lua.
-    pub(super) fn lend_meta_grid(&mut self) {
+    pub fn lend_meta_grid(&mut self) {
         let state = &self.lm.statics.state;
         if let Some(g) = self.world_load.meta_grid.take() {
             if state.live_zones.loaded.get() == 0 {
@@ -63,7 +63,7 @@ impl MenuSession {
     }
 
     /// Takes the grid back for the session's own use.
-    pub(super) fn take_meta_grid(&mut self) {
+    pub fn take_meta_grid(&mut self) {
         let lent = self.lm.statics.state.map_zones.borrow_mut().grid.take();
         if lent.is_some() {
             self.world_load.meta_grid = lent;

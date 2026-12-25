@@ -1130,19 +1130,17 @@ impl LiveItem {
         }
     }
     pub fn hand_weapon_data(&self, script: &Item) -> Option<HandWeaponData> {
-        match &self.kind {
-            Kind::HandWeapon(data) => Some((**data).clone()),
-            Kind::WindowTool => {
-                let mut data = Self::script_hand_weapon(script);
-                if let Some(f) = &self.firearm {
-                    data.contains_clip = f.contains_clip;
-                    data.round_chambered = f.round_chambered;
-                    data.is_jammed = f.jammed;
-                }
-                Some(data)
-            }
-            _ => None,
+        let mut data = match &self.kind {
+            Kind::HandWeapon(data) => (**data).clone(),
+            Kind::WindowTool => Self::script_hand_weapon(script),
+            _ => return None,
+        };
+        if let Some(f) = &self.firearm {
+            data.contains_clip = f.contains_clip;
+            data.round_chambered = f.round_chambered;
+            data.is_jammed = f.jammed;
         }
+        Some(data)
     }
 
     /// InventoryItem.setWeight

@@ -36,6 +36,7 @@ fn resave(root: &Path, cache: &Path, visit: bool) -> Vec<u8> {
     if visit {
         let stash = s.lm.statics.state.world_state.borrow().stash.saved();
         let first = stash.expect("stashes").possible_stashes[0].clone();
+        s.take_meta_grid();
         let grid = s.world_load.meta_grid.as_mut().expect("grid");
         let (x, y) = (first.building_x, first.building_y);
         let building = (grid.building_defs.iter())

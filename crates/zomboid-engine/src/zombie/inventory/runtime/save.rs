@@ -1429,6 +1429,11 @@ impl World<'_> {
         let Kind::HandWeapon(hw) = &it.kind else {
             return Ok(());
         };
+        // the magazine and chamber of a gun the player handles are in `firearm`
+        let (contains_clip, round_chambered, is_jammed) = match &it.firearm {
+            Some(gun) => (gun.contains_clip, gun.round_chambered, gun.jammed),
+            None => (hw.contains_clip, hw.round_chambered, hw.is_jammed),
+        };
         let script = self.scripts.item(it.script);
         let script_sprite =
             crate::zombie::inventory::item_picker_roll::script_str(script, "weaponSprite");
@@ -1500,13 +1505,13 @@ impl World<'_> {
             bits.add_flags(262144);
             w.put_float(hw.blood_level);
         }
-        if hw.contains_clip {
+        if contains_clip {
             bits.add_flags(524288);
         }
-        if hw.round_chambered {
+        if round_chambered {
             bits.add_flags(1048576);
         }
-        if hw.is_jammed {
+        if is_jammed {
             bits.add_flags(2097152);
         }
         if hw.weapon_sprite.as_deref() != script_sprite {
@@ -1747,6 +1752,11 @@ impl World<'_> {
                 }
                 if let Some(v) = max_sight_range {
                     hw.max_sight_range = v;
+                }
+                let flags = (hw.contains_clip, hw.round_chambered, hw.is_jammed);
+                if let Some(gun) = &mut self.items[id].firearm {
+                    (gun.contains_clip, gun.round_chambered, gun.jammed) = flags;
+                    gun.spent_round_chambered = false;
                 }
             }
         }

@@ -159,6 +159,7 @@ fn worldsystems(root: &Path, scratch: &str, save: &Path, script: &Path) -> Resul
     let mut s = session(root, scratch, save)?;
     let mut out = String::from("== systems\n");
     systems(&mut s, script, &mut out)?;
+    s.take_meta_grid();
     spawn_points(&s, &mut out)?;
     fishing(&mut s, save, &mut out)?;
     Ok(out)
