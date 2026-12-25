@@ -17,9 +17,9 @@
   "engine": {
     "classesTouched": 2742,
     "classes": 3322,
-    "methodsCited": 6176,
+    "methodsCited": 6182,
     "methods": 44634,
-    "methodPercent": 13.84,
+    "methodPercent": 13.85,
     "oracleCases": [
       "actioncontext.linux",
       "actioncontext.windows",
@@ -376,7 +376,7 @@
         "Wall cutaways and the native lighting (visibility, per-square colour with sky, lamps and room lights, seen memory) match the original byte for byte in the cutaway, cutawaymask, lightingvis, lightingcolor and lightingmemory oracles; the client draws them per vertex with the VisibilityPolygon2 view-cone shadow",
         "Reference measurement from 2026-11-25; not rechecked in this audit: legacy frame differences 15.16 and 26.09 /255; not rerun on the current renderer",
         "Character model lights (modellights oracle) and roofs seen from the street are drawn; doors, windows and furniture in front of the player are translucent (no fade, no oracle of the picture); trees in front of the player, the edge of the darkness and the shadow under the character still differ from the original",
-        "Written on 2026-12-24 and 25 and never run, so not in the score: rain, fog, falling snow and lightning, the items on the ground, the vehicles, the world map",
+        "Written on 2026-12-24 and 25 and never run, so not in the score: rain, fog, falling snow and lightning, the items on the ground, the vehicles and their lights, the flashlight, the world map",
         "Fire, temporary lights, water, snow on the ground, puddles, hair/beard, all clothing states and exact screen parity remain incomplete"
       ],
       "measured": false,
