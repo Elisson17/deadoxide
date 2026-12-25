@@ -1753,10 +1753,13 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             let v = with_item(cf, |i, _| item_name(s, i))?;
             ret_str(cf, Some(&v))
         },
-        // InventoryItem.getDisplayName: `name`, which InstanceItem takes from the script
+        // InventoryItem.getDisplayName: `name`, which InstanceItem takes from the script; Moveable's is its getName()
         "getDisplayName" => |s, _, cf, n| {
             want_args(n, true, 0)?;
-            let v = with_script(s, cf, |i, script| Ok(display_name(i, script)))?;
+            let v = with_script(s, cf, |i, script| match i.kind {
+                ItemKind::Moveable(_) | ItemKind::Radio(..) => item_name(s, i),
+                _ => Ok(display_name(i, script)),
+            })?;
             ret_str(cf, Some(&v))
         },
         // InventoryItem.setName: at most 256 characters
