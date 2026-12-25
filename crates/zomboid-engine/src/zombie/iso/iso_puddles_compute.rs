@@ -69,6 +69,7 @@ fn perlin_noise(p: [f32; 3]) -> f32 {
 }
 
 /// zombie.iso.IsoPuddlesCompute.getPuddles
+#[allow(clippy::approx_constant)] // the original's Pi is 3.1415F
 fn get_puddles(uv: (f32, f32), (ne, nw, all): (f32, f32, f32), size: f32) -> f32 {
     let (u, v) = (uv.0 * 10.0, uv.1 * 10.0);
     let mut s = 1.02 * size;
