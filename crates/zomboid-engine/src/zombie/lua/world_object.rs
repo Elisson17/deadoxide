@@ -1535,7 +1535,10 @@ pub(super) fn grid_power(s: &JavaStatics, at: At) -> Result<bool, Fail> {
 }
 
 /// zombie.iso.IsoObject.getSpriteGridObjects(result, true)
-pub(super) fn sprite_grid_objects(s: &JavaStatics, m: &MapObjectObject) -> Result<Vec<(At, usize)>, Fail> {
+pub(super) fn sprite_grid_objects(
+    s: &JavaStatics,
+    m: &MapObjectObject,
+) -> Result<Vec<(At, usize)>, Fail> {
     on(s, m, |_, o, g, t| {
         let grid_of = |o: &IsoObject| o.sprite.and_then(|r| t.sprites.sprite(r).sprite_grid);
         let (Some(r), Some(own)) = (o.sprite, grid_of(o)) else {
@@ -1902,6 +1905,20 @@ pub(super) fn square_method(name: &str) -> Option<Imp> {
             let is = |o: &IsoObject| matches!(o.kind, ObjectKind::IsoDoor(_));
             q.objects.iter().any(is)
         }),
+        // IsoGridSquare.haveRoofFull: its own roof, else one on any level from 1 up in the column
+        "haveRoofFull" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let at = square_xyz(cf)?;
+            let found = with_tables(s, |g, _| {
+                let q = g.get_grid_square(at.0, at.1, at.2).ok_or_else(npe)?;
+                Ok(q.have_roof
+                    || (1..=31).any(|z| {
+                        g.get_grid_square(at.0, at.1, z)
+                            .is_some_and(|q| q.have_roof)
+                    }))
+            })?;
+            ret_bool(cf, found)
+        },
         // IsoGridSquare.haveFire: an IsoFire. NOT PORTED: fires in the session's squares
         "haveFire" => square_is!(|_, _| false),
         "haveElectricity" => |s, _, cf, n| {
