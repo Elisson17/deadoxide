@@ -230,8 +230,8 @@ impl AsyncWorldStreamer {
         )
     }
 
-    /// A worker that makes and writes the chunks of a new world, fills their containers and keeps what changes in them;
-    /// without `persist_worldgen` (a continued game) one that only gives the corpses their loot.
+    /// A worker that makes and writes the new chunks of a world, fills their containers and keeps what changes in all of
+    /// them; without `persist_worldgen` one that only gives the corpses their loot.
     #[allow(clippy::too_many_arguments)]
     pub fn spawn_new_world(
         root: PathBuf,
@@ -584,7 +584,7 @@ impl AsyncWorldStreamer {
             .map_err(|e| e.to_string())
     }
 
-    /// Close-time barrier: the worker writes every changed chunk of its own (`Scene::save_changed_chunks`).
+    /// Close-time barrier: the worker writes every changed chunk (`Scene::save_changed_chunks`).
     pub fn save_changed_chunks(&mut self) -> Result<usize, String> {
         let (reply, rx) = mpsc::channel();
         self.sender

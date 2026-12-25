@@ -1,6 +1,6 @@
 //! A world the session writes (`--persist-worldgen`, what a new game runs with): a door opened in it is open and the loot
-//! of its containers is the same when the world is loaded again, and a chunk that was read from the save still refuses a
-//! change (nothing would write it back).
+//! of its containers is the same when the world is loaded again, and a chunk that was read from the save changes and is
+//! written again too (`continued_world.rs` has the saves of the original).
 //!
 //! Needs the game install and the save `2026-11-28_18-31-51` in `profile/Saves/Sandbox` (its top files are copied to a
 //! temporary folder, without its chunks: every chunk is new there); skipped without it.
@@ -94,12 +94,15 @@ fn a_door_opened_in_a_new_world_is_saved() {
     assert_eq!(scene.save_changed_chunks(true).expect("save"), 0);
     drop(scene);
 
-    let again = load(&root, &save);
+    let mut again = load(&root, &save);
     let open = is_open(&again, door);
     assert!(open, "the door is closed again after the load");
-    let refused = again.door_in_direction(door.approach(), door.direction);
-    assert!(refused.is_err(), "{refused:?}");
+    let now = again.door_in_direction(door.approach(), door.direction);
+    let now = now.expect("a chunk of the save").expect("the door");
+    assert_eq!(again.toggle_door(now), Ok(true));
+    assert_eq!(again.save_changed_chunks(true).expect("save"), 1);
     drop(again);
+    assert!(!is_open(&load(&root, &save), door));
     remove(&save);
 }
 
