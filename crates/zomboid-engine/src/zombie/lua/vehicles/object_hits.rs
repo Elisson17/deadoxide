@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use super::sounds::play_world_sound;
 use super::{Cx, HitObject};
 use crate::se::krka::kahlua::vm::object::{Object, Userdata};
 use crate::zombie::iso::iso_directions::IsoDirections as D;
@@ -30,6 +31,8 @@ pub struct ObjectHit {
     pub object: HitObject,
     pub damage: f32,
     pub from: [f32; 2],
+    /// getCurrentSpeedKmHour of the vehicle
+    pub speed: f32,
 }
 
 type Held = Rc<dyn Userdata>;
@@ -115,7 +118,7 @@ fn hit(cx: &mut Cx, h: &ObjectHit) -> Result<(), Fail> {
         return Ok(());
     }
     let [x, y] = h.object.center();
-    let sound = |cx: &Cx, name: &str| cx.world().play_sound(name, [x, y, at.2 as f32]);
+    let sound = |cx: &Cx, name: &str| play_world_sound(cx, name, [x, y, at.2 as f32], Some(h.speed));
     if let Some((damage, _)) = l.tree {
         // IsoTree.HitByVehicle: `Damage(this.damage)`
         sound(cx, "VehicleHitTree");
@@ -251,7 +254,7 @@ fn destroy_fence(cx: &mut Cx, u: &Held, dir: D) -> Result<(), Fail> {
     // getBreakSound of a construction is "BreakObject" too, until a script changes it
     let sound = if wood { "ZombieThumpWoodCollapse" } else { "BreakObject" };
     let place = [at.0 as f32 + 0.5, at.1 as f32 + 0.5, at.2 as f32];
-    cx.world().play_sound(sound, place);
+    play_world_sound(cx, sound, place, None);
     if l.thumpable {
         transmit_remove(cx.s, cx.t, &held(&u)?)?;
         u = put_object(cx, at, &l.sprite, index as i32)?;

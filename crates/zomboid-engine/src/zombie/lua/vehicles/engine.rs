@@ -1,5 +1,5 @@
 //! zombie.vehicles.VehicleEngine, zombie.vehicles.VehicleAlarm and BaseVehicle's answers to their changes.
-//! NOT PORTED: the music intensity events and the engine's sound (`VehicleSounds`).
+//! NOT PORTED: the music intensity events.
 use std::cell::Cell;
 
 use super::vehicle::VehicleObject;
@@ -284,53 +284,53 @@ impl VehicleObject {
         state: EngineState,
         reason: Option<Reason>,
     ) -> Result<(), Fail> {
-        let sounds = self.script().map(|s| s.sound.clone());
-        let play = |cx: &Cx, name: Option<String>| {
-            if let Some(name) = name {
-                self.play_sound(cx, &name);
-            }
-        };
-        let of = |f: fn(&crate::zombie::scripting::objects::vehicle_script::Sounds) -> Option<String>| {
-            sounds.as_ref().and_then(f)
-        };
+        let failure = || "VehicleEngineFailureDamage".to_string();
+        let no_gas = || "VehicleRunningOutOfGas".to_string();
         match state {
             EngineState::Idle => {}
             EngineState::Starting => {
                 self.set_keys_in_ignition(cx, true)?;
                 self.previously_moved.set(true);
             }
-            EngineState::RetryingStarting => play(cx, of(|s| s.ignition_fail.clone())),
+            EngineState::RetryingStarting => {
+                let name = self.ignition_fail_sound();
+                self.stop_sound_by_name(cx, &name);
+                self.play_sound(cx, &name);
+            }
             EngineState::StartingSuccess => {
-                play(cx, of(|s| s.engine_start.clone()));
+                self.stop_sound_by_name(cx, &self.ignition_fail_sound());
+                let start = self.engine_start_sound();
+                if !self.is_combined_with_engine_sound(&start) {
+                    self.play_sound(cx, &start);
+                }
                 self.set_keys_in_ignition(cx, true)?;
             }
             EngineState::StartingFailed => {
                 let name = match reason {
-                    Some(Reason::EngineConditionLow | Reason::EngineQualityLow) => {
-                        Some("VehicleEngineFailureDamage".into())
-                    }
-                    Some(Reason::NoPower) => of(|s| s.ignition_fail_no_power.clone()),
-                    Some(Reason::OutOfFuel) => Some("VehicleRunningOutOfGas".into()),
-                    _ => of(|s| s.ignition_fail.clone()),
+                    Some(Reason::EngineConditionLow | Reason::EngineQualityLow) => failure(),
+                    Some(Reason::NoPower) => self.ignition_fail_no_power_sound(),
+                    Some(Reason::OutOfFuel) => no_gas(),
+                    _ => self.ignition_fail_sound(),
                 };
-                play(cx, name);
+                self.stop_sound_by_name(cx, &name);
+                self.play_sound(cx, &name);
             }
             EngineState::Running => self.need_parts_update.set(true),
             EngineState::Stalling => {
-                play(cx, Some("VehicleRunningOutOfGas".into()));
+                self.play_sound(cx, &no_gas());
                 if !cx.leave_key_in_ignition() {
                     self.set_keys_in_ignition(cx, false)?;
                 }
             }
             EngineState::ShuttingDown => {
                 let name = match reason {
-                    Some(Reason::EngineConditionLow | Reason::EngineNotWorking) => {
-                        Some("VehicleEngineFailureDamage".into())
-                    }
-                    Some(Reason::OutOfFuel) => Some("VehicleRunningOutOfGas".into()),
-                    _ => of(|s| s.engine_turn_off.clone()),
+                    Some(Reason::EngineConditionLow | Reason::EngineNotWorking) => failure(),
+                    Some(Reason::OutOfFuel) => no_gas(),
+                    _ => self.engine_turn_off_sound(),
                 };
-                play(cx, name);
+                if !self.is_combined_with_engine_sound(&name) {
+                    self.play_sound(cx, &name);
+                }
                 if !cx.leave_key_in_ignition() {
                     self.set_keys_in_ignition(cx, false)?;
                 }
@@ -393,10 +393,6 @@ impl VehicleObject {
 
     // ---- alarm, horn, lights ----
 
-    pub fn play_sound(&self, cx: &Cx, name: &str) {
-        let (x, y, z) = self.xyz();
-        cx.world().play_sound(name, [x, y, z]);
-    }
     pub fn has_alarm(&self) -> bool {
         self.script().is_some_and(|s| s.sound.alarm_enable)
     }

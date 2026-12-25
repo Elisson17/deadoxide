@@ -213,10 +213,8 @@ pub struct VehicleObject {
     pub contacts: RefCell<super::pedestrians::Contacts>,
     /// `breakingObjectsList`
     pub breaking_list: RefCell<Vec<super::HitObject>>,
-    pub scrape_sound_at: Cell<i64>,
+    pub sounds: super::sounds::Sounds,
     pub world_sound_at: Cell<i64>,
-    pub ram_sound: Cell<bool>,
-    pub ram_sound_time: Cell<i64>,
 }
 
 impl Userdata for VehicleObject {
@@ -352,10 +350,8 @@ impl VehicleObject {
             squished: RefCell::default(),
             contacts: RefCell::default(),
             breaking_list: RefCell::default(),
-            scrape_sound_at: Cell::new(i64::MIN / 2),
+            sounds: Default::default(),
             world_sound_at: Cell::new(i64::MIN / 2),
-            ram_sound: Cell::new(false),
-            ram_sound_time: Cell::new(0),
         });
         for p in &v.parts.parts {
             let part = VehiclePartObject::from_saved(&o.me, p)?;
@@ -1162,6 +1158,7 @@ impl VehicleObject {
         }
         self.removed_from_world.set(true);
         self.added_to_world.set(false);
+        self.remove_sounds(cx);
         let (w, id) = (cx.world(), self.vehicle_id.get());
         if self.physics.get() {
             w.call(BulletCall::RemoveVehicle(id));

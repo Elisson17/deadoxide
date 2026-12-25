@@ -66,6 +66,7 @@ impl VehicleObject {
         } else {
             self.abandon_reattach_seconds.set(0.0);
         }
+        self.drop_from_trailer(cx)?;
         if self.physics.get() {
             self.try_reconnect_to_towed_vehicle(cx)?;
         }
@@ -79,8 +80,10 @@ impl VehicleObject {
         if self.physics.get() {
             self.update_physics_state(cx, towed, tows)?;
         }
-        self.update_world_sounds(cx)?;
+        self.update_sounds(cx)?;
+        self.sounds.hitting_plant.set(false);
         self.breaking_objects(cx);
+        self.update_scrape_past_plant_sound(cx);
         for seat in 0..self.get_max_passengers() {
             let passenger = self.passenger(seat);
             if let Some((chr, offset)) = passenger.and_then(|p| Some((p.character?, p.offset))) {
@@ -475,6 +478,7 @@ impl VehicleObject {
                 object: o.clone(),
                 damage: force.abs() / 300.0,
                 from: [self.xyz().0, self.xyz().1],
+                speed: self.get_current_speed_km_hour(),
             });
         } else if !o.square_collides {
             self.apply_impulse_from_hit_object(cx, at, (force * 10.0 / 200.0).abs());
@@ -500,19 +504,16 @@ impl VehicleObject {
         let impulse = |by: f32| self.apply_impulse_from_hit_plant(cx, o.center(), by);
         if o.tree_size == Some(1) {
             impulse(0.025);
-        } else if !o.plant {
+        } else {
+            if o.bush {
+                self.play_hit_hedge(cx);
+            }
             let slow = self.is_position_on_left_or_right(cx, c.x, c.y) || speed < 10.0;
-            impulse(if slow { 0.025 } else { 0.1 });
+            if !o.plant {
+                impulse(if slow { 0.025 } else { 0.1 });
+            }
         }
-        self.play_scrape_past_plant(cx);
-    }
-    fn play_scrape_past_plant(&self, cx: &Cx) {
-        let now = cx.world().now_ms.get();
-        // shortcut: once a second, as the host does not tell when the sound ends; `isPlaying` when it does
-        if now >= self.scrape_sound_at.get() + 1000 {
-            self.scrape_sound_at.set(now);
-            self.play_sound(cx, "VehicleScrapePastPlant");
-        }
+        self.play_scrape_past_plant(cx, o.square);
     }
 
     /// zombie.vehicles.BaseVehicle.damageObjects. NOT PORTED: the shudder of the trees, the light switches.
@@ -531,6 +532,7 @@ impl VehicleObject {
                     object: o,
                     damage,
                     from: [x, y],
+                    speed: self.get_current_speed_km_hour(),
                 });
             }
         }

@@ -3,10 +3,17 @@
 use std::rc::Rc;
 
 use super::part::{get_number_by_condition, item_stats, VehiclePartObject};
-use super::vehicle::VehicleObject;
+use super::vehicle::{Chr, VehicleObject};
 use super::{BulletCall, Cx};
 use crate::se::krka::kahlua::vm::object::{Object, Userdata};
-use crate::zombie::lua::exposed_player::{capacity_weight, contents_weight, actual_weight};
+use crate::zombie::characters::body_damage::body_damage::BodyDamage;
+use crate::zombie::characters::body_damage::body_part_type::BODY_PART_TYPES;
+use crate::zombie::lua::exposed_doors::as_player;
+use crate::zombie::lua::exposed_methods::npe;
+use crate::zombie::lua::exposed_player::{
+    actual_weight, capacity_weight, contents_weight, has_trait, IsoPlayerObject,
+};
+use crate::zombie::lua::timed_action::play_sound;
 use crate::zombie::lua::exposer::Fail;
 use crate::zombie::lua::item_place::not_ported;
 use crate::zombie::lua::container_items::with_script_and_all;
@@ -35,6 +42,11 @@ impl LootRequest {
             })
             .collect()
     }
+}
+
+/// The character's `bodyDamage`
+fn on_body<R>(p: &IsoPlayerObject, f: impl FnOnce(&mut BodyDamage) -> R) -> R {
+    f(&mut p.player.borrow_mut().character.body_damage)
 }
 
 impl VehicleObject {
@@ -471,20 +483,102 @@ impl VehicleObject {
         Ok(())
     }
 
-    /// zombie.vehicles.BaseVehicle.damagePlayers. NOT PORTED: addRandomDamageFromCrash (the wounds of the session's
-    /// character); the event still fires.
+    /// zombie.vehicles.BaseVehicle.damagePlayers
     fn damage_players(&self, cx: &mut Cx, damage: f32) -> Result<(), Fail> {
         if !cx.sandbox_bool("PlayerDamageFromCrash")? {
             return Ok(());
         }
         for seat in 0..self.get_max_passengers() {
             if let Some(chr) = self.get_character(seat) {
+                self.add_random_damage_from_crash(cx, &chr, damage)?;
                 let args = [
                     Object::Userdata(chr),
                     Object::str("CARCRASHDAMAGE"),
                     Object::Number(f64::from(damage)),
                 ];
                 cx.trigger("OnPlayerGetDamage", &args)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// zombie.vehicles.BaseVehicle.addRandomDamageFromCrash
+    fn add_random_damage_from_crash(
+        &self,
+        cx: &mut Cx,
+        chr: &Chr,
+        damage: f32,
+    ) -> Result<(), Fail> {
+        let mut parts = 1;
+        if damage > 40.0 {
+            parts = Self::roll(cx, 1, 3)?;
+        }
+        if damage > 70.0 {
+            parts = Self::roll(cx, 2, 4)?;
+        }
+        let all = self.part_list();
+        let broken = |p: &&Rc<VehiclePartObject>| {
+            p.window.borrow().is_some() && p.condition.get() < 15
+        };
+        let broken_glass = all.iter().filter(broken).count() as i32;
+        let severity = cx.sandbox_int("InjurySeverity")?;
+        let fractures = cx.sandbox_bool("BoneFracture")?;
+        let protection = self.script().ok_or_else(npe)?.player_damage_protection;
+        let p = as_player(chr)?;
+        let fast = has_trait(p, &["fasthealer"]);
+        let slow = has_trait(p, &["slowhealer"]);
+        for _ in 0..parts {
+            // BodyPartType.Hand_L .. MAX
+            let index = Self::roll(cx, 0, 17)? as usize;
+            let mut real = cx.rand(|r| r.next_float(damage - 15.0, damage))?.max(5.0);
+            if fast {
+                real *= 0.8;
+            } else if slow {
+                real *= 1.2;
+            }
+            match severity {
+                1 => real *= 0.5,
+                3 => real *= 1.5,
+                _ => {}
+            }
+            real *= protection;
+            real *= 0.9;
+            on_body(p, |b| b.body_parts[index].reduce_health(real));
+            let deep_wound = |cx: &mut Cx, index: usize| {
+                cx.rand(|r| {
+                    on_body(p, |b| {
+                        b.body_parts[index].generate_deep_wound(r, fast, slow, severity);
+                    })
+                })
+            };
+            if real > 40.0 && cx.rand(|r| r.next(12))? == 0 {
+                deep_wound(cx, index)?;
+            } else if real > 50.0 && cx.rand(|r| r.next(10))? == 0 && fractures {
+                if matches!(BODY_PART_TYPES[index].0, "Neck" | "Groin") {
+                    deep_wound(cx, index)?;
+                } else {
+                    let time = cx.rand(|r| {
+                        let min = r.next_float(10.0, real + 10.0);
+                        let max = r.next_float(real + 20.0, real + 30.0);
+                        r.next_float(min, max)
+                    })?;
+                    // BodyPart.generateFracture
+                    let old = on_body(p, |b| b.body_parts[index].fracture_time);
+                    if old <= 0.0 && time > 0.0 {
+                        play_sound(cx.s, p, "FirstAidFracture".into())?;
+                    }
+                    on_body(p, |b| b.body_parts[index].fracture_time = time);
+                }
+            }
+            if real > 30.0 && cx.rand(|r| r.next(12 - broken_glass))? == 0 {
+                let cut = cx.rand(|r| {
+                    on_body(p, |b| b.set_scratched_window(r, fast, slow, severity))
+                })?;
+                let cut = cut.map_err(|e| not_ported(&e))?;
+                if cx.rand(|r| r.next(5))? == 0 {
+                    deep_wound(cx, cut)?;
+                    on_body(p, |b| b.body_parts[cut].have_glass = true);
+                }
             }
         }
         Ok(())

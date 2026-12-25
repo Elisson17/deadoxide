@@ -214,10 +214,6 @@ impl DesktopVehicles {
                 .as_ref()
                 .map(|p| p.player.borrow().mechanics_item.clone()),
         };
-        // shortcut: each sound stays where it began; give a vehicle its own emitter when that is heard
-        for s in world.sounds.take() {
-            crate::sound::play_square(&s.name, s.at.map(|v| v.floor() as i32).into());
-        }
         for request in world.loot.take() {
             let answer = w.vehicle_loot(VehicleLoot {
                 script_type: request.script_type.clone(),
@@ -261,7 +257,7 @@ impl WorldScene for crate::App {
         // a vehicle reaches a body from less than a chunk away, and those the player does not see do not move
         let (cx, cy) = ((player.x / 8.0).floor() as i32, (player.y / 8.0).floor() as i32);
         for at in (-2..=2).flat_map(|y| (-2..=2).map(move |x| (cx + x, cy + y))) {
-            let Some(c) = st.chunk_index.get(&at).and_then(|i| st.chunks.get(*i)) else {
+            let Some(c) = st.chunk_at(at.0, at.1) else {
                 continue;
             };
             for z in c.get_min_level()..=c.get_max_level() {

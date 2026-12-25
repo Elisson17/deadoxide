@@ -2,6 +2,7 @@
 //! host lends its `SceneState` for the length of the session's frame.
 use std::cell::RefCell;
 
+use zomboid_engine::zombie::audio::footstep::road_material;
 use zomboid_engine::zombie::audio::meta_sounds::get_nearest_building;
 use zomboid_engine::zombie::iso::iso_grid_square::GetSquare;
 use zomboid_engine::zombie::iso::iso_object::{IsoObject, ObjectKind};
@@ -150,6 +151,12 @@ impl Ground for SceneGround {
                 });
             }
         }
+    }
+    /// PLACEHOLDER: no snow and no puddles, as for the footsteps (`gridSquareIsSnow`, IsoPuddlesCompute).
+    fn road_material(&self, x: i32, y: i32, z: i32) -> f32 {
+        let st = self.0.borrow();
+        let square = st.as_ref().and_then(|s| Some((s, s.get_grid_square(x, y, z)?)));
+        square.map_or(0.0, |(s, sq)| road_material(sq, false, 0.0, &s.world.sprites) as f32)
     }
     fn line_clear_collide(
         &self,

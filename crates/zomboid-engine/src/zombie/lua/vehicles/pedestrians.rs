@@ -151,7 +151,7 @@ impl VehicleObject {
     }
 
     /// zombie.vehicles.BaseVehicle.testCollisionWithProneCharacter: how many wheels are on the body, and the place of
-    /// the last one. The sound of a run-over body is the host's.
+    /// the last one.
     fn test_collision_with_prone(
         &self,
         cx: &Cx,
@@ -182,7 +182,7 @@ impl VehicleObject {
                 continue;
             }
             if do_sound && speed > 10.0 {
-                self.play_sound(cx, "VehicleRunOverBody");
+                self.play_sound_run_over(cx, i, at);
             }
             if i < 4 {
                 let by = 0.065 * self.get_fudged_mass() * (speed.max(10.0) / 10.0);
@@ -297,7 +297,7 @@ impl VehicleObject {
         hit.dir = Vector2::new(-away.x, -away.z);
         hit.first_impact = !self.contacts.borrow().is_persistent(p.id);
         if !p.prone && hit.first_impact {
-            self.play_sound(cx, "VehicleHitCharacter");
+            self.play_sound_hit_character(cx, p.id, p.at);
         }
         self.contacts.borrow_mut().on_hit(*p);
         hit

@@ -582,19 +582,18 @@ impl VehicleObject {
     ) -> Result<(), Fail> {
         let (force, idle) = (self.controller.engine_force.get(), script.engine_idle_speed);
         let rams = speed < 1.0 && force > idle * 2.0 || speed > -0.5 && force < idle * -2.0;
-        if !self.is_engine_running() || !rams {
-            self.ram_sound.set(false);
-            return Ok(());
-        }
+        let (ram, time) = (&self.sounds.ram, &self.sounds.ram_time);
         let now = cx.world().now_ms.get();
-        if !self.ram_sound.get() {
-            self.play_sound(cx, "VehicleSkid");
-            self.ram_sound.set(true);
+        let rams = self.is_engine_running() && rams;
+        if rams && ram.get() == 0 {
+            // without sound the handle stays 0, and the number is drawn again each time, as in the original
+            ram.set(self.play_sound(cx, "VehicleSkid"));
             let r = cx.rand(|r| r.next(2000))?;
-            self.ram_sound_time.set(now + 1000 + i64::from(r));
+            time.set(now + 1000 + i64::from(r));
         }
-        if self.ram_sound_time.get() < now {
-            self.ram_sound.set(false);
+        if ram.get() != 0 && (!rams || time.get() < now) {
+            self.stop_sound(cx, ram.get());
+            ram.set(0);
         }
         Ok(())
     }

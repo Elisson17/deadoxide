@@ -18,6 +18,7 @@ pub mod path;
 pub mod pedestrians;
 mod player;
 pub mod script_object;
+pub mod sounds;
 pub mod stats;
 mod store;
 pub mod towing;
@@ -117,6 +118,8 @@ pub trait Ground {
     fn is_valid_chunk(&self, wx: i32, wy: i32) -> bool;
     /// The objects of a square (IsoWorldInventoryObject left out), added to `out`
     fn hit_objects(&self, at: (i32, i32, i32), out: &mut Vec<HitObject>);
+    /// zombie.audio.parameters.ParameterVehicleRoadMaterial.getMaterial: its label
+    fn road_material(&self, x: i32, y: i32, z: i32) -> f32;
     /// PolygonalMap2.lineClearCollide against the squares (true: blocked); flags 1 ignore doors, 2 close to walls
     fn line_clear_collide(
         &self,
@@ -319,13 +322,6 @@ impl Cx<'_> {
     }
 }
 
-/// A sound of a vehicle, for the host to play.
-#[derive(Clone, Debug, PartialEq)]
-pub struct VehicleSound {
-    pub name: String,
-    pub at: [f32; 3],
-}
-
 /// WorldSoundManager.addSound of a vehicle, for the host's zombies.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct VehicleWorldSound {
@@ -356,7 +352,6 @@ pub struct VehicleWorld {
     pub now_ms: Cell<i64>,
     /// The chunks the world scene has loaded
     pub chunks: RefCell<BTreeSet<(i32, i32)>>,
-    pub sounds: RefCell<Vec<VehicleSound>>,
     pub world_sounds: RefCell<Vec<VehicleWorldSound>>,
     /// What to send to the physics library, in order
     pub bullet: RefCell<Vec<BulletCall>>,
@@ -447,12 +442,6 @@ impl VehicleWorld {
     pub fn call(&self, c: BulletCall) {
         // Bullet's calls before WorldSimulation.create have no world to reach
         self.bullet.borrow_mut().push(c);
-    }
-    pub fn play_sound(&self, name: &str, at: [f32; 3]) {
-        self.sounds.borrow_mut().push(VehicleSound {
-            name: name.into(),
-            at,
-        });
     }
     pub fn add_world_sound(&self, at: [i32; 3], radius: i32, volume: i32) {
         self.world_sounds

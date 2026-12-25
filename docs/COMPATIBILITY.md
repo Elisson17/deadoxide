@@ -4629,7 +4629,9 @@ None of it has been compared with the played game, and no test or client has run
 - The car key is never on a zombie, so a crashed car's key can only lie on the ground; the shop test of a square is `SuburbsDistributions[room].isShop`.
 - The raised road ramps (90 shapes of `models_isoobject_physicsShape.txt`, `Bullet.initPhysicsMeshes`) have no shape in the physics.
 - The way around a vehicle is a search over squares, not `PolygonalMap2`'s visibility graph. Zombies run `CollideWithObstacles` only near a vehicle.
-- No vehicle sound is played. `VirtualVehicleManager`, animals in trailers, sky reflections and part animations are not ported.
+- Sounds (`sounds.rs`): the vehicle's own emitter, the loops of `VehicleSounds` and the hits on characters and bodies. The road material never tells of
+  snow or puddles. The dashboard radio is silent, and so are the music's intensity events.
+- `VirtualVehicleManager`, animals in trailers, sky reflections and part animations are not ported.
 - A save of version 249 (42.21) is read but its `vehicles.db` is not written.
 
 NOT RUN, everything below (`vehicle_resave` needs a save of 42.23 in `profile/Saves253/<mode>/<save>`; the zombie changes ask for `zombieai` again):

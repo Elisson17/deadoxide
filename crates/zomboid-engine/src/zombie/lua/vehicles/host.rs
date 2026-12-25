@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::thread::JoinHandle;
 
 use super::car_controller::DrivingKeys;
@@ -93,7 +94,7 @@ pub struct VehicleHost {
     ready: bool,
     player: PlayerVehicleUse,
     /// The model scripts drawn
-    models: HashMap<String, Option<Rc<ModelScript>>>,
+    models: HashMap<String, Option<Arc<ModelScript>>>,
 }
 
 fn chunk_of(x: f32, y: f32) -> (i32, i32) {
@@ -430,6 +431,7 @@ impl VehicleHost {
         all.extend(cx.world().add_vehicles.borrow().iter().cloned());
         let mut errors = Vec::new();
         for v in all {
+            v.remove_sounds(cx);
             if let Err(e) = self.store.update(cx, &v) {
                 errors.push(format!("vehicle {}: {e:?}", v.sql_id.get()));
             }

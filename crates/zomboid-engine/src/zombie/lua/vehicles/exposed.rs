@@ -1019,13 +1019,18 @@ fn method(name: &str) -> Option<Imp> {
             v.trigger_alarm(cx)?;
             Ok(0)
         }),
-        // the sounds go to the host by name; it gives no handle back: 0, as from the original without sound
         "playSound" | "playSoundImpl" => m!(1..2, |v, cx, cf, n| {
             let _ = n;
-            v.play_sound(cx, &string_arg_nn(cf, 1)?);
+            let sound = v.play_sound(cx, &string_arg_nn(cf, 1)?);
+            ret(cf, Object::Number(sound as f64))
+        }),
+        "stopSound" => m!(1, |v, cx, cf| {
+            let Object::Number(sound) = cf.get(1) else {
+                return Err(type_error("long", &cf.get(1)));
+            };
+            v.stop_sound(cx, sound as i64);
             ret_int(cf, 0)
         }),
-        "stopSound" => m!(1, |v, cx, cf| ret_int(cf, 0)),
 
         // ---- towing ----
         "getVehicleTowing" => m!(0, |v, cx, cf| ret_opt(cf, v.towing.borrow().upgrade())),

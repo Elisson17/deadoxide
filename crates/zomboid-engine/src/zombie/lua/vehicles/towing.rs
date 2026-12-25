@@ -3,10 +3,18 @@
 use std::rc::{Rc, Weak};
 
 use super::vehicle::VehicleObject;
+use super::sounds::play_world_sound;
 use super::{BulletCall, Cx};
 use crate::org::joml::vector3f::Vector3f;
+use crate::se::krka::kahlua::vm::object::Userdata;
 use crate::zombie::core::math::pz_math;
+use crate::zombie::lua::crafting::item_ops::{conditions, set_condition};
+use crate::zombie::lua::exposed_methods::npe;
+use crate::zombie::lua::exposed_player::{actual_weight, square_object};
 use crate::zombie::lua::exposer::Fail;
+use crate::zombie::lua::floor_items::add_world_inventory_item;
+use crate::zombie::lua::item_place::{do_remove_item, not_ported, read_item, values_of};
+use crate::zombie::lua::new_game_player::{client, shared};
 use crate::zombie::scripting::objects::model_attachment::ModelAttachment;
 
 fn add(a: Vector3f, b: Vector3f) -> Vector3f {
@@ -179,6 +187,74 @@ impl VehicleObject {
         self.constraint_changed(cx);
     }
 
+    /// The part of zombie.vehicles.BaseVehicle.update where a worn trailer drops a heavy item. The steering is this
+    /// frame's, where the original reads what its sounds last saw; the item leaves the trailer before it is on the
+    /// ground, not after.
+    pub fn drop_from_trailer(&self, cx: &mut Cx) -> Result<(), Fail> {
+        let towed = self.towing.borrow().upgrade();
+        let Some(towed) = towed.filter(|_| self.get_driver().is_some()) else {
+            return Ok(());
+        };
+        if *towed.script_name.borrow() != "Base.Trailer" {
+            return Ok(());
+        }
+        let trailer = towed.part("TrailerTrunk").ok_or_else(npe)?;
+        let condition = trailer.condition.get();
+        if self.get_current_speed_km_hour() <= 30.0 || condition >= 50 {
+            return Ok(());
+        }
+        let container: Rc<dyn Userdata> = trailer.get_item_container().ok_or_else(npe)?;
+        let client = client(cx.s)?;
+        let scripts = &shared(&client)?.scripts;
+        let mut heavy = Vec::new();
+        for item in values_of(&container)? {
+            let weight = read_item(&item, |i| {
+                actual_weight(scripts, i).map_err(|e| not_ported(&e))
+            })?;
+            if weight >= 3.5 {
+                heavy.push(item);
+            }
+        }
+        if heavy.is_empty() {
+            return Ok(());
+        }
+        let (mut suspension, mut wheels) = (0i32, 0i32);
+        for p in towed.part_list() {
+            let id = p.get_id().filter(|_| p.item.borrow().is_some());
+            let id = id.unwrap_or_default();
+            if id.contains("Suspension") {
+                suspension += p.condition.get();
+            } else if id.contains("Tire") {
+                wheels += p.condition.get();
+            }
+        }
+        let worn = |condition: i32| f64::from(1.0 + (100 - condition / 2) as f32 * 0.005);
+        let chance = f64::from(100 - condition * 2).powi(2)
+            * f64::from(0.3f32)
+            * worn(suspension)
+            * worn(wheels)
+            * f64::from(1.0 + self.steer_parameter(cx) / 3.0);
+        let chance = chance as i32;
+        if cx.rand(|r| r.next_range(0, (10000 - chance).max(1)))? != 0 {
+            return Ok(());
+        }
+        let count = heavy.len() as i32;
+        let item = heavy.swap_remove(cx.rand(|r| r.next_range(0, count))? as usize);
+        let (now, max) = conditions(&item)?;
+        set_condition(cx.s, cx.t, &item, now - max / 10, false)?;
+        let (x, y, z) = towed.square_at();
+        let offset = (
+            cx.rand(|r| r.next_float(0.0, 0.5))?,
+            cx.rand(|r| r.next_float(0.0, 0.5))?,
+            0.0,
+        );
+        do_remove_item(&container, &item)?;
+        let q = square_object(&cx.s.state, x, y, z);
+        add_world_inventory_item(cx.s, &q, &item, offset)?;
+        let place = [x as f32 + 0.5, y as f32 + 0.5, z as f32];
+        play_world_sound(cx, "thumpa2", place, None);
+        Ok(())
+    }
     /// zombie.vehicles.BaseVehicle.checkTrailerVerticalAlignment
     pub fn check_trailer_vertical_alignment(&self, cx: &Cx) {
         if self.constraint_towing.get() != -1 && self.get_up_vector_dot() < 0.8 {

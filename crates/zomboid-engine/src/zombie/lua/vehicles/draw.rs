@@ -3,7 +3,7 @@
 //! texture that are lit, damaged, missing or bloody).
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::geometry::Quad;
 use super::part::item_stats;
@@ -22,7 +22,7 @@ use crate::zombie::scripting::model_script::ModelScript;
 use crate::zombie::scripting::objects::vehicle_script::{Skin, VehicleScript};
 
 /// A model script by its name
-type ModelOf<'a> = &'a dyn Fn(&str) -> Option<Rc<ModelScript>>;
+type ModelOf<'a> = &'a dyn Fn(&str) -> Option<Arc<ModelScript>>;
 
 /// Sixteen flags of the zones, sent transposed: zone `4 * column + row` of the mask is at `4 * row + column`
 pub type Zones = [f32; 16];
@@ -41,7 +41,7 @@ pub struct Overlays {
 /// A model of a vehicle: its model script and its `renderTransform`, without the mesh's own transform.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ModelDraw {
-    pub model: Rc<ModelScript>,
+    pub model: Arc<ModelScript>,
     pub transform: Matrix4f,
 }
 
@@ -459,7 +459,7 @@ impl VehicleObject {
 /// Every vehicle of the cell, as it is drawn now. `models` keeps each model script met.
 pub fn draw_all(
     cx: &mut Cx,
-    models: &mut HashMap<String, Option<Rc<ModelScript>>>,
+    models: &mut HashMap<String, Option<Arc<ModelScript>>>,
 ) -> Result<Vec<VehicleDraw>, Fail> {
     let models = RefCell::new(models);
     let c = client(cx.s)?;
@@ -472,7 +472,7 @@ pub fn draw_all(
         let full = module.and_then(|m| scripts.resolve_model_script(m, Some(name)));
         let mut all = scripts.models.iter().flatten();
         let found = full.and_then(|full| all.find(|m| m.get_full_type() == full));
-        let found = found.map(|m| Rc::new(m.clone()));
+        let found = found.map(|m| Arc::new(m.clone()));
         models.borrow_mut().insert(name.into(), found.clone());
         found
     };

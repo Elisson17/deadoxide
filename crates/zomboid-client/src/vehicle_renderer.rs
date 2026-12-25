@@ -5,7 +5,7 @@
 //! that are not static, the shadow's slope on stairs and ramps.
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Instant;
 
 use wgpu::util::DeviceExt;
@@ -22,7 +22,7 @@ use zomboid_engine::zombie::scripting::objects::vehicle_script::Skin;
 use zomboid_scene::cutaway_view::LightMap;
 
 use crate::character_renderer::{anchor_world_pixels, camera_rotation, core_scale, rotate_y};
-use crate::equipment_visual::{asset_path, mesh_path};
+use crate::character_renderer::equipment_visual::{asset_path, mesh_path};
 use crate::world_depth::square_depth;
 
 /// What the frame's camera gives every vehicle.
@@ -91,8 +91,8 @@ struct Alpha {
 }
 
 struct Draw {
-    mesh: Rc<Mesh>,
-    textures: Rc<wgpu::BindGroup>,
+    mesh: Arc<Mesh>,
+    textures: Arc<wgpu::BindGroup>,
 }
 
 pub struct VehicleRenderer {
@@ -106,9 +106,9 @@ pub struct VehicleRenderer {
     shadows: wgpu::RenderPipeline,
     shadow_vertices: Option<wgpu::Buffer>,
     /// None: a file the game does not have, or one that failed (said once)
-    meshes: HashMap<String, Option<Rc<Mesh>>>,
+    meshes: HashMap<String, Option<Arc<Mesh>>>,
     textures: HashMap<String, Option<wgpu::TextureView>>,
-    binds: HashMap<TextureKey, Rc<wgpu::BindGroup>>,
+    binds: HashMap<TextureKey, Arc<wgpu::BindGroup>>,
     alphas: HashMap<i16, Alpha>,
     frame: u64,
     at: Option<Instant>,
@@ -232,7 +232,7 @@ fn load_mesh(root: &Path, name: &str) -> Result<(Vec<Vertex>, Vec<u32>, Rows), S
     let mesh = mesh.ok_or_else(|| format!("no mesh in {name}"))?;
     let array = &mesh.vertices_unskinned;
     let all = &array.format.elements;
-    let find = |kind| (0..all.len()).filter(move |&i| all[i].element_type == kind);
+    let find = |kind| (0..all.len()).filter(move |&i| all[i].element_type == Some(kind));
     let need = |kind| find(kind).next().ok_or(format!("{name}: no {kind:?}"));
     let p = need(VertexType::VertexArray)?;
     let n = need(VertexType::NormalArray)?;
@@ -473,7 +473,7 @@ impl VehicleRenderer {
     }
 
     /// The model's mesh, read on its first use. shortcut: read inside the frame, move it to a thread if it stutters.
-    fn mesh(&mut self, device: &wgpu::Device, name: &str) -> Option<Rc<Mesh>> {
+    fn mesh(&mut self, device: &wgpu::Device, name: &str) -> Option<Arc<Mesh>> {
         if let Some(m) = self.meshes.get(name) {
             return m.clone();
         }
@@ -488,7 +488,7 @@ impl VehicleRenderer {
                     usage,
                 })
             };
-            Rc::new(Mesh {
+            Arc::new(Mesh {
                 vertices: buffer(bytemuck::cast_slice(&vertices), wgpu::BufferUsages::VERTEX),
                 indices: buffer(bytemuck::cast_slice(&indices), wgpu::BufferUsages::INDEX),
                 count: indices.len() as u32,
@@ -526,7 +526,7 @@ impl VehicleRenderer {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         key: TextureKey,
-    ) -> Rc<wgpu::BindGroup> {
+    ) -> Arc<wgpu::BindGroup> {
         if let Some(b) = self.binds.get(&key) {
             return b.clone();
         }
@@ -546,7 +546,7 @@ impl VehicleRenderer {
                 resource: wgpu::BindingResource::TextureView(view.unwrap_or(&none)),
             }
         }));
-        let bind = Rc::new(device.create_bind_group(&wgpu::BindGroupDescriptor {
+        let bind = Arc::new(device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("vehicle textures"),
             layout: &self.texture_layout,
             entries: &entries,

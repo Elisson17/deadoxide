@@ -1,0 +1,211 @@
+//! A car on a flat street: it comes to the world, the game's Lua sees it, the player gets in, starts it and drives off.
+//! Needs the installation, its PZBullet64 library and a save of the real game in profile/Saves/Sandbox.
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::Duration;
+use zomboid_engine::java::Random;
+use zomboid_engine::zombie::core::random::rand_abstract::RandAbstract;
+use zomboid_engine::zombie::lua::client_boot::MenuSession;
+use zomboid_engine::zombie::lua::vehicles::car_controller::DrivingKeys;
+use zomboid_engine::zombie::lua::vehicles::host::{ChunkShape, VehicleFrame, VehicleHost};
+use zomboid_engine::zombie::lua::vehicles::{Ground, GroundSquare, HitObject, NearBuilding};
+use zomboid_engine::zombie::scripting::script_manager::ScriptManager;
+use zomboid_engine::zombie::vehicles::spawned_vehicle::SpawnedVehicle;
+
+/// A street without end
+struct Street;
+
+impl Ground for Street {
+    fn square(&self, _: i32, _: i32, z: i32) -> Option<GroundSquare> {
+        (z == 0).then(|| GroundSquare {
+            has_floor: true,
+            ..Default::default()
+        })
+    }
+    fn zone_type(&self, _: i32, _: i32, _: i32) -> Option<String> {
+        None
+    }
+    fn vehicle_zone_name(&self, _: i32, _: i32, _: i32) -> Option<String> {
+        None
+    }
+    fn nearest_building(&self, _: f32, _: f32) -> Option<NearBuilding> {
+        None
+    }
+    fn is_valid_chunk(&self, _: i32, _: i32) -> bool {
+        true
+    }
+    fn hit_objects(&self, _: (i32, i32, i32), _: &mut Vec<HitObject>) {}
+    fn road_material(&self, _: i32, _: i32, _: i32) -> f32 {
+        0.0
+    }
+    fn line_clear_collide(
+        &self,
+        _: [f32; 2],
+        _: [f32; 2],
+        _: i32,
+        _: i32,
+    ) -> Result<bool, String> {
+        Ok(false)
+    }
+}
+
+/// IsoChunk.updatePhysicsForLevel of a chunk that is all floor (PhysicsShapes.Floor, sent as its ordinal + 1)
+fn floor((wx, wy): (i32, i32)) -> ChunkShape {
+    let mut command = vec![8u8];
+    for v in [wx, wy, 0, 0, 0] {
+        command.extend((v as i16).to_le_bytes());
+    }
+    for (y, x) in (0..64u8).map(|i| (i / 8, i % 8)) {
+        command.extend([x, y, 1, 7]);
+    }
+    command.extend([0xff, 0xff]);
+    ChunkShape {
+        chunk: (wx, wy),
+        levels: (0, 0),
+        level: 0,
+        command,
+    }
+}
+
+/// The first save of the real game, copied to `cache` as the latest one.
+fn copy_save(root: &Path, cache: &Path) -> Option<PathBuf> {
+    let mut saves: Vec<_> = std::fs::read_dir(root.join("project_zomboid_rust/profile/Saves/Sandbox"))
+        .ok()?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.join("map_ver.bin").is_file() && p.join("players.db").is_file())
+        .collect();
+    saves.sort();
+    let to = cache.join("Saves/Sandbox/R");
+    std::fs::create_dir_all(&to).expect("save dir");
+    let files = std::fs::read_dir(saves.first()?).expect("the save");
+    for e in files.flatten().filter(|e| e.path().is_file()) {
+        // the cars of the save stay out: the test brings its own
+        if e.file_name() != "vehicles.db" {
+            std::fs::copy(e.path(), to.join(e.file_name())).expect("copy");
+        }
+    }
+    std::fs::write(cache.join("latestSave.ini"), "R\nSandbox\n").expect("latestSave.ini");
+    Some(to)
+}
+
+#[test]
+fn a_car_is_entered_started_and_driven() {
+    let root = std::env::var_os("PZ_ROOT").map_or_else(
+        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."),
+        PathBuf::from,
+    );
+    let cache = std::env::temp_dir().join(format!("pz-vehicle-drive-{}", std::process::id()));
+    let save = root.join("media/lua").is_dir().then(|| copy_save(&root, &cache));
+    let Some(save) = save.flatten() else {
+        eprintln!("skipped: no game install or no save of the real game in profile/Saves/Sandbox");
+        return;
+    };
+    let mut s = MenuSession::boot(&root, &cache.to_string_lossy(), 0, true).expect("boot");
+    {
+        let mut game = s.lm.statics.state.game.borrow_mut();
+        game.game_mode = "Sandbox".into();
+        game.game_save_world = "R".into();
+    }
+    s.start_loading();
+    for _ in 0..4 {
+        s.frame(false).expect("queue, then loading");
+    }
+    let player = s.world_load.player0.clone().expect("players[0]");
+    let (x, y) = {
+        let p = player.player.borrow();
+        (p.character.moving.x, p.character.moving.y)
+    };
+    let statics = Rc::clone(&s.lm.statics);
+    let world = &statics.state.vehicles;
+    *world.ground.borrow_mut() = Some(Rc::new(Street));
+
+    // the car stands three squares east of the player, on the middle of its chunk map
+    let (cx, cy) = ((x as i32).div_euclid(8), (y as i32).div_euclid(8));
+    let window = [cx - 6, cy - 6, 13];
+    let bounds = [cx.div_euclid(32) - 1, cy.div_euclid(32) - 1, cx.div_euclid(32) + 1, cy.div_euclid(32) + 1];
+    let scripts = ScriptManager::load(&root).expect("scripts");
+    let script = scripts
+        .vehicles
+        .iter()
+        .find(|v| v.get_full_name() == "Base.CarNormal")
+        .expect("Base.CarNormal");
+    let mut rand = RandAbstract::new(Random::new(1));
+    let mut car = SpawnedVehicle::new(&mut rand);
+    car.set_script(script, &mut rand);
+    car.set_skin_index(0, 1);
+    car.set_angle(0.0);
+    car.set_position([x + 3.0, y, 0.0], [bounds[0] * 256, bounds[1] * 256].map(|v| v as f32));
+
+    let chunks: Vec<_> = (0..13 * 13)
+        .map(|i| (window[0] + i % 13, window[1] + i / 13))
+        .collect();
+    let mut host = VehicleHost::new(&root, &save, false);
+    let mut now_ms = 1_000_000;
+    let mut step = |host: &mut VehicleHost, s: &mut MenuSession, first: VehicleFrame, keys| {
+        now_ms += 17;
+        host.step(
+            s,
+            VehicleFrame {
+                window,
+                bounds,
+                keys,
+                now_ms,
+                seat_clips: [0.5, 0.5],
+                ..first
+            },
+        );
+    };
+    let first = VehicleFrame {
+        loaded: chunks.clone(),
+        shapes: chunks.into_iter().map(floor).collect(),
+        spawned: vec![(((x + 3.0) as i32 / 8, cy), vec![car])],
+        ..Default::default()
+    };
+    let none = DrivingKeys::default();
+    step(&mut host, &mut s, first, none);
+    for _ in 0..600 {
+        if host.has_physics() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        step(&mut host, &mut s, VehicleFrame::default(), none);
+    }
+    assert!(host.has_physics(), "{:?}", world.log.borrow());
+    for _ in 0..60 {
+        step(&mut host, &mut s, VehicleFrame::default(), none);
+    }
+
+    // the Lua's own view of it, then the seat and the engine
+    s.run_lua(
+        "local v = getCell():getVehicles():get(0) local p = getSpecificPlayer(0) \
+         assert(v:getScriptName() == 'Base.CarNormal' and v:getPartById('Engine'), 'parts') \
+         v:repair() v:cheatHotwire(true, false) \
+         assert(v:enter(0, p) and v:getDriver() == p and p:getVehicle() == v, 'seat') \
+         v:tryStartEngine()",
+    )
+    .expect("in the car");
+    for _ in 0..300 {
+        step(&mut host, &mut s, VehicleFrame::default(), none);
+    }
+    s.run_lua("assert(getCell():getVehicles():get(0):isEngineRunning())")
+        .expect("the engine runs");
+
+    let v = world.vehicles.borrow()[0].clone();
+    let (x0, y0, _) = v.xyz();
+    let ahead = DrivingKeys { forward: true, ..none };
+    for _ in 0..180 {
+        step(&mut host, &mut s, VehicleFrame::default(), ahead);
+    }
+    let (x1, y1, z1) = v.xyz();
+    let speed = v.get_current_speed_km_hour();
+    assert!(speed > 10.0, "{speed} km/h after 3 s; {:?}", world.log.borrow());
+    assert!((x1 - x0).hypot(y1 - y0) > 3.0, "{x0},{y0} -> {x1},{y1}");
+    assert!(z1.abs() < 0.5, "it stays on the street: {z1}");
+    let brake = DrivingKeys { brake: true, ..none };
+    for _ in 0..300 {
+        step(&mut host, &mut s, VehicleFrame::default(), brake);
+    }
+    let speed = v.get_current_speed_km_hour();
+    assert!(speed.abs() < 2.0, "{speed} km/h after 5 s of brake");
+    let _ = std::fs::remove_dir_all(&cache);
+}
