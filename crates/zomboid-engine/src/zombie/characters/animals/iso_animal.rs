@@ -5,12 +5,15 @@ use std::rc::Rc;
 
 use super::animal_data::{AnimalData, AnimalEnv};
 use super::animal_definitions::{AnimalBreed, AnimalDefinitions};
-use super::animal_gene::{check_genetic_disorder, init_genome, AnimalGene, FullGenome, Rand};
+use super::animal_gene::{
+    check_genetic_disorder, init_genes_from_parents, init_genome, AnimalGene, FullGenome, Rand,
+};
 use super::animal_genome_definitions::Genome;
 use crate::java::{self, JavaHashMap, JavaIntHashMap};
 use crate::java_nio::{read_string, write_string, ByteBuffer, ByteBufferWriter};
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::{KahluaTable, LuaValue};
 use crate::zombie::characters::stats::{CharacterStat, Stats};
+use crate::zombie::core::math::pz_math;
 use crate::zombie::iso::iso_directions::IsoDirections;
 
 /// `IsoObject.factoryGetClassID("Animal")`
@@ -120,10 +123,89 @@ impl IsoAnimal {
         rand: &mut Rand,
     ) -> Result<Self, String> {
         constructor_draws(rand);
+        Self::placed((x, y, z), kind, breed, skeleton, defs, env, rand)
+    }
+
+    /// zombie.characters.animals.IsoAnimal(cell, x, y, z, type, breedName): a null or empty name is any breed, an
+    /// unknown one is a null breed
+    pub fn new_of_breed(
+        at: (i32, i32, i32),
+        kind: &str,
+        breed_name: Option<&str>,
+        defs: AnimalDefs,
+        env: &AnimalEnv,
+        rand: &mut Rand,
+    ) -> Result<Self, String> {
+        let adef = defs.get_def(kind);
+        let adef = adef.ok_or_else(|| format!("{kind} is not a valid Animal Type."))?;
+        let Some(name) = breed_name.filter(|n| !n.is_empty()) else {
+            constructor_draws(rand);
+            // AnimalDefinitions.getRandomBreed
+            let breed = adef
+                .breeds
+                .get(rand.next_range(0, adef.breeds.len() as i32) as usize);
+            let breed = breed.ok_or("java.lang.IndexOutOfBoundsException")?.clone();
+            return Self::placed(at, kind, Some(breed), false, defs, env, rand);
+        };
+        let breed = adef.get_breed_by_name(name).cloned();
+        Self::new(at, kind, breed, false, defs, env, rand)
+    }
+
+    /// What the constructors do after `super(...)`
+    fn placed(
+        (x, y, z): (i32, i32, i32),
+        kind: &str,
+        breed: Option<Rc<AnimalBreed>>,
+        skeleton: bool,
+        defs: AnimalDefs,
+        env: &AnimalEnv,
+        rand: &mut Rand,
+    ) -> Result<Self, String> {
         let mut a = Self::init_type(kind, breed, skeleton, defs, env, rand)?;
         (a.x, a.y, a.z) = (x as f32 + 0.5, y as f32 + 0.5, z as f32);
         a.dir = IsoDirections::get_random(rand);
         Ok(a)
+    }
+
+    /// zombie.characters.animals.IsoAnimal.addBaby, without `addToWorld` or the mother's vehicle, which the caller
+    /// does; `None` for an animal without a baby type. The mother's list of babies is the live object's.
+    pub fn add_baby(
+        &mut self,
+        defs: AnimalDefs,
+        env: &AnimalEnv,
+        rand: &mut Rand,
+    ) -> Result<Option<IsoAnimal>, String> {
+        let Some(kind) = self.adef.baby_type.clone() else {
+            return Ok(None);
+        };
+        let baby_def = defs.get_def(&kind);
+        let baby_def = baby_def.ok_or("java.lang.NullPointerException: AnimalDefinitions")?;
+        let name = self.data.breed.name.as_deref().unwrap_or_default();
+        let breed = baby_def.get_breed_by_name(name).cloned();
+        let at = (
+            pz_math::fastfloor(self.x),
+            pz_math::fastfloor(self.y),
+            pz_math::fastfloor(self.z),
+        );
+        let mut baby = IsoAnimal::new(at, &kind, breed, false, defs, env, rand)?;
+        let male = self.data.male_genome.as_ref();
+        baby.full_genome = init_genes_from_parents(&self.full_genome, male, defs.genome, rand)?;
+        check_genetic_disorder(&baby.full_genome, &mut baby.genetic_disorder);
+        baby.init_size()?;
+        if baby.has_disorder("dieatbirth") {
+            baby.set_health(0.0);
+        }
+        self.data.last_pregnancy_time = env.calendar_millis;
+        self.data.male_genome = None;
+        self.data.fertilized = false;
+        if self.adef.udder {
+            self.set_can_have_milk(env, true);
+            self.data.last_milk_timer = env.calendar_millis;
+        }
+        baby.mother = Some(self.animal_id);
+        baby.mother_id = self.animal_id;
+        baby.invincible = self.invincible;
+        Ok(Some(baby))
     }
 
     /// zombie.characters.animals.IsoAnimal.init with the field initialisers of the class
