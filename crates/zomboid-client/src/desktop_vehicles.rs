@@ -110,6 +110,12 @@ impl DesktopVehicles {
         host.map(|h| h.save(session)).unwrap_or_default()
     }
 
+    /// The vehicles written while the game goes on.
+    pub fn save_in_game(&mut self, session: &mut MenuSession) -> Vec<String> {
+        let host = self.host.as_mut();
+        host.map(|h| h.save_in_game(session)).unwrap_or_default()
+    }
+
     /// The vehicles' step inside the session's frame.
     pub fn step(
         &mut self,

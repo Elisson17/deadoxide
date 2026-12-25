@@ -418,9 +418,9 @@ impl VehicleHost {
         }
     }
 
-    /// The loaded vehicles written as the game is left (ChunkSaveWorker.saveChunk, for each `chunk.vehicles`); those of
-    /// the chunks that went already are. What was not written is given back.
-    pub fn save(&mut self, m: &mut MenuSession) -> Vec<String> {
+    /// The loaded vehicles written (ChunkSaveWorker.saveChunk, for each `chunk.vehicles`); those of the chunks that went
+    /// already are. The game goes on, as after sleeping. What was not written is given back.
+    pub fn save_in_game(&mut self, m: &mut MenuSession) -> Vec<String> {
         let s = Rc::clone(&m.lm.statics);
         let cx = &mut Cx {
             s: &s,
@@ -433,12 +433,27 @@ impl VehicleHost {
         all.extend(cx.world().add_vehicles.borrow().iter().cloned());
         let mut errors = Vec::new();
         for v in all {
-            v.remove_sounds(cx);
             if let Err(e) = self.store.update(cx, &v) {
                 errors.push(format!("vehicle {}: {e:?}", v.sql_id.get()));
             }
         }
         errors.extend(cx.world().log.take());
+        errors
+    }
+
+    /// `save_in_game` as the game is left: the sounds end and the last rows are waited for.
+    pub fn save(&mut self, m: &mut MenuSession) -> Vec<String> {
+        let mut errors = self.save_in_game(m);
+        let s = Rc::clone(&m.lm.statics);
+        let cx = &Cx {
+            s: &s,
+            t: &mut m.lm.thread,
+        };
+        let mut all = cx.world().vehicles.borrow().clone();
+        all.extend(cx.world().add_vehicles.borrow().iter().cloned());
+        for v in all {
+            v.remove_sounds(cx);
+        }
         errors.extend(self.store.close());
         errors
     }

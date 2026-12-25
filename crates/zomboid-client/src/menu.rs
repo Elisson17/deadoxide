@@ -1238,8 +1238,9 @@ impl Flow<'_, '_> {
     }
 }
 
-fn save_session(session: &mut MenuSession, vehicles: &mut DesktopVehicles) {
-    for e in vehicles.save(session) {
+/// `vehicles`: what of them was not written
+fn save_session(session: &mut MenuSession, vehicles: Vec<String>) {
+    for e in vehicles {
         eprintln!("ingame: saving the vehicles: {e}");
     }
     if crate::PLAYER_NOT_SAVED.take() {
@@ -1340,7 +1341,8 @@ impl ApplicationHandler for Flow<'_, '_> {
             if menu.session.lm.statics.state.save_requested.replace(false) {
                 crate::SAVE_IN_GAME.set(true);
                 w.exiting(el);
-                save_session(&mut menu.session);
+                let vehicles = menu.vehicles.save_in_game(&mut menu.session);
+                save_session(&mut menu.session, vehicles);
             }
             // GameWindow.closeRequested (the pause menu's quit): the scene saves and leaves the loop as for the window's
             // close button; when it keeps the session (a rejected save) the request is dropped
@@ -1349,7 +1351,8 @@ impl ApplicationHandler for Flow<'_, '_> {
             }
             // GameWindow.save: the files whose state the session keeps, once the scene closed
             if el.exiting() {
-                save_session(&mut menu.session, &mut menu.vehicles);
+                let vehicles = menu.vehicles.save(&mut menu.session);
+                save_session(&mut menu.session, vehicles);
             }
             if self.auto_quit == Some(self.ticks) {
                 self.auto_quit = None;
@@ -1362,7 +1365,8 @@ impl ApplicationHandler for Flow<'_, '_> {
                 // still set: the scene kept the session (a rejected save)
                 if !crate::TO_MENU.replace(false) {
                     w.exiting(el);
-                    save_session(&mut menu.session, &mut menu.vehicles);
+                    let vehicles = menu.vehicles.save(&mut menu.session);
+                    save_session(&mut menu.session, vehicles);
                     if let Err(e) = menu.session.run_lua("triggerEvent('OnPostSave')") {
                         eprintln!("ingame: OnPostSave: {e}");
                     }
