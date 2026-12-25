@@ -41,8 +41,7 @@ pub struct InstancedItemObject {
     texture: RefCell<Option<TextureRef>>,
     /// The texture OnCreate drew, when it is not the script's icon
     drawn_texture: Option<String>,
-    /// `modelIndex`, and the look its texture was picked from
-    model_index: i32,
+    /// The look its texture was picked from
     visual: Option<ItemVisual>,
     /// `table`: null until getModData
     mod_data: RefCell<Option<TableRef>>,
@@ -69,7 +68,8 @@ impl Userdata for InstancedItemObject {
 
 /// LuaManager.GlobalObject.instanceItem in a loaded world: the item, one of the session (it can go into a container).
 /// It has the model and the look drawn here. PLACEHOLDER: its other random state (condition, uses, fluids) comes from draws of its own, seeded with its id; an item the
-/// session cannot make, and a garment, stay as `instance_item` gives them.
+/// session cannot make stays as `instance_item` gives it, and so does a garment while no living player is in the world
+/// (the creation screens dress their descriptor in it).
 pub(super) fn instance_session_item(
     s: &Rc<JavaStatics>,
     t: &mut KahluaThread,
@@ -83,22 +83,34 @@ pub(super) fn instance_session_item(
         }
         return Ok(made);
     }
-    let made = instance_item(s, t, item_type)?;
+    let (made, id, model_index) = instance_drawn(s, t, item_type)?;
     let Object::Userdata(u) = &made else {
         return Ok(made);
     };
-    let Some(item) = u.as_any().downcast_ref::<InstancedItemObject>() else {
+    let any = u.as_any();
+    let (full_type, drawn_texture, visual) = if let Some(i) = any.downcast_ref() {
+        let i: &InstancedItemObject = i;
+        (&i.full_type, i.drawn_texture.clone(), i.visual.clone())
+    } else if let Some(i) = any.downcast_ref::<MenuClothingItemObject>() {
+        let player = s.state.iso_player_instance.borrow().clone();
+        let alive = matches!(&player, Some(Object::Userdata(p))
+            if p.as_any().downcast_ref().is_some_and(|p| !super::ingame_time::is_dead(p)));
+        if !alive {
+            return Ok(made);
+        }
+        let visual = i.asset.is_some().then(|| i.visual.borrow().clone());
+        (&i.full_type, None, visual)
+    } else {
         return Ok(made);
     };
-    let id = item.id.get();
-    let Ok(Some(mut real)) = create_item_seeded(s, t, &item.full_type, id) else {
+    let Ok(Some(mut real)) = create_item_seeded(s, t, full_type, id) else {
         return Ok(made);
     };
     real.id = id;
-    real.model_index = item.model_index;
-    real.texture.clone_from(&item.drawn_texture);
-    if item.visual.is_some() {
-        real.visual.clone_from(&item.visual);
+    real.model_index = model_index;
+    real.texture = drawn_texture;
+    if visual.is_some() {
+        real.visual = visual;
     }
     Ok(Object::Userdata(loose_item(real)?))
 }
@@ -232,6 +244,15 @@ pub(super) fn instance_item(
     t: &mut KahluaThread,
     item_type: &str,
 ) -> Result<Object, Fail> {
+    instance_drawn(s, t, item_type).map(|(item, _, _)| item)
+}
+
+/// `instance_item`, with the id and the `modelIndex` drawn for the item.
+fn instance_drawn(
+    s: &Rc<JavaStatics>,
+    t: &mut KahluaThread,
+    item_type: &str,
+) -> Result<(Object, i32, i32), Fail> {
     let client = s.state.client.borrow().clone();
     let client = client.ok_or_else(|| not_ported("instanceItem without a client startup"))?;
     if client.shared.get().is_none() {
@@ -240,7 +261,7 @@ pub(super) fn instance_item(
     let mov_name = moveable_name(item_type);
     let script_type = mov_name.map_or(item_type, |_| "Moveables.Moveable");
     let Some(index) = get_item(&client, script_type) else {
-        return Ok(Object::Nil);
+        return Ok((Object::Nil, 0, -1));
     };
     if mov_name.is_some() {
         // its fullType, name, weight and texture come from that sprite
@@ -391,7 +412,6 @@ pub(super) fn instance_item(
             id: Cell::new(0),
             texture: RefCell::new(texture),
             drawn_texture,
-            model_index: d.model_index,
             visual: asset.is_some().then_some(visual),
             mod_data: RefCell::new(None),
         });
@@ -407,7 +427,7 @@ pub(super) fn instance_item(
     if let Some(i) = id {
         i.id.set(d.id);
     }
-    Ok(item)
+    Ok((item, d.id, d.model_index))
 }
 
 /// A java.util.HashSet of strings, read where the original keeps it. Its iteration order is not modelled.

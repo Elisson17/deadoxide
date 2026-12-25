@@ -81,7 +81,7 @@ fn with_var<R>(o: &Object, f: impl FnOnce(&VarObject) -> R) -> Result<R, Fail> {
     Ok(f(&*own::<VarObject>(o)?))
 }
 
-fn color_object(c: Color) -> Object {
+pub(in crate::zombie::lua) fn color_object(c: Color) -> Object {
     ud(Rc::new(ColorObject(RefCell::new(c))))
 }
 

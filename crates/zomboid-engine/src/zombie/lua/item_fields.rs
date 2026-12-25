@@ -234,7 +234,7 @@ fn static_model(s: &Rc<JavaStatics>, u: &Value) -> Result<Option<String>, Fail> 
 
 /// InventoryItem.getWorldStaticItem. Its `"Flatpack" == "true"` compares references: a text Lua put there is another
 /// object, so the branch is not taken.
-fn world_static_model(i: &InventoryItem, script: &ScriptItem) -> Option<String> {
+pub(super) fn world_static_model(i: &InventoryItem, script: &ScriptItem) -> Option<String> {
     if let Some(v) = mod_text_of(i, "worldStaticModel") {
         return Some(v.to_string());
     }
@@ -566,6 +566,11 @@ fn base_method(class: &str, name: &str) -> Option<Imp> {
             ret_str(cf, v.as_deref())
         },
         "setStaticModel" => |_, _, cf, n| set_model(cf, n, "staticModel"),
+        "getModelIndex" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = read_item(&item_arg(cf, 0)?, |i| Ok(i.model_index))?;
+            ret_int(cf, v)
+        },
         "getWorldStaticModel" | "getWorldStaticItem" => |s, _, cf, n| {
             want_args(n, true, 0)?;
             let v = with_script_and_all(s, &item_arg(cf, 0)?, |i, script, _| {

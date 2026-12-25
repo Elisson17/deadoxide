@@ -255,6 +255,12 @@ fn media_object(s: &Rc<JavaStatics>, at: Option<usize>) -> Option<Rc<MediaObject
     })
 }
 
+/// RecordedMedia.getMediaData(id)
+pub(super) fn media_of_id(s: &Rc<JavaStatics>, id: &str) -> Option<Rc<dyn Userdata>> {
+    let at = s.state.radio.borrow().media.get_media_data(id);
+    media_object(s, at).map(|m| m as Rc<dyn Userdata>)
+}
+
 /// Runs `f` on the receiver's MediaData.
 fn media<T>(
     s: &Rc<JavaStatics>,

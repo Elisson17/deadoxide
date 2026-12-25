@@ -19,7 +19,7 @@ use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, Throwable, Userdata};
 use crate::zombie::core::textures::texture::{PngSize, Texture, TextureRef};
 use crate::zombie::inventory::item_picker_roll::{
-    script_actual_weight, script_complex, script_int,
+    script_actual_weight, script_bool, script_complex, script_int, script_str,
 };
 use crate::zombie::network::server_options::{
     Kind as ServerKind, ServerOption, ServerOptions, Value as ServerValue,
@@ -1115,6 +1115,47 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 }
             }
         }
+        ("zombie.scripting.objects.Item", "getReplaceWhenUnequip") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_item(s, cf, |i| ret_str(cf, script_str(i, "replaceWhenUnequip")))
+        },
+        ("zombie.scripting.objects.Item", "getOpeningRecipe") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_item(s, cf, |i| ret_str(cf, script_str(i, "openingRecipe")))
+        },
+        ("zombie.scripting.objects.Item", "isCantEat") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_item(s, cf, |i| ret_bool(cf, script_bool(i, "cantEat")))
+        },
+        ("zombie.scripting.objects.Item", "hasResearchableRecipes") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let client = s.state.client.borrow().clone().ok_or_else(npe)?;
+            let shared = client.shared.get().ok_or_else(npe)?;
+            with_item(s, cf, |i| {
+                ret_bool(cf, super::item_tooltip::has_researchable(s, shared, i))
+            })
+        },
+        // Item.getResearchableRecipes(chr) and (chr, true). NOT PORTED: without a character (the debug menu), and with
+        // the known ones
+        ("zombie.scripting.objects.Item", "getResearchableRecipes") => |s, _, cf, n| {
+            if n < 2 || n > 2 && !super::exposed_methods::bool_arg(cf, 2)? {
+                return Err(super::item_place::not_ported(
+                    "scripting.objects.Item.getResearchableRecipes of every character",
+                ));
+            }
+            let p = super::timed_action::character_arg(cf, 1)?;
+            let client = s.state.client.borrow().clone().ok_or_else(npe)?;
+            let shared = client.shared.get().ok_or_else(npe)?;
+            let names = with_item(s, cf, |i| {
+                let found = super::item_tooltip::researchable(s, shared, i, &p);
+                let recipes = &shared.scripts.craft_recipes;
+                Ok(found
+                    .into_iter()
+                    .filter_map(|i| recipes[i].name.clone())
+                    .collect::<Vec<_>>())
+            })?;
+            ret(cf, string_list(&names))
+        },
         ("zombie.scripting.objects.Item", "isHidden") => |s, _, cf, n| {
             want_args(n, true, 0)?;
             with_item(s, cf, |i| {

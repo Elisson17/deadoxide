@@ -55,7 +55,17 @@ const WHITE: Rgba = [1.0; 4];
 const TOO_DARK: bool = false;
 
 /// The researchable recipes (indexes of `craft_recipes`) of each item's full type.
-pub type ResearchIndex = HashMap<String, Vec<usize>>;
+type ResearchLists = HashMap<String, Vec<usize>>;
+
+#[derive(Default)]
+pub struct ResearchIndex {
+    /// `researchableRecipes` as the scripts leave them
+    own: ResearchLists,
+    /// With the lists of the item's ClothingItemExtra and ItemAfterCleaning, which getResearchableRecipes adds
+    all: ResearchLists,
+    /// The items whose getResearchableRecipes ran (`isResearchableRecipesCheckedExtra`)
+    checked: std::cell::RefCell<std::collections::HashSet<String>>,
+}
 
 /// The highlight colours, and what the gradients between them give.
 struct Colors {
@@ -1824,21 +1834,38 @@ fn create(s: &Rc<JavaStatics>, t: &mut KahluaThread, item_type: &str) -> Option<
     }
 }
 
+fn research_of(s: &Rc<JavaStatics>, shared: &Shared) -> Rc<ResearchIndex> {
+    let index = s.state.tooltip.borrow().research.clone();
+    index.unwrap_or_else(|| {
+        let made = Rc::new(research_index(shared));
+        s.state.tooltip.borrow_mut().research = Some(made.clone());
+        made
+    })
+}
+
+/// Item.hasResearchableRecipes: `researchableRecipes` is not empty, as it is now
+pub(super) fn has_researchable(s: &Rc<JavaStatics>, shared: &Shared, script: &ScriptItem) -> bool {
+    let index = research_of(s, shared);
+    let name = script.full_name();
+    let lists = match index.checked.borrow().contains(&name) {
+        true => &index.all,
+        false => &index.own,
+    };
+    lists.get(&name).is_some_and(|l| !l.is_empty())
+}
+
 /// `scriptItem.getResearchableRecipes(player).size()`
-fn researchable(
+pub(super) fn researchable(
     s: &Rc<JavaStatics>,
     shared: &Shared,
     script: &ScriptItem,
     p: &IsoPlayerObject,
 ) -> Vec<usize> {
-    let index = s.state.tooltip.borrow().research.clone();
-    let index = index.unwrap_or_else(|| {
-        let made = Rc::new(research_index(shared));
-        s.state.tooltip.borrow_mut().research = Some(made.clone());
-        made
-    });
+    let index = research_of(s, shared);
+    let name = script.full_name();
+    index.checked.borrow_mut().insert(name.clone());
     let recipes = &shared.scripts.craft_recipes;
-    (index.get(&script.full_name()).into_iter().flatten())
+    (index.all.get(&name).into_iter().flatten())
         .filter(|i| can_research(&recipes[**i], p))
         .copied()
         .collect()
@@ -1897,7 +1924,7 @@ fn research_index(shared: &Shared) -> ResearchIndex {
     let by_full: HashMap<String, usize> = (scripts.craft_recipes.iter().enumerate())
         .map(|(i, r)| (r.get_script_object_full_type(), i))
         .collect();
-    let mut out = ResearchIndex::new();
+    let mut out = ResearchLists::new();
     let mut add = |item: &str, recipe: usize| {
         let list = out.entry(item.to_string()).or_default();
         if !list.contains(&recipe) {
@@ -1952,7 +1979,11 @@ fn research_index(shared: &Shared) -> ResearchIndex {
             }
         }
     }
-    out
+    ResearchIndex {
+        own,
+        all: out,
+        checked: Default::default(),
+    }
 }
 
 /// zombie.scripting.entity.components.crafting.CraftRecipe.canResearch(chr, true)

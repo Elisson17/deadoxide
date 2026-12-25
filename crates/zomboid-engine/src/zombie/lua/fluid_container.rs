@@ -1252,8 +1252,16 @@ fn with_script<R>(
 }
 
 /// FluidContainer.isMultiTileMoveable: `mov.getSpriteGrid() != null` for a Moveable (its sprite's grid: NOT PORTED)
-fn is_multi_tile_moveable(item: &Rc<dyn Userdata>) -> Result<bool, Fail> {
-    if read_item(item, |i| Ok(i.item_type == ItemType::Moveable))? {
+fn is_multi_tile_moveable(s: &Rc<JavaStatics>, owner: &Rc<dyn Userdata>) -> Result<bool, Fail> {
+    let item = match owner.as_any().downcast_ref::<MapObjectObject>() {
+        // on the ground: its item; another object of the world is no Moveable
+        Some(o) => super::exposed_player::floor_item(s, o)?,
+        None => Some(owner.clone()),
+    };
+    let Some(item) = item else {
+        return Ok(false);
+    };
+    if read_item(&item, |i| Ok(i.item_type == ItemType::Moveable))? {
         return Err(not_ported(
             "FluidContainer.isMultiTileMoveable of a Moveable",
         ));
@@ -1408,19 +1416,23 @@ fn container_method(name: &str) -> Option<Imp> {
         "canPlayerEmpty" => |s, _, cf, n| {
             want_args(n, true, 0)?;
             let v = read(s, cf, 0, |c, item| {
-                Ok(!is_multi_tile_moveable(item)? && c.c.can_player_empty)
+                Ok(!is_multi_tile_moveable(s, item)? && c.c.can_player_empty)
             })?;
             ret_bool(cf, v)
         },
         "isMultiTileMoveable" => |s, _, cf, n| {
             want_args(n, true, 0)?;
-            let v = read(s, cf, 0, |_, item| is_multi_tile_moveable(item))?;
+            let v = read(s, cf, 0, |_, item| is_multi_tile_moveable(s, item))?;
             ret_bool(cf, v)
         },
         "getRainCatcher" => |s, _, cf, n| {
             want_args(n, true, 0)?;
             let v = read(s, cf, 0, |c, item| {
-                let of = with_script(s, item, |f| f.rain_catcher)?.unwrap_or(0.0);
+                let of = if item.as_any().is::<MapObjectObject>() {
+                    0.0
+                } else {
+                    with_script(s, item, |f| f.rain_catcher)?.unwrap_or(0.0)
+                };
                 Ok(if c.c.rain_catcher > 0.0 {
                     c.c.rain_catcher
                 } else {

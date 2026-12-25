@@ -111,6 +111,20 @@ fn find(
     Ok(None)
 }
 
+/// ItemContainer.contains(InventoryItem, boolean): the item itself, with `do_inv` in the bags too.
+fn holds(c: &Value, item: &Value, do_inv: bool) -> Result<bool, Fail> {
+    let items = values_of(c)?;
+    if items.iter().any(|u| Rc::ptr_eq(u, item)) {
+        return Ok(true);
+    }
+    for u in items.iter().filter(|_| do_inv) {
+        if is_bag(u)? && holds(&inner(u)?, item, true)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// zombie.inventory.ItemContainer.findItem(String, boolean, boolean): each type between slashes in turn; `Type:Food`,
 /// `Type:Weapon` and `Type:AlarmClock` by class (a type naming AlarmClockClothing is caught by AlarmClock before its
 /// own branch, as in the original); else by `compareType`, broken items only with `ignore_broken`.
@@ -671,9 +685,11 @@ pub(super) fn method(name: &str) -> Option<Imp> {
         "contains" => |_, _, cf, n| {
             let c = receiver(cf)?;
             if let Object::Userdata(item) = cf.get(1) {
-                want_args(n, true, 1)?;
-                let b = values_of(&c)?.iter().any(|u| Rc::ptr_eq(u, &item));
-                return ret_bool(cf, b);
+                if n != 3 {
+                    want_args(n, true, 1)?;
+                }
+                let do_inv = n == 3 && bool_arg(cf, 2)?;
+                return ret_bool(cf, holds(&c, &item, do_inv)?);
             }
             if !(2..=4).contains(&n) {
                 want_args(n, true, 1)?;

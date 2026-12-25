@@ -11,7 +11,7 @@ use super::crafting::item_ops as ops;
 use super::crafting::{recipe_object, scripts};
 use super::exposed_creation::string_list;
 use super::exposed_game::ItemObject;
-use super::exposed_inventory_item::item_arg;
+use super::exposed_inventory_item::{item_arg, item_name, script_fluid_text};
 use super::exposed_methods::{
     bool_arg, hash, int_arg, npe, ret, ret_bool, ret_int, ret_str, string_arg_nn, type_error, ud,
     want_args, with_this,
@@ -26,8 +26,11 @@ use crate::java;
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::{KahluaTableImpl, LuaValue};
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, Userdata};
+use crate::zombie::core::color::Color;
 use crate::zombie::inventory::inventory_item::ItemKind;
-use crate::zombie::inventory::item_picker_roll::{script_bool, script_complex, script_int};
+use crate::zombie::inventory::item_picker_roll::{
+    script_bool, script_complex, script_int, script_str,
+};
 use crate::zombie::scripting::entity::components::crafting::craft_recipe::{CraftRecipe, IoScript};
 use crate::zombie::scripting::item::ContextEntry;
 
@@ -282,6 +285,86 @@ fn origin(cf: &FrameRef, n: i32, axis: usize) -> Ret {
 /// The methods of an InventoryItem of Java class `class`.
 pub(super) fn item_method(class: &str, name: &str) -> Option<Imp> {
     Some(match (class, name) {
+        // InventoryItem.isTrap: the script's
+        (_, "isTrap") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_script_and_all(s, &item_arg(cf, 0)?, |_, i, _| script_bool(i, "trap"))?;
+            ret_bool(cf, v)
+        },
+        // InventoryItem.getAnimalTracks. NOT PORTED: the tracks a hunter picked up (setAnimalTracks), none are made
+        (_, "getAnimalTracks") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            item_arg(cf, 0)?;
+            ret(cf, Object::Nil)
+        },
+        (_, "getMediaData") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let id = read_item(&item_arg(cf, 0)?, |i| Ok(i.recorded_media_id.clone()))?;
+            let data = id.and_then(|id| super::exposed_radio::media_of_id(s, &id));
+            ret(cf, data.map_or(Object::Nil, Object::Userdata))
+        },
+        // InventoryItem.getColor: `col`
+        (_, "getColor") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let item = item_arg(cf, 0)?;
+            let [r, g, b] = super::item_state::item_colour(s, &item)?;
+            let a = read_item(&item, |i| Ok(i.col[3]))?;
+            ret(
+                cf,
+                super::crafting::skin::color_object(Color { r, g, b, a }),
+            )
+        },
+        // InventoryItem.isSealed: the name says so
+        (_, "isSealed") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let name = read_item(&item_arg(cf, 0)?, |i| item_name(s, i))?;
+            let sealed = script_fluid_text(s, "Fluid_Sealed")?;
+            ret_bool(cf, name.contains(&sealed))
+        },
+        // InventoryItem.isWorn: `IsClothing() && isWorn()`; Clothing has its own (`item_state`)
+        (c, "isWorn") if c != "Clothing" && c != "AlarmClockClothing" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            item_arg(cf, 0)?;
+            ret_bool(cf, false)
+        },
+        (
+            "Clothing" | "AlarmClockClothing" | "InventoryContainer" | "Radio",
+            "getClothingExtraSubmenu",
+        ) => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_script_and_all(s, &item_arg(cf, 0)?, |_, i, _| {
+                script_str(i, "clothingExtraSubmenu").map(str::to_string)
+            })?;
+            ret_str(cf, v.as_deref())
+        },
+        // Clothing.canBe3DRender: a model for the ground, or something worn on the head (cosmetic only over the eyes)
+        ("Clothing" | "AlarmClockClothing", "canBe3DRender") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let item = item_arg(cf, 0)?;
+            let (model, full, cosmetic, eyes) = with_script_and_all(s, &item, |i, script, _| {
+                let model = super::item_fields::world_static_model(i, script);
+                let at = script_complex(script, "bodylocation").unwrap_or_default();
+                let at = at.strip_prefix("base:").unwrap_or(at);
+                (
+                    model.is_some_and(|m| !m.is_empty()),
+                    script.full_name(),
+                    script_bool(script, "cosmetic"),
+                    at.eq_ignore_ascii_case("Eyes"),
+                )
+            })?;
+            if model {
+                return ret_bool(cf, true);
+            }
+            super::exposed_boot::load_clothing_assets(s)?;
+            let client = client(s)?;
+            let shared = client.shared.get().ok_or_else(npe)?;
+            let assets = s.state.menu_clothing_assets.borrow();
+            let at = shared.item_by_full_type.get(&full).copied();
+            let asset = at.and_then(|at| assets.as_ref()?.0.get(at)?.as_ref());
+            let bone = asset.ok_or_else(npe)?.attach_bone.as_deref();
+            let head = bone.is_some_and(|b| b.eq_ignore_ascii_case("Bip01_Head"));
+            ret_bool(cf, head && (!cosmetic || eyes))
+        },
         // InventoryItem.getCount: `count`, the script's (setCount is not reached)
         (_, "getCount") => |s, _, cf, n| {
             want_args(n, true, 0)?;

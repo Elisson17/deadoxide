@@ -1142,7 +1142,7 @@ fn result_texture(s: &Js, t: &mut KahluaThread, d: &Rc<RecipeData>) -> Result<Ob
                         let client = s.state.client.borrow().clone().ok_or_else(npe)?;
                         let result = entree.result.as_deref().ok_or_else(npe)?;
                         let item = (client.find_item(result)).and_then(|i| client.item(i));
-                        let icon = crate::zombie::inventory::item_picker_roll::script_str(
+                        let icon = crate::zombie::inventory::item_picker_roll::script_complex(
                             item.ok_or_else(npe)?,
                             "icon",
                         );

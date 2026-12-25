@@ -1140,6 +1140,35 @@ pub(super) fn object_method(class: &str, name: &str) -> Option<Imp> {
             let c = map_object(&receiver(cf)?)?.containers(s)?.first().cloned();
             ret(cf, c.map_or(Object::Nil, |c| Object::Userdata(c)))
         },
+        // IsoWorldInventoryObject.getCustomMenuOption: its item's
+        ("IsoWorldInventoryObject", "getCustomMenuOption") => |s, t, cf, n| {
+            want_args(n, true, 0)?;
+            let u = receiver(cf)?;
+            let v = match super::exposed_player::floor_item(s, map_object(&u)?)? {
+                Some(i) => {
+                    let class = i.class().name;
+                    call(s, t, class, "getCustomMenuOption", &[Object::Userdata(i)])?
+                }
+                None => Object::Nil,
+            };
+            ret(cf, v)
+        },
+        // IsoWorldInventoryObject.removeFromWorld: out of the cell's process lists. The session finds what it processes
+        // on the squares, so an object leaves those with removeFromSquare
+        ("IsoWorldInventoryObject", "removeFromWorld") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            receiver(cf)?;
+            Ok(0)
+        },
+        // IsoWorldInventoryObject.removeFromSquare: the fluid goes back to the item, the object off its square
+        ("IsoWorldInventoryObject", "removeFromSquare") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let u = receiver(cf)?;
+            let (x, y, z) = map_object(&u)?.at;
+            let q = super::exposed_player::square_object(&s.state, x, y, z);
+            super::floor_items::remove_floor_object(s, &q, &u)?;
+            Ok(0)
+        },
         ("IsoWorldInventoryObject", "getScreenPosX") => |s, t, cf, n| {
             let v = screen_pos(s, t, cf, n)?;
             ret_float(cf, v.0)
@@ -2469,7 +2498,7 @@ fn stain_of(cf: &FrameRef, n: i32, dirt: bool) -> Ret {
 fn item_method(name: &str) -> Option<Imp> {
     use super::container_items::with_script_and_all;
     use super::exposed_inventory_item::item_arg;
-    use crate::zombie::inventory::item_picker_roll::{script_bool, script_str};
+    use crate::zombie::inventory::item_picker_roll::script_bool;
     Some(match name {
         "getIcon" => |s, t, cf, n| {
             want_args(n, true, 0)?;
@@ -2491,25 +2520,6 @@ fn item_method(name: &str) -> Option<Imp> {
             let u = item_arg(cf, 0)?;
             let b = with_script_and_all(s, &u, |_, i, _| script_bool(i, "fishingLure"))?;
             ret_bool(cf, b)
-        },
-        // InventoryItem.getWorldStaticItem. NOT PORTED: WorldStaticModelsByIndex
-        "getWorldStaticItem" => |s, _, cf, n| {
-            want_args(n, true, 0)?;
-            use crate::se::krka::kahlua::j2se::kahlua_table_impl::LuaValue;
-            let u = item_arg(cf, 0)?;
-            let v = with_script_and_all(s, &u, |i, script, _| {
-                let own = i.table.as_ref().and_then(|t| {
-                    let text = |k: &str| {
-                        t.entries.iter().find_map(|(name, v)| match (name, v) {
-                            (LuaValue::String(n), LuaValue::String(v)) if n == k => Some(v.clone()),
-                            _ => None,
-                        })
-                    };
-                    text("worldStaticModel")
-                });
-                own.or_else(|| script_str(script, "worldStaticModel").map(str::to_string))
-            })?;
-            ret_str(cf, v.as_deref())
         },
         "hasBlood" => |s, _, cf, n| {
             want_args(n, true, 0)?;

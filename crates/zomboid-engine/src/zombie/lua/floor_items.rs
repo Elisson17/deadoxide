@@ -237,7 +237,7 @@ fn give_back(
 }
 
 /// `objects.remove(obj)` of a ground object; -1 when the square does not hold it.
-fn remove_floor_object(
+pub(super) fn remove_floor_object(
     s: &Rc<JavaStatics>,
     q: &GridSquareObject,
     obj: &Rc<dyn Userdata>,

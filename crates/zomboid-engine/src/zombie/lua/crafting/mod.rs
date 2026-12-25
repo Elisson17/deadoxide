@@ -24,7 +24,7 @@ pub(in crate::zombie::lua) mod manager;
 mod nodes;
 mod recipe_code;
 mod script_objects;
-mod skin;
+pub(super) mod skin;
 
 pub use character::player_method;
 pub use item_ops::item_method;
