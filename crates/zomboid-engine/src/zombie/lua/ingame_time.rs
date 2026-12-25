@@ -284,6 +284,15 @@ impl MenuSession {
         with_climate(&self.lm.statics, |c| {
             c.update(&mut time, &env, &mut *client.rand_standard.borrow_mut());
         })?;
+        // IsoWorld.update: IsoPuddles.getInstance().update(ClimateManager.getInstance())
+        let (rain, temperature) = with_climate(&self.lm.statics, |c| {
+            (c.get_rain_intensity(), c.get_temperature())
+        })?;
+        super::loading_host::iso_puddles(&self.lm.statics).update(
+            rain,
+            temperature,
+            time.get_thirty_fps_multiplier(),
+        );
         let instance = super::exposed_methods::singleton(
             &self.lm.statics,
             super::exposer::class_named(super::exposed_game_time::CLIMATE_MANAGER),

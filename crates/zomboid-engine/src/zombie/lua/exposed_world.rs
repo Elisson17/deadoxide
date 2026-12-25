@@ -409,7 +409,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         ("zombie.iso.IsoMetaGrid", "getMaxY") => |s, _, cf, _| ret_int(cf, meta_grid_bounds(s)[3]),
         // IsoPuddles.getPuddlesSize: `puddlesSize.getFinalValue()`
         ("zombie.iso.IsoPuddles", "getPuddlesSize") => |s, _, cf, _| {
-            let v = super::loading_host::iso_puddles(s).climate_floats[3].final_value;
+            let v = super::loading_host::iso_puddles(s).climate_floats[3].value();
             super::exposed_methods::ret_float(cf, v)
         },
         ("zombie.iso.IsoWorld", "getRandomizedWorldBase") => {
