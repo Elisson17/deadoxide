@@ -173,7 +173,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         // getForecast() is getForecast(0)
         (FORECASTER, "getForecast") => |_, _, cf, n| {
             let offset = if n == 1 { 0 } else { int_arg(cf, 1)? };
-            want_args(n, true, usize::from(n != 1))?;
+            want_args(n, true, i32::from(n != 1))?;
             let o = with(cf, |me, all| {
                 let at = all.index_of_offset(offset);
                 Ok(at.map_or(Object::Nil, |i| object(&me.manager, What::Day(i))))
