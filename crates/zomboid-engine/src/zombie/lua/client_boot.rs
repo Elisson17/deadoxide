@@ -867,7 +867,13 @@ impl MenuSession {
     /// zombie.ui.UIManager.resize's SpeedControls part, after the host's Clock.resize: see `speed_controls_resize`.
     pub fn resize_speed_controls(&self, clock_visible: bool, clock_y: f64, clock_height: f64) {
         let alive = !self.all_players_dead();
-        speed_controls_resize(&self.lm.statics, clock_visible, clock_y, clock_height, alive);
+        speed_controls_resize(
+            &self.lm.statics,
+            clock_visible,
+            clock_y,
+            clock_height,
+            alive,
+        );
         // its MoodlesUI part
         let (sw, _) = super::exposed_methods::core_size(&self.lm.statics);
         let ui = super::exposed_ui::ui_manager(&self.lm.statics).borrow();

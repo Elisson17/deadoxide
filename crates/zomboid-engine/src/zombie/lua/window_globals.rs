@@ -121,9 +121,12 @@ pub fn global(name: &str) -> Option<Imp> {
                 |s, _, cf, n| {
                     static_args(n, 1)?;
                     let ty = string_arg(cf, 0)?.ok_or_else(npe)?;
-                    let v = with_script(s, &ty, |i| {
-                        Ok(script_str(i, "foodType").map(str::to_string))
-                    })?;
+                    let v =
+                        with_script(
+                            s,
+                            &ty,
+                            |i| Ok(script_str(i, "foodType").map(str::to_string)),
+                        )?;
                     ret_str(cf, v.flatten().as_deref())
                 }
             } else {

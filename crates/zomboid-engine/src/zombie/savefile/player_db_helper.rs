@@ -51,7 +51,11 @@ pub fn set_player1(save_dir: &str, sql_id: i32) -> rusqlite::Result<()> {
         connection.execute(sql, [to, from]).map(|_| ())
     };
     if sql_id <= 0 {
-        return if has_player1 { rename(max_id + 1, 1) } else { Ok(()) };
+        return if has_player1 {
+            rename(max_id + 1, 1)
+        } else {
+            Ok(())
+        };
     }
     if !ids.contains(&sql_id) {
         return Ok(());

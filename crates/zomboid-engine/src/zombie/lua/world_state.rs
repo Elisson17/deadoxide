@@ -448,6 +448,11 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             let v = with_this!(cf, StashObject, o, o.0.borrow().name.clone());
             ret_str(cf, v.as_deref())
         },
+        (STASH, "applyAnnotations") => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let all = with_this!(cf, StashObject, o, o.0.borrow().annotations.clone());
+            super::exposed_map_symbols::apply_annotations(s, cf, &all.unwrap_or_default())
+        },
         (STASH, "getItem") => |_, _, cf, n| {
             want_args(n, true, 0)?;
             let v = with_this!(cf, StashObject, o, o.0.borrow().item.clone());

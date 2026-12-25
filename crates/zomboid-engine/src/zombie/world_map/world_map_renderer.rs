@@ -593,7 +593,7 @@ pub struct Drawer {
     pub rasterize_max_tile_x: f32,
     pub rasterize_max_tile_y: f32,
     pub rasterize_tile_bounds: [i32; 4],
-    rendered_tiles: Vec<u8>,
+    pub(super) rendered_tiles: Vec<u8>,
     pub draws: Vec<MapDraw>,
     /// WorldMapRenderer.vboLines
     pub vbo: VBORenderer,

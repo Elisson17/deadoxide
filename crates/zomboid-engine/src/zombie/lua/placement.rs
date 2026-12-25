@@ -35,14 +35,13 @@ fn render_3d_item(s: &Rc<JavaStatics>, cf: &FrameRef) -> Result<(), Fail> {
     let icon = with_item(cf, |i, _| texture(s, i, class))?.ok_or_else(npe)?;
     let icon = icon.borrow().name.clone();
     // Item: `worldTextureName = itemName.replace("Item_", "media/inventory/world/WItem_") + ".png"`
-    let (world, scale) =
-        super::container_items::with_script_and_all(s, &item, |_, script, _| {
-            let world = script_bool(script, "useWorldItem").then(|| {
-                let icon = script_str(script, "icon").unwrap_or("None");
-                format!("media/inventory/world/WItem_{icon}.png")
-            });
-            (world, script_float(script, "scaleWorldIcon"))
-        })?;
+    let (world, scale) = super::container_items::with_script_and_all(s, &item, |_, script, _| {
+        let world = script_bool(script, "useWorldItem").then(|| {
+            let icon = script_str(script, "icon").unwrap_or("None");
+            format!("media/inventory/world/WItem_{icon}.png")
+        });
+        (world, script_float(script, "scaleWorldIcon"))
+    })?;
     let world = match world {
         Some(w) => shared_texture(s, &w)?,
         None => None,
@@ -90,13 +89,7 @@ fn render_3d_item(s: &Rc<JavaStatics>, cf: &FrameRef) -> Result<(), Fail> {
 }
 
 /// zombie.debug.LineDrawer.drawLine between two points of the world. The camera's jiggle fix is NOT PORTED.
-fn iso_line(
-    s: &JavaStatics,
-    from: [f32; 3],
-    to: [f32; 3],
-    thickness: i32,
-    [r, g, b, a]: [f32; 4],
-) {
+fn iso_line(s: &JavaStatics, from: [f32; 3], to: [f32; 3], thickness: i32, [r, g, b, a]: [f32; 4]) {
     let camera = s.state.camera.borrow();
     let Some(c) = &*camera else { return };
     let at = |[x, y, z]: [f32; 3]| (c.iso_to_screen_x(x, y), c.iso_to_screen_y(x, y, z));
@@ -136,7 +129,13 @@ pub fn global(name: &str) -> Option<Imp> {
         // (x, y, z, tx, ty, tz, thickness, r, g, b, a)
         "renderIsoLine" => |s, _, cf, n| {
             static_args(n, 11)?;
-            iso_line(s, floats(cf, 0)?, floats(cf, 3)?, int_arg(cf, 6)?, floats(cf, 7)?);
+            iso_line(
+                s,
+                floats(cf, 0)?,
+                floats(cf, 3)?,
+                int_arg(cf, 6)?,
+                floats(cf, 7)?,
+            );
             Ok(0)
         },
         // (x, y, z, radius, segments, thickness, r, g, b, a)
@@ -148,7 +147,8 @@ pub fn global(name: &str) -> Option<Imp> {
             let mut last = [x + radius, y, z];
             for i in 1..=segments {
                 // PZMath.degToRad, then JOML's cos and sin (Math.cos of the double)
-                let angle = (i as f32 * 360.0f32 / segments as f32) * (std::f32::consts::PI / 180.0);
+                let angle =
+                    (i as f32 * 360.0f32 / segments as f32) * (std::f32::consts::PI / 180.0);
                 let angle = f64::from(angle);
                 let next = [
                     x + radius * angle.cos() as f32,
@@ -289,7 +289,9 @@ fn find_object(
     let Some(index) = index else {
         return ret(cf, Object::Nil);
     };
-    let q = u.as_any().downcast_ref::<super::exposed_player::GridSquareObject>();
+    let q = u
+        .as_any()
+        .downcast_ref::<super::exposed_player::GridSquareObject>();
     let list = q.ok_or_else(npe)?.objects(s)?;
     let v = list.0.borrow().get(index).cloned().unwrap_or(Object::Nil);
     ret(cf, v)

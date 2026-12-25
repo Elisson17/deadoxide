@@ -151,7 +151,8 @@ fn player_method(name: &str) -> Option<Imp> {
             };
             let key = super::crafting::favourite_mod_data_string(&String::from_utf16_lossy(name));
             let p = player_receiver(cf)?;
-            let v = KahluaTableImpl::rawget(&mod_data(&p), &Object::str(&key)).map_err(Fail::Lua)?;
+            let v =
+                KahluaTableImpl::rawget(&mod_data(&p), &Object::str(&key)).map_err(Fail::Lua)?;
             ret_bool(cf, matches!(v, Object::Boolean(true)))
         },
         "isUnlimitedAmmo" => |_, _, cf, n| {
@@ -200,7 +201,10 @@ fn covered(s: &Rc<JavaStatics>, types: &Object) -> Result<Object, Fail> {
     let Object::Userdata(u) = types else {
         return Ok(list_result(Vec::new()));
     };
-    let list = u.as_any().downcast_ref::<ArrayListObject>().ok_or_else(npe)?;
+    let list = u
+        .as_any()
+        .downcast_ref::<ArrayListObject>()
+        .ok_or_else(npe)?;
     let types: Vec<_> = (list.0.borrow().iter())
         .map(|t| match t {
             Object::Userdata(t) => (t.as_any().downcast_ref::<JavaEnum>())
@@ -232,7 +236,9 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             want_args(n, true, 0)?;
             let names = ops::script(s, &item_arg(cf, 0)?, |_, i| {
                 let v = script_complex(i, "bloodlocation").unwrap_or_default();
-                let names = crate::java::split_char(v, ';').into_iter().map(crate::java::trim);
+                let names = crate::java::split_char(v, ';')
+                    .into_iter()
+                    .map(crate::java::trim);
                 names.map(str::to_string).collect::<Vec<_>>()
             })?;
             let types = names.iter().filter(|n| !n.is_empty());
@@ -254,7 +260,10 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 _ => Err(npe()),
             })?;
             let pages = pages.unwrap_or_else(|| vec![String::new()]);
-            ret(cf, list_result(pages.iter().map(|p| Object::str(p)).collect()))
+            ret(
+                cf,
+                list_result(pages.iter().map(|p| Object::str(p)).collect()),
+            )
         },
         // ItemContainer.requestSync, requestServerItemsForContainer: packets of a network client
         ("zombie.inventory.ItemContainer", "requestSync" | "requestServerItemsForContainer") => {

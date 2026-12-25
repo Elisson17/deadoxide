@@ -1640,5 +1640,3 @@ pub(super) fn is_pathfinding(u: &Rc<dyn Userdata>) -> bool {
     let t = u.as_any().downcast_ref::<TimedActionObject>();
     t.is_some_and(|t| t.a.borrow().pathfinding)
 }
-
-

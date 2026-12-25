@@ -76,10 +76,7 @@ fn drop_hand_item(
         (rand.next_float(0.1, 0.9), rand.next_float(0.1, 0.9))
     };
     let square = ud(square_object(&s.state, at.0, at.1, at.2));
-    let (dx, dy) = (
-        Object::Number(f64::from(x)),
-        Object::Number(f64::from(y)),
-    );
+    let (dx, dy) = (Object::Number(f64::from(x)), Object::Number(f64::from(y)));
     let args = [square.clone(), dx.clone(), dy.clone()];
     let Object::Number(z) = call(&s, t, SQUARE, "getApparentZ", &args)? else {
         return Err(npe());

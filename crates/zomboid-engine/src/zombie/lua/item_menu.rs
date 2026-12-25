@@ -16,9 +16,7 @@ use super::exposed_methods::{
     bool_arg, hash, int_arg, npe, ret, ret_bool, ret_int, ret_str, string_arg_nn, type_error, ud,
     want_args, with_this,
 };
-use super::exposed_player::{
-    mod_data, object as player_object, player_receiver, IsoPlayerObject,
-};
+use super::exposed_player::{mod_data, object as player_object, player_receiver, IsoPlayerObject};
 use super::exposer::{class_named, Fail, Imp, JavaStatics, Ret};
 use super::item_place::read_item;
 use super::item_tooltip::{unwanted_key, Attributes};
@@ -92,7 +90,8 @@ fn recipe_uses(s: &Rc<JavaStatics>) -> Result<Rc<RecipeUses>, Fail> {
             of.1 |= build;
         };
         // a line's `-` line first, then the line
-        let lines = (r.inputs.iter()).flat_map(|l| [r.input(*l).consume_from_item_script, Some(*l)]);
+        let lines =
+            (r.inputs.iter()).flat_map(|l| [r.input(*l).consume_from_item_script, Some(*l)]);
         for line in lines.flatten() {
             let IoScript::Input(input) = &r.io_lines[line] else {
                 continue;
@@ -530,9 +529,13 @@ mod tests {
     /// Item.DoParam "ReplaceTypes": `put` keeps the last of a key, a piece that is no pair is dropped
     #[test]
     fn replace_types() {
-        let v = "WaterSource Base.WaterPot; PetrolSource  Base.GasPot;Bad;A b c;WaterSource Base.Pot2";
+        let v =
+            "WaterSource Base.WaterPot; PetrolSource  Base.GasPot;Bad;A b c;WaterSource Base.Pot2";
         assert_eq!(replace_type(v, "WaterSource").as_deref(), Some("Base.Pot2"));
-        assert_eq!(replace_type(v, "PetrolSource").as_deref(), Some("Base.GasPot"));
+        assert_eq!(
+            replace_type(v, "PetrolSource").as_deref(),
+            Some("Base.GasPot")
+        );
         assert_eq!(replace_type(v, "Bad"), None);
         assert_eq!(replace_type(v, "A"), None);
     }

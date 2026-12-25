@@ -231,6 +231,54 @@ pub(super) fn symbols_api(cf: &FrameRef, n: i32, v2: bool) -> Ret {
     ret(cf, Object::Userdata(api))
 }
 
+/// zombie.core.stash.Stash.applyAnnotations(UIWorldMap): what the stash's map has drawn on it
+pub(super) fn apply_annotations(
+    s: &Rc<JavaStatics>,
+    cf: &FrameRef,
+    all: &[crate::zombie::core::stash::stash::StashAnnotation],
+) -> Ret {
+    let Object::Userdata(u) = cf.get(1) else {
+        return if all.is_empty() { Ok(0) } else { Err(npe()) };
+    };
+    let ui = u
+        .as_any()
+        .downcast_ref::<UIWorldMapObject>()
+        .ok_or_else(npe)?;
+    let Some(symbols) = ui.symbols.borrow().symbols.clone() else {
+        return Ok(0);
+    };
+    for a in all {
+        let mut at = NewSymbol::at(a.x, a.y, [a.r, a.g, a.b, 1.0]);
+        let index = if let Some(symbol) = &a.symbol {
+            let or_half = |v: f32| if v.is_nan() { 0.5 } else { v };
+            (at.anchor_x, at.anchor_y) = (or_half(a.anchor_x), or_half(a.anchor_y));
+            let t = symbol_texture(s, symbol);
+            symbols.borrow_mut().add_texture(symbol, at, t)
+        } else if let Some(text) = &a.text {
+            // a key with no text is the one added as translated, as in the original
+            let client = s.state.client.borrow().clone().ok_or_else(npe)?;
+            let known = client
+                .translator
+                .borrow_mut()
+                .get_text_or_null(text, &[])
+                .map_err(|e| Fail::Lua(Throwable::runtime(&e)))?;
+            if !a.anchor_x.is_nan() && !a.anchor_y.is_nan() {
+                (at.anchor_x, at.anchor_y) = (a.anchor_x, a.anchor_y);
+            }
+            let mut list = symbols.borrow_mut();
+            list.add_text(text, known.is_none(), Some("note"), at)
+        } else {
+            continue;
+        };
+        if !a.rotation.is_nan() {
+            symbols.borrow_mut().symbols[index]
+                .base_mut()
+                .set_rotation(a.rotation);
+        }
+    }
+    Ok(0)
+}
+
 /// The wrapper of the symbol at `index` of the API's symbols
 fn symbol_object(api: &SymbolsApiObject, index: i32) -> Result<Object, Fail> {
     let (id, text) = {

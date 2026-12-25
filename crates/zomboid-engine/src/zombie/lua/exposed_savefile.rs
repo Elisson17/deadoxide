@@ -6,11 +6,11 @@ use std::rc::Rc;
 
 use super::exposed_client::static_args;
 use super::exposed_game::MapGroupsObject;
+use super::exposed_methods::SandboxOptionsObject;
 use super::exposed_methods::{
     bool_arg, ret, ret_bool, ret_int, ret_str, string_arg_nn, translator_get_text, type_error, ud,
     want_args, with_this, ArrayListObject,
 };
-use super::exposed_methods::SandboxOptionsObject;
 use super::exposer::{class_named, Fail, Imp, JavaStatics};
 use crate::java;
 use crate::java_nio::{read_string_stream, ByteBuffer};
@@ -271,11 +271,15 @@ fn inside_saves(s: &Rc<JavaStatics>, path: &str) -> Result<Option<PathBuf>, Fail
     }
     let fold = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
     let p = Path::new(path);
-    let rooted = matches!(p.components().next(), Some(Component::Prefix(_) | Component::RootDir));
+    let rooted = matches!(
+        p.components().next(),
+        Some(Component::Prefix(_) | Component::RootDir)
+    );
     if rooted && !p.is_absolute() {
         return Ok(None);
     }
-    let saves = std::path::absolute(saves_dir(s)?).map_err(|e| Throwable::runtime(&e.to_string()))?;
+    let saves =
+        std::path::absolute(saves_dir(s)?).map_err(|e| Throwable::runtime(&e.to_string()))?;
     let saves = normal(&saves);
     let found = normal(&saves.join(p));
     Ok(fold(&found).starts_with(fold(&saves)).then_some(found))
@@ -290,7 +294,11 @@ fn numbered_bin(name: &str, prefix: &str, numbers: usize, signed: bool) -> bool 
         return false;
     };
     let number = |n: &str| {
-        let n = if signed { n.strip_prefix('-').unwrap_or(n) } else { n };
+        let n = if signed {
+            n.strip_prefix('-').unwrap_or(n)
+        } else {
+            n
+        };
         !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
     };
     let parts: Vec<_> = rest.split('_').collect();
@@ -324,7 +332,11 @@ fn manipulate_savefile(s: &Rc<JavaStatics>, folder: &str, action: &str) -> Resul
         }),
         "DeleteEntityDataBin" => one("entity_data.bin"),
         "DeleteMapXYBin" => {
-            for d in std::fs::read_dir(dir.join("map")).into_iter().flatten().flatten() {
+            for d in std::fs::read_dir(dir.join("map"))
+                .into_iter()
+                .flatten()
+                .flatten()
+            {
                 if d.path().is_dir() {
                     delete_matching(&d.path(), |n| numbered_bin(n, "", 1, true));
                 }
@@ -360,12 +372,7 @@ fn manipulate_savefile(s: &Rc<JavaStatics>, folder: &str, action: &str) -> Resul
 }
 
 /// zombie.Lua.LuaManager.GlobalObject.renameSaveFile
-fn rename_savefile(
-    s: &Rc<JavaStatics>,
-    mode: &str,
-    old: &str,
-    new: &str,
-) -> Result<bool, Fail> {
+fn rename_savefile(s: &Rc<JavaStatics>, mode: &str, old: &str, new: &str) -> Result<bool, Fail> {
     let plain = |n: &str| !n.contains(['/', '\\']) && is_plain_relative_path(n);
     if ![mode, old, new].into_iter().all(plain)
         || super::character_spawn::sanitized_world_name(new) != new
@@ -702,7 +709,11 @@ pub fn global(name: &str) -> Option<Imp> {
             let dir = inside_saves(s, &folder)?
                 .ok_or_else(|| Fail::Lua(Throwable::runtime(&format!("refused: {folder}"))))?;
             if dir.is_dir() {
-                let program = if cfg!(windows) { "explorer.exe" } else { "xdg-open" };
+                let program = if cfg!(windows) {
+                    "explorer.exe"
+                } else {
+                    "xdg-open"
+                };
                 if let Err(e) = std::process::Command::new(program).arg(&dir).spawn() {
                     eprintln!("showFolderInDesktop: {e}");
                 }

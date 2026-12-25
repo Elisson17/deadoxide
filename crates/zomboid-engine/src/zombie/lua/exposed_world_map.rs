@@ -138,7 +138,11 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 let table = m.element.0.borrow().table.clone();
                 if let Some(t) = table {
                     let w = Object::Number(ui_rect(m).width);
-                    crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl::rawset(&t, Object::str("width"), w);
+                    crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl::rawset(
+                        &t,
+                        Object::str("width"),
+                        w,
+                    );
                 }
                 m.map.borrow_mut().show_whole_map(ui_rect(m));
             });

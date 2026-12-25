@@ -1236,7 +1236,12 @@ fn room_method(name: &str) -> Option<Imp> {
 }
 
 /// zombie.characters.IsoGameCharacter.setForwardDirection(float, float)
-pub(super) fn set_forward(s: &JavaStatics, p: &IsoPlayerObject, x: f32, y: f32) -> Result<(), Fail> {
+pub(super) fn set_forward(
+    s: &JavaStatics,
+    p: &IsoPlayerObject,
+    x: f32,
+    y: f32,
+) -> Result<(), Fail> {
     let mut v = Vector2::new(x, y);
     let length = v.normalize();
     p.player.borrow_mut().character.moving.dir = IsoDirections::from_angle_xy(x, y) as i32;

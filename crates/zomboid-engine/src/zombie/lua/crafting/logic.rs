@@ -21,7 +21,8 @@ use crate::zombie::lua::exposed_methods::{
     table_arg, ud, want_args, ArrayListObject,
 };
 use crate::zombie::lua::exposed_player::{
-    can_use_as_generic_crafting_surface, mod_data, GridSquareObject, IsoPlayerObject, MapObjectObject,
+    can_use_as_generic_crafting_surface, mod_data, GridSquareObject, IsoPlayerObject,
+    MapObjectObject,
 };
 use crate::zombie::lua::exposed_ui::call_void;
 use crate::zombie::lua::exposer::{class_named, Fail, Imp};
@@ -1108,9 +1109,7 @@ fn address(v: &Value) -> *const () {
 fn result_texture(s: &Js, t: &mut KahluaThread, d: &Rc<RecipeData>) -> Result<Object, Fail> {
     use crate::zombie::lua::exposed_inventory_item::try_get_texture;
     use crate::zombie::lua::world_object::call;
-    use crate::zombie::scripting::entity::components::crafting::craft_recipe::{
-        IoScript,
-    };
+    use crate::zombie::scripting::entity::components::crafting::craft_recipe::IoScript;
     use crate::zombie::scripting::entity::components::crafting::output_script::MapperRef;
     let me = Object::Userdata(d.clone());
     if let Object::Userdata(made) = call(s, t, d.class().name, "getFirstCreatedItem", &[me])? {

@@ -1833,7 +1833,14 @@ fn draw_tiled(s: &Rc<JavaStatics>, cf: &FrameRef, n: i32, across: bool, down: bo
                 width
             };
             let sub = [0.0, 0.0, width1, height1];
-            draw_sub_texture_rgba(s, &u, Some(tex.clone()), sub, [x1, y1, width1, height1], col)?;
+            draw_sub_texture_rgba(
+                s,
+                &u,
+                Some(tex.clone()),
+                sub,
+                [x1, y1, width1, height1],
+                col,
+            )?;
             if !across {
                 break;
             }
@@ -3118,7 +3125,10 @@ fn text_box_method(name: &str) -> Option<Imp> {
         "setTextColor" => |_, _, cf, n| {
             want_args(n, true, 1)?;
             let c = super::exposed_boot::color_info_arg(cf, 1)?.ok_or_else(npe)?;
-            let c = c.as_any().downcast_ref::<crate::zombie::core::textures::color_info::ColorInfo>().ok_or_else(npe)?;
+            let c = c
+                .as_any()
+                .downcast_ref::<crate::zombie::core::textures::color_info::ColorInfo>()
+                .ok_or_else(npe)?;
             let c = [c.r.get(), c.g.get(), c.b.get(), c.a.get()];
             with_box(cf, |_, b| b.text_color = c)?;
             Ok(0)

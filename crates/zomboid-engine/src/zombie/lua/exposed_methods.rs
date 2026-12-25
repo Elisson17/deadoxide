@@ -1480,7 +1480,10 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
                         Some(other) => *list.0.borrow_mut() = other.0.borrow().clone(),
                         // a set gives its elements in the table's order (HashSet read back in the saved order; bins
                         // of 8 and more may differ, `java::hash_map_order`)
-                        None => match u.as_any().downcast_ref::<super::instance_item::HashSetObject>() {
+                        None => match u
+                            .as_any()
+                            .downcast_ref::<super::instance_item::HashSetObject>()
+                        {
                             Some(set) => {
                                 let names: Vec<String> = set.elements(s)?.into_iter().collect();
                                 let keys: Vec<&str> = names.iter().map(String::as_str).collect();
