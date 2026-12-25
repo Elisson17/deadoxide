@@ -1472,6 +1472,10 @@ impl DesktopPlayer {
             out.damage,
             p.body_damage.overall_body_health
         );
+        // AttackState.triggerPlayerReaction: a bite wakes who sleeps (forceAwake)
+        if p.asleep && !updated.dead {
+            p.sleep.force_wake_up = true;
+        }
         if updated.dead {
             p.base.health = 0.0;
         }

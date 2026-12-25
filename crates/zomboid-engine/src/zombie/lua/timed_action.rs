@@ -799,6 +799,11 @@ impl MenuSession {
             stop_all(thread, &p, Interrupt::Aiming)
                 .map_err(|e| format!("StopAllActionQueueAiming: {e:?}"))?;
         }
+        // the update of the medicines' effects of someone asleep
+        if p.player.borrow().character.asleep {
+            stop_all(thread, &p, Interrupt::Always)
+                .map_err(|e| format!("StopAllActionQueue: {e:?}"))?;
+        }
         let (moving, running, sprinting) = p.motion.get();
         let r = if moving && (running || sprinting) {
             stop_all(thread, &p, Interrupt::Running)
@@ -1576,8 +1581,9 @@ pub(super) fn player_method(name: &str) -> Option<Imp> {
             p.actions.reported.borrow_mut().push("EventEmote".into());
             Ok(0)
         },
-        // IsoGameCharacter.sitOnGround: the simulated player's state gives it to the variable `sitonground`
-        "isSitOnGround" => |_, _, cf, n| {
+        // IsoGameCharacter.sitOnGround: the simulated player's state gives it to the variable `sitonground`. isSitting is
+        // that or sitting on furniture, which is NOT PORTED
+        "isSitOnGround" | "isSitting" => |_, _, cf, n| {
             want_args(n, true, 0)?;
             let v = variable(&*player(cf)?, "sitonground", |v| v.get_value_bool());
             ret_bool(cf, v.unwrap_or(false))

@@ -88,6 +88,7 @@ pub mod overhead_text;
 mod saved_character;
 pub mod session_player;
 pub mod session_world;
+mod sleep;
 pub mod sound_host;
 mod timed_action;
 mod transfer;

@@ -395,6 +395,7 @@ pub struct LocalPlayer {
     /// `characterActions.getFirst().caloriesModifier`, of the session's timed action; None without one
     pub action_calories_modifier: Option<f32>,
     pub effects: super::live_body::MedicineEffects,
+    pub sleep: super::live_body::SleepState,
     /// the clothes and what the hands hold, as the owner of the inventory tells them
     pub worn: super::clothing_wetness::Worn,
     /// how many tissues the player has sneezed into: the owner of the inventory uses them up
@@ -539,6 +540,7 @@ impl LocalPlayer {
             nutrition,
             action_calories_modifier: None,
             effects: Default::default(),
+            sleep: Default::default(),
             worn: Default::default(),
             tissues_used: 0,
             fitness,

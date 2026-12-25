@@ -123,6 +123,14 @@ impl RigidBinding {
     }
 }
 
+/// A mesh as ModelMesh holds it.
+pub(crate) struct StaticMesh {
+    pub vertices: VertexArray,
+    pub elements: Vec<i32>,
+    pub transform: Option<Matrix4f>,
+    pub min_x: f32,
+}
+
 /// CPU assets; uploaded only when the caller changes the effective loadout.
 #[derive(Clone)]
 pub struct EquipmentVisual {
@@ -489,6 +497,24 @@ impl EquipmentAssetLoader {
             }
         }
         Err(format!("unsupported or missing equipment mesh {name}"))
+    }
+
+    /// The mesh `name` of an unskinned model, and its `minXyz.x`.
+    pub(crate) fn load_static_mesh(&self, name: &str) -> Result<StaticMesh, String> {
+        let (path, selection) = self.mesh_path(name)?;
+        let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let imported = assimp::import_file(&path.to_string_lossy(), &bytes, "mesh")?;
+        let mut params = ProcessedAiSceneParams::create(&imported);
+        params.mode = LoadMode::StaticMesh;
+        params.mesh_name = selection;
+        let mut processed = ProcessedAiScene::process(&params)?;
+        let mesh = processed.static_meshes.pop().ok_or("no static mesh")?;
+        Ok(StaticMesh {
+            min_x: mesh.min_xyz[0],
+            vertices: mesh.vertices_unskinned,
+            elements: mesh.elements,
+            transform: mesh.transform,
+        })
     }
 
     /// The caller must supply the resolved original ModelScript, not a UI

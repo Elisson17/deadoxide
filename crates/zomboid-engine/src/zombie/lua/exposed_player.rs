@@ -42,6 +42,8 @@ pub struct IsoPlayerObject {
     pub(super) walk: super::exposed_doors::WalkFields,
     /// the fields of the timed actions
     pub(super) actions: super::timed_action::ActionFields,
+    /// the fields of sleeping and resting
+    pub(super) sleep: super::sleep::SleepFields,
     /// IsoGameCharacter.inventory as a Lua value (one object, as the field is one ItemContainer)
     pub inventory: Rc<PlayerInventoryObject>,
     /// IsoGameCharacter.stats as a Lua value (one object, as the field is one Stats)
@@ -251,7 +253,7 @@ impl MapObjectObject {
         self.me.clone()
     }
     /// Runs `f` on the loaded object.
-    fn with<R>(
+    pub(super) fn with<R>(
         &self,
         s: &JavaStatics,
         f: impl FnOnce(&IsoObject, &ChunkTables) -> Result<R, Fail>,
@@ -495,6 +497,7 @@ impl IsoPlayerObject {
             away: Default::default(),
             walk: Default::default(),
             actions: Default::default(),
+            sleep: Default::default(),
             inventory: Rc::new(PlayerInventoryObject {
                 owner: me.clone(),
                 lists: RefCell::new(std::collections::HashMap::new()),

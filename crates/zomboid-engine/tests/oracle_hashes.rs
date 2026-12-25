@@ -1633,6 +1633,29 @@ fn playerday_matches_original() {
     check("playerday", &[cases.to_str().expect("utf-8 path")]);
 }
 
+/// A night asleep on a good, an average and a bad bed, over the scenarios of tests/player_sleep_cases.txt.
+#[test]
+#[ignore = "no hash yet: run `sh tools/oracle.sh playersleep`"]
+fn playersleep_matches_original() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let cases = root.join("tests/player_sleep_cases.txt");
+    check("playersleep", &[cases.to_str().expect("utf-8 path")]);
+}
+
+/// SleepingEvent.setPlayerFallAsleep and wakeUp: beds, traits, pain, stress and pills.
+#[test]
+#[ignore = "no hash yet: run `sh tools/oracle.sh sleepingevent`"]
+fn sleepingevent_matches_original() {
+    check("sleepingevent", &[]);
+}
+
+/// IsoWeatherFX.init and update: the clouds, the fog, the snow and the rain.
+#[test]
+#[ignore = "no hash yet: run `sh tools/oracle.sh weatherfx`"]
+fn weatherfx_matches_original() {
+    check("weatherfx", &[]);
+}
+
 /// The FMOD bank list of `FMODManager.init()` (per-bank event and VCA counts) and the RIFF container of the bank files.
 #[test]
 fn fmodbanks_matches_original() {

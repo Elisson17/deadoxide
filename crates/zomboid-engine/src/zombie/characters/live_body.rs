@@ -14,6 +14,7 @@ use crate::zombie::core::random::rand_abstract::RandAbstract;
 use crate::zombie::game_time::GameTime;
 use crate::zombie::iso::weather::climate_manager::ClimateManager;
 use crate::zombie::sandbox_options::SandboxOptions;
+use crate::zombie::scripting::objects::moodle_type::MoodleType;
 use crate::zombie::zomboid_globals::ZomboidGlobals;
 
 /// The medicines' fields of `IsoGameCharacter` and `IsoPlayer`.
@@ -30,6 +31,32 @@ pub struct MedicineEffects {
     pub reduce_infection_power: f32,
     pub time_since_last_smoke: f32,
     pub sleeping_pills: SleepingPills,
+}
+
+/// The fields of `IsoGameCharacter` that sleeping and resting use and that a save does not hold.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SleepState {
+    pub bed_type: String,
+    /// `getBed() != null && getBed().isTent()`
+    pub bed_is_tent: bool,
+    pub time_of_sleep: f32,
+    pub delay_to_actually_sleep: f32,
+    pub resting: bool,
+    /// `forceAwake()` was called: IsoPlayer.processWakingUp reads it
+    pub force_wake_up: bool,
+}
+
+impl Default for SleepState {
+    fn default() -> Self {
+        SleepState {
+            bed_type: "averageBed".into(),
+            bed_is_tent: false,
+            time_of_sleep: 0.0,
+            delay_to_actually_sleep: 0.0,
+            resting: false,
+            force_wake_up: false,
+        }
+    }
 }
 
 /// zombie.characters.IsoPlayer's `sleepingPillsTaken` and `lastPillsTaken`
@@ -188,6 +215,8 @@ pub struct LiveBody {
     pub body: PlayerBody<Random>,
     /// the square of the last tick (`IsoMovingObject.last`)
     last_square: Option<(i32, i32, i32)>,
+    /// IsoPlayer.hypothermiaCache and hyperthermiaCache
+    temperature_cache: [i32; 2],
 }
 
 impl LiveBody {
@@ -205,6 +234,7 @@ impl LiveBody {
         LiveBody {
             body: PlayerBody::new(world),
             last_square: None,
+            temperature_cache: [-1; 2],
         }
     }
 
@@ -267,6 +297,12 @@ impl LiveBody {
         c.player_moving = p.player_moving;
         c.asleep = p.asleep;
         c.all_players_asleep = p.asleep;
+        c.bed_type.clone_from(&p.sleep.bed_type);
+        c.bed_is_tent = p.sleep.bed_is_tent;
+        c.time_of_sleep = p.sleep.time_of_sleep;
+        c.delay_to_actually_sleep = p.sleep.delay_to_actually_sleep;
+        c.resting = p.sleep.resting;
+        c.force_wake_up = p.sleep.force_wake_up;
         c.allow_sprint = p.allow_sprint && p.can_sprint_equipment;
         c.current_speed = p.current_speed;
         c.capacity_weight = p.inventory.current_carry_weight()?;
@@ -300,6 +336,8 @@ impl LiveBody {
         let c = &self.body.ch;
         p.max_weight = c.max_weight;
         p.moodle_cant_sprint = c.moodle_cant_sprint;
+        p.sleep.time_of_sleep = c.time_of_sleep;
+        p.sleep.force_wake_up = c.force_wake_up;
         p.effects = MedicineEffects {
             depress_effect: c.depress_effect,
             depress_first_take_time: c.depress_first_take_time,
@@ -346,6 +384,21 @@ impl LiveBody {
         self.exchange(p, rand);
         self.body.finish_update();
         self.exchange(p, rand);
+        self.update_temperature_check(p);
         Ok(())
+    }
+
+    /// zombie.characters.IsoPlayer.updateTemperatureCheck: freezing or overheating wakes the player up.
+    fn update_temperature_check(&mut self, p: &mut LocalPlayer) {
+        let moodles = [MoodleType::Hypothermia, MoodleType::Hyperthermia];
+        for (cache, moodle) in self.temperature_cache.iter_mut().zip(moodles) {
+            let level = p.moodles.get_moodle_level(moodle);
+            if *cache == -1 || *cache != level {
+                if level >= 3 && level > *cache && p.asleep {
+                    p.sleep.force_wake_up = true;
+                }
+                *cache = level;
+            }
+        }
     }
 }

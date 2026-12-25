@@ -463,6 +463,7 @@ impl DesktopPlayer {
             player.fitness = saved.fitness.clone();
             player.nutrition = saved.nutrition;
             player.effects = MedicineEffects::of(&saved.character);
+            player.asleep = saved.character.asleep;
         } else if let Some(character) = character {
             // IsoWorld.init: the new player's `setDir(IsoDirections.SE)`
             player.base.set_forward_iso_direction(IsoDirections::SE)?;
@@ -684,6 +685,11 @@ impl DesktopPlayer {
             rgba,
             (*w, *h),
         )
+    }
+
+    /// The game's folder, for the files of the models.
+    pub fn equipment_root(&self) -> &Path {
+        &self.equipment_root
     }
 
     /// Original ordinary static held-weapon branch and clean maskless worn models.

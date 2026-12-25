@@ -1430,6 +1430,91 @@ fn escape_opens_and_closes_the_pause_menu() {
     let _ = std::fs::remove_dir_all(&cache);
 }
 
+/// The bed's menu puts the player to sleep, the clock runs on, and at the hour the player gets up and the game asks for a
+/// save.
+#[test]
+fn the_player_sleeps_and_wakes_up() {
+    use zomboid_engine::zombie::characters::stats::CharacterStat;
+    let root = std::env::var_os("PZ_ROOT").map_or_else(
+        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."),
+        std::path::PathBuf::from,
+    );
+    let Some(real) = real_save(&root).filter(|_| root.join("media/lua").is_dir()) else {
+        eprintln!("skipped: no game install or no save of the real game in profile/Saves/Sandbox");
+        return;
+    };
+    let cache = std::env::temp_dir().join(format!("pz-sleep-save-{}", std::process::id()));
+    copy_real_save(&real, &cache);
+    let _ = std::fs::remove_file(cache.join("Saves/Sandbox/R/recorded_media.bin"));
+    let mut s = MenuSession::boot(&root, &cache.to_string_lossy(), 0, true).expect("boot");
+    {
+        let mut game = s.lm.statics.state.game.borrow_mut();
+        game.game_mode = "Sandbox".into();
+        game.game_save_world = "R".into();
+    }
+    s.start_loading();
+    for _ in 0..2104 {
+        s.frame(false).expect("loading");
+    }
+    s.mouse(
+        0,
+        0,
+        [true, false, false, false, false, false, false, false],
+        100,
+    );
+    s.frame(false).expect("click to start");
+    let mut t = 200;
+    let mut step = |s: &mut MenuSession, keys: &[usize]| {
+        t += 33;
+        s.make_speed_controls();
+        s.mouse(1, 1, [false; 8], t);
+        s.keyboard(keys);
+        s.frame(false).expect("in game");
+    };
+    for keys in [&[1usize][..], &[]] {
+        for _ in 0..6 {
+            step(&mut s, keys);
+        }
+    }
+    let mut live = simulated(&s);
+    live.player_moving = false;
+    live.running = false;
+    live.stats.set(CharacterStat::Fatigue, 0.7);
+    live.stats.set(CharacterStat::Panic, 0.0);
+    s.sync_player(&live).expect("sync");
+    s.run_lua(
+        "local p = getSpecificPlayer(0) p:setVariable('ExerciseEnded', true) \
+         ISWorldObjectContextMenu.onSleepWalkToComplete(0, nil) \
+         assert(p:isAsleep() and IsoPlayer.allPlayersAsleep(), 'asleep') \
+         assert(p:getBedType() == 'floor', p:getBedType()) \
+         p:setForceWakeUpTime((getGameTime():getTimeOfDay() + 1) % 24)",
+    )
+    .expect("to sleep on the ground");
+    assert!(s.lm.statics.state.save_requested.replace(false));
+    let changes = s
+        .player_changes(&live)
+        .expect("the simulated player sleeps");
+    let (asleep, sleep) = changes.sleep.expect("the sleep");
+    assert!(asleep && sleep.bed_type == "floor");
+    assert!(sleep.delay_to_actually_sleep >= sleep.time_of_sleep);
+    let before = s.world_time().expect("clock").hours_survived;
+    let mut frames = 0;
+    while s.world_time().expect("clock").asleep {
+        step(&mut s, &[]);
+        frames += 1;
+        assert!(frames < 20_000, "never woke up");
+    }
+    let slept = s.world_time().expect("clock").hours_survived - before;
+    assert!((0.0..1.2).contains(&slept), "{slept} hours");
+    assert!(
+        s.lm.statics.state.save_requested.get(),
+        "GameWindow.save(true)"
+    );
+    s.run_lua("assert(getSpecificPlayer(0):getForceWakeUpTime() == -1)")
+        .expect("awake");
+    let _ = std::fs::remove_dir_all(&cache);
+}
+
 /// A corpse the world scene tells of is in the game's own loot window, asks for its loot once, and what is taken from it
 /// goes back to the scene.
 fn loot_a_corpse(
@@ -1675,6 +1760,7 @@ fn simulated(s: &MenuSession) -> zomboid_engine::zombie::lua::session_player::Si
     SimulatedPlayerState {
         action_calories_modifier: None,
         effects: Default::default(),
+        sleep: Default::default(),
         worn: Default::default(),
         tissues_used: 0,
         stats: c.stats.clone(),

@@ -711,10 +711,22 @@ impl GameLoadingHost for MenuSession {
             self.init_progress_bar();
         }
     }
-    fn set_fade_before_ui(&mut self, _player: i32, _fade: bool) {}
-    fn fade_out(&mut self, _player: i32, _seconds: f64) {}
-    fn set_fade_time(&mut self, _player: i32, _time: f64) {}
-    fn set_current_game_speed(&mut self, _speed: i32) {}
+    fn set_fade_before_ui(&mut self, _player: i32, fade: bool) {
+        let mut ui = super::exposed_ui::ui_manager(&self.lm.statics).borrow_mut();
+        ui.fades.player_fade_info[0].fade_before_ui = fade;
+    }
+    fn fade_out(&mut self, _player: i32, seconds: f64) {
+        let fps = self.frame_rate().0;
+        let mut ui = super::exposed_ui::ui_manager(&self.lm.statics).borrow_mut();
+        ui.fades.player_fade_info[0].fade(seconds as i32, true, fps);
+    }
+    fn set_fade_time(&mut self, _player: i32, time: f64) {
+        let mut ui = super::exposed_ui::ui_manager(&self.lm.statics).borrow_mut();
+        ui.fades.player_fade_info[0].fade_time = time as i32;
+    }
+    fn set_current_game_speed(&mut self, speed: i32) {
+        super::exposed_game_time::set_current_game_speed(&self.lm.statics, speed);
+    }
     fn render_fader(&mut self, fader: &ScreenFader) {
         let (w, h) = super::exposed_methods::core_size(&self.lm.statics);
         self.with_sr(|sr| fader.render(sr, w, h));
@@ -733,7 +745,8 @@ impl GameLoadingHost for MenuSession {
     fn set_player_x(&mut self, _x: f32) {}
     fn set_player_y(&mut self, _y: f32) {}
     fn asleep_player_index(&self) -> Option<i32> {
-        None
+        let p = self.world_load.player0.as_ref()?;
+        p.player.borrow().character.asleep.then_some(0)
     }
 
     // render

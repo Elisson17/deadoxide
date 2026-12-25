@@ -264,6 +264,14 @@ fn uniforms(view: CharacterView) -> Result<CharacterUniform, String> {
     })
 }
 
+/// The three rows from the model space of `Core.DoPushIsoStuff` to clip space, for a view with a `square_depth`: the
+/// model's origin gets that depth exactly (a character's is a little nearer).
+pub(crate) fn model_view_rows(view: CharacterView) -> Result<[[f32; 4]; 3], String> {
+    let mut u = uniforms(view)?;
+    u.clip_z[3] = view.square_depth.unwrap_or(u.clip_z[3]);
+    Ok([u.clip_x, u.clip_y, u.clip_z])
+}
+
 /// The light part of the uniform: the original's (`CharacterView::lights`), or one light from the camera direction
 /// (`toward_camera`, model space) of strength `0.55 * ambient` over an ambient of `0.45 * ambient` (PLACEHOLDER).
 fn lit(view: CharacterView, toward_camera: [f32; 3]) -> CharacterUniform {
@@ -292,13 +300,13 @@ fn lit(view: CharacterView, toward_camera: [f32; 3]) -> CharacterUniform {
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct Vertex {
-    position: [f32; 3],
-    normal: [f32; 3],
-    uv: [f32; 2],
+pub(crate) struct Vertex {
+    pub position: [f32; 3],
+    pub normal: [f32; 3],
+    pub uv: [f32; 2],
 }
 
-fn vertex_data(array: &VertexArray) -> Result<Vec<Vertex>, String> {
+pub(crate) fn vertex_data(array: &VertexArray) -> Result<Vec<Vertex>, String> {
     if array.num_vertices <= 0
         || array.format.stride <= 0
         || i64::from(array.num_vertices) * i64::from(array.format.stride)

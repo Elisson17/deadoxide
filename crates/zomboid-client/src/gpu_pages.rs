@@ -508,8 +508,7 @@ impl GpuPages {
             },
         })
     }
-    #[cfg(test)]
-    fn catalog(&self) -> &PackPageCatalog {
+    pub fn catalog(&self) -> &Arc<PackPageCatalog> {
         &self.catalog
     }
     pub fn sprite(&self, name: &str) -> Option<&PackSprite> {

@@ -53,6 +53,8 @@ pub struct State {
     pub world_map_images: RefCell<crate::zombie::world_map::world_map_images::WorldMapImagesCache>,
     /// zombie.GameWindow.closeRequested, set by Core.quitToDesktop.
     pub close_requested: std::cell::Cell<bool>,
+    /// Lua or the waking up called GameWindow.save(true): the window saves after the frame
+    pub save_requested: std::cell::Cell<bool>,
     /// zombie.core.Core.exiting, set by Core.quit in a game and by Core.exitToMenu.
     pub exiting: std::cell::Cell<bool>,
     /// The sound of a client with sound (None: `Core.soundDisabled`, the Dummy classes)
@@ -882,6 +884,9 @@ pub fn global(name: &str) -> Option<Imp> {
     if let Some(f) = super::timed_action::global(name) {
         return Some(f);
     }
+    if let Some(f) = super::sleep::global(name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_role::global(name) {
         return Some(f);
     }
@@ -1314,6 +1319,9 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::exercise::static_method(class, name) {
         return Some(f);
     }
+    if let Some(f) = super::sleep::static_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::floor_items::static_method(class, name) {
         return Some(f);
     }
@@ -1531,6 +1539,9 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         return Some(f);
     }
     if let Some(f) = super::timed_action::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::sleep::instance_method(class, name) {
         return Some(f);
     }
     if let Some(f) = super::fluid_container::instance_method(class, name) {

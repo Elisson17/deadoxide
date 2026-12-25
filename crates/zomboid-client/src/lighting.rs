@@ -27,6 +27,7 @@ use zomboid_engine::zombie::iso::weather::climate_manager::{
     COLOR_GLOBAL_LIGHT, FLOAT_AMBIENT, FLOAT_DAYLIGHT_STRENGTH, FLOAT_DESATURATION,
     FLOAT_FOG_INTENSITY, FLOAT_NIGHT_STRENGTH, FLOAT_VIEW_DISTANCE,
 };
+use zomboid_engine::zombie::iso::weather::thunder_storm::PlayerLightning;
 use zomboid_engine::zombie::sandbox_options::SandboxOptions;
 use zomboid_scene::cutaway_view::{LightMap, SquareLight};
 use zomboid_scene::scene::{SpriteDepthKind, StaticRenderLayer};
@@ -60,12 +61,17 @@ pub fn power_grid_exists(clock: &GameClock, sandbox: &SandboxOptions) -> bool {
 }
 
 /// `RenderSettings.update` for player 0 over the live climate, then `GameTime.getSkyLightLevel`. `night_darkness` is
-/// `SandboxOptions.nightDarkness` (default 3). PLACEHOLDER: the night-vision trait and goggles, last stand, lightning and
-/// flares are not read.
-pub fn climate_light(climate: &LiveClimate, night_darkness: i32, power_grid: bool) -> ClimateLight {
+/// `SandboxOptions.nightDarkness` (default 3). `lightning`: the flash of a strike. PLACEHOLDER: the night-vision
+/// trait and goggles, last stand and flares are not read.
+pub fn climate_light(
+    climate: &LiveClimate,
+    night_darkness: i32,
+    power_grid: bool,
+    lightning: Option<&PlayerLightning>,
+) -> ClimateLight {
     let m = &climate.manager;
     let f = |id| m.get_climate_float(id).get_final_value();
-    let settings = update_render_settings(&RenderSettingsInput {
+    let mut input = RenderSettingsInput {
         global_light_exterior: m.get_climate_color(COLOR_GLOBAL_LIGHT).final_value.exterior,
         ambient: f(FLOAT_AMBIENT),
         night_strength: f(FLOAT_NIGHT_STRENGTH),
@@ -78,7 +84,11 @@ pub fn climate_light(climate: &LiveClimate, night_darkness: i32, power_grid: boo
         night_vision_trait: false,
         night_vision_goggles: false,
         last_stand: false,
-    });
+    };
+    if let Some(l) = lightning {
+        l.apply(&mut input);
+    }
+    let settings = update_render_settings(&input);
     ClimateLight {
         sky: sky_light_level(&settings),
         desaturation: settings.desaturation,

@@ -23,7 +23,7 @@ use crate::zombie::characters::body_damage::body_part::BodyPart;
 use crate::zombie::characters::body_damage::nutrition::Nutrition;
 use crate::zombie::characters::clothing_wetness::{Worn, WornCloth};
 use crate::zombie::characters::iso_game_character::Xp;
-use crate::zombie::characters::live_body::MedicineEffects;
+use crate::zombie::characters::live_body::{MedicineEffects, SleepState};
 use crate::zombie::characters::moodles::moodles::Moodles;
 use crate::zombie::characters::player_runtime::LocalPlayer;
 use crate::zombie::characters::stats::{Stats, ALL_STATS};
@@ -58,6 +58,7 @@ pub struct SimulatedPlayerState {
     /// IsoGameCharacter.forwardDirection
     pub forward: (f32, f32),
     pub asleep: bool,
+    pub sleep: SleepState,
     /// IsoGameCharacter.maxWeight
     pub max_weight: i32,
     pub sneaking: bool,
@@ -91,6 +92,7 @@ impl SimulatedPlayerState {
             dir: m.dir,
             forward: (p.base.forward_direction.x, p.base.forward_direction.y),
             asleep: p.asleep,
+            sleep: p.sleep.clone(),
             max_weight: p.max_weight,
             sneaking: p.sneaking,
             player_moving: p.player_moving,
@@ -126,6 +128,8 @@ pub struct PlayerChanges {
     pub traits: Option<CharacterTraits>,
     /// the medicines, as they were and as they are
     pub effects: Option<(MedicineEffects, MedicineEffects)>,
+    /// `asleep` and the rest of the sleep, when the session changed any of it
+    pub sleep: Option<(bool, SleepState)>,
 }
 
 fn nutrients(n: &Nutrition) -> [f32; 4] {
@@ -161,6 +165,10 @@ impl PlayerChanges {
         }
         if let Some(traits) = &self.traits {
             p.traits.clone_from(traits);
+        }
+        if let Some((asleep, sleep)) = &self.sleep {
+            p.asleep = *asleep;
+            p.sleep.clone_from(sleep);
         }
         let b = &mut p.body_damage;
         for (i, before, now) in &self.parts {
@@ -373,6 +381,11 @@ impl MenuSession {
             xp: (c.xp != taken.xp).then(|| (taken.xp.clone(), c.xp.clone())),
             traits: (c.traits != taken.traits).then(|| c.traits.clone()),
             effects: (effects != taken.effects).then_some((taken.effects, effects)),
+            sleep: {
+                let sleep = p.sleep.state.borrow();
+                (c.asleep != taken.asleep || *sleep != taken.sleep)
+                    .then(|| (c.asleep, sleep.clone()))
+            },
         };
         if changes.metabolic_target.is_some()
             || changes.worn.is_some()
@@ -380,6 +393,7 @@ impl MenuSession {
             || changes.xp.is_some()
             || changes.traits.is_some()
             || changes.effects.is_some()
+            || changes.sleep.is_some()
             || changes.action_calories_modifier != taken.action_calories_modifier
         {
             return Some(changes);
@@ -400,6 +414,13 @@ impl MenuSession {
             return Ok(());
         };
         let new_wounds;
+        let died = live.health <= 0.0 || live.body_damage.overall_body_health <= 0.0;
+        if died && !live.asleep && p.player.borrow().character.asleep {
+            // IsoPlayer.OnDeath of someone asleep: FadeIn(index, 0.5), whose seconds are cut to an int
+            let fps = self.frame_rate().0;
+            let mut ui = super::exposed_ui::ui_manager(&self.lm.statics).borrow_mut();
+            ui.fades.player_fade_info[0].fade(0, false, fps);
+        }
         {
             let mut ip = p.player.borrow_mut();
             let c = &mut ip.character;
@@ -420,6 +441,7 @@ impl MenuSession {
             ip.nutrition = live.nutrition;
             ip.sleeping_pills = live.effects.sleeping_pills;
         }
+        p.sleep.state.replace(live.sleep.clone());
         self.follow_clothes(&p, &live.worn)?;
         for _ in p.tissues_used.replace(live.tissues_used)..live.tissues_used {
             self.use_tissue(&p)

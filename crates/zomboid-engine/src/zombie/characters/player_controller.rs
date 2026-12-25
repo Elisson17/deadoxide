@@ -3253,7 +3253,7 @@ impl PlayerController {
         if input.gamepad
             || rates.foot_injury_update_required
             || !rates.bag_speed_modifiers.is_empty() || rates.equipped_no_sprint || rates.tutorial
-            || (self.player.on_floor&&!self.state.ai.is_collision_reaction()&&!self.state.death_from_fall) || (self.player.is_dead()&&!self.state.death_from_fall) || self.player.asleep
+            || (self.player.on_floor&&!self.state.ai.is_collision_reaction()&&!self.state.death_from_fall) || (self.player.is_dead()&&!self.state.death_from_fall)
             || (self.player.ignore_movement && !self.state.ai.ignores_movement()) || (self.player.block_movement&&!self.state.ai.is_collision_reaction()&&!self.death_drag_down_active()) || self.player.has_path
             || self.player.in_vehicle || (self.player.timed_action_active&&!self.hit_reaction_active()) || self.player.grappling
             || self.player.auto_walk || self.player.animating_backwards
@@ -3300,6 +3300,8 @@ impl PlayerController {
         ) -> Result<(), String>,
     ) -> Result<(), String> {
         if self.player.is_dead() && !self.state.death_from_fall {
+            // IsoPlayer.OnDeath; its fade is the session's
+            self.player.asleep = false;
             self.validate_input(&input, rates)?;
             self.stop_fatal_input();
             self.body_step = BodyStep::Wait;
@@ -3309,6 +3311,13 @@ impl PlayerController {
         self.update_ext(time.multiplier, rand.as_deref_mut());
         // IsoPlayer.updateMovementRates: aiming needs an empty BumpFallType
         input.aim_button &= self.state.bump_fall_type.is_empty();
+        if self.player.asleep {
+            // IsoPlayer.updateInternal2 returns before anything reads the other keys
+            input = LocalPlayerInput {
+                crouch_button: input.crouch_button,
+                ..Default::default()
+            };
+        }
         let reacting = self.hit_reaction_active();
         if reacting {
             // The request may have arrived after the last action-context
@@ -3406,10 +3415,14 @@ impl PlayerController {
             || reacting
             || self.state.ai.ignores_movement()
             || self.state.death_from_fall
+            || self.player.asleep
         {
             // IsoPlayer.updateInternal2: sneak/near-wall precede the
             // ignoreMovement early return. Ordinary movement and player
             // endurance update do not run; the base stats stage still does.
+            if self.player.asleep {
+                self.player.player_moving = false;
+            }
             self.player.pressed_movement = Some(input.move_vector.get_length_squared() != 0.0);
             self.player.update_sneak_key(input.crouch_button);
             self.player.near_wall_crouching = self.player.sneaking && rates.near_wall_crouching;
@@ -5664,9 +5677,9 @@ impl PlayerController {
         reaction: PlayerHitReaction,
         from_behind: bool,
     ) -> Result<(), String> {
-        if self.player.in_vehicle || self.player.grappling || self.player.asleep {
+        if self.player.in_vehicle || self.player.grappling {
             return Err(not_ported(
-                "zombie hit reaction of a sleeping, driving or grappling player",
+                "zombie hit reaction of a driving or grappling player",
             ));
         }
         // setHitReaction only sets the variable; each action state's own to_hitreaction transition decides when (an

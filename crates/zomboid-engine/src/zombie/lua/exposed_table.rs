@@ -66,6 +66,8 @@
 //! HAND-SPLICED (2026-12-23): the classes of tools/lua_expose_classes.d/mouse.txt from the same measurement.
 //! HAND-SPLICED (2026-12-23): the classes of tools/lua_expose_classes.d/craft.txt (341 on) from the same measurement.
 //! HAND-SPLICED (2026-12-24): the classes of tools/lua_expose_classes.d/lua-api.txt (420 to 433) from the same measurement.
+//! HAND-SPLICED (2026-12-24): zombie.ai.sadisticAIDirector.SleepingEvent (434) written from the class, NOT measured: the
+//! order of its methods is UNKNOWN and its statics `instance` and `zombiesInvasion` are missing.
 #![allow(clippy::all)]
 //! HAND-SPLICED (2026-12-10): ResourceLocation, ItemVisual and ClothingItem are from the Windows luaexpose
 //! measurement via tools/lua_expose_classes.d/character-customization.txt and the generator scratch output.
@@ -79,7 +81,7 @@ use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 434] = [
+pub static JAVA_CLASSES: [JavaClass; 435] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -516,10 +518,11 @@ pub static JAVA_CLASSES: [JavaClass; 434] = [
     JavaClass { name: "zombie.worldMap.styles.WorldMapStyleV2", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.worldMap.styles.WorldMapStyleV2$WorldMapPyramidStyleLayerV1", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.worldMap.styles.WorldMapStyleV2$WorldMapTextStyleLayerV1", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.ai.sadisticAIDirector.SleepingEvent", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 393] = [
+pub static CLASSES: [Exposed; 394] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -3270,6 +3273,13 @@ pub static CLASSES: [Exposed; 393] = [
         has_metatable: true,
         statics: &[("class", S::Class)],
         methods: &[("getFont", 1), ("getFillAlpha", 1), ("getFillZoom", 1), ("getFillBlue", 1), ("getFillStops", 1), ("removeAllFill", 1), ("setFillZoom", 1), ("setLineHeight", 1), ("setFillRGBA", 1), ("getFillGreen", 1), ("addFill", 1), ("removeFill", 1), ("moveFill", 1), ("getFillRed", 1), ("getLineHeight", 1), ("setFont", 1), ("getId", 1), ("getTypeString", 1), ("getID", 1), ("setMinZoom", 1), ("getMinZoom", 1), ("setId", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 434,
+        global: Some("SleepingEvent"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("update", 1), ("setPlayerFallAsleep", 2), ("wakeUp", 2), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
     },
 ];
 

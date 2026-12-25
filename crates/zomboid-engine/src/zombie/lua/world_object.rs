@@ -1038,6 +1038,16 @@ pub(super) fn object_method(class: &str, name: &str) -> Option<Imp> {
             *list.0.borrow_mut() = all;
             ret(cf, result)
         },
+        // IsoObject.hasSpriteGrid: `getSpriteGrid() != null`
+        (_, "hasSpriteGrid") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let b = on(s, map_object(&receiver(cf)?)?, |_, o, _, t| {
+                Ok(o.sprite
+                    .and_then(|r| t.sprites.sprite(r).sprite_grid)
+                    .is_some())
+            })?;
+            ret_bool(cf, b)
+        },
         // IsoObject.getItemContainer: `container`
         (_, "getItemContainer") => |s, _, cf, n| {
             want_args(n, true, 0)?;

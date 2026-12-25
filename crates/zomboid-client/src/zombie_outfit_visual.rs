@@ -83,9 +83,9 @@ impl BodyMask {
 }
 
 #[derive(Clone)]
-struct Rgba {
-    pixels: Vec<u8>,
-    size: (u32, u32),
+pub(crate) struct Rgba {
+    pub(crate) pixels: Vec<u8>,
+    pub(crate) size: (u32, u32),
 }
 impl Rgba {
     fn clear(size: (u32, u32)) -> Self {
@@ -156,7 +156,7 @@ fn hue_shift(rgb: [f32; 3], offset: f32) -> [f32; 3] {
         v * ((1.0 - s) + s * (p - 1.0).clamp(0.0, 1.0))
     })
 }
-fn colorize(image: &mut Rgba, tint: [i32; 3], hue: f32) {
+pub(crate) fn colorize(image: &mut Rgba, tint: [i32; 3], hue: f32) {
     // SmartTexture.addTexture gives non-white tint precedence over hue.
     if tint == [255; 3] && hue.abs() <= 0.0001 {
         return;
@@ -177,7 +177,7 @@ fn colorize(image: &mut Rgba, tint: [i32; 3], hue: f32) {
 /// TextureCombinerCommand default GL_SRC_ALPHA, ONE_MINUS_SRC_ALPHA,
 /// and separate alpha ONE, ONE_MINUS_SRC_ALPHA. For each visible part the
 /// original bodyMask shader emits diffuse alpha times mask alpha.
-fn blend(dst: &mut Rgba, src: &Rgba, mask: Option<&Rgba>) {
+pub(crate) fn blend(dst: &mut Rgba, src: &Rgba, mask: Option<&Rgba>) {
     let size = dst.size;
     if src.size == size && mask.is_none_or(|m| m.size == size) {
         for (i, (d, p)) in dst
@@ -225,7 +225,7 @@ fn blend(dst: &mut Rgba, src: &Rgba, mask: Option<&Rgba>) {
 /// factors GL_DST_COLOR, GL_ONE_MINUS_SRC_ALPHA and, for alpha,
 /// GL_DST_ALPHA, GL_ONE_MINUS_SRC_ALPHA. Both shaders output premultiplied
 /// RGB, but the RGB blending uses the destination color as its source factor.
-fn stain(dst: &mut Rgba, overlay: &Rgba, mask: &Rgba, intensity: f32, blood: bool) {
+pub(crate) fn stain(dst: &mut Rgba, overlay: &Rgba, mask: &Rgba, intensity: f32, blood: bool) {
     let intensity = intensity.clamp(0.0, 1.0);
     if intensity <= 0.0 {
         return;

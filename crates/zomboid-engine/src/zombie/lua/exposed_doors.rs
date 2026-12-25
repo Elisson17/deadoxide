@@ -1474,6 +1474,31 @@ fn path_method(name: &str) -> Option<Imp> {
             request(s, WorldRequest::WalkNearest(w.number.get(), all));
             Ok(0)
         },
+        // PathFindBehavior2.pathToLocationF. PLACEHOLDER: to the location's square, not to the point in it
+        "pathToLocationF" => |s, _, cf, n| {
+            want_args(n, true, 3)?;
+            let at = |i| float_arg(cf, i).map(|v| v.floor() as i32);
+            let to = (at(1)?, at(2)?, at(3)?);
+            let w = &path_owner(cf)?.walk;
+            w.number.set(w.number.get().wrapping_add(1));
+            w.result.set(BehaviorResult::Working);
+            request(s, WorldRequest::Walk(w.number.get(), Some(to)));
+            Ok(0)
+        },
+        // PathFindBehavior2.pathToSitOnFurniture. NOT PORTED (SeatingManager, PlayerSitOnFurnitureState): it fails, as for
+        // furniture without seat data, and the Lua goes on with its own way for that
+        "pathToSitOnFurniture" => |_, _, cf, n| {
+            want_args(n, true, 2)?;
+            let w = &path_owner(cf)?.walk;
+            w.number.set(w.number.get().wrapping_add(1));
+            w.result.set(BehaviorResult::Failed);
+            Ok(0)
+        },
+        "getGoalSitOnFurnitureObject" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            path_owner(cf)?;
+            ret(cf, Object::Nil)
+        },
         "cancel" => |s, _, cf, n| {
             want_args(n, true, 0)?;
             let w = &path_owner(cf)?.walk;

@@ -549,8 +549,8 @@ pub(super) fn player_method(name: &str) -> Option<Imp> {
                 || p.player.borrow().character.body_damage.overall_body_health <= 0.0;
             ret_bool(cf, !dead)
         },
-        // IsoGameCharacter.isSitting: on the ground or on furniture. PLACEHOLDER: sitting is not ported
-        "isSitting" | "isSittingOnFurniture" => |_, _, cf, n| {
+        // PLACEHOLDER: sitting on furniture is not ported
+        "isSittingOnFurniture" => |_, _, cf, n| {
             want_args(n, true, 0)?;
             ret_bool(cf, false)
         },
