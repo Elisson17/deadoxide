@@ -702,7 +702,8 @@ mod tests {
         let mut joined = StreetSet::default();
         get_connected_streets(&c.streets[0], &mut joined);
         assert_eq!(joined.list.len(), 2);
-        assert_eq!(c.streets[0].intersections.borrow().len(), 2);
+        // only Oak: the two Mains meet on the border of a StreetLookup.Chunk, which LiangBarsky gives to one of them
+        assert_eq!(c.streets[0].intersections.borrow().len(), 1);
         assert!(!c.dirty.get());
         drop(c);
         let extra = file.borrow().streets[0].clone();
