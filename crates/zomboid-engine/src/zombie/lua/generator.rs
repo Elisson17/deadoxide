@@ -53,7 +53,7 @@ pub struct Generator {
 #[derive(Default)]
 pub struct Generators {
     all: RefCell<Vec<Rc<Generator>>>,
-    toxic: RefCell<HashSet<usize>>,
+    pub(super) toxic: RefCell<HashSet<usize>>,
 }
 
 // ---- the sandbox options ----
@@ -194,7 +194,7 @@ fn script_numbers(s: &Js, o: &MapObjectObject) -> Result<(i32, i32, i32), Fail> 
 // ---- its building ----
 
 /// Whether the square at `at` is outdoors, in a room, and its building (`getRoom().building`).
-fn square_building(s: &Js, at: At) -> Result<(bool, bool, Option<usize>), Fail> {
+pub(super) fn square_building(s: &Rc<JavaStatics>, at: At) -> Result<(bool, bool, Option<usize>), Fail> {
     let (exterior, room) = with_tables(s, |g, _| {
         let q = g.get_grid_square(at.0, at.1, at.2);
         Ok((

@@ -40,7 +40,7 @@ pub struct SleepFields {
     pub(super) state: RefCell<SleepState>,
 }
 
-fn has_trait(p: &IsoPlayerObject, name: &str) -> bool {
+pub(super) fn has_trait(p: &IsoPlayerObject, name: &str) -> bool {
     ResourceLocation::of(name).is_ok_and(|t| p.player.borrow().character.traits.get(&t))
 }
 
@@ -235,6 +235,31 @@ pub(super) fn global(name: &str) -> Option<Imp> {
         },
         _ => return None,
     })
+}
+
+/// zombie.iso.areas.IsoBuilding.forceAwake: IsoGameCharacter.forceAwake of the players in it (the session has no
+/// other characters).
+/// shortcut: a player in one of its rooms, not on any square of the def's rectangle and floors 0 to 4; the session
+/// keeps no def rectangle
+pub(super) fn wake_in_building(s: &Rc<JavaStatics>, building: usize) -> Result<(), Fail> {
+    let players = s.state.iso_players.borrow().clone();
+    for o in players.iter().flatten() {
+        let Object::Userdata(u) = o else { continue };
+        let Some(p) = u.as_any().downcast_ref::<IsoPlayerObject>() else {
+            continue;
+        };
+        let at = {
+            let ip = p.player.borrow();
+            let m = &ip.character.moving;
+            (m.x.floor() as i32, m.y.floor() as i32, m.z.floor() as i32)
+        };
+        if super::generator::square_building(s, at)?.2 == Some(building)
+            && p.player.borrow().character.asleep
+        {
+            p.sleep.state.borrow_mut().force_wake_up = true;
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn static_method(class: &str, name: &str) -> Option<Imp> {

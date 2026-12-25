@@ -2171,6 +2171,32 @@ fn building_method(class: &str, name: &str) -> Option<Imp> {
             of!(cf, b);
             ret(cf, building_part(s, b.index, b.key_id, BUILDING_DEF))
         },
+        // IsoBuilding.forceAwake: everyone of its rectangle, on the floors 0 to 4
+        (BUILDING, "forceAwake") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            of!(cf, b);
+            super::sleep::wake_in_building(s, b.index)?;
+            Ok(0)
+        },
+        // IsoBuilding.isToxic / setToxic: the air a running generator fouls
+        (BUILDING, "isToxic") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            of!(cf, b);
+            let v = s.state.generators.toxic.borrow().contains(&b.index);
+            ret_bool(cf, v)
+        },
+        (BUILDING, "setToxic") => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = super::exposed_methods::bool_arg(cf, 1)?;
+            of!(cf, b);
+            let mut all = s.state.generators.toxic.borrow_mut();
+            if v {
+                all.insert(b.index);
+            } else {
+                all.remove(&b.index);
+            }
+            Ok(0)
+        },
         (BUILDING_DEF, "getKeyId") => |_, _, cf, n| {
             want_args(n, true, 0)?;
             of!(cf, b);

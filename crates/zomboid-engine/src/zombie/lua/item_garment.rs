@@ -596,8 +596,7 @@ fn clothing_method(name: &str) -> Option<Imp> {
     })
 }
 
-/// The methods an AlarmClock and an AlarmClockClothing share. NOT PORTED: the ringing itself (`update`, the sound and
-/// the attraction of zombies), so a clock never rings and stopRinging has no sound to stop.
+/// The methods an AlarmClock and an AlarmClockClothing share; the ringing is `appliances::update_alarm`.
 fn alarm_method(name: &str) -> Option<Imp> {
     /// stopRinging: `forceDontRing = GameTime.instance.getMinutes() / 10 * 10`
     fn stop(s: &Rc<JavaStatics>, a: &mut AlarmClockSave) {
@@ -631,10 +630,14 @@ fn alarm_method(name: &str) -> Option<Imp> {
         "setAlarmSet" => |s, _, cf, n| {
             want_args(n, true, 1)?;
             let v = bool_arg(cf, 1)?;
-            set_alarm(cf, |a| {
+            let done = set_alarm(cf, |a| {
                 stop(s, a);
                 a.alarm_set = v;
-            })
+            })?;
+            if v {
+                super::appliances::add_to_process_items(s, &item_arg(cf, 0)?)?;
+            }
+            Ok(done)
         },
         "setHour" => |_, _, cf, n| {
             want_args(n, true, 1)?;
