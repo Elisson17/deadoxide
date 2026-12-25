@@ -3,7 +3,8 @@
 //! `Lighting64.dll` driven by the original `LightingJNI`, from the port (`lighting_jni` feed + `lighting_native` vision
 //! pass + `lighting_colour` colour pass): per scenario, `getSquareLighting` of the squares around the player after three
 //! frames (the published bank is the second pass). The scenario lights are `LightingJNI.addLight` calls made before the
-//! frames: they reach the lists from the second pass on (stateEndUpdate registers them in frame 1).
+//! frames: they reach the lists from the second pass on (stateEndUpdate registers them in frame 1). The torches of
+//! `lightingtorch` are `LightingJNI.updateTorch` calls made at the same place.
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -13,7 +14,7 @@ use zomboid_engine::zombie::characters::stats::Stats;
 use zomboid_engine::zombie::characters::traits::character_traits::CharacterTraits;
 use zomboid_engine::zombie::core::math::pz_math::fastfloor;
 use zomboid_engine::zombie::iso::iso_grid_square::GetSquare;
-use zomboid_engine::zombie::iso::lighting_colour::{colour_pass, GlobalLight, RoomLight};
+use zomboid_engine::zombie::iso::lighting_colour::{colour_pass, GlobalLight, RoomLight, Torch};
 use zomboid_engine::zombie::iso::lighting_jni::{
     feed_colour_inputs, feed_square, update_player, PlayerVisionFacts, VisionLerp,
 };
@@ -123,6 +124,7 @@ pub fn lightingcolor(root: &Path, save: &Path, args: &[String]) -> Result<String
         let sky: i32 = w[9].parse().map_err(|e| format!("{line}: {e}"))?;
         let mut lights = Vec::new();
         let mut room_lights = Vec::new();
+        let mut torches = Vec::new();
         for (i, p) in parts.iter().enumerate().skip(1) {
             let l: Vec<&str> = p.split_whitespace().collect();
             if l.first() == Some(&"L") {
@@ -138,6 +140,25 @@ pub fn lightingcolor(root: &Path, save: &Path, args: &[String]) -> Result<String
                     g: fl(6)?,
                     b: fl(7)?,
                     active: true,
+                });
+            }
+            if l.first() == Some(&"T") {
+                let fl = |k: usize| l[k].parse::<f32>().map_err(|e| format!("{line}: {e}"));
+                torches.push(Torch {
+                    id: 1000 + i as i32,
+                    x: fl(1)?,
+                    y: fl(2)?,
+                    z: fl(3)? + LEVEL_OFFSET as f32,
+                    r: fl(4)?,
+                    g: fl(5)?,
+                    b: fl(6)?,
+                    angle_x: fl(7)?,
+                    angle_y: fl(8)?,
+                    dist: fl(9)?,
+                    strength: fl(10)?,
+                    cone: l[11] == "1",
+                    dot: fl(12)?,
+                    focusing: l[13].parse().map_err(|e| format!("{line}: {e}"))?,
                 });
             }
             if l.first() == Some(&"R") {
@@ -190,7 +211,8 @@ pub fn lightingcolor(root: &Path, save: &Path, args: &[String]) -> Result<String
             // the lights are registered by stateEndUpdate of frame 1: pass 0 runs without them
             let active: &[GlobalLight] = if pass == 0 { &[] } else { &lights };
             let rooms: &[RoomLight] = if pass == 0 { &[] } else { &room_lights };
-            let r = colour_pass(&st, active, rooms, sky);
+            let lit: &[Torch] = if pass == 0 { &[] } else { &torches };
+            let r = colour_pass(&st, active, rooms, lit, sky);
             if pass == 1 {
                 published = Some(r);
             }
@@ -206,7 +228,8 @@ pub fn lightingcolor(root: &Path, save: &Path, args: &[String]) -> Result<String
                         continue;
                     };
                     let n = (o[13].clamp(0, 5)) as usize;
-                    arr[..14 + 6 * n].copy_from_slice(&o[..14 + 6 * n]);
+                    let n = (14 + 6 * n).min(arr.len());
+                    arr[..n].copy_from_slice(&o[..n]);
                     let _ = writeln!(out, "A\t{x}\t{y}\t{z}\t{arr:?}");
                 }
             }
@@ -219,7 +242,8 @@ pub fn lightingcolor(root: &Path, save: &Path, args: &[String]) -> Result<String
 pub fn route(a: &[String]) -> Option<Result<String, String>> {
     Some(match a.get(1).map(String::as_str) {
         // the vision-memory oracle: the same probe and code with other poses (tools/oracle.d/1730-lightingmemory.sh)
-        Some("lightingcolor" | "lightingmemory") if a.len() == 13 => {
+        // and the torches (tools/oracle.d/7520-lightingtorch.sh)
+        Some("lightingcolor" | "lightingmemory" | "lightingtorch") if a.len() == 13 => {
             lightingcolor(Path::new(&a[2]), Path::new(&a[3]), &a[4..])
         }
         _ => return None,

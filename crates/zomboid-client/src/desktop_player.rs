@@ -77,6 +77,7 @@ use metal_context::DoorMetalJob;
 #[path = "desktop_door_context.rs"]
 mod door_context;
 use door_context::DoorContextJob;
+use zomboid_engine::zombie::iso::lighting_lights::LightItem;
 use zomboid_engine::zombie::lua::exposed_doors::BehaviorResult;
 #[path = "desktop_combat.rs"]
 mod combat;
@@ -171,6 +172,8 @@ pub struct DesktopPlayer {
     pub vehicle: Option<SeatView>,
     /// IsoPlayer.mechanicsItem as the session's Lua left it (None: never told)
     pub mechanics_item: Option<std::collections::BTreeMap<i64, i64>>,
+    /// The lights the session's player holds or wears (None: no session, `light_items` asks this player's inventory)
+    pub light_items: Option<Vec<LightItem>>,
     rng: RandAbstract<Random>,
     combat: DesktopCombat,
     body: body::DesktopBody,
@@ -224,6 +227,12 @@ impl PlayerFiles {
 }
 
 impl DesktopPlayer {
+    /// IsoGameCharacter.getActiveLightItems
+    pub fn light_items(&self) -> Vec<LightItem> {
+        let own = || self.controller.player.inventory.active_light_items();
+        self.light_items.clone().unwrap_or_else(own)
+    }
+
     pub fn new(
         root: &Path,
         scene: &Scene,
@@ -632,6 +641,7 @@ impl DesktopPlayer {
             seated: None,
             vehicle: None,
             mechanics_item: None,
+            light_items: None,
             pending_metal: None,
             metal_publication: None,
             pending_lock: None,

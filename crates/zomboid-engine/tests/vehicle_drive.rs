@@ -1,10 +1,12 @@
-//! A car on a flat street: it comes to the world, the game's Lua sees it, the player gets in, starts it and drives off.
+//! A car on a flat street: it comes to the world, the game's Lua sees it, the player gets in, starts it, turns on the
+//! headlights and drives off. Next to it a police car flashes.
 //! Needs the installation, its PZBullet64 library and a save of the real game in profile/Saves/Sandbox.
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 use zomboid_engine::java::Random;
 use zomboid_engine::zombie::core::random::rand_abstract::RandAbstract;
+use zomboid_engine::zombie::iso::lighting_lights::MovingLights;
 use zomboid_engine::zombie::lua::client_boot::MenuSession;
 use zomboid_engine::zombie::lua::vehicles::car_controller::DrivingKeys;
 use zomboid_engine::zombie::lua::vehicles::host::{ChunkShape, VehicleFrame, VehicleHost};
@@ -130,20 +132,19 @@ fn a_car_is_entered_started_and_driven() {
         cy.div_euclid(32) + 1,
     ];
     let scripts = ScriptManager::load(&root).expect("scripts");
-    let script = scripts
-        .vehicles
-        .iter()
-        .find(|v| v.get_full_name() == "Base.CarNormal")
-        .expect("Base.CarNormal");
     let mut rand = RandAbstract::new(Random::new(1));
-    let mut car = SpawnedVehicle::new(&mut rand);
-    car.set_script(script, &mut rand);
-    car.set_skin_index(0, 1);
-    car.set_angle(0.0);
-    car.set_position(
-        [x + 3.0, y, 0.0],
-        [bounds[0] * 256, bounds[1] * 256].map(|v| v as f32),
-    );
+    let mut spawn = |name: &str, at: [f32; 3]| {
+        let mut all = scripts.vehicles.iter();
+        let script = all.find(|v| v.get_full_name() == name).expect(name);
+        let mut car = SpawnedVehicle::new(&mut rand);
+        car.set_script(script, &mut rand);
+        car.set_skin_index(0, 1);
+        car.set_angle(0.0);
+        car.set_position(at, [bounds[0] * 256, bounds[1] * 256].map(|v| v as f32));
+        (((at[0] / 8.0) as i32, (at[1] / 8.0) as i32), vec![car])
+    };
+    let car = spawn("Base.CarNormal", [x + 3.0, y, 0.0]);
+    let police = spawn("Base.CarLightsMuldraughPolice", [x + 3.0, y + 16.0, 0.0]);
 
     let chunks: Vec<_> = (0..13 * 13)
         .map(|i| (window[0] + i % 13, window[1] + i / 13))
@@ -167,7 +168,7 @@ fn a_car_is_entered_started_and_driven() {
     let first = VehicleFrame {
         loaded: chunks.clone(),
         shapes: chunks.into_iter().map(floor).collect(),
-        spawned: vec![(((x + 3.0) as i32 / 8, cy), vec![car])],
+        spawned: vec![car, police],
         ..Default::default()
     };
     let none = DrivingKeys::default();
@@ -202,7 +203,54 @@ fn a_car_is_entered_started_and_driven() {
     s.run_lua("assert(getCell():getVehicles():get(0):isEngineRunning())")
         .expect("the engine runs");
 
+    // the headlights: with nothing on the vehicles throw no light
+    assert_eq!(host.lights(&mut s), MovingLights::default());
+    s.run_lua(
+        "local v = getCell():getVehicles():get(0) v:setHeadlightsOn(true) \
+         for _, id in ipairs{'HeadlightLeft', 'HeadlightRight', 'HeadlightRearLeft'} do \
+           Vehicles.Update.Headlight(v, v:getPartById(id), 0) end \
+         local p = getCell():getVehicles():get(1) p:repair() p:setLightbarLightsMode(1)",
+    )
+    .expect("the lights on");
     let v = world.vehicles.borrow()[0].clone();
+    let torches = host.lights(&mut s).torches;
+    assert_eq!(torches.len(), 3, "{torches:?}");
+    let (at, ahead) = (v.xyz(), v.get_forward_vector());
+    for t in &torches {
+        // the numbers of Vehicles.Create.Headlight for a part in full condition
+        let rear = t.g == 0.2;
+        let want = if rear { (3.0, 0.2) } else { (36.0, 0.75) };
+        assert_eq!((t.dist, t.strength), want, "{t:?}");
+        assert_eq!((t.cone, t.dot, t.focusing), (true, 0.75, 20), "{t:?}");
+        // each shines away from the car, from its own end
+        let forward = (t.x - at.0) * ahead.x + (t.y - at.1) * ahead.z;
+        assert_eq!(forward < 0.0, rear, "{t:?}");
+        assert!(t.angle_x * (t.x - at.0) + t.angle_y * (t.y - at.1) > 1.0);
+    }
+
+    // the lightbar: a second of its first mode is one side, then the other, never both
+    let police = world.vehicles.borrow()[1].clone();
+    let mut colours = Vec::new();
+    for _ in 0..59 {
+        step(&mut host, &mut s, VehicleFrame::default(), none);
+        let lamps = host.lights(&mut s).lamps;
+        assert!(lamps.len() < 2, "{lamps:?}");
+        for l in lamps {
+            let at = police.square_at();
+            assert!((l.x - at.0).abs() <= 1 && (l.y - at.1).abs() <= 1 && l.z == at.2);
+            assert_eq!((l.radius, l.active), (8, true));
+            if !colours.contains(&l.rgb) {
+                colours.push(l.rgb);
+            }
+        }
+    }
+    colours.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    assert_eq!(colours, [[0.0, 0.0, 1.0], [1.0, 0.0, 0.0]]);
+    s.run_lua("getCell():getVehicles():get(1):setLightbarLightsMode(0)")
+        .expect("the lightbar off");
+    step(&mut host, &mut s, VehicleFrame::default(), none);
+    assert!(host.lights(&mut s).lamps.is_empty());
+
     let (x0, y0, _) = v.xyz();
     let ahead = DrivingKeys {
         forward: true,

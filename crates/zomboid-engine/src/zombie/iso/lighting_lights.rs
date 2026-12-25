@@ -2,12 +2,14 @@
 //! that have a light switch (`IsoRoomLight`, made by `IsoLightSwitch.chunkLoaded` and `IsoRoom.createLights`) and the placed
 //! lamps (`IsoLightSource` of light switches and of objects whose sprite has `lightR/G/B`), as the `addRoomLight` and
 //! `addLight` arguments of the library ([`RoomLight`], [`GlobalLight`]); `lighting_colour::colour_pass` consumes them.
+//! What moves is handed in by whoever holds it ([`MovingLights`]): the torches of the players and the vehicles, and the
+//! lamps of the lightbars.
 //!
 //! The room-light and `addLight` conversions follow the Java text of `checkLights` (the library side is proven by the
 //! `lightingcolor` oracle). What the world feed does NOT model (PLACEHOLDER, see docs/COMPATIBILITY.md): generators
 //! (`haveElectricity` is false everywhere, so after the grid shuts off every light is out), `isFascia` squares in
 //! `IsoLightSwitch.hasFasciaAdjacentToBuildingSquare`, `isSquarePowered` of plain light objects (approximated by a grid
-//! and a building square), vehicle lights, fire/fireplace/television light sources, the order of the cell's lamppost
+//! and a building square), fire/fireplace/television light sources, the order of the cell's lamppost
 //! list and of its room lights (the chunk load order), and the bulb burn-out of switches.
 use super::chunk_save::{ClassSave, LightSwitchSave};
 use super::iso_chunk::IsoChunk;
@@ -15,7 +17,7 @@ use super::iso_grid_square::{GetSquare, IsoGridSquare};
 use super::iso_chunk::GeneratorRange;
 use super::iso_meta_grid::IsoMetaGrid;
 use super::iso_object::{IsoObject, ObjectKind};
-use super::lighting_colour::{GlobalLight, RoomLight};
+use super::lighting_colour::{GlobalLight, RoomLight, Torch};
 use super::lighting_native::LEVEL_OFFSET;
 use super::sprite::iso_sprite_manager::IsoSpriteManager;
 use crate::zombie::core::properties::iso_property_type as pt;
@@ -58,7 +60,83 @@ pub struct LightFeed {
     /// the room (`IsoMetaGrid.iso_rooms` index) of each entry of `rooms`: `IsoRoomLight.room`, what
     /// `IsoRoom.findRoomLightByID` searches
     pub room_of: Vec<usize>,
+    pub torches: Vec<Torch>,
 }
+
+impl LightFeed {
+    /// The feed with the lights that move. `window` as in [`check_lights`].
+    pub fn with_moving(mut self, moving: &MovingLights, window: (i32, i32, i32, i32)) -> Self {
+        let id = self.lamps.last().map_or(LAMP_ID, |l| l.id + 1);
+        for (id, l) in (id..).zip(&moving.lamps) {
+            self.lamps.extend(l.add_light(id, window));
+        }
+        self.torches.clone_from(&moving.torches);
+        self
+    }
+}
+
+/// The lights of `checkLights` that are not in the squares.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MovingLights {
+    pub lamps: Vec<Lamp>,
+    /// `LightingJNI.torches`
+    pub torches: Vec<Torch>,
+}
+
+impl MovingLights {
+    /// The torches of zombie.iso.LightingJNI.checkLights: one that was there is updated in its place, a new one goes to the
+    /// end and one that is not in `now` is dropped, so the library's order is the one they were switched on in.
+    pub fn check_torches(&mut self, now: &[Torch]) {
+        self.torches.retain(|t| now.iter().any(|n| n.id == t.id));
+        for n in now {
+            match self.torches.iter_mut().find(|t| t.id == n.id) {
+                Some(t) => *t = *n,
+                None => self.torches.push(*n),
+            }
+        }
+    }
+}
+
+/// What a torch takes from the item in a hand or attached to the body: InventoryItem.getLightDistance, getLightStrength,
+/// isTorchCone and getTorchDot.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LightItem {
+    pub distance: i32,
+    pub strength: f32,
+    pub cone: bool,
+    pub dot: f32,
+}
+
+/// zombie.iso.LightingJNI.checkPlayerTorches with TorchInfo.set(IsoPlayer, InventoryItem): the first four of
+/// `getActiveLightItems`. `look`: IsoGameCharacter.getLookVector.
+pub fn player_torches(
+    items: &[LightItem],
+    player_index: i32,
+    [x, y, z]: [f32; 3],
+    look: [f32; 2],
+) -> Vec<Torch> {
+    let torch = |(item, i): (&LightItem, i32)| Torch {
+        id: player_index * 4 + i,
+        x,
+        y,
+        z: z + LEVEL_OFFSET as f32,
+        r: 1.0,
+        g: 0.8235294,
+        b: 0.7058824,
+        angle_x: look[0],
+        angle_y: look[1],
+        dist: item.distance as f32,
+        strength: item.strength,
+        cone: item.cone,
+        dot: item.dot,
+        focusing: 0,
+    };
+    items.iter().take(4).zip(1..).map(torch).collect()
+}
+
+/// The first lamp's id. The original's `IsoLightSource.nextId` starts at 1 and soon passes the players' torches (1..16); the
+/// ids here are given again for each window, so they start after those.
+const LAMP_ID: i32 = 17;
 
 /// zombie.iso.objects.IsoLightSwitch's fields a lamp needs.
 struct Switch {
@@ -128,14 +206,38 @@ fn channel(p: &PropertyContainer, alias: &TilePropertyAliasMap, name: &str) -> f
         / 255.0
 }
 
-/// A placed light source before its `addLight` conversion (`IsoLightSource`).
-struct Lamp {
-    x: i32,
-    y: i32,
-    z: i32,
-    rgb: [f32; 3],
-    radius: i32,
-    active: bool,
+/// A light source before its `addLight` conversion (`IsoLightSource`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lamp {
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    pub rgb: [f32; 3],
+    pub radius: i32,
+    pub active: bool,
+}
+
+impl Lamp {
+    /// zombie.iso.LightingJNI.checkLights: `IsoLightSource.isInBounds`, then
+    /// `addLight(id, x, y, z + 32, min(radius, 20), clamp(r * 2, 0, 1) ..., active)`
+    fn add_light(
+        &self,
+        id: i32,
+        (xmin, ymin, xmax, ymax): (i32, i32, i32, i32),
+    ) -> Option<GlobalLight> {
+        let l = self;
+        (l.x >= xmin && l.x < xmax && l.y >= ymin && l.y < ymax).then(|| GlobalLight {
+            id,
+            x: l.x,
+            y: l.y,
+            z: l.z + LEVEL_OFFSET,
+            radius: l.radius.min(20),
+            r: (l.rgb[0] * 2.0).clamp(0.0, 1.0),
+            g: (l.rgb[1] * 2.0).clamp(0.0, 1.0),
+            b: (l.rgb[2] * 2.0).clamp(0.0, 1.0),
+            active: l.active,
+        })
+    }
 }
 
 /// zombie.iso.IsoGridSquare `getRoom() != null ? true : getRoofHideBuilding() != null`
@@ -246,26 +348,8 @@ pub fn check_lights(
     let mut k = keep.iter();
     feed.room_of.retain(|_| *k.next().unwrap_or(&false));
     feed.rooms.retain(in_bounds);
-    for (i, l) in lamps.iter().enumerate() {
-        if !(l.x - l.radius < xmax
-            && l.x + l.radius > xmin
-            && l.y - l.radius < ymax
-            && l.y + l.radius > ymin)
-        {
-            continue;
-        }
-        // checkLights: addLight(id, x, y, z + 32, min(radius, 20), clamp(r * 2, 0, 1) ..., active)
-        feed.lamps.push(GlobalLight {
-            id: i as i32 + 1,
-            x: l.x,
-            y: l.y,
-            z: l.z + LEVEL_OFFSET,
-            radius: l.radius.min(20),
-            r: (l.rgb[0] * 2.0).clamp(0.0, 1.0),
-            g: (l.rgb[1] * 2.0).clamp(0.0, 1.0),
-            b: (l.rgb[2] * 2.0).clamp(0.0, 1.0),
-            active: l.active,
-        });
+    for (l, id) in lamps.iter().zip(LAMP_ID..) {
+        feed.lamps.extend(l.add_light(id, window));
     }
     feed
 }
@@ -380,5 +464,69 @@ fn collect_object(
             });
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WINDOW: (i32, i32, i32, i32) = (0, 0, 72, 72);
+
+    fn item(distance: i32) -> LightItem {
+        LightItem {
+            distance,
+            strength: 1.0,
+            cone: true,
+            dot: 0.96,
+        }
+    }
+
+    #[test]
+    fn a_torch_keeps_its_place_until_it_goes_out() {
+        let at = |d| player_torches(&[item(d), item(d), item(d)], 0, [1.0, 2.0, 0.0], [1.0, 0.0]);
+        let three = at(10);
+        assert_eq!(three.iter().map(|t| t.id).collect::<Vec<_>>(), [1, 2, 3]);
+        assert_eq!(three[0].z, 32.0);
+        let mut lights = MovingLights::default();
+        lights.check_torches(&three[1..]);
+        lights.check_torches(&at(5));
+        let now: Vec<_> = lights.torches.iter().map(|t| (t.id, t.dist)).collect();
+        assert_eq!(now, [(2, 5.0), (3, 5.0), (1, 5.0)]);
+        lights.check_torches(&three[2..]);
+        assert_eq!(lights.torches, three[2..]);
+    }
+
+    #[test]
+    fn a_player_has_four_torches_at_most() {
+        let items = [item(1); 6];
+        let ids = player_torches(&items, 1, [0.0; 3], [0.0; 2]);
+        assert_eq!(ids.iter().map(|t| t.id).collect::<Vec<_>>(), [5, 6, 7, 8]);
+    }
+
+    #[test]
+    fn a_moving_lamp_joins_the_placed_ones_inside_the_window() {
+        let lamp = Lamp {
+            x: 71,
+            y: 10,
+            z: 0,
+            rgb: [0.0, 0.25, 1.0],
+            radius: 8,
+            active: true,
+        };
+        let far = Lamp { x: 72, ..lamp };
+        let placed = lamp.add_light(20, WINDOW).expect("in the window");
+        let moving = MovingLights {
+            lamps: vec![far, lamp],
+            torches: Vec::new(),
+        };
+        let feed = LightFeed {
+            lamps: vec![placed],
+            ..LightFeed::default()
+        };
+        let lamps = feed.with_moving(&moving, WINDOW).lamps;
+        assert_eq!(lamps.len(), 2);
+        let l = lamps[1];
+        assert_eq!((l.id, l.x, l.z, l.r, l.g, l.b), (22, 71, 32, 0.0, 0.5, 1.0));
     }
 }

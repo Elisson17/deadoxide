@@ -15,12 +15,17 @@
 //! colour 0x01D1D8E5 at distance 0 on every square of their rectangle (the entry's position is the square's own), so each
 //! square of the room seeds the flood.
 //!
-//! NOT PORTED (UNKNOWN, see docs/COMPATIBILITY.md): the torch pass `0x180007c40` (player flashlights), temporary lights
-//! `addTempLight`, the per-square room-light mask `0x180002140` (written to a byte array nothing in the colour or vision
+//! Torches (`updateTorch` 0x1800173c0: flashlights in hand and vehicle headlights) run in `0x180007c40` after the floods and
+//! before the colours: from each torch's tile a breadth-first walk over the squares of the player's level, a cone test, and
+//! the light added to the squares the player can see. Their entries live in a second list per square, which
+//! `getSquareLighting` merges into the first.
+//!
+//! NOT PORTED (UNKNOWN, see docs/COMPATIBILITY.md): temporary lights `addTempLight`, the per-square room-light mask `0x180002140` (written to a byte array nothing in the colour or vision
 //! passes reads), and the partial-dirty paths.
 use std::collections::{HashMap, VecDeque};
 
 use super::lighting_native::{Key, LightingState};
+use crate::zombie::core::math::pz_math::fastfloor;
 
 /// `Lighting64.dll` global light (0x34 bytes, `addLight` 0x180012c00): id, position (z = level + 32), radius, colour.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -50,6 +55,31 @@ pub struct RoomLight {
     /// `+0x2c`, copied to the player's flag (`+0x31 + player`) by `stateBeginUpdate`
     pub active: bool,
 }
+
+/// `Lighting64.dll` torch (`updateTorch` 0x1800173c0), as `LightingJNI.checkTorch` hands it over. The library keeps them in
+/// the order they were first added.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Torch {
+    /// 0: the library skips it
+    pub id: i32,
+    pub x: f32,
+    pub y: f32,
+    /// level + 32
+    pub z: f32,
+    pub r: f32,
+    pub g: f32,
+    pub b: f32,
+    pub angle_x: f32,
+    pub angle_y: f32,
+    pub dist: f32,
+    pub strength: f32,
+    pub cone: bool,
+    pub dot: f32,
+    pub focusing: i32,
+}
+
+/// The flag byte of a torch's entries (`IsoGridSquare.ResultLight.RLF_TORCH`).
+const TORCH_FLAG: u32 = 2 << 24;
 
 /// The colour of a room light's entries (`0x180001cf0`: the constant 0x01D1D8E5 stored at +0x18 of the entry): the three
 /// bytes r, g, b and the flag byte 1.
@@ -154,6 +184,12 @@ struct Node {
     flags: u8,
     target: f32,
     la: Vec<Entry>,
+    /// the torches' own list, emptied by every pass
+    lb: Vec<Entry>,
+    /// the square's cell in the grid of 0x180007c40: the torch that reached it last, its distance, the light so far
+    torch: Option<usize>,
+    torch_dist: f32,
+    torch_rgb: [u8; 3],
     /// +0x18 (three bytes) and the sky flag
     c: [i32; 3],
     dark: f32,
@@ -183,8 +219,53 @@ fn sky_bytes(sky: i32) -> [i32; 3] {
 
 struct Pass {
     nodes: Vec<Node>,
-    /// the player's level: the torch arrays are not modelled
     sky: [i32; 3],
+    /// the player's level + 32, the only one torches light
+    floor: i32,
+}
+
+/// 0x180009600: the light of torch `t` on the tile (`x`, `y`) at the walked distance `d`; `None` when it does not reach it.
+fn torch_light(t: &Torch, x: i32, y: i32, d: f32) -> Option<[u8; 3]> {
+    let normal = |x: f32, y: f32| {
+        let len = (x * x + y * y).sqrt();
+        if len == 0.0 {
+            (0.0, 0.0)
+        } else {
+            (x / len, y / len)
+        }
+    };
+    let (vx, vy) = normal(t.x - (x as f32 + 0.5), t.y - (y as f32 + 0.5));
+    let (ax, ay) = normal(t.angle_x, t.angle_y);
+    let mut f = vx * ax + vy * ay;
+    if t.focusing != 0 {
+        if t.focusing < 4 {
+            f = (t.dist * f) / d;
+        } else {
+            f -= t.dist / (t.focusing as f32 * d);
+        }
+    }
+    let (dx, dy) = (x as f32 - t.x, y as f32 - t.y);
+    let near = dx * dx + dy * dy < t.dist * t.dist;
+    let inside = (t.cone && f < -t.dot) || f == -1.0 || (!t.cone && f < 0.8);
+    if !(d < t.dist && near && inside) {
+        return None;
+    }
+    let far = 0.0f32.max(1.0f32.min(d / t.dist));
+    let att = (1.0 - far * far) * 1.15;
+    let k = if t.cone {
+        let over = -f - t.dot;
+        1.0f32.min(over + over)
+    } else {
+        1.0
+    };
+    Some([t.r, t.g, t.b].map(|c| {
+        let v = (att * t.strength * c * F255 * k) as i32;
+        if v > 255 {
+            255
+        } else {
+            v as u8
+        }
+    }))
 }
 
 impl Pass {
@@ -391,6 +472,77 @@ impl Pass {
         }
     }
 
+    /// 0x180007a70: torch `ti` reaches square `i` after `d`. False when it had already been there by a shorter way.
+    fn torch_visit(&mut self, ti: usize, t: &Torch, i: usize, d: f32) -> bool {
+        let n = &mut self.nodes[i];
+        if n.torch == Some(ti) && n.torch_dist <= d {
+            return false;
+        }
+        n.torch = Some(ti);
+        n.torch_dist = d;
+        if let Some(light) = torch_light(t, n.key.0, n.key.1, d) {
+            let mut colour = TORCH_FLAG;
+            for (k, v) in light.into_iter().enumerate() {
+                n.torch_rgb[k] = n.torch_rgb[k].max(v);
+                colour |= to_byte(n.torch_rgb[k] as f32 / F255) << (8 * k);
+            }
+            let e = Entry {
+                id: t.id,
+                x: t.x as i32,
+                y: t.y as i32,
+                z: t.z as i32,
+                radius: t.dist as i32 as u8,
+                colour,
+                dist: d,
+            };
+            insert(&mut n.lb, e);
+        }
+        true
+    }
+
+    /// 0x18000ad40: from square `a` to its eight neighbours (0x18000b180: the ones within the torch's distance).
+    fn torch_expand(&mut self, ti: usize, t: &Torch, a: usize, out: &mut VecDeque<usize>) {
+        let from = &self.nodes[a];
+        let (d, open, unbl, nb) = (from.torch_dist, from.open, from.unbl, from.nb);
+        let ways = [
+            (W, open & 0x04, 1.0),
+            (E, open & 0x40, 1.0),
+            (N, open & 0x01, 1.0),
+            (S, open & 0x10, 1.0),
+            (NW, unbl & 0x10, std::f32::consts::SQRT_2),
+            (SW, unbl & 0x80, std::f32::consts::SQRT_2),
+            (NE, unbl & 0x20, std::f32::consts::SQRT_2),
+            (SE, unbl & 0x40, std::f32::consts::SQRT_2),
+        ];
+        for (dir, bit, step) in ways {
+            let Some(b) = nb[dir].filter(|_| bit != 0) else {
+                continue;
+            };
+            let (x, y, _) = self.nodes[b].key;
+            let (dx, dy) = (x as f32 + 0.5 - t.x, y as f32 + 0.5 - t.y);
+            if dx * dx + dy * dy < t.dist * t.dist && self.torch_visit(ti, t, b, d + step) {
+                out.push_back(b);
+            }
+        }
+    }
+
+    /// 0x180007c40: the torches on the player's level. `at` finds a square of the window.
+    fn torches(&mut self, torches: &[Torch], at: impl Fn(i32, i32, i32) -> Option<usize>) {
+        for (ti, t) in torches.iter().enumerate() {
+            if t.id == 0 || fastfloor(t.z) != self.floor {
+                continue;
+            }
+            let Some(start) = at(t.x as i32, t.y as i32, t.z as i32) else {
+                continue;
+            };
+            self.torch_visit(ti, t, start, 0.0);
+            let mut q = VecDeque::from([start]);
+            while let Some(a) = q.pop_front() {
+                self.torch_expand(ti, t, a, &mut q);
+            }
+        }
+    }
+
     /// 0x180003970: the colour of one square and its dark multiplier.
     fn colour(&mut self, i: usize) {
         let n = &self.nodes[i];
@@ -427,6 +579,12 @@ impl Pass {
             ];
             for k in 0..3 {
                 ch[k] = ch[k].max((v[k] as f32 * f) as i32);
+            }
+        }
+        // the torches, on the squares the player can see
+        if n.key.2 == self.floor && n.flags & 2 != 0 {
+            for k in 0..3 {
+                ch[k] += n.torch_rgb[k] as i32;
             }
         }
         for c in &mut ch {
@@ -570,8 +728,15 @@ fn assemble(n: &Node) -> [i32; 43] {
     for k in 0..8 {
         o[5 + k] = n.corner[k] as i32;
     }
-    o[13] = n.la.len().min(5) as i32;
-    for (k, e) in n.la.iter().take(5).enumerate() {
+    // the torches' list merged into the lights' one, the colours through bytes / 255 once more
+    let mut list = n.la.clone();
+    for e in &n.lb {
+        let again = |k: u32| to_byte(((e.colour >> (8 * k)) & 0xff) as f32 / F255) << (8 * k);
+        let colour = again(0) | again(1) | again(2) | (e.colour & 0xff00_0000);
+        insert(&mut list, Entry { colour, ..*e });
+    }
+    o[13] = list.len() as i32;
+    for (k, e) in list.iter().enumerate() {
         // the fifth light's colour is int 43: the 43 ints kept here (what the probe prints) stop before it
         let b = 14 + 6 * k;
         for (j, v) in [e.id, e.x, e.y, e.z, e.radius as i32, e.colour as i32].into_iter().enumerate() {
@@ -589,6 +754,7 @@ pub fn colour_pass(
     st: &LightingState,
     lights: &[GlobalLight],
     room_lights: &[RoomLight],
+    torches: &[Torch],
     sky: i32,
 ) -> HashMap<Key, [i32; 43]> {
     // the squares in stage order: chunk rows, chunk columns, level ascending, x-major inside a chunk
@@ -734,8 +900,10 @@ pub fn colour_pass(
     let mut p = Pass {
         nodes,
         sky: sky_bytes(sky),
+        floor: fastfloor(st.player.z),
     };
     p.flood(&desc, &cols);
+    p.torches(torches, get);
     for i in 0..p.nodes.len() {
         p.colour(i);
     }
@@ -752,4 +920,64 @@ pub fn colour_pass(
         p.corners_final(i);
     }
     p.nodes.iter().map(|n| (n.key, assemble(n))).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn torch() -> Torch {
+        Torch {
+            id: 1,
+            x: 10.5,
+            y: 10.5,
+            z: 32.0,
+            r: 1.0,
+            g: 0.5,
+            b: 0.0,
+            angle_x: 1.0,
+            angle_y: 0.0,
+            dist: 10.0,
+            strength: 0.5,
+            cone: true,
+            dot: 0.96,
+            focusing: 0,
+        }
+    }
+
+    /// The numbers are worked out by hand from the disassembly of 0x180009600: ahead of the torch f = -1, so
+    /// k = min(1, 2 * 0.04) and at half the distance att = 0.75 * 1.15.
+    #[test]
+    fn a_cone_lights_what_is_ahead_of_it_only() {
+        let t = torch();
+        let lit = torch_light(&t, 15, 10, 5.0);
+        assert_eq!(lit, Some([8, 4, 0])); // 0.8625 * 0.5 * 255 * 0.08 = 8.798, half of it 4.399
+        assert_eq!(torch_light(&t, 5, 10, 5.0), None);
+        assert_eq!(torch_light(&t, 10, 15, 5.0), None);
+        assert_eq!(torch_light(&t, 20, 10, 10.0), None);
+    }
+
+    /// Without a cone everything lights but what is behind (the dot product with the way back under 0.8), at full strength.
+    #[test]
+    fn a_torch_without_a_cone_lights_around_it() {
+        let t = Torch {
+            cone: false,
+            ..torch()
+        };
+        assert_eq!(torch_light(&t, 15, 10, 5.0), Some([109, 54, 0])); // 0.8625 * 0.5 * 255 = 109.97
+        assert_eq!(torch_light(&t, 10, 15, 5.0), Some([109, 54, 0]));
+        assert_eq!(torch_light(&t, 5, 10, 5.0), None);
+    }
+
+    /// A headlight's focusing widens the cone near the car: 10 / (20 * 2) under the tile's own value.
+    #[test]
+    fn focusing_widens_the_cone_near_the_light() {
+        let t = Torch {
+            focusing: 20,
+            ..torch()
+        };
+        assert_eq!(torch_light(&torch(), 12, 11, 2.0), None);
+        assert!(torch_light(&t, 12, 11, 2.0).is_some());
+        assert_eq!(torch_light(&t, 17, 14, 8.0), None);
+    }
 }

@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::rc::{Rc, Weak};
 
 use super::engine::{EngineState, VehicleEngine};
+use super::lights::LightbarLamps;
 use super::part::{Item, VehicleDoor, VehiclePartObject, VehicleWindow};
 use super::{BulletCall, Cx};
 use crate::org::joml::matrix3f::Matrix3f;
@@ -176,6 +177,7 @@ pub struct VehicleObject {
     /// LightbarLightsMode.startTime
     pub lightbar_lights_start: Cell<i64>,
     pub lightbar_siren_mode: Cell<i32>,
+    pub lightbar_lamps: LightbarLamps,
     pub previously_entered: Cell<bool>,
     pub previously_moved: Cell<bool>,
     pub mechanic_ui_open: Cell<bool>,
@@ -317,6 +319,7 @@ impl VehicleObject {
             lightbar_lights_mode: Cell::new(v.lightbar_lights_mode),
             lightbar_lights_start: Cell::new(0),
             lightbar_siren_mode: Cell::new(v.lightbar_siren_mode),
+            lightbar_lamps: LightbarLamps::default(),
             previously_entered: Cell::new(v.previously_entered),
             previously_moved: Cell::new(v.previously_moved),
             mechanic_ui_open: Cell::new(false),
@@ -615,7 +618,7 @@ impl VehicleObject {
                 }
             }
         }
-        Ok(())
+        self.colour_world_lights()
     }
 
     /// zombie.vehicles.VehicleParts.initParts
@@ -1202,6 +1205,7 @@ impl VehicleObject {
         let not_me = |v: &Rc<VehicleObject>| !std::ptr::eq(&**v, self);
         w.add_vehicles.borrow_mut().retain(not_me);
         w.vehicles.borrow_mut().retain(not_me);
+        self.remove_world_lights();
         Ok(())
     }
 

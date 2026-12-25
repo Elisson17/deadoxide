@@ -12,6 +12,7 @@ pub mod extra;
 pub mod geometry;
 pub mod host;
 pub mod keys;
+pub mod lights;
 pub mod object_hits;
 pub mod part;
 pub mod path;

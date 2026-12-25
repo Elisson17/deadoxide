@@ -11,6 +11,7 @@ use crate::zombie::game_time::GameTime;
 use crate::zombie::inventory::inventory_item::ItemType;
 use crate::zombie::inventory::item_picker_roll::floating_point_correction;
 use crate::zombie::inventory::runtime::{Container, ContainerId, ItemId, LiveItem, Scripts, World};
+use crate::zombie::iso::lighting_lights::LightItem;
 use crate::zombie::sandbox_options::SandboxOptions;
 use crate::zombie::scripting::objects::resource_location::ResourceLocation;
 
@@ -78,6 +79,24 @@ impl PlayerInventory {
             .into_iter()
             .flatten()
             .find(|&id| self.items.get(id).is_some_and(LiveItem::is_emitting_light))
+    }
+
+    /// IsoGameCharacter.getActiveLightItems: both hands' items that emit light, once each. PLACEHOLDER: no `AttachedItems`,
+    /// as in [`Self::active_light_item`].
+    pub fn active_light_items(&self) -> Vec<LightItem> {
+        let (second, first) = (self.equipment.secondary(), self.equipment.primary());
+        [second, first.filter(|_| first != second)]
+            .into_iter()
+            .flatten()
+            .filter_map(|id| self.items.get(id))
+            .filter(|it| it.is_emitting_light())
+            .map(|it| LightItem {
+                distance: it.light_distance,
+                strength: it.light_strength,
+                cone: it.torch_cone,
+                dot: it.torch_dot,
+            })
+            .collect()
     }
 
     /// IsoPlayer.getTorchStrength of the local, non-animal player: the active light item's `lightStrength`, else 0.
@@ -840,6 +859,8 @@ mod tests {
         torch.unported.push(("weight".into(), "1.0".into()));
         torch.set("activatedItem", Value::Bool(true));
         torch.set("lightStrength", Value::F32(2.0));
+        torch.set("lightDistance", Value::I32(15));
+        torch.set("torchCone", Value::Bool(true));
         manager.item_parse_order.push(torch.full_name());
         manager.items.push(torch);
         let scripts = Scripts::new(&manager);
@@ -862,9 +883,17 @@ mod tests {
             )
             .unwrap();
         assert_eq!(inv.torch_strength(), 0.0, "switched off");
+        assert_eq!(inv.active_light_items(), []);
         inv.items[t].activated = true;
         assert_eq!(inv.active_light_item(), Some(t));
         assert_eq!(inv.torch_strength(), 2.0);
+        let light = LightItem {
+            distance: 15,
+            strength: 2.0,
+            cone: true,
+            dot: 0.96,
+        };
+        assert_eq!(inv.active_light_items(), [light]);
         inv.items[t].uses = 0;
         assert_eq!(inv.torch_strength(), 0.0, "no uses left");
         assert!(!inv.items[n].is_emitting_light());

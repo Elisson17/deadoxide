@@ -46,7 +46,7 @@ pub struct ActionFields {
     /// DummyCharacterSoundEmitter.sounds: the session's client is the one without sound (`-nosound`).
     /// AttachedItems of the group "Human": location and item, in the group's order. A save keeps only the items' slot:
     /// the hotbar's Lua attaches them again.
-    attached: RefCell<Vec<(String, Rc<dyn Userdata>)>>,
+    pub(super) attached: RefCell<Vec<(String, Rc<dyn Userdata>)>>,
     /// What the simulated player was told of the exercise's variables, and `reportEvent("EventFitness")`
     exercise: RefCell<ExerciseVariables>,
     exercise_start: Cell<bool>,

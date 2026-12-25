@@ -392,6 +392,10 @@ pub struct LiveItem {
     pub can_be_activated: bool,
     /// `lightStrength` (`Item.InstanceItem`: `setLightStrength(script.lightStrength)`)
     pub light_strength: f32,
+    pub light_distance: i32,
+    pub torch_cone: bool,
+    /// `scriptItem.torchDot`
+    pub torch_dot: f32,
     pub item_heat: f32,
     pub is_wet: bool,
     pub wet_cooldown: f32,
@@ -638,6 +642,9 @@ impl LiveItem {
             activated: false,
             can_be_activated: false,
             light_strength: 0.0,
+            light_distance: 0,
+            torch_cone: false,
+            torch_dot: 0.96,
             item_heat: 1.0,
             is_wet: false,
             wet_cooldown: -1.0,
@@ -988,6 +995,9 @@ impl LiveItem {
         it.set_replace_on_use(text(item, "replaceOnUse"));
         it.can_be_activated = script_bool(item, "activatedItem");
         it.light_strength = script_float(item, "lightStrength");
+        it.torch_cone = script_bool(item, "torchCone");
+        it.light_distance = script_int(item, "lightDistance");
+        it.torch_dot = script_float(item, "torchDot");
         it.ammo_item = ammo_item;
         it.max_ammo = script_int(item, "maxAmmo");
         if is_detachable_semiauto(&it.full_type) {

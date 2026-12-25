@@ -6,6 +6,7 @@
 //! NOT PORTED: a HandWeapon's active light part.
 use std::rc::Rc;
 
+use super::client_boot::MenuSession;
 use super::container_items::{outermost_container, with_script_and_all};
 use super::crafting::item_ops::{self as ops, set_mod_data};
 use super::exposed_inventory_item::item_arg;
@@ -15,7 +16,7 @@ use super::exposed_methods::{
 };
 use super::exposed_player::object as player_object;
 use super::exposer::{Fail, Imp, JavaObject, JavaStatics, Ret};
-use super::item_place::{character_of, item_of, not_ported, read_item};
+use super::item_place::{character_of, hand, item_of, not_ported, read_item};
 use super::item_state::set;
 use super::item_tooltip::mod_text_of;
 use super::new_game_player::{client, perk_level, shared};
@@ -30,6 +31,7 @@ use crate::zombie::inventory::item_picker_roll::{
 };
 use crate::zombie::inventory::types::hand_weapon::HandWeaponSave;
 use crate::zombie::inventory::types::literature::LiteratureSave;
+use crate::zombie::iso::lighting_lights::LightItem;
 use crate::zombie::scripting::item::Item as ScriptItem;
 use crate::zombie::scripting::objects::resource_location::ResourceLocation;
 use crate::zombie::scripting::script_manager::ScriptManager;
@@ -387,7 +389,16 @@ fn lit<R>(
     cf: &FrameRef,
     f: impl FnOnce(&InventoryItem, &ScriptItem) -> R,
 ) -> Result<R, Fail> {
-    with_script_and_all(s, &item_arg(cf, 0)?, |i, script, all| {
+    lit_item(s, &item_arg(cf, 0)?, f)
+}
+
+/// [`lit`] of an item that is not an argument
+fn lit_item<R>(
+    s: &Rc<JavaStatics>,
+    item: &Rc<dyn Userdata>,
+    f: impl FnOnce(&InventoryItem, &ScriptItem) -> R,
+) -> Result<R, Fail> {
+    with_script_and_all(s, item, |i, script, all| {
         if let ItemKind::Weapon(w) = &i.kind {
             let torch = |p: &String| all.item(p).is_some_and(|p| script_bool(p, "torchCone"));
             if w.parts.iter().any(torch) {
@@ -396,6 +407,43 @@ fn lit<R>(
         }
         Ok(f(i, script))
     })?
+}
+
+/// zombie.inventory.InventoryItem.canEmitLight: a Drainable needs uses left
+fn can_emit_light(i: &InventoryItem, script: &ScriptItem) -> bool {
+    script_float(script, "lightStrength") > 0.0
+        && (i.item_type != ItemType::Drainable || super::item_uses::current_uses(i) > 0)
+}
+
+impl MenuSession {
+    /// zombie.characters.IsoGameCharacter.getActiveLightItems of the session's player: the secondary hand, the primary and
+    /// the attached items that emit light (InventoryItem.isEmittingLight), once each. NOT PORTED: the light of a weapon's
+    /// attached part (HandWeapon.activeLight), which gives nothing here.
+    pub fn active_light_items(&self) -> Vec<LightItem> {
+        let Some(p) = &self.world_load.player0 else {
+            return Vec::new();
+        };
+        let hands = [hand(p, false), hand(p, true)];
+        let mut items: Vec<Rc<dyn Userdata>> = Vec::new();
+        let hands = hands.into_iter().filter_map(|h| h.ok().flatten());
+        for item in hands.chain(p.actions.attached.borrow().iter().map(|(_, i)| i.clone())) {
+            if !items.iter().any(|i| Rc::ptr_eq(i, &item)) {
+                items.push(item);
+            }
+        }
+        let light = |i: &InventoryItem, script: &ScriptItem| {
+            let on = !script_bool(script, "activatedItem") || i.activated;
+            (can_emit_light(i, script) && on).then(|| LightItem {
+                distance: script_int(script, "lightDistance"),
+                strength: script_float(script, "lightStrength"),
+                cone: script_bool(script, "torchCone"),
+                dot: script_float(script, "torchDot"),
+            })
+        };
+        let s = &self.lm.statics;
+        let lights = items.iter().filter_map(|i| lit_item(s, i, light).ok());
+        lights.flatten().collect()
+    }
 }
 
 /// Condition, breaking and the checks that wear an item.
@@ -674,10 +722,7 @@ fn base_method(class: &str, name: &str) -> Option<Imp> {
         // InventoryItem.canEmitLight: a Drainable needs uses left
         "canEmitLight" => |s, _, cf, n| {
             want_args(n, true, 0)?;
-            let v = lit(s, cf, |i, script| {
-                script_float(script, "lightStrength") > 0.0
-                    && (i.item_type != ItemType::Drainable || super::item_uses::current_uses(i) > 0)
-            })?;
+            let v = lit(s, cf, can_emit_light)?;
             ret_bool(cf, v)
         },
         "getColorRed" => of!(ret_float, |i, _script| i.color_red),
