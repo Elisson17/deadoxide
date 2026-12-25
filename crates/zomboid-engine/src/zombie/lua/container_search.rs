@@ -66,6 +66,46 @@ pub(super) fn item_has_tag(s: &Rc<JavaStatics>, u: &Item, tag: &str) -> Result<b
     })
 }
 
+/// zombie.inventory.types.HandWeapon.getBestMagazine: `owner.getInventory().getBestTypeRecurse(magazineType,
+/// comparingInt(getCurrentAmmoCount))`, the first with the most rounds; null for a weapon without a magazine
+pub(super) fn best_magazine(
+    s: &Rc<JavaStatics>,
+    t: &mut KahluaThread,
+    cf: &FrameRef,
+    weapon: &Item,
+    owner: &super::exposed_player::IsoPlayerObject,
+) -> Ret {
+    let client = s.state.client.borrow().clone();
+    let shared = client
+        .as_ref()
+        .and_then(|c| c.shared.get())
+        .ok_or_else(|| not_ported("ScriptManager"))?;
+    let kind = read_item(weapon, |i| {
+        let script = script_of(&shared.scripts, i).map_err(|e| not_ported(&e))?;
+        let kind = crate::zombie::inventory::item_picker_roll::script_str(script, "magazineType");
+        Ok(kind.map(str::to_string))
+    })?;
+    let Some(kind) = kind.filter(|k| !k.is_empty()) else {
+        return ret(cf, Object::Nil);
+    };
+    let key = Predicate {
+        key: Key::Type(Some(kind)),
+        eval: None,
+    };
+    let mut all = Vec::new();
+    let inventory: Item = owner.inventory.clone();
+    collect(s, t, &inventory, &key, true, None, &mut all)?;
+    let mut best: Option<(i32, Object)> = None;
+    for item in all {
+        let Object::Userdata(u) = &item else { continue };
+        let rounds = read_item(u, |i| Ok(i.current_ammo_count))?;
+        if best.as_ref().is_none_or(|b| rounds > b.0) {
+            best = Some((rounds, item));
+        }
+    }
+    ret(cf, best.map_or(Object::Nil, |b| b.1))
+}
+
 /// What a predicate looks at first.
 enum Key {
     Any,

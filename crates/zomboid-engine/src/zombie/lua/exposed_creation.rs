@@ -131,7 +131,7 @@ fn sorted_names(
     Ok(idx.into_iter().map(|i| names[i].clone()).collect())
 }
 
-fn string_list(v: Vec<String>) -> Object {
+pub(super) fn string_list(v: Vec<String>) -> Object {
     ud(Rc::new(ArrayListObject(RefCell::new(
         v.into_iter().map(|n| Object::str(&n)).collect(),
     ))))
@@ -206,7 +206,7 @@ pub fn global(name: &str) -> Option<Imp> {
 }
 
 /// The receiver style's data.
-fn with_style<T>(
+pub(super) fn with_style<T>(
     s: &Rc<JavaStatics>,
     cf: &FrameRef,
     hair: impl FnOnce(&HairStyle) -> T,
@@ -227,6 +227,18 @@ fn with_style<T>(
     })
     .flatten()
     .ok_or_else(npe)
+}
+
+/// HairStyles.getAllMaleStyles / getAllFemaleStyles and BeardStyles.getAllStyles on the instance
+pub(super) fn list_styles(s: &Rc<JavaStatics>, list: StyleList) -> Result<Object, Fail> {
+    let len = with_shared(s, |sh| match list {
+        StyleList::Beard => sh.beard_styles.as_ref().map(|b| b.styles.len()),
+        l => sh.hair_styles.as_ref().map(|h| hair_list(h, l).len()),
+    })
+    .flatten()
+    .ok_or_else(npe)?;
+    let all = (0..len).map(|i| style_object(s, list, i)).collect();
+    Ok(ud(Rc::new(ArrayListObject(RefCell::new(all)))))
 }
 
 /// HairStyles.FindFemaleStyle / FindMaleStyle and BeardStyles.FindStyle on the instance: the style or null.
@@ -596,6 +608,23 @@ pub fn human_visual_method(name: &str) -> Option<Imp> {
                 v.get_beard_model(female, rng, refs)
             })?;
             ret_str(cf, m.as_deref())
+        },
+        "getNonAttachedHair" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let m = with_visual(s, cf, |v, _, _, _| Ok(v.non_attached_hair.clone()))?;
+            ret_str(cf, m.as_deref())
+        },
+        // HumanVisual.setNonAttachedHair: null for a blank name
+        "setNonAttachedHair" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let m = string_arg(cf, 1)?;
+            with_visual(s, cf, |v, _, _, _| {
+                v.non_attached_hair = m.filter(|m| {
+                    !crate::zombie::util::string_utils::is_null_or_whitespace(Some(m))
+                });
+                Ok(())
+            })?;
+            Ok(0)
         },
         "setHairModel" => |s, _, cf, n| {
             want_args(n, true, 1)?;

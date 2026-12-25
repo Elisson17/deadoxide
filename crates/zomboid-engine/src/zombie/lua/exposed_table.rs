@@ -80,7 +80,7 @@ use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 439] = [
+pub static JAVA_CLASSES: [JavaClass; 452] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -522,10 +522,23 @@ pub static JAVA_CLASSES: [JavaClass; 439] = [
     JavaClass { name: "zombie.worldMap.markers.WorldMapMarkersV1$WorldMapMarkerV1", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.worldMap.markers.WorldMapMarkersV1$WorldMapGridSquareMarkerV1", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.worldMap.WorldMapRenderer$WorldMapBooleanOption", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.ui.Clock", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.scripting.objects.Brochure", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.scripting.objects.Flier", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.scripting.logic.ItemCodeOnTest", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.inventory.types.Clothing$ClothingPatch", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.scripting.objects.Fixing", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.scripting.objects.ScriptModule", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.inventory.FixingManager", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.scripting.objects.Fixing$Fixer", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.scripting.objects.Fixing$FixerSkill", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.scripting.objects.EvolvedRecipe", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.scripting.objects.ItemRecipe", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.inventory.RecipeManager", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 398] = [
+pub static CLASSES: [Exposed; 411] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -3311,6 +3324,97 @@ pub static CLASSES: [Exposed; 398] = [
         has_metatable: true,
         statics: &[("class", S::Class), ("new", S::Method(1))],
         methods: &[("getValue", 1), ("setValue", 1), ("parse", 1), ("getType", 1), ("getDefaultValue", 1), ("getValueAsString", 1), ("makeCopy", 1), ("getTooltip", 1), ("isValidString", 1), ("setDefaultToCurrentValue", 1), ("setValueFromObject", 1), ("resetToDefault", 1), ("getValueAsObject", 1), ("getName", 1), ("setOnChangeCallback", 1), ("invokeOnChangeEvent", 1), ("getValueAsLuaString", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 439,
+        global: Some("Clock"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("resize", 1), ("render", 1), ("isDateVisible", 1), ("onMouseDown", 1), ("toString", 1), ("update", 1), ("getParent", 2), ("isEnabled", 1), ("getTable", 1), ("setParent", 1), ("getX", 1), ("getY", 1), ("DrawTexture_FlippedXIgnoreOffset", 1), ("DrawTexturePercentageBottomUp", 1), ("isVisible", 1), ("getHeight", 1), ("setY", 1), ("setX", 1), ("isBackMost", 1), ("setVisible", 1), ("isCapture", 1), ("onKeyPress", 1), ("getXScroll", 1), ("getYScroll", 1), ("DrawText", 4), ("onMouseUp", 1), ("setXScroll", 1), ("setYScroll", 1), ("AddChild", 1), ("onResize", 1), ("backMost", 1), ("DrawLine", 1), ("onresize", 1), ("bringToTop", 1), ("setUIName", 1), ("setCapture", 1), ("BringToTop", 1), ("EndOutline", 1), ("onExtendMouseMoveOutside", 1), ("onConsumeMouseButtonUp", 1), ("onMouseButtonUpOutside", 1), ("isMouseOver", 1), ("onConsumeKeyRelease", 1), ("isWantKeyEvents", 1), ("onConsumeKeyPress", 1), ("onConsumeKeyRepeat", 1), ("onConsumeMouseMove", 1), ("isModalVisible", 1), ("isOverElement", 1), ("isAlwaysOnTop", 1), ("isPointOver", 1), ("setRenderThisPlayerOnly", 1), ("onConsumeMouseWheel", 1), ("isFollowGameWorld", 1), ("DrawTexture", 2), ("getMaxDrawHeight", 1), ("isIgnoreLossControl", 1), ("isDefaultDraw", 1), ("onConsumeMouseButtonDown", 1), ("onMouseButtonDownOutside", 1), ("onKeyRepeat", 1), ("onKeyRelease", 1), ("onMouseMoveOutside", 1), ("DrawTextureCol", 1), ("DrawTextRight", 2), ("getAbsoluteY", 1), ("DrawTextureColor", 1), ("DrawTextureScaledColor", 1), ("getAbsoluteX", 1), ("onMouseMove", 1), ("DrawTextureScaledAspect", 1), ("getXScrolled", 1), ("DrawTextureAngle", 2), ("DrawTextureIconMask", 1), ("getScrollChildren", 1), ("getScrollWithParent", 1), ("getYScrolled", 1), ("DrawTextureIcon", 1), ("DrawTextureScaledCol", 2), ("DrawSubTextureRGBA", 1), ("getControls", 1), ("setClickedValue", 1), ("isKeyConsumed", 1), ("onMouseWheel", 1), ("clampToParentX", 1), ("repaintStencilRect", 1), ("isReallyVisible", 1), ("clampToParentY", 1), ("setMaxDrawHeight", 1), ("clearMaxDrawHeight", 1), ("onMouseButtonDown", 1), ("ButtonClicked", 1), ("onMouseUpOutside", 1), ("setAlwaysOnTop", 1), ("DrawTextUntrimmed", 1), ("DrawTextCentre", 2), ("drawTextWithBackground", 1), ("DrawTextureScaled", 1), ("DrawTextureScaledUniform", 1), ("isConsumeMouseEvents", 1), ("DrawTextureScaledAspect2", 1), ("DrawTextureScaledAspect3", 1), ("getScrollHeight", 1), ("DrawPolygon", 1), ("DrawScriptItemIcon", 1), ("ClearChildren", 1), ("DrawItemIcon", 1), ("setScrollHeight", 1), ("setConsumeMouseEvents", 1), ("DrawTexturePercentage", 1), ("DrawTextureTiled", 1), ("onRightMouseUp", 1), ("RemoveChild", 1), ("DrawTextureTiledX", 1), ("onRightMouseDown", 1), ("setControls", 1), ("setForceCursorVisible", 1), ("setStencilCircle", 1), ("setWantExtraMouseEvents", 1), ("DrawTextureIgnoreOffset", 1), ("setPlayerContext", 1), ("getRenderThisPlayerOnly", 1), ("setHeightSilent", 1), ("setHeightOnly", 1), ("ignoreHeightChange", 1), ("isAnchorLeft", 1), ("DrawTextureTiledYOffset", 1), ("RemoveControl", 1), ("resumeStencil", 1), ("setWidthOnly", 1), ("ignoreWidthChange", 1), ("isAnchorBottom", 1), ("getPlayerContext", 1), ("isAnchorTop", 1), ("setWantKeyEvents", 1), ("isWantExtraMouseEvents", 1), ("getClickedValue", 1), ("setFollowGameWorld", 1), ("setAnchorRight", 1), ("DrawUVSliceTexture", 1), ("suspendStencil", 1), ("setAnchorLeft", 1), ("setStencilRect", 1), ("DrawTexture_FlippedX", 1), ("setIgnoreLossControl", 1), ("setWidthSilent", 1), ("clearStencilRect", 1), ("isAnchorRight", 1), ("setAnchorTop", 1), ("setAnchorBottom", 1), ("DrawTextureTiledY", 1), ("setScrollWithParent", 1), ("setScrollChildren", 1), ("setRenderClippedChildren", 1), ("setDefaultDraw", 1), ("StartOutline", 1), ("setEnabled", 1), ("getUIName", 1), ("setTable", 1), ("getWidth", 1), ("setWidth", 1), ("setHeight", 1), ("isForceCursorVisible", 1), ("equals", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 440,
+        global: Some("Brochure"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("get", S::Method(1)), ("register", S::Method(1)), ("AIRPORT", S::Object(440, "Airport")), ("ART_GALLERY_OF_LOUISVILLE", S::Object(440, "ArtGalleryofLouisville")), ("CARDINAL_PLAZA", S::Object(440, "CardinalPlaza")), ("COALFIELD", S::Object(440, "Coalfield")), ("COLD_WAR_BUNKER", S::Object(440, "ColdWarBunker")), ("CROSS_ROADS_MALL", S::Object(440, "CrossRoadsMall")), ("DARKWALLOW_GUEST_HOUSE", S::Object(440, "DarkwallowGuestHouse")), ("DINER_IN_THE_WOODS", S::Object(440, "DinerInTheWoods")), ("FOSSOIL_FIELD", S::Object(440, "FossoilField")), ("GRAND_OHIO_MALL", S::Object(440, "GrandOhioMall")), ("HAVISHAM_SUITES", S::Object(440, "HavishamSuites")), ("IRVINGTON_SPEEDWAY", S::Object(440, "IrvingtonSpeedway")), ("LSU", S::Object(440, "LSU")), ("PONDVIEW", S::Object(440, "Pondview")), ("QUILL_MANOR", S::Object(440, "QuillManor")), ("SANATORIUM", S::Object(440, "Sanatorium")), ("SCARLET_OAK_DISTILLERY", S::Object(440, "ScarletOakDistillery")), ("SLEEP_EAZZZE_INN", S::Object(440, "SleepEazzzeInn")), ("SUNSTAR_MOTEL", S::Object(440, "SunstarMotel")), ("WELLINGTON_HEIGHTS_GOLF_CLUB", S::Object(440, "WellingtonHeightsGolfClub")), ("WEST_MAPLE_COUNTRY_CLUB", S::Object(440, "WestMapleCountryClub")), ("DELILAH", S::Object(440, "Delilah"))],
+        methods: &[("toString", 1), ("getTranslationKey", 1), ("getTranslationInfoKey", 1), ("getTranslationTextKey", 1), ("equals", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 441,
+        global: Some("Flier"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("get", S::Method(1)), ("register", S::Method(1)), ("A1_HAY", S::Object(441, "A1Hay")), ("AMZ_STEEL", S::Object(441, "AMZSteel")), ("ALS_AUTO_SHOP", S::Object(441, "AlsAutoShop")), ("AMERICAN_TIRE", S::Object(441, "AmericanTire")), ("BEEF_CHUNK", S::Object(441, "BeefChunk")), ("BENS_CABIN", S::Object(441, "BensCabin")), ("BRANDENBURG_FD", S::Object(441, "BrandenburgFD")), ("BROOKS_LIBRARY", S::Object(441, "BrooksLibrary")), ("BROTT_AUCTION", S::Object(441, "BrottAuction")), ("CABIN_FOR_RENT_DIXIE", S::Object(441, "CabinforRentDixie")), ("CAR_FIXATION", S::Object(441, "CarFixation")), ("CAT_ON_A_HOT_TIN_GRILL", S::Object(441, "CatonaHotTinGrill")), ("CIRCUITAL_HEALING", S::Object(441, "CircuitalHealing")), ("DRAG_RACING_TRACK", S::Object(441, "DragRacingTrack")), ("DU_CASE_APARTMENTS", S::Object(441, "DuCaseApartments")), ("EP_TOOLS_LV", S::Object(441, "EPToolsLV")), ("EKRON_COLLEGE", S::Object(441, "EkronCollege")), ("ELVEE_ARENA", S::Object(441, "ElveeArena")), ("FALLAS_LAKE_CHURCH", S::Object(441, "FallasLakeChurch")), ("FARMERS_MARKET", S::Object(441, "FarmersMarket")), ("FARMING_AND_RURAL_SUPPLY_DOE_VALLEY", S::Object(441, "FarmingAndRuralSupplyDoeValley")), ("FASHION_A_BELLE", S::Object(441, "FashionaBelle")), ("FIVE_ALARM_CHILI", S::Object(441, "FiveAlarmChili")), ("FOSSOIL_1", S::Object(441, "Fossoil1")), ("FOSSOIL_2", S::Object(441, "Fossoil2")), ("FOSSOIL_3", S::Object(441, "Fossoil3")), ("FOSSOIL_4", S::Object(441, "Fossoil4")), ("FOSSOIL_5", S::Object(441, "Fossoil5")), ("FOSSOIL_6", S::Object(441, "Fossoil6")), ("FOSSOIL_7", S::Object(441, "Fossoil7")), ("FOSSOIL_8", S::Object(441, "Fossoil8")), ("FOURTH_OF_JULY_CELEBRATION_DIXIE_MOBILE_PARK", S::Object(441, "FourthofJulyCelebrationDixieMobilePark")), ("GNOME_SWEET_GNOME", S::Object(441, "GnomeSweetGnome")), ("GOLDEN_SUNSET", S::Object(441, "GoldenSunset")), ("GREENES_JOB_AD_EKRON", S::Object(441, "GreenesJobAdEkron")), ("GUNS_UNLIMITED_ECHO_CREEK", S::Object(441, "GunsUnlimitedEchoCreek")), ("HIGH_STREET_APARTMENTS", S::Object(441, "HighStreetApartments")), ("HIT_VIDS_JOB_AD_MARCH_RIDGE", S::Object(441, "HitVidsJobAdMarchRidge")), ("HOBBS_AND_PERKINS_HARDWARE", S::Object(441, "HobbsandPerkinsHardware")), ("HOUSE_FOR_SALE_787", S::Object(441, "HouseforSale787")), ("HOUSE_FOR_SALE_799", S::Object(441, "HouseforSale799")), ("HOUSE_FOR_SALE_818", S::Object(441, "HouseforSale818")), ("HOUSE_FOR_SALE_845", S::Object(441, "HouseforSale845")), ("HOUSE_FOR_SALE_851", S::Object(441, "HouseforSale851")), ("HOUSE_FOR_SALE_855", S::Object(441, "HouseforSale855")), ("HOUSE_FOR_SALE_860", S::Object(441, "HouseforSale860")), ("HOUSE_FOR_SALE_867", S::Object(441, "HouseforSale867")), ("HOUSE_FOR_SALE_895", S::Object(441, "HouseforSale895")), ("HOUSE_FOR_SALE_903", S::Object(441, "HouseforSale903")), ("HOUSE_FOR_SALE_907", S::Object(441, "HouseforSale907")), ("HOUSE_FOR_SALE_912", S::Object(441, "HouseforSale912")), ("HOUSE_FOR_SALE_919", S::Object(441, "HouseforSale919")), ("HOUSE_FOR_SALE_922", S::Object(441, "HouseforSale922")), ("HOUSE_FOR_SALE_929", S::Object(441, "HouseforSale929")), ("HOUSE_FOR_SALE_930", S::Object(441, "HouseforSale930")), ("HOUSE_FOR_SALE_934", S::Object(441, "HouseforSale934")), ("HOUSE_FOR_SALE_943", S::Object(441, "HouseforSale943")), ("IRVINGTON_GUN_CLUB", S::Object(441, "IrvingtonGunClub")), ("KNOX_BANK_JOB_AD_ROSEWOOD", S::Object(441, "KnoxBankJobAdRosewood")), ("KNOX_GUN_OWNERS_CLUB_GET_TOGETHER", S::Object(441, "KnoxGunOwnersClubGetTogether")), ("KNOX_PACK_KITCHENS", S::Object(441, "KnoxPackKitchens")), ("LVFD", S::Object(441, "LVFD")), ("LVPD_HQ", S::Object(441, "LVPDHQ")), ("LEAFHILL_HEIGHTS", S::Object(441, "LeafhillHeights")), ("LECTROMAX_MANUFACTURING_JOB_AD", S::Object(441, "LectromaxManufacturingJobAd")), ("LENNYS_CAR_REPAIR", S::Object(441, "LennysCarRepair")), ("LOUISVILLE_BRUISER", S::Object(441, "LouisvilleBruiser")), ("LOVE_DUET", S::Object(441, "LoveDuet")), ("LOWRY_COURT", S::Object(441, "LowryCourt")), ("MAD_DANS_DEN", S::Object(441, "MadDansDen")), ("MAIL_CARRIER_AD_EKRON", S::Object(441, "MailCarrierAdEkron")), ("MARCH_RIDGE_SCHOOL_JOB_AD", S::Object(441, "MarchRidgeSchoolJobAd")), ("MCCOY_LOGGING_CORP", S::Object(441, "McCoyLoggingCorp")), ("MEADSHIRE_ESTATES", S::Object(441, "MeadshireEstate")), ("MULDRAUGH_BAKE_SALE", S::Object(441, "MuldraughBakeSale")), ("MULDRAUGH_PD", S::Object(441, "MuldraughPD")), ("MUSIC_FEST_93", S::Object(441, "MusicFest93")), ("NAILS_AND_NUTS", S::Object(441, "NailsAndNuts")), ("NOLANS_USED_CARS", S::Object(441, "NolansUsedCars")), ("OLD_CGE_CORP_BUILDING", S::Object(441, "OldCGECorpBuilding")), ("ONYX_DRIVE_IN_THEATER", S::Object(441, "OnyxDriveinTheater")), ("OVO_FARMS", S::Object(441, "OvoFarms")), ("PILEO_CREPE_JOB_AD_CROSS_ROADS_MALL", S::Object(441, "PileoCrepeJobAdCrossRoadsMall")), ("PIZZA_WHIRLED_JOB_AD_ROSEWOOD", S::Object(441, "PizzaWhirledJobAdRosewood")), ("PREMISES_FOR_LEASE_863", S::Object(441, "PremisesforLease863")), ("PREMISES_WITH_APARTMENTS_FOR_LEASE_LISTING_NO_891", S::Object(441, "PremiseswithApartmentsforLeaselistingno891")), ("READY_PREP", S::Object(441, "ReadyPrep")), ("RED_OAK_APARTMENTS", S::Object(441, "RedOakApartments")), ("RIVERSIDE_INDEPENDENCE_DAY_PARTY_ALL_WELCOME", S::Object(441, "RiversideIndependenceDayPartyAllWelcome")), ("RIVERSIDE_PD", S::Object(441, "RiversidePD")), ("ROSEWOOD_FD", S::Object(441, "RosewoodFD")), ("ROXYS_ROLLER_RINK", S::Object(441, "RoxysRollerRink")), ("RUSTY_RIFLE", S::Object(441, "RustyRifle")), ("SAMMIES", S::Object(441, "Sammies")), ("SPIFFOS_HIRING_DIXIE", S::Object(441, "SpiffosHiringDixie")), ("SPIFFOS_HIRING_LOUISVILLE", S::Object(441, "SpiffosHiringLouisville")), ("SPIFFOS_HIRING_WEST_POINT", S::Object(441, "SpiffosHiringWestPoint")), ("STUART_AND_LOG_SCRAPYARD", S::Object(441, "StuartandLogScrapyard")), ("SUNSET_PINES_FUNERAL_HOME", S::Object(441, "SunsetPinesFuneralHome")), ("SURE_FITNESS_BOXING_CLUB", S::Object(441, "SureFitnessBoxingClub")), ("TACO_DEL_PANCHO", S::Object(441, "TacodelPancho")), ("THE_SEA_SHANTY", S::Object(441, "TheSeaShanty")), ("THE_WIZARDS_KEEP", S::Object(441, "TheWizardsKeep")), ("TWIGGYS", S::Object(441, "Twiggys")), ("U_STORE_IT_LOUISVILLE", S::Object(441, "UStoreItLouisville")), ("U_STORE_IT_MULDRAUGH", S::Object(441, "UStoreItMuldraugh")), ("U_STORE_IT_RIVERSIDE", S::Object(441, "UStoreItRiverside")), ("UPSCALE_MOBILITY", S::Object(441, "UpscaleMobility")), ("WPDIY", S::Object(441, "WPDIY")), ("WP_TOWN_HALL", S::Object(441, "WPTownHall")), ("YOUR_LOCAL_SHELTER_BRANDENBURG", S::Object(441, "YourLocalShelterBrandenburg"))],
+        methods: &[("toString", 1), ("getTranslationKey", 1), ("getTranslationInfoKey", 1), ("getTranslationTextKey", 1), ("equals", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 442,
+        global: Some("ItemCodeOnTest"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("hasScrewdriver", S::Method(1)), ("new", S::Method(1))],
+        methods: &[("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 443,
+        global: Some("ClothingPatch"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(2))],
+        methods: &[("load", 1), ("save", 1), ("getBiteDefense", 1), ("getScratchDefense", 1), ("getFabricTypeName", 1), ("getFabricType", 1), ("load_old", 1), ("save_old", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 444,
+        global: Some("Fixing"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1)), ("Fixer", S::Nested("zombie.scripting.objects.Fixing$Fixer")), ("FixerSkill", S::Nested("zombie.scripting.objects.Fixing$FixerSkill"))],
+        methods: &[("getName", 1), ("setName", 1), ("Load", 1), ("setGlobalItem", 1), ("setConditionModifier", 1), ("usedInFixer", 1), ("addRequiredItem", 1), ("haveGlobalItem", 1), ("getRequiredFixerItems", 1), ("haveThisFixer", 1), ("getRequiredItems", 1), ("getRequiredItem", 1), ("getConditionModifier", 1), ("getGlobalItem", 1), ("getFixers", 1), ("countUses", 1), ("reset", 1), ("getModule", 1), ("getParent", 1), ("isEnabled", 1), ("debugString", 1), ("setParent", 1), ("getVersion", 1), ("InitLoadPP", 1), ("setModule", 1), ("PreReload", 1), ("addLoadedScriptBody", 1), ("getLoadedScriptBodies", 1), ("getLoadedScriptBodyCount", 1), ("OnScriptsLoaded", 1), ("LoadCommonBlock", 2), ("getScriptObjectName", 1), ("OnLoadedAfterLua", 1), ("OnPostWorldDictionaryInit", 1), ("getScriptLines", 1), ("getBodyScriptLines", 1), ("getScriptVersion", 1), ("isDebugOnly", 1), ("calculateScriptVersion", 1), ("getAllScriptLines", 1), ("getScriptObjectType", 1), ("resetLoadedScriptBodies", 1), ("getObsolete", 1), ("getScriptObjectFullType", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 445,
+        global: Some("ScriptModule"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("getName", 1), ("getCharacterProfessionScript", 1), ("getPhysicsHitReactionScript", 1), ("getMannequinScript", 1), ("Load", 1), ("getItem", 1), ("getVehicle", 1), ("getGameEntityTemplate", 1), ("getAnimation", 1), ("getItemConfig", 1), ("getXuiConfigScript", 1), ("getUniqueRecipe", 1), ("getGameSound", 1), ("getVehicleEngineRPM", 1), ("getXuiLayout", 1), ("getXuiStyle", 1), ("ParseScriptPP", 1), ("getVehicleTemplate", 1), ("getXuiDefaultStyle", 1), ("getXuiGlobalColors", 1), ("getXuiSkinScript", 1), ("getStringList", 1), ("getEnergyDefinitionScript", 1), ("getFluidDefinitionScript", 1), ("getRagdollScript", 1), ("getCharacterTraitScript", 1), ("CheckExitPoints", 1), ("getPhysicsShape", 1), ("getSoundTimeline", 1), ("getGameEntityScript", 1), ("getEvolvedRecipe", 1), ("getCraftRecipe", 1), ("getTimedActionScript", 1), ("getItemFilter", 1), ("Reset", 1), ("getFixing", 1), ("getFluidFilter", 1), ("getAnimationsMesh", 1), ("getModelScript", 1), ("getRecipe", 1), ("getSpriteModel", 1), ("getClockScript", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 446,
+        global: Some("FixingManager"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("getCondRepaired", S::Method(1)), ("getChanceOfFail", S::Method(1)), ("useFixer", S::Method(1)), ("getFixes", S::Method(1)), ("fixItem", S::Method(1)), ("new", S::Method(1))],
+        methods: &[("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 447,
+        global: Some("Fixer"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("getFixerSkills", 1), ("getFixerName", 1), ("getNumberOfUse", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 448,
+        global: Some("FixerSkill"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("getSkillName", 1), ("getSkillLevel", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 449,
+        global: Some("EvolvedRecipe"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("isHidden", 1), ("getName", 1), ("Load", 1), ("getMaxItems", 1), ("setAllowFrozenItem", 1), ("needToBeCooked", 1), ("isItemUsableInRecipe", 1), ("isSpiceAdded", 1), ("getBaseItem", 1), ("getItemsList", 1), ("getPossibleItems", 1), ("getFullResultItem", 1), ("getUntranslatedName", 1), ("setIsHidden", 1), ("getAddIngredientSound", 1), ("getResultItem", 1), ("getItemRecipe", 1), ("isResultItem", 1), ("hasMinimumWater", 1), ("getMinimumWater", 1), ("isAllowFrozenItem", 1), ("getItemsCanBeUse", 1), ("getOriginalname", 1), ("addItem", 1), ("isCookable", 1), ("reset", 1), ("getModule", 1), ("getParent", 1), ("isEnabled", 1), ("debugString", 1), ("setParent", 1), ("getVersion", 1), ("InitLoadPP", 1), ("setModule", 1), ("PreReload", 1), ("addLoadedScriptBody", 1), ("getLoadedScriptBodies", 1), ("getLoadedScriptBodyCount", 1), ("OnScriptsLoaded", 1), ("LoadCommonBlock", 2), ("getScriptObjectName", 1), ("OnLoadedAfterLua", 1), ("OnPostWorldDictionaryInit", 1), ("getScriptLines", 1), ("getBodyScriptLines", 1), ("getScriptVersion", 1), ("isDebugOnly", 1), ("calculateScriptVersion", 1), ("getAllScriptLines", 1), ("getScriptObjectType", 1), ("resetLoadedScriptBodies", 1), ("getObsolete", 1), ("getScriptObjectFullType", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 450,
+        global: Some("ItemRecipe"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("getModule", 1), ("getName", 1), ("getFullType", 1), ("setModule", 1), ("getUse", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 451,
+        global: Some("RecipeManager"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("getNumberOfTimesRecipeCanBeDone", S::Method(1)), ("validateRecipeContainsSourceItem", S::Method(1)), ("LoadedAfterLua", S::Method(1)), ("getAvailableItemsNeeded", S::Method(1)), ("IsRecipeValid", S::Method(1)), ("validateHasHeat", S::Method(1)), ("getAllEvolvedRecipes", S::Method(1)), ("ScriptsLoaded", S::Method(1)), ("getKnownRecipesNumber", S::Method(1)), ("printDebugRecipeValid", S::Method(1)), ("getAvailableItemsAll", S::Method(1)), ("getSourceItemsAll", S::Method(1)), ("getSourceItemsNeeded", S::Method(1)), ("DoesWipeUseDelta", S::Method(1)), ("isAllItemsUsableRotten", S::Method(1)), ("PerformMakeItem", S::Method(1)), ("HasAllRequiredItems", S::Method(1)), ("getEvolvedRecipe", S::Method(1)), ("getDismantleRecipeFor", S::Method(1)), ("DoesUseItemUp", S::Method(1)), ("GetMovableRecipeTool", S::Method(1)), ("IsItemDestroyed", S::Method(1)), ("hasHeat", S::Method(1)), ("UseAmount", S::Method(1)), ("getUniqueRecipeItems", S::Method(1)), ("new", S::Method(1))],
+        methods: &[("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
     },
 ];
 

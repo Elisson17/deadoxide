@@ -1113,7 +1113,8 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         },
         "isKnownPoison" => |s, _, cf, n| {
             want_args(n, true, 1)?;
-            let b = super::exposed_inventory_item::is_known_poison(s, cf, 1)?;
+            let item = super::exposed_inventory_item::item_arg(cf, 1)?;
+            let b = player!(cf, p, super::evolved_recipe::is_known_poison(s, p, &item))?;
             ret_bool(cf, b)
         },
         // IsoGameCharacter.hasReadMap: false unless the item is a MapItem

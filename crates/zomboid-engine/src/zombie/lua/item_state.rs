@@ -537,12 +537,13 @@ pub(super) fn method(class: &str, name: &str) -> Option<Imp> {
                 i, "useDelta"
             ))
         }
-        // DrainableComboItem and WeaponPart setUsedDelta: setCurrentUsesFloat. Clothing's goes to its modData: refused
+        // DrainableComboItem and WeaponPart setUsedDelta: setCurrentUsesFloat. Clothing's goes to its modData
         "setUsedDelta" | "setCurrentUsesFloat" => |s, _, cf, n| {
             want_args(n, true, 1)?;
             let (u, v) = (item_arg(cf, 0)?, float_arg(cf, 1)?);
             if read_item(&u, |i| Ok(matches!(i.kind, ItemKind::Clothing(..))))? {
-                return Err(not_ported("Clothing.setUsedDelta"));
+                super::item_garment::set_used_delta(&u, v)?;
+                return Ok(0);
             }
             super::item_uses::set_used_delta(s, &u, v)?;
             Ok(0)

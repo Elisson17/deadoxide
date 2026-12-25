@@ -121,7 +121,7 @@ impl Userdata for UIElementObject {
 }
 
 /// A double parameter: a Lua number.
-fn double_arg(cf: &FrameRef, i: i32) -> Result<f64, Fail> {
+pub(super) fn double_arg(cf: &FrameRef, i: i32) -> Result<f64, Fail> {
     match cf.get(i) {
         Object::Number(d) => Ok(d),
         o => Err(type_error("double", &o)),
@@ -490,11 +490,6 @@ fn ported_static_method(class: &str, name: &str) -> Option<Imp> {
             let i = int_arg(cf, 0)?;
             let m = ui_manager(s).borrow().moodle_ui.clone().filter(|_| i == 0);
             ret(cf, m.map_or(Object::Nil, |m| Object::Userdata(m)))
-        },
-        // UIManager.getClock: `clock`. PLACEHOLDER: null (the client draws the clock, it is not a Lua value)
-        ("zombie.ui.UIManager", "getClock") => |_, _, cf, n| {
-            static_args(n, 0)?;
-            ret(cf, Object::Nil)
         },
         // zombie.ui.UIManager.getMillisSinceLastRender: `uiRenderIntervalMS`
         ("zombie.ui.UIManager", "getMillisSinceLastRender") => |s, _, cf, n| {
@@ -1608,7 +1603,7 @@ fn ported_element_method(name: &str) -> Option<Imp> {
 }
 
 /// A Texture parameter: null for nil.
-fn texture_arg(
+pub(super) fn texture_arg(
     cf: &FrameRef,
     i: i32,
 ) -> Result<Option<crate::zombie::core::textures::texture::TextureRef>, Fail> {
@@ -1633,7 +1628,7 @@ fn texture_arg(
 }
 
 /// A String parameter as Java's UTF-16 text (null for nil).
-fn text_arg(cf: &FrameRef, i: i32) -> Result<Option<Rc<[u16]>>, Fail> {
+pub(super) fn text_arg(cf: &FrameRef, i: i32) -> Result<Option<Rc<[u16]>>, Fail> {
     match cf.get(i) {
         Object::Nil => Ok(None),
         Object::String(s) => Ok(Some(s)),
@@ -1642,7 +1637,7 @@ fn text_arg(cf: &FrameRef, i: i32) -> Result<Option<Rc<[u16]>>, Fail> {
 }
 
 /// Runs `f` with TextManager.instance and SpriteRenderer.instance; a ported TextManager error is the Java exception.
-fn with_text_manager(
+pub(super) fn with_text_manager(
     s: &Rc<JavaStatics>,
     f: impl FnOnce(
         &crate::zombie::ui::text_manager::TextManager,

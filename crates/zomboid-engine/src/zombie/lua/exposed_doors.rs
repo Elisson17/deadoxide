@@ -115,6 +115,15 @@ pub enum WorldRequest {
     NullifyAiming,
     /// IsoGameCharacter.setSneaking
     Sneak(bool),
+    /// IsoPlayer.setBlockMovement
+    BlockMovement(bool),
+    /// IsoGameCharacter.Callout: the voice (`voicePrefix + voice`) or the shouting item's sound, and how far the
+    /// zombies hear it
+    Callout {
+        voice: Option<String>,
+        sound: Option<String>,
+        radius: i32,
+    },
 }
 
 /// PathFindBehavior2.BehaviorResult

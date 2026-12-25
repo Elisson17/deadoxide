@@ -59,6 +59,10 @@ pub struct State {
     pub map_settings: RefCell<Option<Rc<super::exposed_map_windows::SettingsObject>>>,
     /// zombie.core.Core.blinkAlpha
     pub blink: RefCell<super::exposed_map_windows::Blink>,
+    /// UIManager.clock, once the client made it
+    pub clock: RefCell<Option<Rc<super::exposed_window_methods::ClockObject>>>,
+    /// IsoWorld.drawWorld (`true` in the original's field; the Lua sets it before it is ever read)
+    pub draw_world: std::cell::Cell<bool>,
     /// zombie.GameWindow.closeRequested, set by Core.quitToDesktop.
     pub close_requested: std::cell::Cell<bool>,
     /// zombie.core.Core.exiting, set by Core.quit in a game and by Core.exitToMenu.
@@ -195,6 +199,8 @@ pub struct State {
         RefCell<HashMap<(usize, usize), Rc<super::exposed_game::SandboxOptionObject>>>,
     /// The Texture objects handed to Lua, by texture.
     pub textures: RefCell<HashMap<usize, Rc<super::exposed_game::TextureObject>>>,
+    /// GameWindow.averageFPS
+    pub frame_rate: RefCell<super::window_globals::FrameRate>,
     /// Core.offscreenBuffer's zoom and IsoCamera.cameras[0], as the world scene drew its last frame (None: no world).
     pub offscreen_buffer:
         RefCell<crate::zombie::core::textures::multi_texture_fbo2::MultiTextureFbo2>,
@@ -887,6 +893,12 @@ pub fn global(name: &str) -> Option<Imp> {
     if let Some(f) = super::exposed_definitions::global(name) {
         return Some(f);
     }
+    if let Some(f) = super::evolved_recipe::global(name) {
+        return Some(f);
+    }
+    if let Some(f) = super::window_globals::global(name) {
+        return Some(f);
+    }
     if let Some(f) = super::timed_action::global(name) {
         return Some(f);
     }
@@ -1355,6 +1367,18 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::exposed_map_visited::static_method(class, name) {
         return Some(f);
     }
+    if let Some(f) = super::evolved_recipe::static_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::item_repair::static_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::item_weapon_parts::static_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_window_methods::static_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_map_windows::static_method(class, name) {
         return Some(f);
     }
@@ -1427,7 +1451,7 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
         },
         ("zombie.core.Core", "getInstance") => |s, _, cf, _| ret(cf, ud(core(s))),
         // ArrayList(), ArrayList(int), ArrayList(Collection)
-        ("java.util.ArrayList", "new") => |_, _, cf, n| {
+        ("java.util.ArrayList", "new") => |s, _, cf, n| {
             let list = ArrayListObject::default();
             if n == 1 {
                 match cf.get(0) {
@@ -1441,7 +1465,20 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
                     Object::Number(_) => {}
                     Object::Userdata(u) => match u.as_any().downcast_ref::<ArrayListObject>() {
                         Some(other) => *list.0.borrow_mut() = other.0.borrow().clone(),
-                        None => return Err(type_error("Collection", &Object::Userdata(u.clone()))),
+                        // a set gives its elements in the table's order (HashSet read back in the saved order; bins
+                        // of 8 and more may differ, `java::hash_map_order`)
+                        None => match u.as_any().downcast_ref::<super::instance_item::HashSetObject>() {
+                            Some(set) => {
+                                let names: Vec<String> = set.elements(s)?.into_iter().collect();
+                                let keys: Vec<&str> = names.iter().map(String::as_str).collect();
+                                let order = crate::java::hash_map_order(&keys);
+                                *list.0.borrow_mut() =
+                                    order.into_iter().map(|i| Object::str(&names[i])).collect();
+                            }
+                            None => {
+                                return Err(type_error("Collection", &Object::Userdata(u.clone())))
+                            }
+                        },
                     },
                     o => return Err(type_error("int", &o)),
                 }
@@ -1530,6 +1567,18 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         return Some(f);
     }
     if let Some(f) = super::exposed_map_visited::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::evolved_recipe::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::item_repair::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::item_garment::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_window_methods::instance_method(class, name) {
         return Some(f);
     }
     if let Some(f) = super::exposed_map_windows::instance_method(class, name) {

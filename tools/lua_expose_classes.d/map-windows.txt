@@ -2,3 +2,7 @@
 zombie.worldMap.WorldMapSettings
 zombie.worldMap.markers.WorldMapMarkersV1
 zombie.worldMap.WorldMapRenderer$WorldMapBooleanOption
+# the watch the character window asks about, and the print media on the map
+zombie.ui.Clock
+zombie.scripting.objects.Brochure
+zombie.scripting.objects.Flier

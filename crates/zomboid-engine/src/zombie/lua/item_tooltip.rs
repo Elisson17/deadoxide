@@ -1769,7 +1769,7 @@ fn knows(p: &IsoPlayerObject, name: &str) -> bool {
 }
 
 /// Clothing.getBiteDefense, getScratchDefense, getBulletDefense: 0 for a broken item, else the script's (100 at most)
-fn defence(i: &InventoryItem, script: &ScriptItem, key: &str) -> f32 {
+pub(super) fn defence(i: &InventoryItem, script: &ScriptItem, key: &str) -> f32 {
     if i.condition <= 0 {
         return 0.0;
     }

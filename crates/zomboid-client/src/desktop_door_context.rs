@@ -219,6 +219,33 @@ impl DesktopPlayer {
                 base.set_forward_direction(*x, *y).map(|()| false)
             }
             WorldRequest::Zoom(_) => Err("the window's own".into()),
+            WorldRequest::BlockMovement(v) => {
+                self.controller.player.block_movement = *v;
+                Ok(false)
+            }
+            WorldRequest::Callout {
+                voice,
+                sound,
+                radius,
+            } => {
+                let p = &self.controller.player.base;
+                if let Some(voice) = voice {
+                    let prefix = p.descriptor.as_ref().map_or("", |d| d.voice_prefix.as_str());
+                    crate::sound::with_player(|s, a| s.player_voice_sound(a, prefix, voice));
+                }
+                if let Some(sound) = sound {
+                    crate::sound::play_player(sound);
+                }
+                if let Some(world) = self.combat.world.as_ref() {
+                    // PZMath.fastfloor of the position
+                    let at = p.position.map(|v| v.floor() as i32);
+                    let hearing = world.lore.hearing;
+                    self.combat
+                        .sounds
+                        .add_player_sound(1, at, *radius, *radius, hearing);
+                }
+                Ok(false)
+            }
             WorldRequest::Sneak(v) => {
                 self.controller.player.sneaking = *v;
                 Ok(false)
