@@ -20,5 +20,21 @@ try("none", function() return f:getForecast(30) end)
 try("list", function() return f:getForecasts():size() == 40 end)
 try("same day", function() return f:getForecast():getIndexOffset() == 0 and f:getForecasts():get(10):getIndexOffset() == 0 end)
 try("first weather", function() return f:getDaysTillFirstWeather() >= -1 end)
-try("broadcast", function() return tostring(WeatherChannel.CreateBroadcast ~= nil) end)
+local gt = getGameTime()
+try("helicopter", function() return gt:getHelicopterDay1() == gt:getHelicopterDay() and gt:getHelicopterEndHour() > gt:getHelicopterStartHour() end)
+try("helicopter clamps", function()
+    gt:setHelicopterDay(-3) gt:setHelicopterStartHour(30) gt:setHelicopterEndHour(-1)
+    return gt:getHelicopterDay() == 0 and gt:getHelicopterStartHour() == 24 and gt:getHelicopterEndHour() == 0
+end)
+for _, away in ipairs({ 0, 1 }) do
+    try("broadcast " .. away, function()
+        gt:setHelicopterDay(gt:getNightsSurvived() + away)
+        local bc = WeatherChannel.CreateBroadcast(gt)
+        local choppah = false
+        for i = 0, bc:getLines():size() - 1 do
+            if bc:getLines():get(i):getText():find("Air Activity") then choppah = true end
+        end
+        return tostring(bc:getLines():size() > 3) .. " " .. tostring(choppah)
+    end)
+end
 luaticksDone = true

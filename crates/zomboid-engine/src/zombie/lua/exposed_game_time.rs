@@ -474,6 +474,59 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             with_this!(cf, GameTimeObject, g, g.0.borrow_mut().day = v);
             Ok(0)
         },
+        (GAME_TIME, "getHelicopterDay1") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_this!(cf, GameTimeObject, g, g.0.borrow().helicopter_day1);
+            super::exposed_methods::ret_int(cf, v)
+        },
+        (GAME_TIME, "getHelicopterDay") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_this!(cf, GameTimeObject, g, g.0.borrow().helicopter_day1);
+            super::exposed_methods::ret_int(cf, v)
+        },
+        (GAME_TIME, "getHelicopterStartHour") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_this!(cf, GameTimeObject, g, g.0.borrow().helicopter_time1_start);
+            super::exposed_methods::ret_int(cf, v)
+        },
+        (GAME_TIME, "getHelicopterEndHour") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_this!(cf, GameTimeObject, g, g.0.borrow().helicopter_time1_end);
+            super::exposed_methods::ret_int(cf, v)
+        },
+        (GAME_TIME, "setHelicopterDay") => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = super::exposed_methods::int_arg(cf, 1)?;
+            with_this!(
+                cf,
+                GameTimeObject,
+                g,
+                g.0.borrow_mut().helicopter_day1 = v.max(0)
+            );
+            Ok(0)
+        },
+        (GAME_TIME, "setHelicopterStartHour") => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = super::exposed_methods::int_arg(cf, 1)?;
+            with_this!(
+                cf,
+                GameTimeObject,
+                g,
+                g.0.borrow_mut().helicopter_time1_start = v.clamp(0, 24)
+            );
+            Ok(0)
+        },
+        (GAME_TIME, "setHelicopterEndHour") => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = super::exposed_methods::int_arg(cf, 1)?;
+            with_this!(
+                cf,
+                GameTimeObject,
+                g,
+                g.0.borrow_mut().helicopter_time1_end = v.clamp(0, 24)
+            );
+            Ok(0)
+        },
         (GAME_TIME, "getNightsSurvived") => |_, _, cf, n| {
             want_args(n, true, 0)?;
             let v = with_this!(cf, GameTimeObject, g, g.0.borrow().nights_survived);
