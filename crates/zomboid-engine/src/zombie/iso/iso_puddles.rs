@@ -130,17 +130,6 @@ impl IsoPuddles {
 
 #[cfg(test)]
 mod tests {
-    /// rain 1 for one 30 FPS step: wet 0.05, puddles 0.0005; then dry air at 20 degrees takes 4.0E-4 of the wetness
-    #[test]
-    fn rain_wets_the_ground_and_it_dries() {
-        let mut p = super::IsoPuddles::default();
-        p.update(1.0, 20.0, 1.0);
-        assert!((p.climate_floats[1].value() - 0.05).abs() < 1.0e-6);
-        assert!((p.climate_floats[3].value() - 0.0005).abs() < 1.0e-7);
-        p.update(0.0, 20.0, 1.0);
-        assert!((p.climate_floats[1].value() - 0.0496).abs() < 1.0e-6);
-    }
-
     use super::*;
 
     /// rain 1 for one 30 FPS step: wet 0.05, puddles 0.0005; then dry air at 20 degrees takes 4.0E-4 of the wetness
