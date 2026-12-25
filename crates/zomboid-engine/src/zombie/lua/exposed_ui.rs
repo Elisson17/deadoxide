@@ -1314,6 +1314,87 @@ fn ported_element_method(name: &str) -> Option<Imp> {
             )?;
             Ok(0)
         },
+        // (Texture, double x, y, w, h, r, g, b, a): the texture repeated at its own size, the last ones cut
+        "DrawTextureTiled" => |s, _, cf, n| draw_tiled(s, cf, n, true, true),
+        "DrawTextureTiledX" => |s, _, cf, n| draw_tiled(s, cf, n, true, false),
+        "DrawTextureTiledY" => |s, _, cf, n| draw_tiled(s, cf, n, false, true),
+        // DrawTextureTiledYOffset: down only, `w` wide, the first one starting where `y` falls in the texture
+        "DrawTextureTiledYOffset" => |s, _, cf, n| {
+            let Some((u, tex, [x, y, w, h], col)) = tiled_args(cf, n)? else {
+                return Ok(0);
+            };
+            let height = f64::from(tex.borrow().height);
+            let mut sub_y = y % height;
+            let mut y1 = y;
+            while y1 < y + h {
+                let mut height1 = height - sub_y;
+                if height1 == 0.0 {
+                    sub_y = 0.0;
+                    height1 = height;
+                }
+                if y1 + height1 > y + h {
+                    height1 = y + h - y1;
+                }
+                let sub = [0.0, sub_y, w, height1];
+                draw_sub_texture_rgba(s, &u, Some(tex.clone()), sub, [x, y1, w, height1], col)?;
+                y1 += height1;
+                sub_y = 0.0;
+            }
+            Ok(0)
+        },
+        // DrawScriptItemIcon(Item, double x, y, alpha, width, height)
+        "DrawScriptItemIcon" => |s, t, cf, n| {
+            want_args(n, true, 6)?;
+            let item = cf.get(1);
+            let v: Vec<f64> = (2..7)
+                .map(|i| double_arg(cf, i))
+                .collect::<Result<_, _>>()?;
+            let u = me(cf)?;
+            if !ui_element(&u).ok_or_else(npe)?.0.borrow().visible || item.is_nil() {
+                return Ok(0);
+            }
+            let class = "zombie.scripting.objects.Item";
+            let mut get = |name| super::world_object::call(s, t, class, name, &[item.clone()]);
+            let tex = get("getNormalTexture")?;
+            let mut rgba = [0.0, 0.0, 0.0, v[2]];
+            for (c, name) in rgba.iter_mut().zip(["getR", "getG", "getB"]) {
+                *c = super::world_object::float_of(&get(name)?).into();
+            }
+            let tex = match &tex {
+                Object::Userdata(t) => t
+                    .as_any()
+                    .downcast_ref::<super::exposed_game::TextureObject>()
+                    .map(|t| t.0.clone()),
+                _ => None,
+            };
+            draw_texture_scaled_aspect(s, &u, tex, [v[0], v[1], v[3], v[4]], rgba)?;
+            Ok(0)
+        },
+        // DrawPolygon(Texture, double x1, y1 .. x4, y4, r, g, b, a), seen or not. Every script passes no texture.
+        "DrawPolygon" => |s, _, cf, n| {
+            want_args(n, true, 13)?;
+            if texture_arg(cf, 1)?.is_some() {
+                return Err(Fail::Lua(Throwable::runtime(
+                    "not ported: UIElement.DrawPolygon with a texture",
+                )));
+            }
+            let mut v = [0.0f64; 12];
+            for (v, i) in v.iter_mut().zip(2..) {
+                *v = double_arg(cf, i)?;
+            }
+            let u = me(cf)?;
+            let e = ui_element(&u).ok_or_else(npe)?;
+            let (xs, ys) = {
+                let m = e.0.borrow();
+                (m.x_scroll, m.y_scroll)
+            };
+            let d = [ue::get_absolute_x(e) + xs, ue::get_absolute_y(e) + ys];
+            let xy = std::array::from_fn(|i| (v[i] + d[i % 2]) as f32);
+            let [r, g, b, a] = std::array::from_fn(|i| v[8 + i] as f32);
+            let mut renderer = s.state.sprite_renderer.borrow_mut();
+            renderer.render_poly(xy, r, g, b, a);
+            Ok(0)
+        },
         // DrawTextureScaledAspect(Texture, double x, y, width, height, r, g, b, alpha)
         "DrawTextureScaledAspect" => |s, _, cf, n| {
             want_args(n, true, 9)?;
@@ -1698,6 +1779,72 @@ pub(super) fn draw_texture_scaled_col(
         );
     }
     Ok(())
+}
+
+type Tiled = (
+    Rc<dyn Userdata>,
+    crate::zombie::core::textures::texture::TextureRef,
+    [f64; 4],
+    [f64; 4],
+);
+
+/// The arguments of the DrawTextureTiled methods, or None when they draw nothing
+fn tiled_args(cf: &FrameRef, n: i32) -> Result<Option<Tiled>, Fail> {
+    want_args(n, true, 9)?;
+    let tex = texture_arg(cf, 1)?;
+    let mut v = [0.0f64; 8];
+    for (v, i) in v.iter_mut().zip(2..) {
+        *v = double_arg(cf, i)?;
+    }
+    let [x, y, w, h, r, g, b, a] = v;
+    let u = me(cf)?;
+    let visible = ui_element(&u).ok_or_else(npe)?.0.borrow().visible;
+    // shortcut: an empty texture would hang the original; here it draws nothing
+    let tex = tex.filter(|t| t.borrow().width > 0 && t.borrow().height > 0);
+    Ok(match tex {
+        Some(tex) if visible && !(w <= 0.0) && !(h <= 0.0) => {
+            Some((u, tex, [x, y, w, h], [r, g, b, a]))
+        }
+        _ => None,
+    })
+}
+
+/// zombie.ui.UIElement.DrawTextureTiled, DrawTextureTiledX (`across`) and DrawTextureTiledY (`down`)
+fn draw_tiled(s: &Rc<JavaStatics>, cf: &FrameRef, n: i32, across: bool, down: bool) -> Ret {
+    let Some((u, tex, [x, y, w, h], col)) = tiled_args(cf, n)? else {
+        return Ok(0);
+    };
+    let (width, height) = {
+        let t = tex.borrow();
+        (f64::from(t.width), f64::from(t.height))
+    };
+    let mut y1 = y;
+    while y1 < y + h {
+        let height1 = if down && y1 + height > y + h {
+            y + h - y1
+        } else {
+            height
+        };
+        let mut x1 = x;
+        while x1 < x + w {
+            let width1 = if across && x1 + width > x + w {
+                x + w - x1
+            } else {
+                width
+            };
+            let sub = [0.0, 0.0, width1, height1];
+            draw_sub_texture_rgba(s, &u, Some(tex.clone()), sub, [x1, y1, width1, height1], col)?;
+            if !across {
+                break;
+            }
+            x1 += width;
+        }
+        if !down {
+            break;
+        }
+        y1 += height;
+    }
+    Ok(0)
 }
 
 /// zombie.ui.UIElement.DrawSubTextureRGBA: a texture, a visible element and positive sizes; the absolute position
@@ -2965,6 +3112,15 @@ fn text_box_method(name: &str) -> Option<Imp> {
                 float_arg(cf, 4)?,
             ];
             with_box(cf, |_, b| b.placeholder_text_color = c)?;
+            Ok(0)
+        },
+        // setTextColor(ColorInfo): the box keeps the object itself, which no script changes afterwards
+        "setTextColor" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let c = super::exposed_boot::color_info_arg(cf, 1)?.ok_or_else(npe)?;
+            let c = c.as_any().downcast_ref::<crate::zombie::core::textures::color_info::ColorInfo>().ok_or_else(npe)?;
+            let c = [c.r.get(), c.g.get(), c.b.get(), c.a.get()];
+            with_box(cf, |_, b| b.text_color = c)?;
             Ok(0)
         },
         "setTextRGBA" => |_, _, cf, n| {

@@ -129,6 +129,21 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         (UI_WORLD_MAP_V3, "getSymbolsAPIv2") => {
             |_, _, cf, n| super::exposed_map_symbols::symbols_api(cf, n, true)
         }
+        (UI_WORLD_MAP, "scaleWidthToHeight") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_this!(cf, UIWorldMapObject, m, {
+                let height = ui_rect(m).height;
+                let width = m.map.borrow().width_for_height(height);
+                m.element.0.borrow_mut().set_width(width);
+                let table = m.element.0.borrow().table.clone();
+                if let Some(t) = table {
+                    let w = Object::Number(ui_rect(m).width);
+                    crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl::rawset(&t, Object::str("width"), w);
+                }
+                m.map.borrow_mut().show_whole_map(ui_rect(m));
+            });
+            Ok(0)
+        },
         (UI_WORLD_MAP, "DrawSymbol") => {
             |s, _, cf, n| super::exposed_map_symbols::draw_symbol(s, cf, n)
         }

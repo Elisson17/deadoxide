@@ -4560,3 +4560,38 @@ their neighbours is identical to the original, with two notes. `luabuild` differ
 answer is the recorded one. `luagame` differed in the last digit of 9 lines in one run and was identical in the next. Tests of engine, scene and
 client pass, except the recorded hashes of `luagame` and `msstartup`, which hold a path of the main checkout; clippy ended without error. NOT RUN: the whole
 oracle suite, the ignored tests, the client's window, Linux.
+
+## The windows of a game (2026-12-25, branch `feat/ui-windows`, 42.23)
+
+The original Lua runs; these are the Java classes behind it. **NÃO RODADO**: nothing here was compared with the original
+except `mapclipper` (below). The code compiles on Windows; no window was opened with it.
+
+| Window | Ported | Not ported |
+|---|---|---|
+| World map, minimap | map data, layers, visited areas, grid, markers, player, street names, symbols and notes, the street label | the editors (streets, debug layers), the player's 3D model (PLACEHOLDER: the square), sharing symbols, `Stash.applyAnnotations`, animal tracks |
+| Health, character | the panels, body parts, protection, clothing, skills | the debug cheats (`addHole`, `addBlood`, `setDirt`...), another player's health (network) |
+| HUD, tooltips, inventory menu | `item_menu.rs`, `item_tooltip.rs`, `window_items.rs` | vehicles' containers and seats, `DeviceData`, ammo per shot (PLACEHOLDER), `getFreezerPosition` |
+| Item on the ground with the 3D cursor | `placement.rs`: offsets, extended placement, lines, circles | `Render3DItem` draws the item's picture (PLACEHOLDER for the model), the gizmos of `ISExtendedPlacementUI`, `disableErosion` in the scene |
+| Pause, load screen | `deleteSave`, `renameSavefile`, `manipulateSavefile`, `setSavefilePlayer1`, `loadCurrentGameBinFile` | `Core.ResetLua`, mods |
+| Death | `player_death.rs`: the events, what the hands drop, the music, `ISPostDeathUI` | the new character of `ISPostDeathUI` in the same world (`setPlayerMouse`) |
+| Firearm radial | the menu | `checkJam`, `checkUnJam` and the spent rounds of `ISReloadWeaponAction` |
+
+`deleteSave` and the load screen's repairs only touch what is inside the profile's `Saves` folder; a link is removed, not followed
+(the original empties the folder a Windows junction names).
+
+Measured: `sh tools/oracle.sh mapclipper` on Windows, 16990 lines identical (offset and triangulation of `libPZClipper64`), on
+branch `feat/ui-map-clipper` before its last comment-only commits.
+
+```sh
+export PATH="$HOME/.cargo/bin:$PATH"
+cargo test -q --release -p zomboid-engine
+cargo clippy --release -p zomboid-engine -p zomboid-client --all-targets -- -D warnings
+sh tools/oracle.sh worldmapview
+sh tools/oracle.sh mapstreets      # probe never compiled
+sh tools/oracle.sh mapsymbols      # probe never compiled, no golden yet
+sh tools/oracle.sh mapclipper
+sh tools/oracle.sh zonetriangles   # earcut changed under it
+sh tools/oracle.sh gamesave
+sh tools/oracle.sh inventory
+cargo run --release -p zomboid-client -- .. --mute   # M: map, H: health, Esc: pause
+```

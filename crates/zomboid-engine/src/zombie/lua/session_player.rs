@@ -379,6 +379,7 @@ impl MenuSession {
                 self.fire("OnClothingUpdated", &[me])?;
             }
         }
-        Ok(())
+        super::window_items::follow_read_books(&p);
+        self.follow_death(&p)
     }
 }

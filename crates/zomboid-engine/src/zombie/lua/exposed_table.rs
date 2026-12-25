@@ -80,7 +80,7 @@ use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 460] = [
+pub static JAVA_CLASSES: [JavaClass; 463] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -543,10 +543,13 @@ pub static JAVA_CLASSES: [JavaClass; 460] = [
     JavaClass { name: "zombie.worldMap.symbols.WorldMapSymbolsV2", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.worldMap.symbols.WorldMapSymbolsV2$WorldMapTextSymbolV2", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.worldMap.symbols.WorldMapSymbolsV2$WorldMapTextureSymbolV2", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.entity.components.contextmenuconfig.ContextMenuConfig", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.scripting.entity.components.contextmenuconfig.ContextMenuConfigScript$EntryScript", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.characterTextures.BloodClothingType", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 419] = [
+pub static CLASSES: [Exposed; 422] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -3479,6 +3482,27 @@ pub static CLASSES: [Exposed; 419] = [
         has_metatable: true,
         statics: &[("class", S::Class), ("new", S::Method(1))],
         methods: &[("isPrivate", 1), ("isText", 1), ("setScale", 1), ("isVisible", 1), ("getAuthor", 1), ("getAlpha", 1), ("getBlue", 1), ("getRed", 1), ("getGreen", 1), ("getDisplayY", 1), ("setApplyZoom", 1), ("getDisplayScale", 1), ("hasCustomColor", 1), ("setMatchPerspective", 1), ("isVisibleToSafehouse", 1), ("isVisibleToFaction", 1), ("getDisplayX", 1), ("isMatchPerspective", 1), ("isApplyZoom", 1), ("isAuthorLocalPlayer", 1), ("renderOutline", 1), ("isVisibleToEveryone", 1), ("getSymbolID", 1), ("getVisibleToPlayerCount", 1), ("canClientModify", 1), ("getVisibleToPlayerByIndex", 1), ("setMinZoom", 1), ("getAnchorX", 1), ("setCollide", 1), ("isShared", 1), ("isTexture", 1), ("setSharing", 1), ("getAnchorY", 1), ("setVisible", 1), ("setUserDefined", 1), ("isUserDefined", 1), ("getWorldY", 1), ("getWorldX", 1), ("setRGBA", 1), ("getDisplayHeight", 1), ("getDisplayWidth", 1), ("setPosition", 1), ("getMaxZoom", 1), ("getMinZoom", 1), ("getScale", 1), ("setRotation", 1), ("getRotation", 1), ("createCopy", 1), ("setMaxZoom", 1), ("setAnchor", 1), ("release", 1), ("isFree", 1), ("getPoolReference", 1), ("setFree", 1), ("setPool", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1), ("onReleased", 1)],
+    },
+    Exposed {
+        class: 460,
+        global: Some("ContextMenuConfig"),
+        has_metatable: true,
+        statics: &[("class", S::Class)],
+        methods: &[("getEntries", 1), ("isQualifiesForMetaStorage", 1), ("toString", 1), ("getComponentType", 1), ("getOwner", 1), ("isValid", 1), ("getComponent", 1), ("isAddedToEngine", 1), ("isRenderLast", 1), ("getRenderLastPriority", 1), ("getGameEntity", 1), ("sendServerPacketTo", 1), ("isRunningInMeta", 1), ("isValidOwnerType", 1), ("DoTooltip", 2), ("dumpContentsInSquare", 1), ("isNoContainerOrEmpty", 1), ("getUsingPlayer", 1), ("isUsingPlayer", 1), ("equals", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 461,
+        global: Some("EntryScript"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("getTime", 1), ("getCustomFunction", 1), ("getCustomSubmenu", 1), ("getExtraParam", 1), ("getOpenWindow", 1), ("getTimedAction", 1), ("getAllowDistance", 1), ("getIcon", 1), ("getMenu", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 462,
+        global: Some("BloodClothingType"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("values", S::Method(1)), ("valueOf", S::Method(2)), ("fromString", S::Method(1)), ("addDirt", S::Method(2)), ("addHole", S::Method(2)), ("calcTotalBloodLevel", S::Method(1)), ("calcTotalDirtLevel", S::Method(1)), ("getCoveredPartCount", S::Method(1)), ("getCoveredParts", S::Method(2)), ("addBasicPatch", S::Method(1)), ("addBlood", S::Method(3)), ("Apron", S::Enum(462, "Apron", 0)), ("ShirtNoSleeves", S::Enum(462, "ShirtNoSleeves", 1)), ("JumperNoSleeves", S::Enum(462, "JumperNoSleeves", 2)), ("Shirt", S::Enum(462, "Shirt", 3)), ("ShirtLongSleeves", S::Enum(462, "ShirtLongSleeves", 4)), ("Jumper", S::Enum(462, "Jumper", 5)), ("Jacket", S::Enum(462, "Jacket", 6)), ("LongJacket", S::Enum(462, "LongJacket", 7)), ("ShortsShort", S::Enum(462, "ShortsShort", 8)), ("Trousers", S::Enum(462, "Trousers", 9)), ("Shoes", S::Enum(462, "Shoes", 10)), ("FullHelmet", S::Enum(462, "FullHelmet", 11)), ("Bag", S::Enum(462, "Bag", 12)), ("Hands", S::Enum(462, "Hands", 13)), ("Head", S::Enum(462, "Head", 14)), ("Neck", S::Enum(462, "Neck", 15)), ("Groin", S::Enum(462, "Groin", 16)), ("UpperBody", S::Enum(462, "UpperBody", 17)), ("LowerBody", S::Enum(462, "LowerBody", 18)), ("LowerLegs", S::Enum(462, "LowerLegs", 19)), ("UpperLegs", S::Enum(462, "UpperLegs", 20)), ("LowerArms", S::Enum(462, "LowerArms", 21)), ("UpperArms", S::Enum(462, "UpperArms", 22)), ("Hand_L", S::Enum(462, "Hand_L", 23)), ("Hand_R", S::Enum(462, "Hand_R", 24)), ("ForeArm_L", S::Enum(462, "ForeArm_L", 25)), ("ForeArm_R", S::Enum(462, "ForeArm_R", 26)), ("UpperArm_L", S::Enum(462, "UpperArm_L", 27)), ("UpperArm_R", S::Enum(462, "UpperArm_R", 28)), ("UpperLeg_L", S::Enum(462, "UpperLeg_L", 29)), ("UpperLeg_R", S::Enum(462, "UpperLeg_R", 30)), ("LowerLeg_L", S::Enum(462, "LowerLeg_L", 31)), ("LowerLeg_R", S::Enum(462, "LowerLeg_R", 32)), ("Foot_L", S::Enum(462, "Foot_L", 33)), ("Foot_R", S::Enum(462, "Foot_R", 34))],
+        methods: &[("name", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("compareTo", 2), ("describeConstable", 1), ("getDeclaringClass", 1), ("ordinal", 1), ("getClass", 1)],
     },
 ];
 

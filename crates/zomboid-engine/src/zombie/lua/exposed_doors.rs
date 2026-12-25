@@ -732,7 +732,7 @@ pub(super) fn as_player(u: &Rc<dyn Userdata>) -> Result<&IsoPlayerObject, Fail> 
     u.as_any().downcast_ref::<IsoPlayerObject>().ok_or_else(npe)
 }
 
-fn square_or_nil(s: &JavaStatics, at: Option<At>) -> Object {
+pub(super) fn square_or_nil(s: &JavaStatics, at: Option<At>) -> Object {
     at.map_or(Object::Nil, |(x, y, z)| {
         Object::Userdata(square_object(&s.state, x, y, z))
     })
@@ -1236,7 +1236,7 @@ fn room_method(name: &str) -> Option<Imp> {
 }
 
 /// zombie.characters.IsoGameCharacter.setForwardDirection(float, float)
-fn set_forward(s: &JavaStatics, p: &IsoPlayerObject, x: f32, y: f32) -> Result<(), Fail> {
+pub(super) fn set_forward(s: &JavaStatics, p: &IsoPlayerObject, x: f32, y: f32) -> Result<(), Fail> {
     let mut v = Vector2::new(x, y);
     let length = v.normalize();
     p.player.borrow_mut().character.moving.dir = IsoDirections::from_angle_xy(x, y) as i32;

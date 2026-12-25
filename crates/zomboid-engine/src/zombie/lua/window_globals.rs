@@ -198,6 +198,38 @@ pub fn global(name: &str) -> Option<Imp> {
             static_args(n, 0)?;
             Ok(0)
         },
+        // IsoPlayer.players[id].setJoypadButtonsActive: read only with a joypad, and the port binds none
+        "setPlayerButtonsActive" => |_, _, _, n| {
+            static_args(n, 2)?;
+            Ok(0)
+        },
+        // GameWindow.states.current == IngameState.instance
+        "isIngameState" => |s, _, cf, n| {
+            static_args(n, 0)?;
+            ret_bool(cf, s.state.world_grid.borrow().is_some())
+        },
+        // no controller is plugged in, and canInviteFriends asks for a network client
+        "isXBOXController" | "canInviteFriends" => |_, _, cf, n| {
+            static_args(n, 0)?;
+            ret_bool(cf, false)
+        },
+        // a network client's packet; the joypads' list is empty
+        "scoreboardUpdate"
+        | "activateJoypadOnSteamDeck"
+        | "revertToKeyboardAndMouseFromMainMenu" => |_, _, _, n| {
+            static_args(n, 0)?;
+            Ok(0)
+        },
+        // sledgeDestroy: a network client's packet; activateSteamOverlayToWebPage: Steam's overlay is off
+        "sledgeDestroy" | "activateSteamOverlayToWebPage" => |_, _, _, n| {
+            static_args(n, 1)?;
+            Ok(0)
+        },
+        // ZomboidFileSystem.getModIDs: the port loads no mod
+        "getActivatedMods" => |_, _, cf, n| {
+            static_args(n, 0)?;
+            ret(cf, super::exposed_creation::string_list(Vec::new()))
+        },
         // no joypad is bound (`getJoypadBind() == -1`) or activated in the port
         "wasMouseActiveMoreRecentlyThanJoypad" => |_, _, cf, n| {
             static_args(n, 0)?;

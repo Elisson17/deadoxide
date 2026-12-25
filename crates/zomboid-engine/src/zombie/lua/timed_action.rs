@@ -50,6 +50,10 @@ pub struct ActionFields {
     /// What the simulated player was told of the exercise's variables, and `reportEvent("EventFitness")`
     exercise: RefCell<ExerciseVariables>,
     exercise_start: Cell<bool>,
+    /// IsoGameCharacter.isOnDeathDone
+    pub(super) on_death_done: Cell<bool>,
+    /// IsoPlayer.alreadyReadBook once a script asked for it
+    pub(super) read_books: RefCell<Option<Rc<super::exposed_methods::ArrayListObject>>>,
     /// `reportEvent` of anything else
     reported: RefCell<Vec<String>>,
     /// The same of every other variable (`ExerciseRequest::others`)

@@ -1108,6 +1108,11 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 ret_bool(cf, matches!(i.get("hidden"), Some(Value::Bool(true))))
             })
         },
+        ("zombie.scripting.objects.Item", "getRecordedMediaCat") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_item(s, cf, |i| Ok(crate::zombie::inventory::item_picker_roll::script_str(i, "recordedMediaCat").map(str::to_string)))?;
+            ret_str(cf, v.as_deref())
+        },
         // Item.getR, getG, getB: colorRed, colorGreen, colorBlue / 255.0F
         ("zombie.scripting.objects.Item", "getR") => {
             |s, _, cf, n| script_color(s, cf, n, "colorRed")

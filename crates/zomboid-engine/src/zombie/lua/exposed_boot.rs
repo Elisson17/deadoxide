@@ -595,7 +595,7 @@ fn survivor_name(s: &Rc<JavaStatics>, cf: &FrameRef, n: i32, prefix: &str, field
 }
 
 /// A ColorInfo parameter, or null for nil.
-fn color_info_arg(cf: &FrameRef, i: i32) -> Result<Option<Rc<dyn Userdata>>, Fail> {
+pub(super) fn color_info_arg(cf: &FrameRef, i: i32) -> Result<Option<Rc<dyn Userdata>>, Fail> {
     match cf.get(i) {
         Object::Nil => Ok(None),
         Object::Userdata(u) if u.as_any().is::<ColorInfo>() => Ok(Some(u)),

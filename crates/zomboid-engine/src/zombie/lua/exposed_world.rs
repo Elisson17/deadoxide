@@ -420,7 +420,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
 }
 
 /// IsoWorld.instance.metaGrid's minX, minY, maxX and maxY (the field initialisers before CreateStep1).
-fn meta_grid_bounds(s: &JavaStatics) -> [i32; 4] {
+pub(super) fn meta_grid_bounds(s: &JavaStatics) -> [i32; 4] {
     let unset = [10_000_000, 10_000_000, -10_000_000, -10_000_000];
     s.state.meta_grid_bounds.get().unwrap_or(unset)
 }

@@ -122,7 +122,7 @@ fn text(s: &Js, key: &str, args: &[&str]) -> Result<String, Fail> {
 }
 
 /// ScriptManager.instance
-fn scripts(s: &Js) -> Result<Arc<ScriptManager>, Fail> {
+pub(super) fn scripts(s: &Js) -> Result<Arc<ScriptManager>, Fail> {
     let client = s.state.client.borrow().clone().ok_or_else(npe)?;
     let shared = client.shared.get().ok_or_else(npe)?;
     Ok(shared.scripts.clone())
@@ -180,6 +180,8 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
 }
 
 pub(super) use build::entity_components;
+pub(super) use logic::favourite_mod_data_string;
+pub(super) use script_objects::recipe_object;
 pub(super) use logic::call_lua_bool;
 
 pub fn static_method(class: &str, name: &str) -> Option<Imp> {

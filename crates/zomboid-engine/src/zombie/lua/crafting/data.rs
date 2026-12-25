@@ -114,7 +114,7 @@ impl InputData {
     fn is_item(&self) -> bool {
         self.info.r#type() == ResourceType::Item
     }
-    fn items(&self) -> Vec<Value> {
+    pub(super) fn items(&self) -> Vec<Value> {
         self.items.borrow().clone()
     }
     fn remove_item(&self, item: &Value) -> bool {

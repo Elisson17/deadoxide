@@ -1100,7 +1100,7 @@ pub(super) fn item_display_name(s: &Js, item: usize) -> Result<String, Fail> {
 // ---- as Lua values ----
 
 /// The one object of a recipe.
-pub(super) fn recipe_object(s: &Js, recipe: Option<usize>) -> Object {
+pub(in crate::zombie::lua) fn recipe_object(s: &Js, recipe: Option<usize>) -> Object {
     let Some(r) = recipe else {
         return Object::Nil;
     };
@@ -1468,6 +1468,13 @@ fn recipe_method(name: &str) -> Option<Imp> {
                 cf,
                 skill.map_or(Object::Nil, |k| ud(Rc::new(SkillObject(k)))),
             )
+        },
+        // CraftRecipe.isFavourite(character): `getModData().rawget(getFavouriteModDataString(this))`
+        "isFavourite" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let r = recipe_arg(cf, 0)?.ok_or_else(npe)?;
+            let p = manager::player_of(&cf.get(1))?.ok_or_else(npe)?;
+            ret_bool(cf, manager::is_favourite_recipe(s, &p, r)?)
         },
         "getHighestSkillRequirement" => {
             get!(ret_int, |s, r| r.get_highest_skill_requirement(false))

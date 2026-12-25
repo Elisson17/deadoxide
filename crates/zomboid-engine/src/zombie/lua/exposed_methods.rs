@@ -269,6 +269,8 @@ pub struct State {
             Rc<super::exposed_game::AngelCodeFontObject>,
         )>,
     >,
+    /// Item.usedInRecipes and isUsedInBuildRecipes, made by the first question (item_menu)
+    pub recipe_uses: RefCell<Option<Rc<super::item_menu::RecipeUses>>>,
     /// MapItem.worldMapInstance and the symbols of the other map items Lua showed on a map
     pub map_items: RefCell<super::exposed_map_symbols::MapItems>,
     /// zombie.core.Colors' tables and their Lua objects (made by the first use, see `exposed_colors`).
@@ -898,6 +900,9 @@ pub fn global(name: &str) -> Option<Imp> {
     if let Some(f) = super::evolved_recipe::global(name) {
         return Some(f);
     }
+    if let Some(f) = super::placement::global(name) {
+        return Some(f);
+    }
     if let Some(f) = super::window_globals::global(name) {
         return Some(f);
     }
@@ -1279,6 +1284,9 @@ pub(super) fn registry_id(cf: &FrameRef) -> Result<&'static str, Fail> {
 }
 
 fn static_method(class: &str, name: &str) -> Option<Imp> {
+    if let Some(f) = super::window_items::static_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::building::static_method(class, name) {
         return Some(f);
     }
@@ -1578,6 +1586,15 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         return Some(f);
     }
     if let Some(f) = super::item_repair::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::window_items::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::placement::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::item_menu::instance_method(class, name) {
         return Some(f);
     }
     if let Some(f) = super::item_garment::instance_method(class, name) {

@@ -379,7 +379,7 @@ pub fn item_arg(cf: &FrameRef, i: i32) -> Result<Rc<dyn Userdata>, Fail> {
 }
 
 /// Runs `f` on the receiver's item and the player whose inventory it is in (None: a map object's container).
-fn with_item<R>(
+pub(super) fn with_item<R>(
     cf: &FrameRef,
     f: impl FnOnce(&InventoryItem, Option<&IsoPlayerObject>) -> Result<R, Fail>,
 ) -> Result<R, Fail> {
@@ -492,7 +492,7 @@ pub(super) fn question_texture(s: &Rc<JavaStatics>) -> Result<Option<TextureRef>
 /// null without one). Clothing (and AlarmClockClothing) take `"Item_" + icon.replace(".png", "") + col`, `col`
 /// empty since no installed script has palette choices; then InventoryItem.synchWithVisual (run by Clothing.load)
 /// replaces it with `IconsForTexture[modelIndex]` when the item has a model index.
-fn texture(
+pub(super) fn texture(
     s: &Rc<JavaStatics>,
     item: &InventoryItem,
     class: &str,
@@ -1414,6 +1414,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         .or_else(|| super::item_wear::item_method(name))
         .or_else(|| super::evolved_recipe::item_method(simple, name))
         .or_else(|| super::item_garment::item_method(simple, name))
+        .or_else(|| super::item_menu::item_method(simple, name))
         .or_else(|| super::item_weapon_parts::item_method(simple, name))
         .or_else(|| super::item_state::method(class, name))
         .or_else(|| super::item_tooltip::method(name))

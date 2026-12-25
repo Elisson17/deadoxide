@@ -97,6 +97,8 @@ pub(super) struct Attributes {
     pub head_condition: Option<i32>,
     pub head_condition_max: Option<i32>,
     pub times_head_repaired: Option<i32>,
+    /// OriginX, OriginY, OriginZ
+    pub origin: [i32; 3],
 }
 
 fn component(item: &InventoryItem, id: i16) -> Option<ByteBuffer<'_>> {
@@ -153,9 +155,10 @@ impl Attributes {
             1 => self.head_condition = Some(b.get_int()?),
             2 => self.head_condition_max = Some(b.get_int()?),
             4 => self.times_head_repaired = Some(b.get_int()?),
-            3 | 5..=7 => {
+            3 => {
                 b.get_int()?;
             }
+            5..=7 => self.origin[id as usize - 5] = b.get_int()?,
             _ => return Err(format!("attribute {id}")),
         }
         Ok(())
@@ -1652,13 +1655,35 @@ pub(super) fn is_no_recipes(item: &InventoryItem, p: &IsoPlayerObject) -> bool {
 /// zombie.inventory.InventoryItem.isUnwanted: the player's modData "itemUnwanted:" + the recorded media's id, the
 /// literature title, print media or collectible key of the item, else its type
 pub(super) fn is_unwanted(item: &InventoryItem, p: &IsoPlayerObject) -> Result<bool, Fail> {
+    let v = KahluaTableImpl::rawget(&mod_data(p), &Object::str(&unwanted_key(item)));
+    Ok(matches!(v.map_err(Fail::Lua)?, Object::Boolean(true)))
+}
+
+/// The player's modData key of `isUnwanted` and `setUnwanted`
+pub(super) fn unwanted_key(item: &InventoryItem) -> String {
     let key = (item.recorded_media_id.as_deref())
         .or_else(|| mod_text_of(item, "literatureTitle"))
         .or_else(|| mod_text_of(item, "printMedia"))
         .or_else(|| mod_text_of(item, "collectibleKey"))
         .unwrap_or(&item.full_type);
-    let v = KahluaTableImpl::rawget(&mod_data(p), &Object::str(&format!("itemUnwanted:{key}")));
-    Ok(matches!(v.map_err(Fail::Lua)?, Object::Boolean(true)))
+    format!("itemUnwanted:{key}")
+}
+
+/// InventoryItem.getGunTypeString: `gunTypeDisplayName`, the names setGunType found, without the list's brackets
+pub(super) fn gun_type_string(s: &Rc<JavaStatics>, item: &Value) -> Result<String, Fail> {
+    super::container_items::with_script_and_all(s, item, |_, script, scripts| {
+        let names = script_complex(script, "guntype").map_or(vec![], |v| java::split_char(v, ';'));
+        let names = names.into_iter().filter_map(|t| {
+            let t = java::trim(t);
+            let full = if t.contains('.') {
+                t.to_string()
+            } else {
+                format!("{}.{t}", script.module)
+            };
+            scripts.item(&full).map(script_display_name)
+        });
+        names.collect::<Vec<_>>().join(", ").replace(['[', ']'], "")
+    })
 }
 
 /// zombie.characters.IsoGameCharacter.isLiteratureRead: read less than `LiteratureCooldown` days ago

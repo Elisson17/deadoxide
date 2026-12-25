@@ -21,7 +21,7 @@ use crate::zombie::lua::exposed_methods::{
     table_arg, ud, want_args, ArrayListObject,
 };
 use crate::zombie::lua::exposed_player::{
-    mod_data, GridSquareObject, IsoPlayerObject, MapObjectObject,
+    can_use_as_generic_crafting_surface, mod_data, GridSquareObject, IsoPlayerObject, MapObjectObject,
 };
 use crate::zombie::lua::exposed_ui::call_void;
 use crate::zombie::lua::exposer::{class_named, Fail, Imp};
@@ -1104,6 +1104,63 @@ fn address(v: &Value) -> *const () {
     Rc::as_ptr(v).cast()
 }
 
+/// HandcraftLogic.getResultTexture: the made item's icon, else the item the used ones map to, else the recipe's icon
+fn result_texture(s: &Js, t: &mut KahluaThread, d: &Rc<RecipeData>) -> Result<Object, Fail> {
+    use crate::zombie::lua::exposed_inventory_item::try_get_texture;
+    use crate::zombie::lua::world_object::call;
+    use crate::zombie::scripting::entity::components::crafting::craft_recipe::{
+        IoScript,
+    };
+    use crate::zombie::scripting::entity::components::crafting::output_script::MapperRef;
+    let me = Object::Userdata(d.clone());
+    if let Object::Userdata(made) = call(s, t, d.class().name, "getFirstCreatedItem", &[me])? {
+        let class = made.class().name;
+        let icon = call(s, t, class, "getTexture", &[Object::Userdata(made)])?;
+        if !matches!(icon, Object::Nil) {
+            return Ok(icon);
+        }
+    }
+    let Some(recipe) = d.recipe() else {
+        return Ok(Object::Nil);
+    };
+    let r = recipe_info(s, recipe)?;
+    for io in &r.outputs {
+        let IoScript::Output(out) = &r.io_lines[io.line] else {
+            continue;
+        };
+        let mapper = match &out.output_mapper {
+            Some(MapperRef::Own(m)) => Some(m),
+            Some(MapperRef::Recipe(n)) => {
+                (r.output_mappers.iter().find(|(k, _)| k == n)).map(|(_, m)| m)
+            }
+            None => None,
+        };
+        for entree in mapper.iter().flat_map(|m| &m.entrees) {
+            for full in &entree.pattern {
+                for input in d.inputs() {
+                    let used = input.items().first().cloned().ok_or_else(npe)?;
+                    if read_item(&used, |i| Ok(i.full_type == *full))? {
+                        let client = s.state.client.borrow().clone().ok_or_else(npe)?;
+                        let result = entree.result.as_deref().ok_or_else(npe)?;
+                        let item = (client.find_item(result)).and_then(|i| client.item(i));
+                        let icon = crate::zombie::inventory::item_picker_roll::script_str(
+                            item.ok_or_else(npe)?,
+                            "icon",
+                        );
+                        let name = format!("Item_{}", icon.unwrap_or("null"));
+                        let tex = try_get_texture(s, &name)?;
+                        return Ok(crate::zombie::lua::instance_item::texture_value(
+                            s,
+                            tex.as_ref(),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    super::script_objects::recipe_icon(s, recipe)
+}
+
 /// The Lua value of a square of the loaded cell.
 fn loaded_square(s: &Js, x: i32, y: i32, z: i32) -> Result<Option<Rc<GridSquareObject>>, Fail> {
     use crate::zombie::iso::iso_grid_square::GetSquare;
@@ -1235,7 +1292,7 @@ pub(in crate::zombie::lua) fn call_lua_bool(
 }
 
 /// BaseCraftingLogic.getFavouriteModDataString
-pub(super) fn favourite_mod_data_string(recipe: &str) -> String {
+pub(in crate::zombie::lua) fn favourite_mod_data_string(recipe: &str) -> String {
     format!("recipeFavourite:{recipe}")
 }
 
@@ -1364,6 +1421,36 @@ pub(super) fn method(class: &str, name: &str) -> Option<Imp> {
             want_args(n, true, 1)?;
             *logic(cf)?.iso_object.borrow_mut() = cf.get(1);
             Ok(0)
+        },
+        "getResultTexture" => |s, t, cf, n| {
+            want_args(n, true, 0)?;
+            let v = result_texture(s, t, &logic(cf)?.data)?;
+            ret(cf, v)
+        },
+        // HandcraftLogic.findCraftSurface(player, radius): the square's own canReachTo is the surface's too
+        "findCraftSurface" => |s, _, cf, n| {
+            want_args(n, true, 2)?;
+            let p = manager::player_of(&cf.get(1))?.ok_or_else(npe)?;
+            let radius = crate::zombie::lua::exposed_methods::int_arg(cf, 2)?;
+            let Some(here) = current_square(&p) else {
+                return ret(cf, Object::Nil);
+            };
+            for x in here.x - radius..here.x + radius {
+                for y in here.y - radius..here.y + radius {
+                    let Some(q) = loaded_square(s, x, y, here.z)? else {
+                        continue;
+                    };
+                    for o in q.objects(s)?.0.borrow().iter() {
+                        let Object::Userdata(u) = o else { continue };
+                        if let Some(m) = u.as_any().downcast_ref::<MapObjectObject>() {
+                            if can_use_as_generic_crafting_surface(s, &p, m)? {
+                                return ret(cf, o.clone());
+                            }
+                        }
+                    }
+                }
+            }
+            ret(cf, Object::Nil)
         },
         "getRecipeData" => |_, _, cf, n| {
             want_args(n, true, 0)?;

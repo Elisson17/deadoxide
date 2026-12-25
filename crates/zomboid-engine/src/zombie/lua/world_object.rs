@@ -86,7 +86,7 @@ fn building_at(s: &JavaStatics, at: Option<At>) -> Result<Object, Fail> {
 }
 
 /// A Java instance method called from here, as Lua would call it.
-fn call(
+pub(super) fn call(
     s: &Rc<JavaStatics>,
     t: &mut KahluaThread,
     class: &str,
@@ -105,7 +105,7 @@ fn moveable_display_name(s: &Rc<JavaStatics>, name: &str) -> Result<String, Fail
     Ok(t.get_moveable_display_name(name))
 }
 
-fn float_of(o: &Object) -> f32 {
+pub(super) fn float_of(o: &Object) -> f32 {
     match o {
         Object::Number(v) => *v as f32,
         _ => 0.0,

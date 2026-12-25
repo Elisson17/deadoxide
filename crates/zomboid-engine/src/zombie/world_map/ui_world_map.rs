@@ -320,6 +320,23 @@ impl UIWorldMap {
         }
     }
 
+    /// zombie.worldMap.UIWorldMap.scaleWidthToHeight: the width at which the whole map fills the height
+    pub fn width_for_height(&self, height: f64) -> f64 {
+        let zoom = super::map_projection::zoom_at_meters_per_pixel(
+            f64::from(self.bounds.get_height_in_squares()) / height,
+            height,
+        );
+        let scale = self.renderer.get_world_scale(zoom as f32);
+        f64::from(self.bounds.get_width_in_squares() as f32 * scale)
+    }
+
+    /// The rest of scaleWidthToHeight: setMap at the new size, resetView
+    pub fn show_whole_map(&mut self, ui: UiRect) {
+        self.set_map_from(ui);
+        let b = self.bounds;
+        self.renderer.reset_view(&b);
+    }
+
     /// zombie.worldMap.UIWorldMapV1.centerOn
     pub fn api_center_on(&mut self, world_x: f32, world_y: f32) {
         if self.has_data() || self.has_images() {

@@ -196,6 +196,19 @@ pub fn sound_options(s: &JavaStatics) -> Option<SoundOptions> {
     core.map(|c| SoundOptions::from_core(&c.options.borrow()))
 }
 
+/// zombie.SoundManager.playMusic(name); nothing without sound
+pub(super) fn play_music(s: &Rc<JavaStatics>, name: &str) -> Result<(), Fail> {
+    if s.state.audio.borrow().is_none() {
+        return Ok(());
+    }
+    let o = sound_options(s).ok_or_else(npe)?;
+    host(s)?
+        .system
+        .borrow_mut()
+        .do_music(name, o.music_volume, o.music_library);
+    Ok(())
+}
+
 fn host(s: &JavaStatics) -> Result<Rc<AudioHost>, Fail> {
     s.state.audio.borrow().clone().ok_or_else(npe)
 }
@@ -343,12 +356,7 @@ fn manager_method(name: &str) -> Option<Imp> {
         // playMusic(name) and DoMusic(name, loop)
         "playMusic" | "DoMusic" => |s, _, cf, n| {
             want_one_of(n, &[1, 2])?;
-            let name = name_arg(cf, 1)?;
-            let o = sound_options(s).ok_or_else(npe)?;
-            host(s)?
-                .system
-                .borrow_mut()
-                .do_music(&name, o.music_volume, o.music_library);
+            play_music(s, &name_arg(cf, 1)?)?;
             Ok(0)
         },
         "isPlayingMusic" => |s, _, cf, n| {
