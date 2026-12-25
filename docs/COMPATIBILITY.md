@@ -4783,9 +4783,15 @@ driven car's way; 3 s of throttle give the 35 to 39 km/h that `CarController`'s 
   counts the near zombies after the player; not heard: nothing of it ran in a window).
 - Headlights and the lightbar light the world as well as the vehicle's model since 2026-12-25; nothing of it has run (next section).
 - An empty fuel pump may get its "out of gas" sign, and a pump powered by a generator fills; neither has run.
-- Not ported, and what each needs: `VirtualVehicleManager` (a vehicle of an unloaded chunk going on with its engine, alarm or
-  siren, and its wheel on the world map: needs `VirtualVehicle` and `VehiclesDB2`'s meta list); animals in trailers (the animals
-  system); sky reflections; trees shaking (`IsoObject` render effects, none ported).
+- `VirtualVehicleManager` (2026-12-25, `host.rs`): a vehicle whose chunk goes with its engine running, alarm or siren on
+  goes on away from the player: parts, engine (fuel, its noise for zombies), alarm and the siren's noise; it comes back with
+  that state, and is written to `vehicles.db` when it goes quiet and on save. `vehicle_drive` unloads the flashing police car
+  and reloads it. Not ported: the sounds heard from it, its wheel on the world map, and the rows marked `inMeta` when a game
+  is loaded (they wait until their chunk is loaded).
+- Not ported, and what each needs: animals in trailers (the animal system); sky reflections; trees and bushes shaking:
+  `ObjectRenderEffects` is ported (`worldstart` oracle), but nothing calls its `update_static` in a session, `IsoObject`
+  keeps no effect of its own and the client draws every sprite as a fixed rectangle, so the wind's sway, the rustle and the
+  shudder of a tree a car hits need the renderer to move a sprite's corners first.
 - Part animations: in 42.23's scripts only `vehicle_car_modern_martin` and `vehicle_car_sports_ez` give their doors, hood and
   trunk a clip (`anim = ..._closing`); the other vehicles' `anim` blocks of doors only name a sound and the character's clip.
   `playPartAnim` keeps the clip, and the renderer does not skin vehicle models, so those two vehicles' parts do not move.

@@ -284,6 +284,13 @@ fn a_car_is_entered_started_and_driven() {
     );
     assert!((x1 - x0).hypot(y1 - y0) > 3.0, "{x0},{y0} -> {x1},{y1}");
     assert!(z1.abs() < 0.5, "it stays on the street: {z1}");
+    // up to 4.67 s, through the gear change: the original does 46.0 km/h at 3.70 s and 55.7 at 4.99 (53.3 between them
+    // at 4.67 s). Later the car reaches the end of this test's chunks and CarController brakes (isInvalidChunkAhead).
+    for _ in 0..100 {
+        step(&mut host, &mut s, VehicleFrame::default(), ahead);
+    }
+    let speed = v.get_current_speed_km_hour();
+    assert!((51.0..55.5).contains(&speed), "{speed} km/h after 4.67 s");
     let brake = DrivingKeys {
         brake: true,
         ..none
@@ -316,6 +323,22 @@ fn a_car_is_entered_started_and_driven() {
          assert(not d:getIsTurnedOn(), 'flat') d:setIsTurnedOn(true) assert(not d:getIsTurnedOn(), 'no power')",
     )
     .expect("a flat battery");
+    // BaseVehicle.addKeyToGloveBox again and again: with and without a key ring, never a NullPointerException
+    assert!(
+        !world.log.borrow().iter().any(|l| l.contains("trySpawnKey")),
+        "{:?}",
+        world.log.borrow()
+    );
+    for _ in 0..60 {
+        police.key_spawned.set(0);
+        s.run_lua("getCell():getVehicles():get(1):addKeyToGloveBox()")
+            .expect("a key in the glove box");
+    }
+    s.run_lua(
+        "local c = getCell():getVehicles():get(1):getPartById('GloveBox'):getItemContainer() \
+         local n = c:getItems():size() assert(n >= 60, n)",
+    )
+    .expect("the keys are there");
     // zombie.iso.IsoGridSquare.checkForIntersectingCrops: a farming object under the car has SFarmingSystem.destroyPlant
     // asked for by its next update, and not once its state is "destroyed" (GlobalObject.destroyThisObject)
     s.run_lua(
@@ -350,5 +373,45 @@ fn a_car_is_entered_started_and_driven() {
          end",
     )
     .expect("the fence bends");
+    // zombie.vehicles.VirtualVehicleManager: the police car's chunk goes with the siren on. VirtualVehicle.updateWorldSounds
+    // keeps drawing zombies (radius 100, volume 60), and the car that comes back still has the siren.
+    s.run_lua("getCell():getVehicles():get(1):setLightbarSirenMode(1)")
+        .expect("the siren");
+    let at = police.square_at();
+    let chunk = (at.0.div_euclid(8), at.1.div_euclid(8));
+    let count = world.vehicles.borrow().len();
+    let gone = VehicleFrame {
+        unloaded: vec![chunk],
+        ..Default::default()
+    };
+    step(&mut host, &mut s, gone, none);
+    assert_eq!(world.vehicles.borrow().len(), count - 1);
+    world.world_sounds.borrow_mut().clear();
+    for _ in 0..120 {
+        step(&mut host, &mut s, VehicleFrame::default(), none);
+    }
+    assert!(
+        world
+            .world_sounds
+            .borrow()
+            .iter()
+            .any(|w| { (w.at[0], w.at[1], w.at[2]) == at && (w.radius, w.volume) == (100, 60) }),
+        "no siren from the virtual vehicle"
+    );
+    let back = VehicleFrame {
+        loaded: vec![chunk],
+        ..Default::default()
+    };
+    step(&mut host, &mut s, back, none);
+    step(&mut host, &mut s, VehicleFrame::default(), none);
+    s.run_lua(&format!(
+        "local found = 0 local all = getCell():getVehicles() \
+         for i = 0, all:size() - 1 do local v = all:get(i) \
+           if math.floor(v:getX()) == {} and math.floor(v:getY()) == {} then \
+             found = found + 1 assert(v:getLightbarSirenMode() == 1) end end \
+         assert(found == 1, found)",
+        at.0, at.1
+    ))
+    .expect("the police car is back with its siren");
     let _ = std::fs::remove_dir_all(&cache);
 }

@@ -91,6 +91,10 @@ impl VehicleObject {
     }
     /// zombie.vehicles.BaseVehicle.updateTotalMass
     pub fn update_total_mass(&self, cx: &mut Cx) -> Result<(), Fail> {
+        // VirtualVehicle.updateTotalMass and updateBulletStats are empty; the library may have given the id away
+        if self.removed_from_world.get() {
+            return Ok(());
+        }
         let mut plus = 0.0f32;
         for part in self.part_list() {
             if let Some(c) = part.get_item_container() {
@@ -163,7 +167,7 @@ impl VehicleObject {
 
     /// zombie.vehicles.BaseVehicle.updateBulletStats (SystemDisabler.getdoVehicleLowRider is off)
     pub fn update_bullet_stats(&self, cx: &mut Cx) -> Result<(), Fail> {
-        if self.is_burnt() || !cx.world().created.get() {
+        if self.is_burnt() || !cx.world().created.get() || self.removed_from_world.get() {
             return Ok(());
         }
         let Some(script) = self.script() else {
