@@ -1144,6 +1144,8 @@ struct Gfx {
     vision_shadow: Option<vision_shadow::VisionShadowRenderer>,
     ground_items: Option<ground_items::GroundItems>,
     ground_items_failed: bool,
+    /// the player died and lies as a corpse: the living model is not drawn
+    player_is_corpse: bool,
     /// the rain, snow, clouds and fog (made with the live climate)
     weather: Option<weather_renderer::Weather>,
     /// `PerformanceSettings.viewConeOpacity` (0..5, the options screen's slider)
@@ -1666,6 +1668,7 @@ impl Gfx {
             vision_shadow: None,
             ground_items: None,
             ground_items_failed: false,
+            player_is_corpse: false,
             weather: None,
             view_cone_opacity: vision_shadow::DEFAULT_VIEW_CONE_OPACITY,
             cutaway_clock: std::time::Instant::now(),
@@ -2062,10 +2065,10 @@ impl Gfx {
                 target,
                 depth,
                 &ground_items::GroundView {
+                    cursor_item: session_ui::cursor_item(),
                     size,
                     camera: cam.center,
                     zoom: cam.zoom,
-                    cursor_item: session_ui::cursor_item(),
                     ambient: cam.ambient,
                     center,
                     scene,
@@ -2099,7 +2102,7 @@ impl Gfx {
             );
         }
         // no vehicle of the game has a passenger that is shown (`showPassenger`)
-        if z <= max_z && player.vehicle.is_none() {
+        if z <= max_z && player.vehicle.is_none() && !self.player_is_corpse {
             player.sync_equipment_visuals(
                 scene,
                 renderer,
@@ -3533,34 +3536,37 @@ impl App {
         }
     }
 
+    /// `WorldScene::add_player_corpse`: the body on its square, facing as the player did; the player is not drawn.
+    fn drop_player_corpse(
+        &mut self,
+        at: (i32, i32, i32),
+        mut body: zomboid_engine::zombie::iso::objects::iso_dead_body::IsoDeadBody,
+    ) {
+        if let Some(p) = &self.real_player {
+            let f = p.controller.player.base.forward_direction;
+            body.angle = f.y.atan2(f.x);
+        }
+        let drop = zomboid_scene::scene::corpses::CorpseDrop {
+            at,
+            body,
+            garments: Vec::new(),
+            seed: 0,
+        };
+        let added = match &self.async_stream {
+            Some(worker) => worker.add_corpse(drop),
+            None => self.scene.add_corpse_unrebuilt(&drop),
+        };
+        if let Err(e) = added {
+            log::error!("the dead player's corpse: {e}");
+        }
+        if let Some(l) = &mut self.live {
+            l.gfx.player_is_corpse = true;
+        }
+    }
+
     /// `WorldScene::close_for_respawn`: GameWindow.save's zombies, chunks and meta grid; the dead player's row is
     /// replaced by the host.
-    fn leave_dead_player(
-        &mut self,
-        corpse: Option<(
-            (i32, i32, i32),
-            zomboid_engine::zombie::iso::objects::iso_dead_body::IsoDeadBody,
-        )>,
-    ) {
-        if let Some((at, mut body)) = corpse {
-            if let Some(p) = &self.real_player {
-                let f = p.controller.player.base.forward_direction;
-                body.angle = f.y.atan2(f.x);
-            }
-            let drop = zomboid_scene::scene::corpses::CorpseDrop {
-                at,
-                body,
-                garments: Vec::new(),
-                seed: 0,
-            };
-            let added = match &self.async_stream {
-                Some(worker) => worker.add_corpse(drop),
-                None => self.scene.add_corpse_unrebuilt(&drop),
-            };
-            if let Err(e) = added {
-                log::error!("the dead player's corpse: {e}");
-            }
-        }
+    fn leave_dead_player(&mut self) {
         if let Some(Err(e)) = self
             .real_player
             .as_mut()

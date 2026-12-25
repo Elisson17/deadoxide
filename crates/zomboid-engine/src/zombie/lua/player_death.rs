@@ -1,7 +1,7 @@
 //! IsoPlayer.OnDeath on the session: what the player held falls, the music, and the event that puts the death screen
 //! (ISPostDeathUI) up in place of the HUD.
-//! The corpse is made when the new character starts (respawn.rs). NOT PORTED: the zombie it may turn into, leaving a
-//! vehicle. The save the original
+//! The corpse is made at once (`take_corpse`). NOT PORTED: the zombie it may turn into, leaving a vehicle. The save the
+//! original
 //! forces here is the one leaving the game writes.
 use std::rc::Rc;
 
@@ -17,6 +17,10 @@ use crate::se::krka::kahlua::vm::object::{Object, Userdata};
 use crate::zombie::inventory::inventory_item::ItemKind;
 use crate::zombie::inventory::item_picker_roll::has_tag;
 use crate::zombie::iso::iso_grid_square::GetSquare;
+use crate::zombie::iso::objects::iso_dead_body::IsoDeadBody;
+
+/// A dead body and its square
+pub type PlacedCorpse = ((i32, i32, i32), IsoDeadBody);
 
 const PLAYER: &str = "zombie.characters.IsoPlayer";
 const SQUARE: &str = "zombie.iso.IsoGridSquare";
@@ -159,6 +163,14 @@ impl MenuSession {
         if !super::ingame_time::is_dead(p) || p.actions.on_death_done.replace(true) {
             return Ok(());
         }
-        on_death(self, p).map_err(|e| format!("OnDeath: {e:?}"))
+        on_death(self, p).map_err(|e| format!("OnDeath: {e:?}"))?;
+        // PlayerOnGroundState -> die -> becomeCorpse. The port has no fall to wait for: the body is there at once
+        self.world_load.corpse = self.dead_body_of(p)?;
+        Ok(())
+    }
+
+    /// The dead player's corpse, once.
+    pub fn take_corpse(&mut self) -> Option<PlacedCorpse> {
+        self.world_load.corpse.take()
     }
 }

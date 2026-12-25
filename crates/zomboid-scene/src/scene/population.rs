@@ -308,6 +308,20 @@ impl PopulationLifecycle {
 }
 
 impl SceneState {
+    /// zombie.util.AddCoopPlayer (CheckMapLoading): the new character's room and building are explored.
+    pub fn explore_spawn(&mut self, (x, y, z): (i32, i32, i32)) {
+        let g = &mut self.world.meta_grid;
+        let Some(room) = g.get_room_at(x, y, z) else {
+            return;
+        };
+        g.room_defs[room.0 as usize].explored = true;
+        if let Some(b) = g.room(room).building {
+            for r in g.building(b).rooms.clone() {
+                g.room_defs[r.0 as usize].explored = true;
+            }
+        }
+    }
+
     // The foreground and asynchronous worker create runtime IsoRoom indices
     // independently. A streamed square's stable room ID, unlike sq.room, can
     // identify the original metadata without trusting the worker's index.

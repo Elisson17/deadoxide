@@ -155,6 +155,21 @@ impl WorldGrid {
         let c = map.get_chunk(&self.chunks, sx / 8, sy / 8).ok()??;
         self.chunks.chunks.get_mut(c).filter(|c| c.loaded)
     }
+    /// IsoCell.getGridSquare
+    pub fn square(
+        &self,
+        (x, y, z): (i32, i32, i32),
+    ) -> Option<&crate::zombie::iso::iso_grid_square::IsoGridSquare> {
+        let map = &self.cell.as_ref()?.chunk_map[0];
+        let (min_x, min_y) = map.world_min_tiles(&self.chunks);
+        let (sx, sy) = (x - min_x, y - min_y);
+        if sx < 0 || sy < 0 {
+            return None;
+        }
+        let c = map.get_chunk(&self.chunks, sx / 8, sy / 8).ok()??;
+        let c = self.chunks.chunks.get(c).filter(|c| c.loaded)?;
+        c.get_grid_square(x.rem_euclid(8), y.rem_euclid(8), z)
+    }
     /// IsoCell.getGridSquare, to change the square.
     pub fn square_mut(
         &mut self,
@@ -165,8 +180,32 @@ impl WorldGrid {
     }
 }
 
+impl crate::zombie::iso::iso_grid_square::GetSquare for WorldGrid {
+    fn get_grid_square(
+        &self,
+        x: i32,
+        y: i32,
+        z: i32,
+    ) -> Option<&crate::zombie::iso::iso_grid_square::IsoGridSquare> {
+        self.square((x, y, z))
+    }
+}
+
+impl crate::zombie::characters::iso_zombie_thump::SquaresMut for WorldGrid {
+    fn get_grid_square_mut(
+        &mut self,
+        x: i32,
+        y: i32,
+        z: i32,
+    ) -> Option<&mut crate::zombie::iso::iso_grid_square::IsoGridSquare> {
+        self.square_mut((x, y, z))
+    }
+}
+
 /// What the world load built, kept on the session.
 pub struct WorldLoad {
+    /// The dead player's corpse (IsoGameCharacter.becomeCorpse), until the host puts it in the scene
+    pub corpse: Option<super::player_death::PlacedCorpse>,
     /// zombie.core.Core.initialWidth / initialHeight (statics, 1280.0 / 720.0 until GameLoadingState.enter's
     /// `Core.setInitialSize` copies Core.width / height into them)
     pub core_initial_size: (f32, f32),
@@ -275,6 +314,7 @@ pub struct ChunkTables {
 impl Default for WorldLoad {
     fn default() -> Self {
         WorldLoad {
+            corpse: None,
             core_initial_size: (1280.0, 720.0),
             world: Default::default(),
             meta_grid: None,

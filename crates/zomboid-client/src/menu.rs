@@ -1196,8 +1196,8 @@ impl Flow<'_, '_> {
         let Some(mut old) = self.world.take() else {
             return;
         };
-        let Respawn { start, corpse } = respawn;
-        old.close_for_respawn(corpse);
+        let Respawn { start } = respawn;
+        old.close_for_respawn();
         let vehicles = menu.vehicles.save(&mut menu.session);
         save_session(&mut menu.session, vehicles);
         drop(old);
@@ -1216,6 +1216,11 @@ impl Flow<'_, '_> {
             .and_then(|()| (self.build)(&start, window.clone(), None, self.ui.clone()));
         match built {
             Ok(mut w) => {
+                w.explore_spawn((
+                    start.x.floor() as i32,
+                    start.y.floor() as i32,
+                    start.z as i32,
+                ));
                 w.resumed(el);
                 self.world = Some(w);
                 window.request_redraw();
@@ -1379,6 +1384,9 @@ impl ApplicationHandler for Flow<'_, '_> {
                 }
             }
             w.window_event(el, id, ev);
+            if let Some((at, body)) = menu.session.take_corpse() {
+                w.add_player_corpse(at, body);
+            }
             // setPlayerMouse after the death screen: the same session, a new world scene at the new character
             match menu.session.take_respawn() {
                 Ok(None) => {}

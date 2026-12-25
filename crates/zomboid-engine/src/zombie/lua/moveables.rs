@@ -22,20 +22,27 @@ use super::exposed_sprites::{sprite_ref, with_sprites};
 use super::exposed_world::TileOverlaysObject;
 use super::exposer::{class_named, Fail, Imp, JavaEnum, JavaStatics, Ret};
 use super::item_place::{not_ported, read_item};
+use super::world_init_host::ChunkTables;
 use crate::java;
+use crate::java_nio::ByteBuffer;
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::LuaValue;
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, Userdata};
 use crate::zombie::core::properties::iso_property_type as pt;
+use crate::zombie::core::random::rand_abstract::RandAbstract;
 use crate::zombie::core::textures::color_info::ColorInfo;
 use crate::zombie::inventory::inventory_item::{InventoryItem, ItemKind};
+use crate::zombie::inventory::inventory_item_factory::InventoryItemFactory;
 use crate::zombie::inventory::item_container::ItemContainer;
 use crate::zombie::inventory::types::moveable::{MoveableLight, MoveableSave};
-use crate::zombie::iso::chunk_save::{AttachedSave, ClassSave, LightSwitchSave, ObjectSave};
+use crate::zombie::iso::chunk_save::{
+    AttachedSave, ClassSave, LightSwitchSave, ObjectSave, SaveLoadContext,
+};
 use crate::zombie::iso::chunk_save_writer::native_object_record;
 use crate::zombie::iso::iso_directions::IsoDirections;
 use crate::zombie::iso::iso_grid_square::GetSquare;
+use crate::zombie::iso::iso_meta_grid::IsoMetaGrid;
 use crate::zombie::iso::iso_object::{
     IsoCurtain, IsoDoor, IsoObject, IsoTree, IsoWindow, ObjectKind,
 };
@@ -719,7 +726,8 @@ fn square_method(name: &str) -> Option<Imp> {
     })
 }
 
-/// zombie.iso.IsoGridSquare.addFloor. NOT PORTED: the regions, the roof check, the squares below, the water.
+/// zombie.iso.IsoGridSquare.addFloor. NOT PORTED: the regions, DesignationZoneAnimal.addNewRoof, squares made below
+/// where there are none. `clearWater` only drops render geometry the port does not keep.
 fn add_floor(s: &Rc<JavaStatics>, t: &mut KahluaThread, cf: &FrameRef, n: i32) -> Ret {
     want_args(n, true, 1)?;
     let u = square_arg(cf, 0)?;
@@ -774,7 +782,51 @@ fn add_floor(s: &Rc<JavaStatics>, t: &mut KahluaThread, cf: &FrameRef, n: i32) -
     let v: Rc<dyn Userdata> = v;
     let index = if rug { 0 } else { list.0.borrow().len() as i32 };
     super::building::add_object(s, q, &v, index, false)?;
+    roof_under(s, at)?;
     ret(cf, Object::Userdata(v))
+}
+
+/// The end of addFloor: zombie.iso.IsoCell.checkHaveRoof of the column, then `RecalcAllWithNeighbours` of the square
+/// and of the ones below it down to level 1.
+fn roof_under(s: &Rc<JavaStatics>, (x, y, z): (i32, i32, i32)) -> Result<(), Fail> {
+    use crate::zombie::characters::iso_zombie_thump::{recalc_all_with_neighbours, SquaresMut};
+    let grid = s.state.world_grid.borrow().clone().ok_or_else(npe)?;
+    with_sprites(s, |t| {
+        let g = &mut *grid.borrow_mut();
+        let mut have_roof = false;
+        for level in (0..=31).rev() {
+            let Some(sq) = g.get_grid_square_mut(x, y, level) else {
+                continue;
+            };
+            if have_roof != sq.have_roof {
+                sq.have_roof = have_roof;
+                recalc_all_with_neighbours(g, (x, y, level), &t.sprites, &t.alias);
+            }
+            have_roof |= g
+                .square((x, y, level))
+                .is_some_and(|sq| sq.has_rain_blocking_tile());
+        }
+        recalc_all_with_neighbours(g, (x, y, z), &t.sprites, &t.alias);
+        for level in (1..z).rev() {
+            recalc_all_with_neighbours(g, (x, y, level), &t.sprites, &t.alias);
+        }
+        Ok(())
+    })
+}
+
+/// zombie.iso.objects.IsoWindow.setGlassRemoved: only a smashed window changes.
+fn set_glass_removed(o: &mut IsoObject, removed: bool) {
+    let ObjectKind::IsoWindow(w) = &mut o.kind else {
+        return;
+    };
+    if w.smashed {
+        w.glass_removed = removed;
+        o.sprite = if removed {
+            w.glass_removed_sprite
+        } else {
+            w.smashed_sprite
+        };
+    }
 }
 
 /// zombie.iso.TileOverlays.fixTableTopOverlays: a surface under another surface or a table-top object loses its
@@ -1277,6 +1329,17 @@ fn object_method(class: &str, name: &str) -> Option<Imp> {
                 w.locked = v;
             }
         }),
+        // IsoWindow.removeBrokenGlass, singleplayer: setGlassRemoved(true)
+        ("IsoWindow", "removeBrokenGlass") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let u = receiver(cf)?;
+            change(s, map_object(&u)?, |o| {
+                set_glass_removed(o, true);
+                Ok(())
+            })?;
+            Ok(0)
+        },
+        ("IsoWindow", "setGlassRemoved") => set!(bool_arg, |o, v| set_glass_removed(o, v)),
         // IsoWindow.smashWindow(). PLACEHOLDER: no alarm or zombie noise, the blood and glass attachments stay
         ("IsoWindow", "smashWindow") => |s, _, cf, n| {
             want_args(n, true, 0)?;
@@ -1511,8 +1574,10 @@ fn mannequin_from_item(s: &Rc<JavaStatics>, _: &mut KahluaThread, cf: &FrameRef,
         return Ok(0);
     }
     let saved = MANNEQUINS.with(|m| m.borrow().get(&id).cloned());
-    // the placement stops and the item keeps what it holds
-    let saved = saved.ok_or_else(|| not_ported("a mannequin item of an earlier session"))?;
+    let saved = match saved {
+        Some(v) => v,
+        None => mannequin_from_bytes(s, &item)?,
+    };
     let o = map_object(&u)?;
     change(s, o, |o| {
         let v = save(o);
@@ -1523,6 +1588,63 @@ fn mannequin_from_item(s: &Rc<JavaStatics>, _: &mut KahluaThread, cf: &FrameRef,
     })?;
     *o.containers.borrow_mut() = None;
     Ok(0)
+}
+
+/// zombie.iso.objects.IsoMannequin.getCustomSettingsFromItem of an item saved and read back: `getByteData()` is the
+/// world version, then the mannequin's `save`, which `load` reads.
+fn mannequin_from_bytes(s: &Rc<JavaStatics>, item: &Rc<dyn Userdata>) -> Result<ObjectSave, Fail> {
+    let bytes = read_item(item, |i| Ok(i.byte_data.clone()))?.ok_or_else(npe)?;
+    let mut b = ByteBuffer::wrap(&bytes);
+    let version = b.get_int().map_err(err)?;
+    let kind = IsoObject::factory_from_file_input(&mut b).map_err(err)?;
+    let mut object = IsoObject::new(kind.ok_or_else(npe)?, None);
+    let client = s.state.client.borrow().clone().ok_or_else(npe)?;
+    let shared = client.shared.get().ok_or_else(npe)?;
+    let tables = s.state.world_tables.borrow().clone().ok_or_else(npe)?;
+    let mut tables = tables.borrow_mut();
+    let Some(Ok(t)) = tables.as_mut() else {
+        return Err(npe());
+    };
+    let ChunkTables {
+        sprites,
+        alias,
+        dictionary,
+        recorded_media,
+        recorded_media_lua,
+        item_factory,
+        ..
+    } = &mut **t;
+    let items = match item_factory.take() {
+        Some(made) => InventoryItemFactory::from_tables(dictionary, made),
+        None => {
+            let mut items = InventoryItemFactory::new(
+                dictionary,
+                &shared.scripts,
+                recorded_media.clone(),
+                recorded_media_lua,
+            );
+            items.set_flatpack_sprites(sprites, alias);
+            items
+        }
+    };
+    // a mannequin's load asks neither for rooms nor for `Rand`
+    let loaded = object.load(
+        &mut b,
+        version,
+        &mut SaveLoadContext {
+            sprites: &mut *sprites,
+            alias,
+            dictionary,
+            items: &items,
+            meta_grid: &mut IsoMetaGrid::default(),
+            rand: &mut RandAbstract::new(java::Random::new(0)),
+            has_lot_header: false,
+        },
+        None,
+    );
+    *item_factory = Some(items.into_tables());
+    loaded.map_err(err)?;
+    Ok(object.save.map(|s| *s).unwrap_or_default())
 }
 
 // ---- Moveable and Radio items ----

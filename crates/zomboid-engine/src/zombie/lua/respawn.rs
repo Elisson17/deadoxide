@@ -1,8 +1,8 @@
 //! The new character in the same world after death: `ISPostDeathUI` runs the creation screens again
 //! (`CoopCharacterCreation`), which end in `setPlayerMouse(nil)`. The session's Lua and world stay; the host takes the
-//! dead character's corpse and the new character's start (`take_respawn`), saves the old world scene without the old
-//! player and makes one at the new place.
-//! NOT PORTED: a second player (`setPlayerJoypad`), the rooms of the new spawn marked explored in the new scene.
+//! new character's start (`take_respawn`), saves the old world scene without the old player and makes one at the new
+//! place (the dead one's corpse is there since the death, player_death.rs).
+//! NOT PORTED: a second player (`setPlayerJoypad`).
 use super::client_boot::MenuSession;
 use super::exposed_player::{object, square_object, IsoPlayerObject};
 use super::floor_items::with_factory;
@@ -18,8 +18,6 @@ use crate::zombie::scripting::objects::resource_location::ResourceLocation;
 pub struct Respawn {
     /// The new character on the square the spawn screen chose, in the same save
     pub start: WorldStart,
-    /// The dead character, for `staticMovingObjects` of its square (the host sets `angle`)
-    pub corpse: Option<((i32, i32, i32), IsoDeadBody)>,
 }
 
 impl MenuSession {
@@ -30,11 +28,6 @@ impl MenuSession {
         if !asked {
             return Ok(None);
         }
-        let old = self.world_load.player0.clone();
-        let corpse = match &old {
-            Some(p) => self.dead_body_of(p)?,
-            None => None,
-        };
         super::character_spawn::select_character(self)?;
         let (at, character) = {
             let pending = self.lm.statics.state.character_spawn.borrow();
@@ -95,15 +88,15 @@ impl MenuSession {
             character: Some(character),
             sandbox_bin: None,
         };
-        Ok(Some(Respawn { start, corpse }))
+        Ok(Some(Respawn { start }))
     }
 
     /// zombie.iso.objects.IsoDeadBody(IsoGameCharacter) of the player: what it copies off the dead character. NOT PORTED:
     /// reanimation, blood and dirt, attached items. None without a square.
-    fn dead_body_of(
+    pub(super) fn dead_body_of(
         &self,
         p: &IsoPlayerObject,
-    ) -> Result<Option<((i32, i32, i32), IsoDeadBody)>, String> {
+    ) -> Result<Option<super::player_death::PlacedCorpse>, String> {
         let Some(at) = p.current.borrow().as_ref().map(|q| (q.x, q.y, q.z)) else {
             return Ok(None);
         };
