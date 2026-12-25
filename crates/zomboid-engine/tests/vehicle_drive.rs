@@ -292,6 +292,29 @@ fn a_car_is_entered_started_and_driven() {
     }
     let speed = v.get_current_speed_km_hour();
     assert!(speed.abs() < 2.0, "{speed} km/h after 5 s of brake");
+    // the dashboard radio: on, volume, channel; DeviceData.update turns it off once the battery is flat
+    s.run_lua(
+        "local v = getCell():getVehicles():get(0) v:shutOff() \
+         local d = v:getPartById('Radio'):getDeviceData() d:setIsTurnedOn(true) d:setDeviceVolume(0.5) \
+         local c = d:getMinChannelRange() + 200 d:setChannel(c) \
+         assert(d:getIsTurnedOn() and d:getDeviceVolume() == 0.5 and d:getChannel() == c, 'radio on')",
+    )
+    .expect("the radio plays");
+    for _ in 0..120 {
+        step(&mut host, &mut s, VehicleFrame::default(), none);
+    }
+    s.run_lua(
+        "local v = getCell():getVehicles():get(0) \
+         assert(not v:isEngineRunning() and v:getPartById('Radio'):getDeviceData():getIsTurnedOn(), 'still on') \
+         VehicleUtils.chargeBattery(v, -1)",
+    )
+    .expect("on the battery");
+    step(&mut host, &mut s, VehicleFrame::default(), none);
+    s.run_lua(
+        "local d = getCell():getVehicles():get(0):getPartById('Radio'):getDeviceData() \
+         assert(not d:getIsTurnedOn(), 'flat') d:setIsTurnedOn(true) assert(not d:getIsTurnedOn(), 'no power')",
+    )
+    .expect("a flat battery");
     // zombie.iso.IsoGridSquare.checkForIntersectingCrops: a farming object under the car has SFarmingSystem.destroyPlant
     // asked for by its next update, and not once its state is "destroyed" (GlobalObject.destroyThisObject)
     s.run_lua(

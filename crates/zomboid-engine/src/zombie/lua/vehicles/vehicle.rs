@@ -651,6 +651,9 @@ impl VehicleObject {
 
     /// zombie.vehicles.VehicleParts.updatePart
     pub fn update_part(&self, cx: &mut Cx, part: &Rc<VehiclePartObject>) -> Result<bool, Fail> {
+        if let Some(device) = part.get_device_data() {
+            device.update_signal_device(cx)?;
+        }
         let is_headlight = part.get_id().is_some_and(|id| id.contains("Headlight"));
         if part.light.get().is_some() && is_headlight {
             let on = self.headlights_on.get()
@@ -698,8 +701,10 @@ impl VehicleObject {
             return Ok(());
         }
         for part in self.part_list() {
-            // a turned-on radio updates its part too: NOT PORTED (createSignalDevice)
-            if part.light.get().is_some_and(|l| l.active) {
+            let radio_on = part
+                .get_device_data()
+                .is_some_and(|d| d.data.borrow().is_turned_on);
+            if radio_on || part.light.get().is_some_and(|l| l.active) {
                 self.update_part(cx, &part)?;
             }
         }

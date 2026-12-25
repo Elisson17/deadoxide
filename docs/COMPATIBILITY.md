@@ -4752,7 +4752,9 @@ driven car's way; 3 s of throttle give the 35 to 39 km/h that `CarController`'s 
   oracle `physicsmeshes`, OK, 180 lines identical (Windows). No car has driven up one in a run.
 - The way around a vehicle is a search over squares, not `PolygonalMap2`'s visibility graph. Zombies run `CollideWithObstacles` only near a vehicle.
 - Sounds (`sounds.rs`): the vehicle's own emitter, the loops of `VehicleSounds` and the hits on characters and bodies. The road material never tells of
-  snow or puddles. The dashboard radio is silent. The music gets `VehicleHitObject`, `VehicleCrash`, `VehicleHitCharacter`, `VehicleHorn` and
+  snow or puddles. The dashboard radio turns on and off, keeps channel and volume, tells `ZomboidRadio` what is listened to, drains the
+  car battery with the engine off and stops without power (`vehicle_drive`); no broadcast reaches it, and it makes no static,
+  no text and no programme: only the zap of a new channel. The music gets `VehicleHitObject`, `VehicleCrash`, `VehicleHitCharacter`, `VehicleHorn` and
   `AlarmNearby`; not `VehicleFailsToStartWithZombiesTargeting` and `VehicleStartsWithZombiesTargeting` (not heard: nothing of it ran in a window).
 - Headlights and the lightbar light the world as well as the vehicle's model since 2026-12-25; nothing of it has run (next section).
 - An empty fuel pump may get its "out of gas" sign, and a pump powered by a generator fills; neither has run.
