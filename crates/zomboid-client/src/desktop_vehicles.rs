@@ -47,6 +47,10 @@ pub struct SeenChunks {
     revisions: HashMap<(i32, i32), u64>,
     /// The chunks whose new vehicles were handed over: a parked chunk comes back with the same list
     spawned: HashSet<(i32, i32)>,
+    /// Bullet.physicsShapeNameToIndex, once the library has its meshes
+    meshes: HashMap<String, i32>,
+    /// The levels' commands were made without them: make them all again
+    remesh: bool,
 }
 
 /// The vehicle the player sits in.
@@ -255,6 +259,12 @@ impl DesktopVehicles {
             });
             self.waiting.push((request, answer));
         }
+        if self.seen.meshes.is_empty() {
+            if let Some(names) = self.host.as_ref().and_then(|h| h.mesh_names.as_ref()) {
+                self.seen.meshes = names.clone();
+                self.seen.remesh = true;
+            }
+        }
         w.give_back(state, self.host.is_some().then_some(news));
     }
 }
@@ -313,8 +323,7 @@ impl WorldScene for crate::App {
         for c in &f.unloaded {
             seen.revisions.remove(c);
         }
-        // the shapes of the levels: no meshes are known to the library yet
-        let meshes = HashMap::new();
+        let remesh = std::mem::take(&mut seen.remesh);
         for c in &mut st.chunks {
             let at = (c.wx, c.wy);
             if !c.vehicles.is_empty() {
@@ -328,7 +337,7 @@ impl WorldScene for crate::App {
             if before.is_none() {
                 f.loaded.push(at);
             }
-            if before == Some(revision) {
+            if before == Some(revision) && !remesh {
                 continue;
             }
             let levels = (c.get_min_level(), c.get_max_level());
@@ -338,7 +347,7 @@ impl WorldScene for crate::App {
                     chunk: at,
                     levels,
                     level,
-                    command: update_physics_for_level(c, level, sprites, alias, &meshes),
+                    command: update_physics_for_level(c, level, sprites, alias, &seen.meshes),
                 });
             }
         }

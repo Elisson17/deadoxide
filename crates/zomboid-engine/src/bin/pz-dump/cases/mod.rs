@@ -117,6 +117,7 @@ cases! {
     outfits,
     overheadtext,
     path,
+    physicsmeshes,
     player,
     player_aim,
     player_climb,

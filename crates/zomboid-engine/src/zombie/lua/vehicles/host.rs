@@ -18,6 +18,7 @@ use super::world_simulation::WorldSimulation;
 use super::Cx;
 use crate::native::bullet_bridge::BulletBridge;
 use crate::zombie::core::math::pz_math;
+use crate::zombie::core::physics::physics_meshes::init_physics_meshes;
 use crate::zombie::inventory::item_container::ItemContainer;
 use crate::zombie::iso::lighting_lights::MovingLights;
 use crate::zombie::lua::client_boot::MenuSession;
@@ -86,6 +87,8 @@ pub struct VehicleHost {
     db: Option<SqlStore>,
     /// and to write
     store: VehicleStore,
+    /// Bullet.physicsShapeNameToIndex, once, for the scene to make the levels' commands again
+    pub mesh_names: Option<HashMap<String, i32>>,
     /// IsoCell.putInVehicle is done
     seated: bool,
     /// The ids already taken from the database, and the chunks already read
@@ -125,6 +128,7 @@ impl VehicleHost {
             shapes: HashMap::new(),
             changed: HashSet::new(),
             window: None,
+            mesh_names: None,
             db,
             store,
             seated: false,
@@ -310,7 +314,12 @@ impl VehicleHost {
         let made = bridge.and_then(|b| {
             let c = client(cx.s).map_err(|e| io::Error::other(format!("{e:?}")))?;
             let all = shared(&c).map_err(|e| io::Error::other(format!("{e:?}")))?;
-            WorldSimulation::create(cx, b, &all.scripts.vehicles, f.bounds, f.window)
+            let meshes = init_physics_meshes(&all.scripts, &all.scripts.vehicles);
+            meshes.errors.iter().for_each(|e| log(cx, e.clone()));
+            let made =
+                WorldSimulation::create(cx, b, &all.scripts.vehicles, &meshes, f.bounds, f.window);
+            self.mesh_names = Some(meshes.names);
+            made
         });
         match made {
             Ok(sim) => {

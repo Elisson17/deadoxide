@@ -9,6 +9,7 @@ use super::{BulletCall, Cx};
 use crate::native::bullet_bridge::BulletBridge;
 use crate::org::joml::quaternionf::Quaternionf;
 use crate::org::joml::vector3f::Vector3f;
+use crate::zombie::core::physics::physics_meshes::PhysicsMeshes;
 use crate::zombie::core::physics::transform::Transform;
 use crate::zombie::scripting::objects::vehicle_script::VehicleScript;
 
@@ -92,6 +93,7 @@ impl WorldSimulation {
         cx: &Cx,
         mut bridge: BulletBridge,
         scripts: &[VehicleScript],
+        meshes: &PhysicsMeshes,
         bounds: [i32; 4],
         chunks: [i32; 3],
     ) -> io::Result<Self> {
@@ -100,6 +102,14 @@ impl WorldSimulation {
         }
         let offset = [bounds[0] * 256, bounds[1] * 256];
         bridge.init_world(bounds, offset)?;
+        // Bullet.initPhysicsMeshes
+        bridge.clear_physics_meshes()?;
+        for (id, compound, points) in &meshes.shapes {
+            bridge.define_physics_mesh(*id, *compound, points)?;
+        }
+        for (script, shape, points) in &meshes.vehicles {
+            bridge.define_vehicle_physics_mesh(script, *shape, points)?;
+        }
         bridge.activate_chunk_map(0, chunks[0], chunks[1], chunks[2])?;
         let w = cx.world();
         w.offset.set([offset[0] as f32, offset[1] as f32]);
