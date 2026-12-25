@@ -10,13 +10,13 @@ use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
 use super::exposed_map_zones::lot_directories;
-use super::exposed_world::enum_arg;
 use super::exposed_methods::{
     bool_arg, float_arg, hash, int_arg, npe, ret, ret_bool, ret_float, ret_int, ret_str,
     string_arg, string_arg_nn, this, translator_get_text, type_error, ud, want_args, with_this,
 };
 use super::exposed_player::{has_trait, IsoPlayerObject};
 use super::exposed_ui::with_tm;
+use super::exposed_world::enum_arg;
 use super::exposer::{class_named, Fail, Imp, JavaStatics, Ret};
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
@@ -118,7 +118,8 @@ pub fn with_symbol_context<T>(
             .is_some_and(|p| has_trait(p, &["base:illiterate"])),
         _ => false,
     };
-    let translate = |key: &str| translator_get_text(s, key, &[]).unwrap_or_else(|_| key.to_string());
+    let translate =
+        |key: &str| translator_get_text(s, key, &[]).unwrap_or_else(|_| key.to_string());
     let symbol_texture = |id: &str| symbol_texture(s, id);
     with_tm(s, |tm| {
         f(&SymbolContext {
@@ -302,7 +303,12 @@ fn with_view<R>(
     cf: &FrameRef,
     f: impl FnOnce(&UIWorldMap, &mut SymbolsState, &mut WorldMapSymbol, &SymbolContext) -> R,
 ) -> Result<R, Fail> {
-    let (api, id) = with_this!(cf, SymbolObject, o, Ok::<_, Fail>((o.api.symbols.clone(), o.id)))?;
+    let (api, id) = with_this!(
+        cf,
+        SymbolObject,
+        o,
+        Ok::<_, Fail>((o.api.symbols.clone(), o.id))
+    )?;
     let ui = with_this!(cf, SymbolObject, o, o.api.ui.upgrade().ok_or_else(npe))?;
     let map = ui.map.borrow();
     with_symbol_context(s, &ui.style, |cx| {
@@ -364,7 +370,12 @@ fn map_item_method(name: &str) -> Option<Imp> {
         },
         "checkDefaultAnnotationsLoaded" => |_, _, cf, n| {
             want_args(n, true, 0)?;
-            let first = with_this!(cf, MapItemObject, m, !m.default_annotations_loaded.replace(true));
+            let first = with_this!(
+                cf,
+                MapItemObject,
+                m,
+                !m.default_annotations_loaded.replace(true)
+            );
             ret_bool(cf, first)
         },
         "clearDefaultAnnotations" => |_, _, cf, n| {
@@ -495,7 +506,9 @@ fn api_method(name: &str) -> Option<Imp> {
             let (scale, apply_zoom) = (float_arg(cf, 2)?, bool_arg(cf, 3)?);
             let ui = api_of(cf)?.ui.upgrade().ok_or_else(npe)?;
             let map = ui.map.borrow();
-            let layer = ui.style.get_text_style_layer_or_default(layer_id.as_deref());
+            let layer = ui
+                .style
+                .get_text_style_layer_or_default(layer_id.as_deref());
             let height = with_tm(s, |tm| font_height(tm, &layer))?;
             let mut scale = scale * layer.calculate_scale(height);
             if apply_zoom {
@@ -558,7 +571,9 @@ fn text_layout_size(s: &Rc<JavaStatics>, cf: &FrameRef, n: i32, height: bool) ->
     let text = string_arg_nn(cf, 1)?;
     let layer_id = string_arg(cf, 2)?;
     let ui = api_of(cf)?.ui.upgrade().ok_or_else(npe)?;
-    let layer = ui.style.get_text_style_layer_or_default(layer_id.as_deref());
+    let layer = ui
+        .style
+        .get_text_style_layer_or_default(layer_id.as_deref());
     let v = with_tm(s, |tm| {
         let mut layout = TextLayout::default();
         layout.set(&text, &layer, tm);
@@ -948,9 +963,17 @@ pub(super) fn draw_symbol(s: &Rc<JavaStatics>, cf: &FrameRef, n: i32) -> Ret {
     let (degrees, scale) = (double(cf, 6)?, double(cf, 7)?);
     let match_perspective = bool_arg(cf, 8)?;
     bool_arg(cf, 9)?;
-    let rgba = [double(cf, 10)?, double(cf, 11)?, double(cf, 12)?, double(cf, 13)?];
+    let rgba = [
+        double(cf, 10)?,
+        double(cf, 11)?,
+        double(cf, 12)?,
+        double(cf, 13)?,
+    ];
     let u = element_of(cf)?;
-    let ui = u.as_any().downcast_ref::<UIWorldMapObject>().ok_or_else(npe)?;
+    let ui = u
+        .as_any()
+        .downcast_ref::<UIWorldMapObject>()
+        .ok_or_else(npe)?;
     let abs = [get_absolute_x(&ui.element), get_absolute_y(&ui.element)];
     let runs = ui_world_map_draw::draw_symbol(
         &ui.map.borrow(),
@@ -975,9 +998,17 @@ pub(super) fn draw_text_sdf(s: &Rc<JavaStatics>, cf: &FrameRef, n: i32) -> Ret {
     let text: Vec<u16> = string_arg_nn(cf, 2)?.encode_utf16().collect();
     let at = [double(cf, 3)?, double(cf, 4)?];
     let scale = double(cf, 5)?;
-    let rgba = [double(cf, 6)?, double(cf, 7)?, double(cf, 8)?, double(cf, 9)?];
+    let rgba = [
+        double(cf, 6)?,
+        double(cf, 7)?,
+        double(cf, 8)?,
+        double(cf, 9)?,
+    ];
     let u = element_of(cf)?;
-    let ui = u.as_any().downcast_ref::<UIWorldMapObject>().ok_or_else(npe)?;
+    let ui = u
+        .as_any()
+        .downcast_ref::<UIWorldMapObject>()
+        .ok_or_else(npe)?;
     let (xs, ys) = {
         let e = ui.element.0.borrow();
         (e.x_scroll, e.y_scroll)
@@ -1003,9 +1034,17 @@ pub(super) fn draw_text_sdf_rotated(s: &Rc<JavaStatics>, cf: &FrameRef, n: i32) 
     let (degrees, scale) = (double(cf, 7)?, double(cf, 8)?);
     let match_perspective = bool_arg(cf, 9)?;
     bool_arg(cf, 10)?;
-    let rgba = [double(cf, 11)?, double(cf, 12)?, double(cf, 13)?, double(cf, 14)?];
+    let rgba = [
+        double(cf, 11)?,
+        double(cf, 12)?,
+        double(cf, 13)?,
+        double(cf, 14)?,
+    ];
     let u = element_of(cf)?;
-    let ui = u.as_any().downcast_ref::<UIWorldMapObject>().ok_or_else(npe)?;
+    let ui = u
+        .as_any()
+        .downcast_ref::<UIWorldMapObject>()
+        .ok_or_else(npe)?;
     let abs = [get_absolute_x(&ui.element), get_absolute_y(&ui.element)];
     let map = ui.map.borrow();
     let runs = with_tm(s, |tm| {

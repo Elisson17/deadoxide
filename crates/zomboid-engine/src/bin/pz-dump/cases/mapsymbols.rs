@@ -96,11 +96,7 @@ fn mapsymbols(root: &Path) -> Result<String, String> {
         width: 18.0,
         height: 18.0,
     };
-    symbols.add_texture(
-        "nothing",
-        NewSymbol::at(10005.0, 9003.0, [1.0; 4]),
-        none(),
-    );
+    symbols.add_texture("nothing", NewSymbol::at(10005.0, 9003.0, [1.0; 4]), none());
     symbols.add_texture(
         "nothing",
         NewSymbol::at(10900.0, 9500.0, [0.0, 0.0, 0.0, 1.0]),
@@ -125,7 +121,12 @@ fn mapsymbols(root: &Path) -> Result<String, String> {
                 ui.api_set_zoom(zoom);
                 ui.renderer.update_view(&b, 16.0, NOW_MS);
                 data.check_layout(&ui, &mut symbols, &cx);
-                let _ = writeln!(out, "VIEW {iso} {mini} {} ws={}", f(zoom), f(data.world_scale));
+                let _ = writeln!(
+                    out,
+                    "VIEW {iso} {mini} {} ws={}",
+                    f(zoom),
+                    f(data.world_scale)
+                );
                 for (i, symbol) in symbols.symbols.iter_mut().enumerate() {
                     let layout = data.get_layout(symbol.id()).clone();
                     let scale = ui_display_scale(symbol, data.scale_args(), &cx);

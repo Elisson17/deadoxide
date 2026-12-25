@@ -194,7 +194,11 @@ pub fn draw_text_sdf_rotated(
     let mut text_layout = TextLayout::default();
     text_layout.set(text, &layer, tm);
     let width = f64::from(text_layout.max_line_length);
-    let height = f64::from(text_layout.num_lines().wrapping_mul(font_height(tm, &layer)));
+    let height = f64::from(
+        text_layout
+            .num_lines()
+            .wrapping_mul(font_height(tm, &layer)),
+    );
     let Some(font) = tm.get_font_from_enum(ui_font) else {
         return baked(vbor);
     };

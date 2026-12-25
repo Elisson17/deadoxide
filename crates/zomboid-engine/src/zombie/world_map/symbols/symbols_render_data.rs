@@ -160,12 +160,7 @@ impl SymbolsRenderData {
     }
 
     /// zombie.worldMap.symbols.WorldMapBaseSymbol.getColor
-    fn color(
-        &self,
-        ui: &UIWorldMap,
-        drawer: &Drawer,
-        symbol: &WorldMapSymbol,
-    ) -> [f32; 4] {
+    fn color(&self, ui: &UIWorldMap, drawer: &Drawer, symbol: &WorldMapSymbol) -> [f32; 4] {
         let base = symbol.base();
         if base.user_defined && ui.renderer.get_boolean("DimUnsharedSymbols") {
             [0.25, 0.25, 0.25, 0.5]
@@ -302,12 +297,7 @@ impl SymbolsRenderData {
             threshold: get_sdf_threshold(symbol_cos, symbol_sin, text_scale.into()) as f32,
             shadow: 0.0,
             outline_thick: (1.0 - thick) / 2.0,
-            outline_color: [
-                1.0 - r,
-                1.0 - g,
-                1.0 - b,
-                if thick > 0.0 { a } else { 0.0 },
-            ],
+            outline_color: [1.0 - r, 1.0 - g, 1.0 - b, if thick > 0.0 { a } else { 0.0 }],
         };
         // the copy's layout already holds the width the original reads from `this.width`
         let text_layout = &layout.text_layout;

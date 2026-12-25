@@ -602,7 +602,12 @@ mod tests {
     fn only_the_users_symbols_are_saved_and_a_save_loads_back_the_same() {
         let mut s = WorldMapSymbols::default();
         s.add_text("a note", true, None, NewSymbol::at(10.0, 20.0, [1.0; 4]));
-        let i = s.add_text("annotation", true, Some("text-note"), NewSymbol::at(0.0, 0.0, [1.0; 4]));
+        let i = s.add_text(
+            "annotation",
+            true,
+            Some("text-note"),
+            NewSymbol::at(0.0, 0.0, [1.0; 4]),
+        );
         s.symbols[i].base_mut().user_defined = false;
         let mut w = ByteBufferWriter::new();
         s.save(&mut w);
