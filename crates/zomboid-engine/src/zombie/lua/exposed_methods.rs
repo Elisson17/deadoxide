@@ -152,6 +152,7 @@ pub struct State {
     pub generators: super::generator::Generators,
     /// IsoCell.processIsoObject, its washers and dryers
     pub machines: super::laundry::Machines,
+    pub fires: super::fire::Fires,
     /// The `getModData` tables of items that Lua holds
     pub item_mod_data: RefCell<
         Vec<(
@@ -1322,7 +1323,9 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::window_items::static_method(class, name) {
         return Some(f);
     }
-    if let Some(f) = super::building::static_method(class, name) {
+    if let Some(f) = super::building::static_method(class, name)
+        .or_else(|| super::fire::static_method(class, name))
+    {
         return Some(f);
     }
     if let Some(f) = super::moveables::static_method(class, name) {

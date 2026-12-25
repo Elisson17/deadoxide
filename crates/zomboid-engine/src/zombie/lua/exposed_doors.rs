@@ -1707,10 +1707,14 @@ fn along((x, y, z): At, north: bool, step: i32) -> At {
 pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     match class {
         "zombie.iso.IsoGridSquare" => {
-            square_method(name).or_else(|| super::world_click::square_method(name))
+            square_method(name)
+                .or_else(|| super::world_click::square_method(name))
+                .or_else(|| super::fire::square_method(name))
         }
         "zombie.characters.IsoPlayer" => {
-            player_method(name).or_else(|| super::world_click::player_method(name))
+            player_method(name)
+                .or_else(|| super::world_click::player_method(name))
+                .or_else(|| super::fire::player_method(name))
         }
         ROOM => room_method(name),
         PATH => path_method(name),

@@ -97,7 +97,7 @@ fn other_sprites(o: &mut IsoObject) -> Vec<&mut SpriteRef> {
 }
 
 impl PlacedObject {
-    fn new(object: &IsoObject, sprites: &IsoSpriteManager) -> PlacedObject {
+    pub(super) fn new(object: &IsoObject, sprites: &IsoSpriteManager) -> PlacedObject {
         let name = |r: Option<SpriteRef>| {
             let s = sprites.sprite(r?);
             s.name.clone().or_else(|| s.texture_name.clone())

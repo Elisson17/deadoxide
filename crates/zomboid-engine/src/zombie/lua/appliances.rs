@@ -8,7 +8,7 @@
 //! it), and IsoCell's question whether a food can leave (`finishupdate`) is asked when its temperature is, every
 //! 10 ticks of `temperatureTimeAccum`, not each frame.
 //!
-//! NOT PORTED: the fires a burnt food and metal in a microwave start (IsoFireManager.StartFire), the cooking sounds
+//! NOT PORTED: the cooking sounds
 //! (ItemSoundManager), the light of a stove that is on, `isTainted` (no save holds it), eggs that hatch, IsoCompost,
 //! `customTemperature`, the item heat of fluids (InventoryItem.update).
 use std::cell::{Cell, RefCell};
@@ -139,13 +139,13 @@ pub(super) fn does_power_grid_exist(s: &Js) -> Result<bool, Fail> {
 }
 
 /// RandInterface.AdjustForFramerate off a server: `(int)(chance * (getLockFPS() / 30.0F))`
-fn adjust_for_framerate(s: &Js, chance: i32) -> i32 {
+pub(super) fn adjust_for_framerate(s: &Js, chance: i32) -> i32 {
     let fps = s.state.performance_settings.borrow().lock_fps;
     (chance as f32 * (fps as f32 / 30.0f32)) as i32
 }
 
 /// `Rand.Next(int)`
-fn rand_next(s: &Js, n: i32) -> Result<i32, Fail> {
+pub(super) fn rand_next(s: &Js, n: i32) -> Result<i32, Fail> {
     let client = super::new_game_player::client(s)?;
     let v = client.rand_standard.borrow_mut().next(n);
     Ok(v)
@@ -478,7 +478,12 @@ fn current_temperature(v: &Stove) -> f32 {
 }
 
 /// zombie.iso.objects.IsoStove.update
-fn update_stove(s: &Js, v: &Stove, multiplier: f32) -> Result<(), Fail> {
+fn update_stove(
+    s: &Js,
+    t: &mut KahluaThread,
+    v: &Stove,
+    multiplier: f32,
+) -> Result<(), Fail> {
     let o = &v.object;
     let state = || stove_state(s, o);
     // an object taken off its square is not updated
@@ -502,7 +507,7 @@ fn update_stove(s: &Js, v: &Stove, multiplier: f32) -> Result<(), Fail> {
         let mut now = state()?;
         now.broken = true;
         set_stove_state(s, o, now)?;
-        told(s, "IsoFireManager.StartFire of metal in a microwave");
+        super::fire::start_fire(s, t, o.at, true, 10_000, 0)?;
     }
     let now = state()?;
     let max = now.max_temperature;
@@ -1209,7 +1214,7 @@ fn cook(
                     Ok(saved.or(o.name.as_deref()) == Some("Campfire"))
                 })?;
             if !campfire {
-                told(s, "IsoFireManager.StartFire of a burnt food");
+                super::fire::start_fire(s, t, parent.at, true, 500_000, 0)?;
                 food_mut(item, |f| f.is_cookable = false)?;
             }
         }
@@ -1371,17 +1376,20 @@ pub(super) fn chunk_loaded(state: &super::exposed_methods::State, (wx, wy): (i32
     });
     super::generator::chunk_gone(state, (wx, wy));
     super::laundry::chunk_gone(state, (wx, wy));
+    super::fire::chunk_gone(state, (wx, wy));
     a.new_chunks.borrow_mut().push((wx, wy));
 }
 
 /// zombie.iso.objects.IsoStove.addToWorld of the chunk's stoves that are on. The others start with the first use: their
 /// addToWorld only makes the first maximum temperature (`stove_state`).
 fn add_to_world(s: &Js, (wx, wy): (i32, i32)) -> Result<(), Fail> {
-    let (found, generators, machines) = super::exposed_player::with_tables(s, |g, _| {
+    let (found, generators, machines, fires, heaters) = super::exposed_player::with_tables(s, |g, _| {
         use crate::zombie::iso::iso_grid_square::GetSquare;
         let mut found: Vec<(At, usize)> = Vec::new();
         let mut generators: Vec<(At, usize)> = Vec::new();
         let mut machines: Vec<(At, usize)> = Vec::new();
+        let mut fires: Vec<At> = Vec::new();
+        let mut heaters: Vec<At> = Vec::new();
         for z in -32..32 {
             for (x, y) in (0..64).map(|i| (wx * 8 + i % 8, wy * 8 + i / 8)) {
                 let Some(q) = g.get_grid_square(x, y, z) else {
@@ -1398,6 +1406,15 @@ fn add_to_world(s: &Js, (wx, wy): (i32, i32)) -> Result<(), Fail> {
                     ) {
                         found.push(((x, y, z), i));
                     }
+                    if matches!(
+                        o.kind,
+                        ObjectKind::IsoFireplace | ObjectKind::IsoBarbecue { .. }
+                    ) {
+                        heaters.push((x, y, z));
+                    }
+                    if matches!(o.kind, ObjectKind::IsoFire) {
+                        fires.push((x, y, z));
+                    }
                     if matches!(o.kind, ObjectKind::IsoGenerator) {
                         generators.push(((x, y, z), i));
                     }
@@ -1412,7 +1429,7 @@ fn add_to_world(s: &Js, (wx, wy): (i32, i32)) -> Result<(), Fail> {
                 }
             }
         }
-        Ok((found, generators, machines))
+        Ok((found, generators, machines, fires, heaters))
     })?;
     for (at, index) in found {
         let Object::Userdata(u) = object_at(s, at, Some(index))? else {
@@ -1425,6 +1442,7 @@ fn add_to_world(s: &Js, (wx, wy): (i32, i32)) -> Result<(), Fail> {
             set_activated(s, &v, true)?;
         }
     }
+    super::fire::chunk_loaded(s, &fires, &heaters)?;
     super::laundry::add_to_world(s, &machines)?;
     super::generator::chunk_loaded(s, (wx, wy), &generators)
 }
@@ -1507,12 +1525,20 @@ impl MenuSession {
         }
         let stoves = a.stoves.borrow().clone();
         for v in stoves {
-            if update_stove(&s, &v, multiplier).is_err() {
+            if update_stove(&s, t, &v, multiplier).is_err() {
                 // off its square, or the square is gone
                 a.stoves.borrow_mut().retain(|o| !Rc::ptr_eq(o, &v));
             }
         }
         note("IsoGenerator.update", super::generator::update_all(&s, t));
+        note("IsoFireManager.Update", super::fire::update_all(&s, t));
+        note("IsoFireplace.update", super::fire::update_heaters(&s));
+        if let Some(p) = &player {
+            note(
+                "IsoGameCharacter.FireCheck",
+                super::fire::update_player(&s, t, p),
+            );
+        }
         note(
             "ClothingWasherLogic.update",
             super::laundry::update_all(&s, t),

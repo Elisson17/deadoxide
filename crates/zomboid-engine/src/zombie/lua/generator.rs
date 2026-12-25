@@ -2,14 +2,13 @@
 //! it gives electricity to (each chunk keeps the places of the generators that reach it, IsoChunk.addGeneratorPos) and
 //! what Lua asks and changes.
 //!
-//! NOT PORTED: the fire and the explosion of a worn generator (it stops with condition 0 as in the original, without
-//! the fire), IsoStackedWasherDryer, IsoCarBatteryCharger and fuel pumps as consumers. The animals' share of the noise.
+//! NOT PORTED: IsoStackedWasherDryer, IsoCarBatteryCharger and fuel pumps as consumers. The animals' share of the noise.
 //! `itemsPowered` is a HashMap in the original: here the first of two names that begin alike is the oldest.
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use super::appliances::{told, world_age_hours};
+use super::appliances::world_age_hours;
 use super::exposed_doors::{
     change_at, map_object, object_at, on, receiver, request, room_index, with_room, WorldRequest,
 };
@@ -699,7 +698,15 @@ fn an_hour(s: &Js, t: &mut KahluaThread, g: &Generator, hour: i32) -> Result<(),
     if now.condition <= 20 {
         let fire = next(10) == 0;
         if fire || next(20) == 0 {
-            told(s, "the fire or the explosion of a worn generator");
+            if fire {
+                super::fire::start_fire(s, t, o.at, true, 1000, 0)?;
+            } else {
+                super::fire::explode(s, t, o.at, 100_000)?;
+            }
+            // the burning of the square may have taken the generator away
+            if state(s, o).is_err() {
+                return Ok(());
+            }
             now.condition = 0;
             set_state(s, o, now)?;
             set_activated(s, t, g, false)?;
