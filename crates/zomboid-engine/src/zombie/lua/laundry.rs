@@ -1,19 +1,18 @@
 //! zombie.iso.objects.IsoClothingWasher, IsoClothingDryer and IsoCombinationWasherDryer (ClothingWasherLogic and
 //! ClothingDryerLogic) in the menu session: what Lua switches, and what a machine that runs does to what is in it.
 //!
-//! NOT PORTED: the parameter `ClothingWasherLoaded` of the running sound, the blood of a bag that is washed, a mode's
-//! change of the container's button before the next look, and isItemAllowedInContainer / isRemoveItemAllowed...
-//! (the loot window asks them of the object).
+//! NOT PORTED: a mode's change of the container's button before the next look.
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use super::appliances::{told, world_age_hours};
+use super::appliances::world_age_hours;
 use super::container_items::with_script_and_all;
 use super::exposed_doors::{change_at, map_object, on, receiver, request, WorldRequest};
 use super::exposed_inventory_item::{blood_parts, part_sum, write_item};
 use super::exposed_methods::{npe, want_args, State};
 use super::exposed_player::MapObjectObject;
 use super::exposer::{Fail, Imp, JavaStatics};
+use super::item_garment::set_part_byte;
 use super::item_place::{item_of, read_item, values_of};
 use super::world_object::{call, use_fluid, water_amount};
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::LuaValue;
@@ -244,6 +243,7 @@ fn update_sound(s: &Js, m: &Machine, dryer: bool, c: &Value) -> Result<(), Fail>
     };
     let activated = saved(s, &m.object)?.activated();
     let (x, y, z) = m.object.at;
+    let loaded = activated && !dryer && has_noisy_items(s, c)?;
     if let Some(audio) = s.state.audio.borrow().clone() {
         let mut a = audio.system.borrow_mut();
         if activated && m.sound.get() == -1 {
@@ -252,6 +252,10 @@ fn update_sound(s: &Js, m: &Machine, dryer: bool, c: &Value) -> Result<(), Fail>
             a.set_emitter_owner(id, &m.emitter);
             let (e, core) = a.emitter(id);
             m.sound.set(e.play_sound(core, running));
+            if !dryer {
+                let v = if loaded { 1.0 } else { 0.0 };
+                e.set_parameter_value_by_name(core, m.sound.get(), "ClothingWasherLoaded", v);
+            }
         } else if !activated && m.sound.get() != -1 {
             if let Some(id) = m.emitter.get() {
                 let (e, core) = a.emitter(id);
@@ -272,6 +276,24 @@ fn update_sound(s: &Js, m: &Machine, dryer: bool, c: &Value) -> Result<(), Fail>
         s.state.vehicles.add_world_sound([x, y, z], radius, 10);
     }
     Ok(())
+}
+
+/// IsoObject.isItemAllowedInContainer and isRemoveItemAllowedFromContainer of ClothingWasherLogic and
+/// ClothingDryerLogic (the combination asks the logic in use). `remove`: the second one, `empty` the container's.
+pub(super) fn allows(
+    s: &Js,
+    o: &MapObjectObject,
+    c: &Value,
+    remove: Option<bool>,
+) -> Result<bool, Fail> {
+    let v = saved(s, o)?;
+    let own = container(s, o, v.dryer)?.is_some_and(|own| Rc::ptr_eq(&own, c));
+    Ok(match remove {
+        None => own && !v.activated(),
+        // the washer's asks the container first, the dryer's only when it holds something
+        Some(empty) if !v.dryer => own && (empty || !v.activated()),
+        Some(empty) => !(!empty && v.activated()) && own,
+    })
 }
 
 /// `update` of the logic in use
@@ -442,19 +464,34 @@ fn wash(s: &Js, t: &mut KahluaThread, c: &Value, item: &Value, minutes: i32) -> 
             }
         });
     }
-    let Some(after) = after else {
+    if let Some(after) = after {
+        let progress = read_item(item, |i| Ok(number_of(i, "CleaningProgress")))?;
+        match progress {
+            None => write_item(&at, |i| {
+                set_number(i, "CleaningProgress", f64::from(minutes) * 3.0)
+            })?,
+            // the replaced item is not looked at again
+            Some(p) if p >= 100.0 => return replace(s, t, c, item, &after),
+            Some(p) => write_item(&at, |i| {
+                set_number(i, "CleaningProgress", p + f64::from(minutes * 2))
+            })?,
+        }
+    }
+    let Some(parts) = parts else {
         return Ok(());
     };
-    let progress = read_item(item, |i| Ok(number_of(i, "CleaningProgress")))?;
-    match progress {
-        None => write_item(&at, |i| {
-            set_number(i, "CleaningProgress", f64::from(minutes) * 3.0)
-        }),
-        Some(p) if p >= 100.0 => replace(s, t, c, item, &after),
-        Some(p) => write_item(&at, |i| {
-            set_number(i, "CleaningProgress", p + f64::from(minutes * 2))
-        }),
-    }
+    write_item(&at, |i| {
+        if let (ItemKind::Container(_), Some(v)) = (&i.kind, &mut i.visual) {
+            // InventoryContainer.getBloodLevel: the sum of the covered parts
+            let level = part_sum(&v.blood, &parts, 1.0);
+            if level > 0.0 {
+                // setBloodLevel: every covered part takes that one value, clamped
+                for &part in &parts {
+                    set_part_byte(&mut v.blood, part, level - (minutes * 2) as f32 / 100.0);
+                }
+            }
+        }
+    })
 }
 
 /// IsoCombinationWasherDryer.setModeWasher / setModeDryer: the other logic is switched off
@@ -520,7 +557,6 @@ pub(super) fn update_all(s: &Js, t: &mut KahluaThread) -> Result<(), Fail> {
             first = first.and(Err(e));
         }
     }
-    told(s, "the loot window's rules of a running washer or dryer");
     first
 }
 

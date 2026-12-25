@@ -450,9 +450,15 @@ pub(super) fn function_object(s: &Rc<JavaStatics>, name: &str) -> Result<Option<
     Ok(None)
 }
 
+fn is_machine(class: &str) -> bool {
+    matches!(
+        class.rsplit('.').next().unwrap_or_default(),
+        "IsoClothingWasher" | "IsoClothingDryer" | "IsoCombinationWasherDryer"
+    )
+}
+
 /// zombie.inventory.ItemContainer.isItemAllowed. `onlyAcceptCategory` and `acceptItemFunction` are the containing bag's
-/// script's (Item.InstanceItem sets them; nothing sets another container's). A washer or dryer
-/// (`isItemAllowedInContainer`) is taken not to be running: PLACEHOLDER.
+/// script's (Item.InstanceItem sets them; nothing sets another container's).
 fn is_item_allowed(
     s: &Rc<JavaStatics>,
     t: &mut KahluaThread,
@@ -505,6 +511,11 @@ fn is_item_allowed(
         }
     }
     let is_clothing = matches!(item_type, ItemType::Clothing | ItemType::AlarmClockClothing);
+    if let Some(p) = &parent {
+        if is_machine(parent_class) {
+            return super::laundry::allows(s, p, c, None);
+        }
+    }
     match parent_class.rsplit('.').next().unwrap_or_default() {
         "IsoFeedingTrough" => {
             let feed = with_script(s, item, |_, script| {
@@ -1021,10 +1032,17 @@ pub(super) fn method(name: &str) -> Option<Imp> {
             ret_bool(cf, b)
         },
         // ItemContainer.isRemoveItemAllowed: `parent.isRemoveItemAllowedFromContainer`, true but for a running washer or
-        // dryer. PLACEHOLDER: none is running
-        "isRemoveItemAllowed" => |_, _, cf, n| {
+        // dryer
+        "isRemoveItemAllowed" => |s, _, cf, n| {
             want_args(n, true, 1)?;
-            let b = item_or_nil(cf, 1)?.is_some();
+            let mut b = item_or_nil(cf, 1)?.is_some();
+            if b {
+                let c = receiver(cf)?;
+                if let Some(p) = parent_object(&c).filter(|p| is_machine(p.class().name)) {
+                    let empty = super::item_place::values_of(&c)?.is_empty();
+                    b = super::laundry::allows(s, &p, &c, Some(empty))?;
+                }
+            }
             ret_bool(cf, b)
         },
         // ItemContainer.isInside(InventoryItem): the container is the item's, or lies in it further out
