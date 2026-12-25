@@ -19,6 +19,7 @@ use super::Cx;
 use crate::native::bullet_bridge::BulletBridge;
 use crate::zombie::core::math::pz_math;
 use crate::zombie::inventory::item_container::ItemContainer;
+use crate::zombie::iso::lighting_lights::MovingLights;
 use crate::zombie::lua::client_boot::MenuSession;
 use crate::zombie::lua::exposer::Fail;
 use crate::zombie::lua::floor_items::with_factory;
@@ -236,6 +237,22 @@ impl VehicleHost {
             log(cx, format!("the vehicles' models: {e:?}"));
             Vec::new()
         })
+    }
+
+    /// The light the vehicles throw on the world.
+    pub fn lights(&self, m: &mut MenuSession) -> MovingLights {
+        let s = Rc::clone(&m.lm.statics);
+        let cx = &Cx {
+            s: &s,
+            t: &mut m.lm.thread,
+        };
+        let mut out = MovingLights::default();
+        for v in s.state.vehicles.vehicles.borrow().iter() {
+            if let Err(e) = v.world_lights(cx, &mut out) {
+                log(cx, format!("the lights of a vehicle: {e:?}"));
+            }
+        }
+        out
     }
 
     /// The vehicles as those on foot, the doors and the paths meet them.

@@ -1,6 +1,6 @@
 //! zombie.vehicles.BaseVehicle.update and what it reaches: position from the physics, crashes, the objects a vehicle
-//! drives through, impulses. NOT PORTED: the animals, the heavy items a trailer drops, the crops, the lightbar's
-//! light sources, `surroundVehicle`, the ambience sounds.
+//! drives through, impulses. NOT PORTED: the animals, the heavy items a trailer drops, the crops,
+//! `surroundVehicle`, the ambience sounds.
 use std::rc::Rc;
 
 use super::engine::EngineState;
@@ -84,6 +84,7 @@ impl VehicleObject {
         self.sounds.hitting_plant.set(false);
         self.breaking_objects(cx);
         self.update_scrape_past_plant_sound(cx);
+        self.update_world_lights(cx)?;
         for seat in 0..self.get_max_passengers() {
             let passenger = self.passenger(seat);
             if let Some((chr, offset)) = passenger.and_then(|p| Some((p.character?, p.offset))) {
