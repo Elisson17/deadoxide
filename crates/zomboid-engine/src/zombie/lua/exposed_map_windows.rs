@@ -7,16 +7,22 @@ use std::rc::{Rc, Weak};
 
 use super::exposed_methods::{
     bool_arg, float_arg, hash, int_arg, npe, ret, ret_bool, ret_int, ret_str, string_arg_nn, this,
-    type_error, ud, want_args, with_this,
+    translator_get_text, type_error, ud, want_args, with_this,
 };
-use super::exposed_ui::draw_texture_scaled_col;
+use super::exposed_map_symbols::with_symbol_context;
+use super::exposed_ui::{draw_texture_scaled_col, gl_quad, with_tm};
 use super::exposer::{class_named, Fail, Imp, JavaStatics, Ret};
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, Userdata};
-use crate::zombie::core::opengl::vbo_renderer::{Mode, Run, RunTexture, RunVertex};
+use crate::zombie::core::opengl::vbo_renderer::{Mode, Run, RunTexture, RunVertex, VBORenderer};
 use crate::zombie::core::textures::texture::TextureRef;
+use crate::zombie::ui::ui_element::{get_absolute_x, get_absolute_y};
+use crate::zombie::ui::ui_font::UIFont;
 use crate::zombie::world_map::map_features::{MapContent, MapTexture};
+use crate::zombie::world_map::streets::street_render_data::StreetRenderData;
+use crate::zombie::world_map::streets::world_map_street::StreetEnv;
 use crate::zombie::world_map::ui_world_map::{UIWorldMap, UIWorldMapObject};
+use crate::zombie::world_map::ui_world_map_draw::draw_text_sdf;
 use crate::zombie::world_map::world_map_renderer::Drawer;
 use crate::zombie::world_map::world_map_settings::WorldMapSettings;
 
@@ -343,13 +349,13 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
 }
 
 /// zombie.worldMap.WorldMapRenderer.Drawer.renderInternal in the original's order, up to the world bounds. The debug
-/// overlays, the player's 3D model (`renderPlayers`, zoom 20 and up) and the streets and symbols are not drawn here.
+/// overlays and the player's 3D model (`renderPlayers`, zoom 20 and up) are not drawn here.
 pub(super) fn draw_content(
     s: &Rc<JavaStatics>,
     m: &UIWorldMapObject,
     map: &UIWorldMap,
     drawer: &mut Drawer,
-) {
+) -> Result<(), Fail> {
     let r = &map.renderer;
     let bounds = &map.bounds;
     // WorldMapVisited.getInstance: the game makes it on its first frame
@@ -369,6 +375,26 @@ pub(super) fn draw_content(
         })
     };
     let layers = m.style.layers.borrow().clone();
+    // WorldMapRenderer.Drawer.init: symbolsRenderData.renderMain, then streetRenderData.init
+    with_symbol_context(s, &m.style, |cx| m.symbols.borrow_mut().init(map, cx))?;
+    let mut streets = StreetRenderData::default();
+    let translate =
+        |key: &str| translator_get_text(s, key, &[]).unwrap_or_else(|_| key.to_owned());
+    with_tm(s, |tm| {
+        let env = StreetEnv {
+            ui: map,
+            style: &m.style,
+            text_manager: tm,
+            translate: &translate,
+        };
+        streets.init(&env, &mut m.streets.borrow_mut(), &s.state.map_files.borrow());
+    })?;
+    // the VBORenderer's runs of one of the two symbol passes
+    let symbols = |drawer: &mut Drawer, vbo: &mut VBORenderer, user: bool| {
+        with_symbol_context(s, &m.style, |cx| {
+            m.symbols.borrow().render(map, drawer, cx, vbo, user);
+        })
+    };
     let mut images = s.state.world_map_images.borrow_mut();
     images.check_loading_queue();
     images.start_frame();
@@ -387,6 +413,11 @@ pub(super) fn draw_content(
         drawer.render_content(r, bounds, &mut content);
     }
     images.end_frame();
+    let mut vbo = std::mem::take(&mut drawer.vbo);
+    streets.render(map, &mut vbo);
+    symbols(drawer, &mut vbo, false)?;
+    drawer.vbo = vbo;
+    drawer.flush_runs(r);
     if let Some(v) = &visited {
         drawer.render_visited(r, bounds, &mut v.0.borrow_mut());
     }
@@ -396,6 +427,49 @@ pub(super) fn draw_content(
     if r.get_boolean("WorldBounds") {
         drawer.render_world_bounds(r, bounds);
     }
+    let mut vbo = std::mem::take(&mut drawer.vbo);
+    symbols(drawer, &mut vbo, true)?;
+    drawer.vbo = vbo;
+    drawer.flush_runs(r);
+    Ok(())
+}
+
+/// zombie.worldMap.UIWorldMap.renderStreetLabel: its box is at the map's own pixels (no absolute offset), the text at
+/// the element's place, as in the original
+pub(super) fn draw_street_label(
+    s: &Rc<JavaStatics>,
+    m: &UIWorldMapObject,
+    map: &UIWorldMap,
+) -> Result<(), Fail> {
+    if !map.renderer.get_boolean("LargeStreetLabel") {
+        return Ok(());
+    }
+    let translate =
+        |key: &str| translator_get_text(s, key, &[]).unwrap_or_else(|_| key.to_owned());
+    let e = &m.element;
+    let (xs, ys) = {
+        let e = e.0.borrow();
+        (e.x_scroll, e.y_scroll)
+    };
+    let origin = [get_absolute_x(e) + xs, get_absolute_y(e) + ys];
+    let drawn = with_tm(s, |tm| {
+        let label = m.streets.borrow().street_label(map, tm, &translate)?;
+        let text: Vec<u16> = label.text.encode_utf16().collect();
+        let at = [f64::from(label.x), f64::from(label.y)];
+        let font = Some(UIFont::SdfBold);
+        let runs = draw_text_sdf(tm, font, &text, origin, at, 1.0, [1.0; 4]);
+        Some((label.quads, runs))
+    })?;
+    if let Some((quads, runs)) = drawn {
+        let mut sprites = s.state.sprite_renderer.borrow_mut();
+        let sr = sprites.populating.get_active_state();
+        for [[x1, y1], [x2, y2], [x3, y3], [x4, y4]] in quads {
+            let xy = gl_quad([x1, y1, x2, y2, x3, y3, x4, y4]);
+            sr.render_poly(xy, 0.196_078_43, 0.509_803_95, 0.964_705_9, 1.0);
+        }
+        sr.draw_generic(runs);
+    }
+    Ok(())
 }
 
 /// A textured quad that is no upright rectangle, as a run in window pixels

@@ -6,3 +6,12 @@ zombie.worldMap.WorldMapRenderer$WorldMapBooleanOption
 zombie.ui.Clock
 zombie.scripting.objects.Brochure
 zombie.scripting.objects.Flier
+# the street names and the symbols on the map
+zombie.worldMap.streets.WorldMapStreetsV1
+zombie.worldMap.streets.WorldMapStreetV1
+zombie.worldMap.symbols.WorldMapSymbolsV1
+zombie.worldMap.symbols.WorldMapSymbolsV1$WorldMapTextSymbolV1
+zombie.worldMap.symbols.WorldMapSymbolsV1$WorldMapTextureSymbolV1
+zombie.worldMap.symbols.WorldMapSymbolsV2
+zombie.worldMap.symbols.WorldMapSymbolsV2$WorldMapTextSymbolV2
+zombie.worldMap.symbols.WorldMapSymbolsV2$WorldMapTextureSymbolV2

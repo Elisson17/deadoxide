@@ -2188,7 +2188,7 @@ pub(super) fn render_element(
 
 /// A GL quad (drawn whatever its winding) as the UI's TextureDraw corners: an axis-aligned one as its rectangle from
 /// the top left (the UI renderers draw a rectangle only that way round), any other as it is.
-fn gl_quad(q: [f32; 8]) -> [f32; 8] {
+pub(super) fn gl_quad(q: [f32; 8]) -> [f32; 8] {
     let [x0, y0, x1, y1, x2, y2, x3, y3] = q;
     let rect = (x0 == x3 && x1 == x2 && y0 == y1 && y2 == y3)
         || (x0 == x1 && x2 == x3 && y0 == y3 && y1 == y2);
@@ -2251,7 +2251,7 @@ fn world_map_render(
     map.renderer.update_view(&bounds, ms, now);
     let mut drawer = Drawer::default();
     drawer.init(&map.renderer, &bounds, color);
-    super::exposed_map_windows::draw_content(s, m, &map, &mut drawer);
+    super::exposed_map_windows::draw_content(s, m, &map, &mut drawer)?;
     drop(map);
     {
         let (ox, oy) = (abs_x as f32, abs_y as f32);
@@ -2359,6 +2359,7 @@ fn world_map_render(
         let at = [ue::get_absolute_x(e), ue::get_absolute_y(e)];
         super::exposed_map_windows::draw_markers(s, m, &map, at);
         super::exposed_map_windows::draw_players(s, u, &map)?;
+        super::exposed_map_windows::draw_street_label(s, m, &map)?;
     }
     if do_stencil {
         clear_stencil_rect(s);

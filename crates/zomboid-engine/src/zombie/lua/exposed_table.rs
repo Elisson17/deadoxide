@@ -80,7 +80,7 @@ use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 452] = [
+pub static JAVA_CLASSES: [JavaClass; 460] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -535,10 +535,18 @@ pub static JAVA_CLASSES: [JavaClass; 452] = [
     JavaClass { name: "zombie.scripting.objects.EvolvedRecipe", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.scripting.objects.ItemRecipe", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.inventory.RecipeManager", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.worldMap.streets.WorldMapStreetsV1", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.worldMap.streets.WorldMapStreetV1", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.worldMap.symbols.WorldMapSymbolsV1", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.worldMap.symbols.WorldMapSymbolsV1$WorldMapTextSymbolV1", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.worldMap.symbols.WorldMapSymbolsV1$WorldMapTextureSymbolV1", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.worldMap.symbols.WorldMapSymbolsV2", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.worldMap.symbols.WorldMapSymbolsV2$WorldMapTextSymbolV2", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.worldMap.symbols.WorldMapSymbolsV2$WorldMapTextureSymbolV2", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 411] = [
+pub static CLASSES: [Exposed; 419] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -3415,6 +3423,62 @@ pub static CLASSES: [Exposed; 411] = [
         has_metatable: true,
         statics: &[("class", S::Class), ("getNumberOfTimesRecipeCanBeDone", S::Method(1)), ("validateRecipeContainsSourceItem", S::Method(1)), ("LoadedAfterLua", S::Method(1)), ("getAvailableItemsNeeded", S::Method(1)), ("IsRecipeValid", S::Method(1)), ("validateHasHeat", S::Method(1)), ("getAllEvolvedRecipes", S::Method(1)), ("ScriptsLoaded", S::Method(1)), ("getKnownRecipesNumber", S::Method(1)), ("printDebugRecipeValid", S::Method(1)), ("getAvailableItemsAll", S::Method(1)), ("getSourceItemsAll", S::Method(1)), ("getSourceItemsNeeded", S::Method(1)), ("DoesWipeUseDelta", S::Method(1)), ("isAllItemsUsableRotten", S::Method(1)), ("PerformMakeItem", S::Method(1)), ("HasAllRequiredItems", S::Method(1)), ("getEvolvedRecipe", S::Method(1)), ("getDismantleRecipeFor", S::Method(1)), ("DoesUseItemUp", S::Method(1)), ("GetMovableRecipeTool", S::Method(1)), ("IsItemDestroyed", S::Method(1)), ("hasHeat", S::Method(1)), ("UseAmount", S::Method(1)), ("getUniqueRecipeItems", S::Method(1)), ("new", S::Method(1))],
         methods: &[("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 452,
+        global: Some("WorldMapStreetsV1"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("setExposed", S::Method(1)), ("new", S::Method(1))],
+        methods: &[("getMouseOverStreetWorldX", 1), ("getMouseOverStreetWorldY", 1), ("canPickStreet", 1), ("clearStreetData", 1), ("setMouseOverStreet", 1), ("getStreetDataByIndex", 1), ("getStreetDataCount", 1), ("addStreetData", 1), ("getEditorAPI", 1), ("getMouseOverStreet", 1), ("pickStreet", 1), ("getStreetDataByRelativeFileName", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 453,
+        global: Some("WorldMapStreetV1"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("getTranslatedText", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 454,
+        global: Some("WorldMapSymbolsV1"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("setExposed", S::Method(1)), ("new", S::Method(1)), ("WorldMapTextSymbolV1", S::Nested("zombie.worldMap.symbols.WorldMapSymbolsV1$WorldMapTextSymbolV1")), ("WorldMapTextureSymbolV1", S::Nested("zombie.worldMap.symbols.WorldMapSymbolsV1$WorldMapTextureSymbolV1"))],
+        methods: &[("clear", 1), ("getSymbolByIndex", 1), ("getSymbolCount", 1), ("removeSymbolByIndex", 1), ("addUntranslatedText", 1), ("addTranslatedText", 1), ("hitTest", 1), ("addTexture", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 455,
+        global: Some("WorldMapTextSymbolV1"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("isText", 1), ("setScale", 1), ("isVisible", 1), ("getAlpha", 1), ("getTranslatedText", 1), ("getUntranslatedText", 1), ("setUntranslatedText", 1), ("getBlue", 1), ("getRed", 1), ("getGreen", 1), ("getDisplayY", 1), ("setTranslatedText", 1), ("getDisplayX", 1), ("setCollide", 1), ("isTexture", 1), ("setVisible", 1), ("getWorldY", 1), ("getWorldX", 1), ("setRGBA", 1), ("getDisplayHeight", 1), ("getDisplayWidth", 1), ("setPosition", 1), ("setAnchor", 1), ("release", 1), ("isFree", 1), ("getPoolReference", 1), ("setFree", 1), ("setPool", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1), ("onReleased", 1)],
+    },
+    Exposed {
+        class: 456,
+        global: Some("WorldMapTextureSymbolV1"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("isText", 1), ("setScale", 1), ("isVisible", 1), ("getAlpha", 1), ("getBlue", 1), ("getRed", 1), ("getGreen", 1), ("getDisplayY", 1), ("getDisplayX", 1), ("getSymbolID", 1), ("setCollide", 1), ("isTexture", 1), ("setVisible", 1), ("getWorldY", 1), ("getWorldX", 1), ("setRGBA", 1), ("getDisplayHeight", 1), ("getDisplayWidth", 1), ("setPosition", 1), ("setAnchor", 1), ("release", 1), ("isFree", 1), ("getPoolReference", 1), ("setFree", 1), ("setPool", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1), ("onReleased", 1)],
+    },
+    Exposed {
+        class: 457,
+        global: Some("WorldMapSymbolsV2"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("setExposed", S::Method(1)), ("new", S::Method(1)), ("WorldMapTextSymbolV2", S::Nested("zombie.worldMap.symbols.WorldMapSymbolsV2$WorldMapTextSymbolV2")), ("WorldMapTextureSymbolV2", S::Nested("zombie.worldMap.symbols.WorldMapSymbolsV2$WorldMapTextureSymbolV2"))],
+        methods: &[("clear", 1), ("getSymbolByIndex", 1), ("getSymbolCount", 1), ("getDefaultTextLayerID", 1), ("getDisplayScale", 1), ("removeSymbolByIndex", 1), ("isAuthorHidden", 1), ("clearUserAnnotations", 1), ("setAuthorHidden", 1), ("removeSymbol", 1), ("getTextLayoutHeight", 1), ("isUserEditing", 1), ("initDefaultAnnotations", 1), ("sendSetPrivateSymbol", 1), ("sendRemoveSymbol", 1), ("getDefaultLayerID", 1), ("sendModifySymbol", 1), ("getTextLayoutWidth", 1), ("setUserEditing", 1), ("sendShareSymbol", 1), ("reinitDefaultAnnotations", 1), ("addUntranslatedText", 2), ("addTranslatedText", 2), ("hitTest", 1), ("addTexture", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 458,
+        global: Some("WorldMapTextSymbolV2"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("isPrivate", 1), ("isText", 1), ("setScale", 1), ("isVisible", 1), ("getAuthor", 1), ("getAlpha", 1), ("getTranslatedText", 1), ("getUntranslatedText", 1), ("setUntranslatedText", 1), ("getFont", 1), ("getBlue", 1), ("getRed", 1), ("getGreen", 1), ("getDisplayY", 1), ("setApplyZoom", 1), ("getDisplayScale", 1), ("hasCustomColor", 1), ("setMatchPerspective", 1), ("isVisibleToSafehouse", 1), ("setTranslatedText", 1), ("isVisibleToFaction", 1), ("getDisplayX", 1), ("isMatchPerspective", 1), ("isApplyZoom", 1), ("isAuthorLocalPlayer", 1), ("renderOutline", 1), ("isVisibleToEveryone", 1), ("getVisibleToPlayerCount", 1), ("canClientModify", 1), ("getVisibleToPlayerByIndex", 1), ("setMinZoom", 1), ("setLayerID", 1), ("getAnchorX", 1), ("getLayerID", 1), ("setCollide", 1), ("isShared", 1), ("isTexture", 1), ("setSharing", 1), ("getAnchorY", 1), ("setVisible", 1), ("setUserDefined", 1), ("isUserDefined", 1), ("getWorldY", 1), ("getWorldX", 1), ("setRGBA", 1), ("getDisplayHeight", 1), ("getDisplayWidth", 1), ("setPosition", 1), ("getMaxZoom", 1), ("getMinZoom", 1), ("getScale", 1), ("setRotation", 1), ("getRotation", 1), ("createCopy", 1), ("setMaxZoom", 1), ("setAnchor", 1), ("release", 1), ("isFree", 1), ("getPoolReference", 1), ("setFree", 1), ("setPool", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1), ("onReleased", 1)],
+    },
+    Exposed {
+        class: 459,
+        global: Some("WorldMapTextureSymbolV2"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("isPrivate", 1), ("isText", 1), ("setScale", 1), ("isVisible", 1), ("getAuthor", 1), ("getAlpha", 1), ("getBlue", 1), ("getRed", 1), ("getGreen", 1), ("getDisplayY", 1), ("setApplyZoom", 1), ("getDisplayScale", 1), ("hasCustomColor", 1), ("setMatchPerspective", 1), ("isVisibleToSafehouse", 1), ("isVisibleToFaction", 1), ("getDisplayX", 1), ("isMatchPerspective", 1), ("isApplyZoom", 1), ("isAuthorLocalPlayer", 1), ("renderOutline", 1), ("isVisibleToEveryone", 1), ("getSymbolID", 1), ("getVisibleToPlayerCount", 1), ("canClientModify", 1), ("getVisibleToPlayerByIndex", 1), ("setMinZoom", 1), ("getAnchorX", 1), ("setCollide", 1), ("isShared", 1), ("isTexture", 1), ("setSharing", 1), ("getAnchorY", 1), ("setVisible", 1), ("setUserDefined", 1), ("isUserDefined", 1), ("getWorldY", 1), ("getWorldX", 1), ("setRGBA", 1), ("getDisplayHeight", 1), ("getDisplayWidth", 1), ("setPosition", 1), ("getMaxZoom", 1), ("getMinZoom", 1), ("getScale", 1), ("setRotation", 1), ("getRotation", 1), ("createCopy", 1), ("setMaxZoom", 1), ("setAnchor", 1), ("release", 1), ("isFree", 1), ("getPoolReference", 1), ("setFree", 1), ("setPool", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1), ("onReleased", 1)],
     },
 ];
 
