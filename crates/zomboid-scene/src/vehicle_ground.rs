@@ -72,6 +72,7 @@ impl Ground for SceneGround {
             floor: floor.and_then(|o| sprite_of(st, o)?.name.clone()),
             garage: name.is_some_and(|d| d.name.contains("garagestorage")),
             in_room: room.is_some(),
+            room: name.map(|d| d.name.clone()),
             solid: sq.has(F::solid),
             solid_trans: sq.has(F::solidtrans),
             tree: sq.has_type(T::tree),

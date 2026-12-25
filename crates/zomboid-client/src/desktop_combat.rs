@@ -460,6 +460,7 @@ impl DesktopPlayer {
                 bent_fence_tiles: Some(bent_fence_tiles),
                 crowd: Default::default(),
                 attackers: Vec::new(),
+                vehicles: Default::default(),
                 dropped_items: Some(dropped_items),
             }),
         });
@@ -2606,6 +2607,7 @@ impl DesktopPlayer {
         world.multiplier = time.multiplier;
         if self.combat.live {
             if let Some(sp) = world.sp.as_mut() {
+                sp.vehicles = st.live_vehicles().into();
                 // IsoMovingObject.getSurroundingThumpers counts this zombie as
                 // well as the other resident actors, rather than an empty list.
                 sp.crowd = zombies

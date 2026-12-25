@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use super::engine::EngineState;
 use super::vehicle::{place_character, VehicleObject};
+use super::object_hits::ObjectHit;
 use super::{BulletCall, Cx, HitObject};
 use crate::org::joml::vector3f::Vector3f;
 use crate::zombie::core::math::pz_math;
@@ -458,7 +459,7 @@ impl VehicleObject {
     }
 
     /// zombie.iso.IsoObject.Collision(Vector2, IsoObject) with this vehicle. The damage (HitByVehicle and the fences
-    /// that bend or break) is a request to the host.
+    /// that bend or break) waits for `object_hits`.
     fn collision(&self, cx: &Cx, o: &HitObject) {
         let force = self.get_fudged_mass() * self.get_current_speed_km_hour();
         let at = o.center();
@@ -470,7 +471,11 @@ impl VehicleObject {
         }
         if self.get_current_speed_km_hour().abs() > o.minimum_car_speed_dmg as f32 {
             let mut hits = cx.world().object_hits.borrow_mut();
-            hits.push((o.clone(), force.abs() / 300.0));
+            hits.push(ObjectHit {
+                object: o.clone(),
+                damage: force.abs() / 300.0,
+                from: [self.xyz().0, self.xyz().1],
+            });
         } else if !o.square_collides {
             self.apply_impulse_from_hit_object(cx, at, (force * 10.0 / 200.0).abs());
             if self.get_current_speed_km_hour() > 3.0 {
@@ -521,7 +526,12 @@ impl VehicleObject {
             if (breaks || o.tree_size.is_some())
                 && self.test_collision_with_object(cx, o.center(), r).is_some()
             {
-                cx.world().object_hits.borrow_mut().push((o, damage));
+                let (x, y, _) = self.xyz();
+                cx.world().object_hits.borrow_mut().push(ObjectHit {
+                    object: o,
+                    damage,
+                    from: [x, y],
+                });
             }
         }
     }
@@ -544,5 +554,6 @@ pub fn update_vehicles(cx: &mut Cx, seconds: f32) {
             v.breaking_characters(cx, &mut tested);
         }
     }
+    super::object_hits::apply_object_hits(cx);
     super::pedestrians::hit_pedestrians(cx, &tested, seconds);
 }

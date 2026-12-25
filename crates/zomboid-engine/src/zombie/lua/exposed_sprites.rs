@@ -415,7 +415,7 @@ pub(super) fn season(s: &JavaStatics) -> Object {
     part(s, SEASON)
 }
 
-fn with_erosion<R>(
+pub(super) fn with_erosion<R>(
     s: &JavaStatics,
     f: impl FnOnce(&mut ErosionMain) -> Result<R, Fail>,
 ) -> Result<R, Fail> {

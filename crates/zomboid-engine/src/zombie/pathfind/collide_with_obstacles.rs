@@ -642,7 +642,7 @@ impl Collider {
             }
         };
         let (node1, node2) = (near(ua, ends.0), near(ub, ends.1));
-        let mut add = |c: &mut Collider, node_split: usize| {
+        let add = |c: &mut Collider, node_split: usize| {
             c.intersection_pool.push(Intersection {
                 edge1,
                 edge2,

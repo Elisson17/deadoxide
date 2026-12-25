@@ -214,6 +214,7 @@ mod tests {
                 bent_fence_tiles: None,
                 crowd: Default::default(),
                 attackers: Vec::new(),
+                vehicles: Default::default(),
                 dropped_items: None,
             }),
         };

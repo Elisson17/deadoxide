@@ -214,12 +214,6 @@ pub(super) fn container_method(name: &str) -> Option<Imp> {
             container_arg(cf, 0)?;
             ret_bool(cf, true)
         },
-        // ItemContainer.isVehicleSeat: false without a vehicle part (no container of a vehicle is in the session)
-        "isVehicleSeat" => |_, _, cf, n| {
-            want_args(n, true, 0)?;
-            container_arg(cf, 0)?;
-            ret_bool(cf, false)
-        },
         "setHasBeenLooted" => |_, _, cf, n| {
             want_args(n, true, 1)?;
             let v = super::exposed_methods::bool_arg(cf, 1)?;

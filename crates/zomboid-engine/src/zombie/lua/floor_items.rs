@@ -243,7 +243,9 @@ fn remove_floor_object(
     if !ground
         && !matches!(
             obj.class().name,
-            "zombie.iso.IsoObject" | "zombie.iso.objects.IsoThumpable"
+            "zombie.iso.IsoObject"
+                | "zombie.iso.objects.IsoThumpable"
+                | "zombie.iso.objects.IsoTree"
         )
     {
         return Err(not_ported(&format!(

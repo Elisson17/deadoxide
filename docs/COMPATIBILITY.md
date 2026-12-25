@@ -4616,9 +4616,32 @@ not be compared step by step. Everything the Java side does (forces, masses, whe
   this changes nothing on the screen, but it takes the draws of the original from the chunk's generator.
 - `VehicleSpawner.checked` lists the cars of the chunks this run loaded, where the original keeps the ones of the loaded cell.
 
-NOT RUN, everything below:
+In play (`crates/zomboid-engine/src/zombie/lua/vehicles/`, one file per part of `BaseVehicle`): vehicles of new chunks and of `vehicles.db`, their models
+with skin, rust, blood and lights; seats, doors, windows, locks, keys and hotwiring through the game's own Lua (radial and context menus); containers in
+the loot window; `CarController`, `EngineRPM`, tyres, brakes, battery, fuel, lights, horn, alarm, the dashboard; towing; repairs (`FixingManager`) and
+the mechanics window's Lua; `BaseVehicle.save` and the rows of `vehicles.db`. A vehicle collides with walls and vehicles (the library), objects, trees
+and fences (`object_hits.rs`), zombies and corpses (`pedestrians.rs`, `iso_zombie_vehicle.rs`); characters and zombies on foot go around it.
+
+None of it has been compared with the played game, and no test or client has run with it. Differences written on purpose:
+
+- A zombie hit by a vehicle falls with an animation, not as a ragdoll. A zombie's hit is applied in its next update.
+- Fences that bend (`BentFences`, the chain-link ones) stay standing; only those of `BrokenFences` break.
+- The car key is never on a zombie, so a crashed car's key can only lie on the ground; the shop test of a square is `SuburbsDistributions[room].isShop`.
+- The raised road ramps (90 shapes of `models_isoobject_physicsShape.txt`, `Bullet.initPhysicsMeshes`) have no shape in the physics.
+- The way around a vehicle is a search over squares, not `PolygonalMap2`'s visibility graph. Zombies run `CollideWithObstacles` only near a vehicle.
+- No vehicle sound is played. `VirtualVehicleManager`, animals in trailers, sky reflections and part animations are not ported.
+- A save of version 249 (42.21) is read but its `vehicles.db` is not written.
+
+NOT RUN, everything below (`vehicle_resave` needs a save of 42.23 in `profile/Saves253/<mode>/<save>`; the zombie changes ask for `zombieai` again):
 
 ```sh
+cargo test --release -p zomboid-engine --test vehicle_resave
+cargo test --release -p zomboid-engine --lib vehicle_save
+cargo test --release -p zomboid-engine --lib fixing
+cargo test --release -p zomboid-engine --lib iso_zombie_vehicle
+cargo test --release -p zomboid-engine --lib pedestrians
+cargo test --release -p zomboid-engine --lib collide_with_obstacles
+sh tools/oracle.sh zombieai; sh tools/oracle.sh zombiesense
 cargo test --release -p zomboid-engine --lib bullet_bridge
 cargo test --release -p zomboid-engine --lib vehicle_type
 cargo test --release -p zomboid-engine --lib quadrangles_intersection

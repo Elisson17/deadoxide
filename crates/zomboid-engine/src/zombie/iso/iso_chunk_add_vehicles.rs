@@ -594,7 +594,7 @@ impl<W: LoadedChunks, J: JavaRandom> AddVehicles<'_, W, J> {
             let half = zone.polyline_width as f32 / 2.0;
             let mut d = 3.0f32;
             while d <= len - 3.0 {
-                let mut spawn = |a: &mut Self, spread: f32, across: f32, side: f32| {
+                let spawn = |a: &mut Self, spread: f32, across: f32, side: f32| {
                     let along = clamp(d + a.rand.next_float(-spread, spread), 3.0, len - 3.0);
                     // the centre lane draws its distance to the side after the one along the road
                     let across = if side == 0.0 {

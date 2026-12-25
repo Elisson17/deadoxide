@@ -18,6 +18,7 @@ use std::rc::Rc;
 use super::action::action_context::ActionContext;
 use super::iso_zombie::{IsoZombie, ZombieAnim, ZombieState, ZombieWorld, ANIM_EVENT_HANDLERS};
 use crate::java::{self, Random};
+use crate::zombie::pathfind::collide_with_obstacles::CollidingVehicle;
 use crate::zombie::ai::states::attack_state::Bite;
 use crate::zombie::core::math::pz_math;
 use crate::zombie::core::random::rand_abstract::RandAbstract;
@@ -231,6 +232,8 @@ pub struct SinglePlayerWorld {
     pub crowd: CrowdPositions,
     /// Extra attacking zombies for the headless combat probe.
     pub attackers: Vec<(f32, f32)>,
+    /// The vehicles of the loaded chunks, which a standing zombie walks around
+    pub vehicles: Rc<[CollidingVehicle]>,
     /// the item scripts a broken door drops, each with its `modelIndex` list size (`None`: the item scripts are not
     /// loaded and a door cannot break)
     pub dropped_items: Option<Rc<super::iso_zombie_thump::DroppedItems>>,

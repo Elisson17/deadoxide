@@ -180,7 +180,7 @@ fn valid(s: &JavaStatics, (x, y, z): At) -> bool {
 }
 
 /// Changes the object, loose or on its square, and tells the world scene.
-fn change<R>(
+pub(super) fn change<R>(
     s: &JavaStatics,
     o: &MapObjectObject,
     f: impl FnOnce(&mut IsoObject) -> Result<R, Fail>,
@@ -227,7 +227,7 @@ fn save(o: &mut IsoObject) -> &mut ObjectSave {
 }
 
 /// `new IsoThumpable(cell, square, closedSprite[, openSprite], north[, table])` and `new IsoObject(square, sprite)`
-fn new_object(
+pub(super) fn new_object(
     s: &JavaStatics,
     square: &Rc<dyn Userdata>,
     class: &'static str,
@@ -260,7 +260,7 @@ fn new_object(
 }
 
 /// zombie.iso.IsoGridSquare.AddSpecialObject / AddTileObject
-fn add_object(
+pub(super) fn add_object(
     s: &Rc<JavaStatics>,
     q: &GridSquareObject,
     u: &Rc<dyn Userdata>,

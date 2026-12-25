@@ -2,6 +2,7 @@
 //! whether one fits. The predicate searches are `container_search`, the moving itself `item_place`.
 use std::rc::Rc;
 
+use super::vehicles::exposed::container_part;
 use super::container_search::{compare_type, list_result, receiver, short_type, tag_arg};
 use super::exposed_inventory_item::{ItemsRoot, LoadedItemObject};
 use super::exposed_item_container::{effective_capacity, items_of, parent_object};
@@ -285,8 +286,8 @@ pub(super) fn floating_point_correction(val: f32) -> f32 {
         / 100.0f32
 }
 
-/// zombie.inventory.ItemContainer.hasRoomFor(IsoGameCharacter, float, float). The vehicle seat and vehicle part
-/// branches never hold: no container of the session is a vehicle's.
+/// zombie.inventory.ItemContainer.hasRoomFor(IsoGameCharacter, float, float). An empty seat with nobody on it
+/// takes any one thing up to 50; a bag in a vehicle's container asks that container too.
 fn has_room_for_weight(
     s: &Rc<JavaStatics>,
     c: &Value,
@@ -294,6 +295,11 @@ fn has_room_for_weight(
     weight: f32,
     weight_added_to_floor: f32,
 ) -> Result<bool, Fail> {
+    if container_part(c).is_some_and(|p| p.is_seat() && !p.is_occupied_seat()) {
+        if values_of(c)?.is_empty() && floating_point_correction(weight) <= 50.0 {
+            return Ok(true);
+        }
+    }
     if let Some(bag) = containing_item(c)? {
         let max = with_script(s, &bag, |_, script| script_float(script, "maxItemSize"))?;
         if max > 0.0 && weight > max {
@@ -306,6 +312,16 @@ fn has_room_for_weight(
                 if floor_weight(s, w.at)? + weight_added_to_floor > 50.0f32 {
                     return Ok(false);
                 }
+            }
+        }
+    }
+    if containing_item(c)?.is_some() {
+        let outer = super::item_place::outer_container(c)?;
+        if let Some(outer) = outer.filter(|o| container_part(o).is_some()) {
+            if floating_point_correction(capacity_weight(s, &outer)? + weight)
+                > effective_capacity(&outer, chr)? as f32
+            {
+                return Ok(false);
             }
         }
     }
@@ -327,8 +343,8 @@ fn equip_parent(u: &Value) -> Result<Option<Rc<IsoPlayerObject>>, Fail> {
     Ok(None)
 }
 
-/// zombie.inventory.ItemContainer.hasRoomFor(IsoGameCharacter, InventoryItem). A character in a vehicle is NOT PORTED
-/// (none is in the session).
+/// zombie.inventory.ItemContainer.hasRoomFor(IsoGameCharacter, InventoryItem). NOT PORTED: a human corpse in the hands
+/// of a character in a vehicle.
 fn has_room_for_item(
     s: &Rc<JavaStatics>,
     t: &mut KahluaThread,
@@ -336,6 +352,15 @@ fn has_room_for_item(
     chr: Option<&Value>,
     item: Option<&Value>,
 ) -> Result<bool, Fail> {
+    if let (Some(_), Some(item)) = (chr, item) {
+        let mine = c.as_any().is::<super::exposed_player::PlayerInventoryObject>();
+        if mine
+            && s.state.vehicles.player_vehicle.borrow().is_some()
+            && super::container_search::item_has_tag(s, item, "base:heavyitem")?
+        {
+            return Ok(false);
+        }
+    }
     if !is_item_allowed(s, t, c, item)? {
         return Ok(false);
     }

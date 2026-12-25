@@ -140,7 +140,7 @@ impl VehicleHost {
     }
 
     /// One frame of the game.
-    pub fn step(&mut self, m: &mut MenuSession, f: VehicleFrame) {
+    pub fn step(&mut self, m: &mut MenuSession, mut f: VehicleFrame) {
         let s = Rc::clone(&m.lm.statics);
         let player = m.world_load.player0.clone().map(|p| p as Chr);
         let cx = &mut Cx {
@@ -149,8 +149,8 @@ impl VehicleHost {
         };
         cx.world().now_ms.set(f.now_ms);
         cx.world().keys.set(f.keys);
-        *cx.world().pedestrians.borrow_mut() = f.pedestrians;
-        *cx.world().corpses.borrow_mut() = f.corpses;
+        *cx.world().pedestrians.borrow_mut() = std::mem::take(&mut f.pedestrians);
+        *cx.world().corpses.borrow_mut() = std::mem::take(&mut f.corpses);
         self.player.frame_step(f.now_ms, f.interact);
         if !self.ready {
             self.ready = true;

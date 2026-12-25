@@ -5,12 +5,13 @@ use std::rc::Rc;
 use super::exposed::{get_near_vehicle, get_useable_vehicle, part_arg};
 use super::Cx;
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
+use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, Userdata};
 use crate::zombie::lua::container_items::free_capacity_of;
 use crate::zombie::lua::exposed_doors::player_arg;
 use crate::zombie::lua::exposed_global_objects::{send_client_command, send_mechanic_action_done};
 use crate::zombie::lua::exposed_methods::{
-    bool_arg, float_arg, int_arg, npe, ret, ret_bool, ret_float, ret_int, ret_opt, string_arg_nn,
+    bool_arg, int_arg, npe, ret, ret_bool, ret_float, ret_int, ret_opt, string_arg_nn,
     this, ud, want_args,
 };
 use crate::zombie::lua::exposed_player::player_receiver;
@@ -238,21 +239,27 @@ impl Userdata for VehicleTypeObject {
     }
 }
 
+fn vehicle_type(cf: &FrameRef) -> Result<VehicleType, Fail> {
+    let u = this::<VehicleTypeObject>(cf)?;
+    let t = u.as_any().downcast_ref::<VehicleTypeObject>();
+    t.map(|t| t.0.clone()).ok_or_else(npe)
+}
+
 pub fn type_method(name: &str) -> Option<Imp> {
     Some(match name {
         "getBaseVehicleQuality" => |_, _, cf, n| {
             want_args(n, true, 0)?;
-            ret_float(cf, this::<VehicleTypeObject>(cf)?.0.base_vehicle_quality)
+            ret_float(cf, vehicle_type(cf)?.base_vehicle_quality)
         },
         "getRandomBaseVehicleQuality" => |s, t, cf, n| {
             want_args(n, true, 0)?;
-            let ty = this::<VehicleTypeObject>(cf)?;
-            let v = Cx { s, t }.rand(|r| ty.0.get_random_base_vehicle_quality(r))?;
+            let ty = vehicle_type(cf)?;
+            let v = Cx { s, t }.rand(|r| ty.get_random_base_vehicle_quality(r))?;
             ret_float(cf, v)
         },
         "getChanceToSpawnKey" => |_, _, cf, n| {
             want_args(n, true, 0)?;
-            ret_int(cf, this::<VehicleTypeObject>(cf)?.0.chance_to_spawn_key)
+            ret_int(cf, vehicle_type(cf)?.chance_to_spawn_key)
         },
         _ => return None,
     })

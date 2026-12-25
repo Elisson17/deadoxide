@@ -214,9 +214,10 @@ impl DesktopVehicles {
                 .as_ref()
                 .map(|p| p.player.borrow().mechanics_item.clone()),
         };
-        // NOT PORTED: what a vehicle breaks in the world, and the vehicles' own sounds
-        world.object_hits.borrow_mut().clear();
-        world.sounds.borrow_mut().clear();
+        // shortcut: each sound stays where it began; give a vehicle its own emitter when that is heard
+        for s in world.sounds.take() {
+            crate::sound::play_square(&s.name, s.at.map(|v| v.floor() as i32).into());
+        }
         for request in world.loot.take() {
             let answer = w.vehicle_loot(VehicleLoot {
                 script_type: request.script_type.clone(),

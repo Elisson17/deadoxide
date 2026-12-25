@@ -13,6 +13,7 @@
 use super::iso_zombie::{IsoZombie, ZombieState, ZombieWorld};
 use super::iso_zombie_sp::{SpRead, Sq};
 use super::iso_zombie_thump::ThumpTarget;
+use crate::zombie::pathfind::collide_with_obstacles::{resolve_collision, CollidingVehicle};
 use crate::zombie::core::math::pz_math;
 use crate::zombie::iso::iso_directions::IsoDirections;
 use crate::zombie::iso::iso_grid_square::IsoGridSquare;
@@ -592,7 +593,24 @@ impl IsoZombie {
                     .into(),
             );
         }
-        // collidedWithVehicle = false; PolygonalMap2.resolveCollision: no vehicle exists, the position is unchanged
+        let from = (m.x, m.y, m.z);
+        if !rd.world.vehicles.is_empty() && !self.on_floor {
+            let square = |x, y| (pz_math::fastfloor(x), pz_math::fastfloor(y), pz_math::fastfloor(m.z));
+            let (now, to) = (square(m.x, m.y), square(self.sp.next_x, self.sp.next_y));
+            if !self.is_ignore_collide(now, to) {
+                // PolygonalMap2.resolveCollision. shortcut: only near vehicles, as without one the original's result
+                // differs by what CollideWithObstacles does at walls; call it always once `zombieai` covers that
+                let near = |v: &CollidingVehicle| {
+                    (v.square.0 - now.0).abs() <= 8 && (v.square.1 - now.1).abs() <= 8
+                };
+                if rd.world.vehicles.iter().any(near) {
+                    let stairs = self.move_current(rd).is_some_and(|q| q.has_stairs());
+                    let next = (self.sp.next_x, self.sp.next_y);
+                    (self.sp.next_x, self.sp.next_y) =
+                        resolve_collision(rd.squares, &rd.world.vehicles, from, stairs, next);
+                }
+            }
+        }
         let onx = self.sp.next_x;
         let ony = self.sp.next_y;
         let mut b_did_collide = false;

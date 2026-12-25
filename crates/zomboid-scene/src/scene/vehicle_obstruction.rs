@@ -33,6 +33,10 @@ impl SceneState {
         self.vehicle_obstruction.set_live(all)
     }
 
+    pub fn live_vehicles(&self) -> &[CollidingVehicle] {
+        self.vehicle_obstruction.live.as_deref().unwrap_or_default()
+    }
+
     /// The vehicle part of IsoMovingObject.postupdate (PolygonalMap2.resolveCollision): where a character that wants
     /// to reach `to` may go.
     pub(super) fn vehicle_collision(

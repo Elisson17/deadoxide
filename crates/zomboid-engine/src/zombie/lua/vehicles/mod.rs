@@ -13,6 +13,7 @@ pub mod host;
 pub mod keys;
 pub mod part;
 pub mod exposed_player;
+pub mod object_hits;
 pub mod path;
 pub mod pedestrians;
 mod player;
@@ -58,6 +59,8 @@ pub struct GroundSquare {
     /// The room's name contains "garagestorage"
     pub garage: bool,
     pub in_room: bool,
+    /// The room's name
+    pub room: Option<String>,
     pub solid: bool,
     pub solid_trans: bool,
     pub tree: bool,
@@ -375,8 +378,9 @@ pub struct VehicleWorld {
     pub loot: RefCell<Vec<stats::LootRequest>>,
     /// The database ids of the vehicles removed for good
     pub deleted: RefCell<Vec<i32>>,
-    /// IsoObject.HitByVehicle and IsoObject.Hit by a vehicle: the object and the damage, for the host
-    pub object_hits: RefCell<Vec<(HitObject, f32)>>,
+    /// IsoObject.HitByVehicle and IsoObject.Hit by a vehicle, made after the vehicles' updates
+    pub object_hits: RefCell<Vec<object_hits::ObjectHit>>,
+    pub object_damage: RefCell<object_hits::Damages>,
     /// The scene's zombies and corpses, given by the host each frame
     pub pedestrians: RefCell<Vec<pedestrians::Pedestrian>>,
     pub corpses: RefCell<Vec<pedestrians::CorpseAt>>,

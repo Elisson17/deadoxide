@@ -90,6 +90,7 @@ macro_rules! m {
             if !($min..=$max).contains(&$n) {
                 return Err(arg_count_error($max, $n));
             }
+            #[allow(unused_variables)]
             let $v = vehicle_arg($cf, 0)?.ok_or_else(npe)?;
             #[allow(unused_variables)]
             let $cx = &mut Cx { s, t };
@@ -1176,6 +1177,11 @@ fn part_of(cf: &FrameRef) -> Option<Rc<VehiclePartObject>> {
     let Object::Userdata(u) = cf.get(0) else {
         return None;
     };
+    container_part(&u)
+}
+
+/// zombie.inventory.ItemContainer.getVehiclePart
+pub fn container_part(u: &Rc<dyn crate::se::krka::kahlua::vm::object::Userdata>) -> Option<Rc<VehiclePartObject>> {
     let c = u.as_any().downcast_ref::<MapContainerObject>()?;
     let part = c.vehicle_part.borrow().upgrade();
     part

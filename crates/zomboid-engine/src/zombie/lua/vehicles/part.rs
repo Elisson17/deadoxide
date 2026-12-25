@@ -8,7 +8,7 @@ use std::rc::{Rc, Weak};
 
 use super::vehicle::VehicleObject;
 use super::Cx;
-use crate::se::krka::kahlua::j2se::kahlua_table_impl::{KahluaTableImpl, LuaValue};
+use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, TableRef, Userdata};
 use crate::zombie::core::math::pz_math;
 use crate::zombie::inventory::inventory_item::{InventoryItem, ItemType};
@@ -573,6 +573,12 @@ impl VehiclePartObject {
     pub fn is_seat(&self) -> bool {
         self.script_container(|c| c.seat_id.as_ref().is_some_and(|s| !s.is_empty()) && c.seat > -1)
             .unwrap_or(false)
+    }
+    /// The character of `getVehicle().getCharacter(getContainerSeatNumber())` of a seat's container
+    pub fn is_occupied_seat(&self) -> bool {
+        let v = self.vehicle.upgrade();
+        self.is_seat()
+            && v.is_some_and(|v| v.get_character(self.get_container_seat_number()).is_some())
     }
     /// zombie.vehicles.VehiclePart.isVehicleTrunk
     pub fn is_vehicle_trunk(&self) -> bool {

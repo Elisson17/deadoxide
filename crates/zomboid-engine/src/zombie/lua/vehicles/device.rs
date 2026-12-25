@@ -8,7 +8,6 @@ use std::rc::{Rc, Weak};
 use super::part::{Item, VehiclePartObject};
 use super::Cx;
 use crate::se::krka::kahlua::vm::object::{JavaClass, Userdata};
-use crate::java::JavaRandom;
 use crate::zombie::inventory::inventory_item::ItemKind;
 use crate::zombie::inventory::item_picker_roll::{script_bool, script_float, script_int, script_str};
 use crate::zombie::lua::container_items::with_script_and_all;

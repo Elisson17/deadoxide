@@ -4,12 +4,15 @@ use std::rc::Rc;
 use super::part::{Item, VehiclePartObject};
 use super::vehicle::{Chr, VehicleObject};
 use super::Cx;
-use crate::se::krka::kahlua::vm::object::Userdata;
+use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
+use crate::se::krka::kahlua::vm::object::{Object, TableRef, Userdata};
 use crate::zombie::core::color::Color;
 use crate::zombie::inventory::inventory_item::InventoryItem;
 use crate::zombie::inventory::item_picker_roll::has_tag;
 use crate::zombie::lua::container_items::{have_this_key_id, inner, with_script_and_all};
-use crate::zombie::lua::exposed_doors::as_player;
+use crate::zombie::lua::container_search::item_has_tag;
+use crate::zombie::lua::exposed_doors::{as_player, map_object};
+use crate::zombie::lua::exposed_player::{square_object, MapObjectObject};
 use crate::zombie::lua::exposed_inventory_item::write_item;
 use crate::zombie::lua::exposed_methods::{npe, translator_get_text};
 use crate::zombie::lua::exposer::Fail;
@@ -20,6 +23,38 @@ use crate::zombie::lua::item_place::{
 };
 
 const KEY_RING: &str = "Base.KeyRing";
+
+/// The containers trySpawnVehicleKeyInObject takes
+const HIDING_PLACES: [&str; 13] = [
+    "counter",
+    "officedrawers",
+    "shelves",
+    "desk",
+    "filingcabinet",
+    "locker",
+    "metal_shelves",
+    "tent",
+    "shelter",
+    "sidetable",
+    "plankstash",
+    "wardrobe",
+    "dresser",
+];
+
+/// zombie.iso.areas.IsoRoom.isShop: `ItemPickerJava.rooms.get(name).isShop`, read from the table it is made of
+fn is_shop_room(cx: &Cx, name: &str) -> bool {
+    let field = |t: &TableRef, key: &str| {
+        KahluaTableImpl::rawget(t, &Object::str(key)).unwrap_or(Object::Nil)
+    };
+    let Ok(env) = cx.s.env() else { return false };
+    let Object::Table(all) = field(&env, "SuburbsDistributions") else {
+        return false;
+    };
+    let Object::Table(room) = field(&all, name) else {
+        return false;
+    };
+    matches!(field(&room, "isShop"), Object::Boolean(true))
+}
 
 /// zombie.vehicles.BaseVehicle.doKeySandboxSettings
 pub fn do_key_sandbox_settings(value: i32) -> f32 {
@@ -322,7 +357,7 @@ impl VehicleObject {
         for i in 0..20 {
             let y = if up { sy - 10 + i } else { sy + 10 - i };
             if cx.square(x2, y, sz).is_some()
-                && self.check_square_for_vehicle_key_spot(cx, (x2, y, sz), crashed)
+                && self.check_square_for_vehicle_key_spot(cx, (x2, y, sz), crashed)?
             {
                 return Ok(true);
             }
@@ -330,15 +365,76 @@ impl VehicleObject {
         Ok(false)
     }
 
-    /// zombie.vehicles.BaseVehicle.checkSquareForVehicleKeySpot. NOT PORTED: the containers and the zombies of the
-    /// square (the world scene holds them), so no key goes into one: it lies on the ground (`attemptedKeyDrop`).
+    /// zombie.vehicles.BaseVehicle.checkSquareForVehicleKeySpot. NOT PORTED: the square's zombies, which the world scene
+    /// holds, so a crashed or burnt vehicle's key only ever lies on the ground (`attemptedKeyDrop`).
     fn check_square_for_vehicle_key_spot(
         &self,
-        _cx: &Cx,
-        _at: (i32, i32, i32),
-        _crashed: bool,
-    ) -> bool {
-        false
+        cx: &mut Cx,
+        at: (i32, i32, i32),
+        crashed: bool,
+    ) -> Result<bool, Fail> {
+        if self.is_burnt() || self.is_smashed() || crashed {
+            return Ok(false);
+        }
+        // checkSquareForVehicleKeySpotContainer
+        let room = cx.square(at.0, at.1, at.2).and_then(|s| s.room);
+        if room.is_some_and(|r| is_shop_room(cx, &r)) {
+            return Ok(false);
+        }
+        let list = square_object(&cx.s.state, at.0, at.1, at.2).objects(cx.s)?;
+        let objects: Vec<Object> = list.0.borrow().iter().cloned().collect();
+        for o in objects {
+            let Object::Userdata(u) = o else { continue };
+            let Ok(o) = map_object(&u) else { continue };
+            if self.try_spawn_vehicle_key_in_object(cx, o)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// zombie.vehicles.BaseVehicle.trySpawnVehicleKeyInObject and putKeyToContainer. The port fills a new chunk's
+    /// containers when it loads, so `hasBeenLooted` stands for `isExplored` here. NOT PORTED: the key of the building
+    /// the vehicle itself stands in.
+    fn try_spawn_vehicle_key_in_object(
+        &self,
+        cx: &mut Cx,
+        o: &MapObjectObject,
+    ) -> Result<bool, Fail> {
+        let Some(container) = o.containers(cx.s)?.first().cloned() else {
+            return Ok(false);
+        };
+        let fits = {
+            let c = container.c.borrow();
+            !c.has_been_looted && HIDING_PLACES.contains(&c.r#type.as_str())
+        };
+        let container: Rc<dyn Userdata> = container;
+        if !fits {
+            return Ok(false);
+        }
+        for i in values_of(&container)? {
+            if item_has_tag(cx.s, &i, "base:carkey")? {
+                return Ok(false);
+            }
+        }
+        if let Some(key) = self.create_vehicle_key(cx)? {
+            self.key_spawned.set(1);
+            let ring = if self.key_chance(cx)? {
+                self.try_create_key_ring(cx)?
+            } else {
+                None
+            };
+            match ring {
+                Some(ring) => {
+                    add_item(cx.s, cx.t, &inner(&ring)?, &key)?;
+                    add_item(cx.s, cx.t, &container, &ring)?;
+                }
+                None => add_item(cx.s, cx.t, &container, &key).map(|_| ())?,
+            }
+        }
+        // the draw of addBuildingKeyToGloveBox
+        self.key_chance(cx)?;
+        Ok(true)
     }
 
     // ---- locks ----
