@@ -75,6 +75,14 @@ pub(super) fn instance_session_item(
     t: &mut KahluaThread,
     item_type: &str,
 ) -> Result<Object, Fail> {
+    // InventoryItemFactory.CreateItem of `Moveables.<sprite>`: a Moveables.Moveable that reads that sprite
+    if let Some(sprite) = moveable_name(item_type) {
+        let made = instance_session_item(s, t, "Moveables.Moveable")?;
+        if let Object::Userdata(u) = &made {
+            super::moveables::read_from_world_sprite(s, u, sprite)?;
+        }
+        return Ok(made);
+    }
     let made = instance_item(s, t, item_type)?;
     let Object::Userdata(u) = &made else {
         return Ok(made);
