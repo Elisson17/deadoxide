@@ -8,6 +8,7 @@ use super::climate_manager::{clamp01, lerp, ClimateEnv};
 use crate::java::JavaRandom;
 use crate::java_fdlibm;
 use crate::java_nio::{ByteBuffer, ByteBufferWriter};
+use crate::zombie::core::opengl::render_settings::RenderSettingsInput;
 use crate::zombie::core::random::rand_abstract::RandAbstract;
 use crate::zombie::game_time::{AnimTimer, GameTime};
 
@@ -19,6 +20,81 @@ pub struct ThunderEvent {
     pub do_lightning: bool,
     pub do_rumble: bool,
     pub do_strike: bool,
+}
+
+/// zombie.iso.weather.ThunderStorm.PlayerLightningInfo of the one player of a single-player game, kept by whoever draws:
+/// the flash of a strike. NOT PORTED: the 30 `events` that wait for their sound (a strike always finds a free one).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlayerLightning {
+    /// `lightningState == ApplyLightning`
+    applying: bool,
+    timer: AnimTimer,
+    strength: f32,
+    lightning_mod: f32,
+}
+
+impl Default for PlayerLightning {
+    /// zombie.iso.weather.ThunderStorm.PlayerLightningInfo(): the strength starts at 1, so the first strike only
+    /// resets it.
+    fn default() -> Self {
+        PlayerLightning {
+            applying: false,
+            timer: AnimTimer::default(),
+            strength: 1.0,
+            lightning_mod: 0.0,
+        }
+    }
+}
+
+impl PlayerLightning {
+    /// zombie.iso.weather.ThunderStorm.enqueueThunderEvent, what it does to the player's lightning.
+    pub fn thunder_event(&mut self, e: &ThunderEvent, (x, y): (i32, i32)) {
+        if !(e.do_strike || e.do_rumble) || !e.do_lightning {
+            return;
+        }
+        let (dx, dy) = (f64::from(x - e.event_x), f64::from(y - e.event_y));
+        let distance = (dx.powi(2) + dy.powi(2)).sqrt() as i32 as f32;
+        if distance < 7500.0 {
+            let ls = 1.0 - distance / 7500.0;
+            self.applying = true;
+            if ls > self.strength {
+                self.strength = ls;
+                self.timer.init(20 + (80.0 * self.strength) as i32);
+            }
+        }
+    }
+
+    /// zombie.iso.weather.ThunderStorm.update, the player's part. NOT PORTED: the brighter
+    /// `dayLightStrength.finalValue` it leaves in the climate until the next climate tick.
+    pub fn update(&mut self, gt: &GameTime) {
+        if !self.applying {
+            return;
+        }
+        self.timer.update(gt);
+        if !self.timer.finished() {
+            self.lightning_mod = clamp01(self.timer.ratio());
+        } else {
+            self.timer.init(2);
+            self.strength = 0.0;
+            self.applying = false;
+        }
+    }
+
+    /// zombie.iso.weather.ThunderStorm.applyLightningForPlayer
+    pub fn apply(&self, s: &mut RenderSettingsInput) {
+        if !self.applying {
+            return;
+        }
+        let t = self.lightning_mod;
+        for c in &mut s.global_light_exterior[..3] {
+            let flash = *c + self.strength * (1.0 - *c);
+            // ClimateColorInfo.interp
+            *c = flash + (*c - flash) * t;
+        }
+        s.ambient = lerp(t, 1.0, s.ambient);
+        s.day_light_strength = lerp(t, 1.0, s.day_light_strength);
+        s.desaturation = lerp(t, 0.0, s.desaturation);
+    }
 }
 
 /// zombie.iso.weather.ThunderStorm.ThunderCloud
