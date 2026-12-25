@@ -152,6 +152,7 @@ pub struct State {
     pub world_requests: RefCell<Vec<super::exposed_doors::WorldRequest>>,
     /// The stoves and the foods that change with the clock
     pub appliances: super::appliances::Appliances,
+    pub traps: super::iso_trap::Traps,
     /// IsoGenerator.AllGenerators
     pub generators: super::generator::Generators,
     /// IsoCell.processIsoObject, its washers and dryers
@@ -1339,6 +1340,9 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
     }
     if let Some(f) = super::fishing::static_method(class, name) {
         return Some(f);
+    }
+    if class == super::iso_trap::CLASS {
+        return super::iso_trap::static_method(name);
     }
     if class == super::generator::CLASS {
         return super::generator::static_method(name);

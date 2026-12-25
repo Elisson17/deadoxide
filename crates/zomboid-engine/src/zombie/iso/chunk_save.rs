@@ -14,7 +14,8 @@ use super::sprite::iso_sprite_manager::{IsoSpriteManager, SpriteRef};
 use super::sprite_details::iso_flag_type::IsoFlagType as F;
 use crate::java::{self, JavaRandom};
 use crate::java_nio::{
-    read_string, unpack_byte_to_float_unit, BitHeaderRead, ByteBlock, ByteBuffer, HeaderSize,
+    read_string, unpack_byte_to_float_unit, BitHeaderRead, ByteBlock, ByteBuffer, ByteBufferWriter,
+    HeaderSize,
 };
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::{KahluaTable, LuaValue};
 use crate::zombie::core::properties::iso_property_type as pt;
@@ -290,6 +291,7 @@ pub enum ClassSave {
         broken: bool,
     },
     Generator(GeneratorSave),
+    Trap(Box<TrapSave>),
     /// ClothingWasherLogic
     Washer {
         activated: bool,
@@ -309,6 +311,116 @@ pub enum ClassSave {
     WaveSignal(Option<DeviceData>),
     Mannequin(Box<MannequinSave>),
     WorldInventory(Box<WorldInventorySave>),
+}
+
+/// The saved fields of a zombie.iso.objects.IsoTrap.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TrapSave {
+    pub sensor_range: i32,
+    pub fire_starting_chance: i32,
+    pub fire_starting_energy: i32,
+    pub fire_range: i32,
+    pub explosion_power: i32,
+    pub explosion_range: i32,
+    pub explosion_duration: i32,
+    pub explosion_start_time: f32,
+    pub smoke_range: i32,
+    pub noise_range: i32,
+    pub noise_duration: i32,
+    pub noise_start_time: f32,
+    pub extra_damage: f32,
+    pub remote_control_id: i32,
+    pub timer_before_explosion: i32,
+    pub count_down_sound: Option<String>,
+    pub explosion_sound: Option<String>,
+    /// `weapon`, and the bytes `saveWithSize` writes of it
+    pub item: Option<Box<InventoryItem>>,
+    pub raw_item: Vec<u8>,
+    /// not saved
+    pub instant_explosion: bool,
+}
+
+impl TrapSave {
+    /// zombie.iso.objects.IsoTrap.isExploding
+    pub fn is_exploding(&self) -> bool {
+        self.explosion_duration > 0 && self.explosion_start_time > 0.0
+    }
+
+    /// zombie.iso.objects.IsoTrap.save, after IsoObject's part
+    pub fn save(&self, w: &mut ByteBufferWriter) {
+        for v in [
+            self.sensor_range,
+            self.fire_starting_chance,
+            self.fire_starting_energy,
+            self.fire_range,
+            self.explosion_power,
+            self.explosion_range,
+            self.explosion_duration,
+        ] {
+            w.put_int(v);
+        }
+        w.put_float(self.explosion_start_time);
+        w.put_int(self.smoke_range);
+        w.put_int(self.noise_range);
+        w.put_int(self.noise_duration);
+        w.put_float(self.noise_start_time);
+        w.put_float(self.extra_damage);
+        w.put_int(self.remote_control_id);
+        w.put_int(self.timer_before_explosion);
+        crate::java_nio::write_string(w, self.count_down_sound.as_deref());
+        crate::java_nio::write_string(w, self.explosion_sound.as_deref());
+        if self.raw_item.is_empty() {
+            w.put(0);
+        } else {
+            w.put(1);
+            w.put_bytes(&self.raw_item);
+        }
+    }
+}
+
+/// zombie.iso.objects.IsoTrap.load, after IsoObject's part.
+fn load_trap<R: JavaRandom>(
+    b: &mut ByteBuffer,
+    world_version: i32,
+    ctx: &mut SaveLoadContext<R>,
+) -> Result<TrapSave, String> {
+    let mut v = TrapSave {
+        sensor_range: b.get_int()?,
+        fire_starting_chance: b.get_int()?,
+        fire_starting_energy: b.get_int()?,
+        fire_range: b.get_int()?,
+        explosion_power: b.get_int()?,
+        explosion_range: b.get_int()?,
+        ..TrapSave::default()
+    };
+    if world_version >= 219 {
+        v.explosion_duration = b.get_int()?;
+        v.explosion_start_time = b.get_float()?;
+    }
+    v.smoke_range = b.get_int()?;
+    v.noise_range = b.get_int()?;
+    v.noise_duration = b.get_int()?;
+    v.noise_start_time = b.get_float()?;
+    v.extra_damage = b.get_float()?;
+    v.remote_control_id = b.get_int()?;
+    v.timer_before_explosion = b.get_int()?;
+    v.count_down_sound = Some(read_string(b)?);
+    let sound = read_string(b)?;
+    v.explosion_sound = Some(match sound.as_str() {
+        "bigExplosion" => "BigExplosion".to_string(),
+        "smallExplosion" => "SmallExplosion".to_string(),
+        "feedback" => "NoiseTrapExplosion".to_string(),
+        _ => sound,
+    });
+    if b.get()? != 0 {
+        let start = b.position();
+        let factory = RandItems::new(ctx.items, &mut *ctx.rand);
+        v.item = InventoryItem::load_item(b, world_version, &factory)?.map(Box::new);
+        if v.item.is_some() {
+            v.raw_item = b.array()[start..b.position()].to_vec();
+        }
+    }
+    Ok(v)
 }
 
 /// The saved fields of a zombie.iso.objects.IsoGenerator.
@@ -540,6 +652,7 @@ impl IsoObject {
             17 => ObjectKind::IsoDoor(IsoDoor::default()),
             18 => ObjectKind::IsoThumpable(Box::default()),
             20 => ObjectKind::IsoBrokenGlass,
+            19 => ObjectKind::IsoTrap,
             22 => ObjectKind::IsoGenerator,
             23 => ObjectKind::IsoCompost,
             24 => ObjectKind::IsoMannequin,
@@ -1080,6 +1193,7 @@ impl IsoObject {
                 condition: b.get_int()?,
                 last_hour: b.get_int()?,
             }),
+            ObjectKind::IsoTrap => ClassSave::Trap(Box::new(load_trap(b, world_version, ctx)?)),
             // zombie.iso.objects.IsoClothingWasher.load -> ClothingWasherLogic.load
             ObjectKind::IsoClothingWasher => ClassSave::Washer {
                 activated: b.get()? != 0,

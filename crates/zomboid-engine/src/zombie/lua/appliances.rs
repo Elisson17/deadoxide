@@ -1366,6 +1366,7 @@ pub(super) fn chunk_loaded(state: &super::exposed_methods::State, (wx, wy): (i32
         !gone
     });
     super::generator::chunk_gone(state, (wx, wy));
+    super::iso_trap::chunk_gone(state, (wx, wy));
     super::laundry::chunk_gone(state, (wx, wy));
     a.new_chunks.borrow_mut().push((wx, wy));
 }
@@ -1373,11 +1374,12 @@ pub(super) fn chunk_loaded(state: &super::exposed_methods::State, (wx, wy): (i32
 /// zombie.iso.objects.IsoStove.addToWorld of the chunk's stoves that are on. The others start with the first use: their
 /// addToWorld only makes the first maximum temperature (`stove_state`).
 fn add_to_world(s: &Js, (wx, wy): (i32, i32)) -> Result<(), Fail> {
-    let (found, generators, machines) = super::exposed_player::with_tables(s, |g, _| {
+    let (found, generators, machines, traps) = super::exposed_player::with_tables(s, |g, _| {
         use crate::zombie::iso::iso_grid_square::GetSquare;
         let mut found: Vec<(At, usize)> = Vec::new();
         let mut generators: Vec<(At, usize)> = Vec::new();
         let mut machines: Vec<(At, usize)> = Vec::new();
+        let mut traps: Vec<(At, usize)> = Vec::new();
         for z in -32..32 {
             for (x, y) in (0..64).map(|i| (wx * 8 + i % 8, wy * 8 + i / 8)) {
                 let Some(q) = g.get_grid_square(x, y, z) else {
@@ -1394,6 +1396,9 @@ fn add_to_world(s: &Js, (wx, wy): (i32, i32)) -> Result<(), Fail> {
                     ) {
                         found.push(((x, y, z), i));
                     }
+                    if matches!(o.kind, ObjectKind::IsoTrap) {
+                        traps.push(((x, y, z), i));
+                    }
                     if matches!(o.kind, ObjectKind::IsoGenerator) {
                         generators.push(((x, y, z), i));
                     }
@@ -1408,7 +1413,7 @@ fn add_to_world(s: &Js, (wx, wy): (i32, i32)) -> Result<(), Fail> {
                 }
             }
         }
-        Ok((found, generators, machines))
+        Ok((found, generators, machines, traps))
     })?;
     for (at, index) in found {
         let Object::Userdata(u) = object_at(s, at, Some(index))? else {
@@ -1421,6 +1426,7 @@ fn add_to_world(s: &Js, (wx, wy): (i32, i32)) -> Result<(), Fail> {
             set_activated(s, &v, true)?;
         }
     }
+    super::iso_trap::chunk_loaded(s, &traps)?;
     super::laundry::add_to_world(s, &machines)?;
     super::generator::chunk_loaded(s, (wx, wy), &generators)
 }
@@ -1509,6 +1515,7 @@ impl MenuSession {
             }
         }
         note("FishSchoolManager.update", super::fishing::update(&s, t));
+        note("IsoTrap.update", super::iso_trap::update_all(&s, t));
         note("IsoGenerator.update", super::generator::update_all(&s, t));
         note(
             "ClothingWasherLogic.update",
