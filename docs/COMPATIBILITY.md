@@ -818,7 +818,7 @@ the change: ingame 3324, menuload 3774, gameloading 4052, worldinit 9222 lines i
 - Checked: `--continue-trace` now builds the scene's player and fails on any clothing left out. It reproduced the crash on a copy of the
   save; after the fix three port-made saves and `--new-game-trace` pass, all with worn=5. The window itself: UNKNOWN.
 - UNKNOWN: a new game whose client dies before the controlled exit has no worn items in `players.db`.
-- `IsoGridSquare.getLightLevel` (foraging overlay, OnCreatePlayer) is NOT PORTED: the session has no square lighting yet.
+- `IsoGridSquare.getLightLevel` (foraging overlay, OnCreatePlayer) is a PLACEHOLDER 1: the session has no square lighting yet.
 
 ### The HUD and the pause menu in the window (2026-12-20, Windows)
 
@@ -3953,11 +3953,11 @@ The Info, Skills, Health, Protection and Temperature tabs run the game's own Lua
   nothing. The menu's `instanceItem` skipped the draws of palette, colour, OnCreate and id; a garment now makes them all.
 - NOT PORTED: the rest of such an item (condition, uses, name, what OnCreate writes besides the texture): a method that reads it
   says so in the Lua error. `instanceItem` of a `Moveables.<sprite>` type, of an ItemKey, and of a script with an `ItemConfig`.
-  `ClimateManager.getSeason` once a climate day exists (none does while the game loads).
+  (`ClimateManager.getSeason` with a climate day was in this list; ported on 2026-12-25.)
 - NOT WIRED: ZomboidRadio's channels (neither side registers any in the case): in a real load a radio draws one more number for
   each channel in its range.
 - UNKNOWN: the iteration order and text of a Java `HashSet` handed to Lua (vanilla Lua only asks `contains`); other saves,
-  sandbox options, mods; foraging in play (icons, zones, search mode).
+  sandbox options, mods. Foraging in play: see "Traps, fishing and foraging" (2026-12-25).
 - Checks: forageinit, itemcreate, chunkload, chunkloot, loot, worldinit, loadingsteps, gametime, luagame, luaboot, luaitems, luabody,
   luasprites, menuscreens, msstartup and newgamesave identical; `luadoors` skipped (its save is not here). Engine tests pass but the
   goldens that print the repo path (`luagame`, `msstartup`) in a worktree. Not checked: the client window, `zomboid-client`'s build.
@@ -4149,7 +4149,7 @@ and `PlayerCraftHistory`, and the recipes' Lua-named Java functions (`recipe_cod
 - Calls that leave nothing to port in a single player session answer with a comment that says why (`world_systems.rs`): the world streamer's and
   the light's threads, `MapCollisionData.start`, `WorldMarkers.init`, `VehicleManager`, `PopulateCellWithSurvivors`.
 - NOT PORTED: `WorldConverter.convertchunks` (saves below version 14); zombies of `reanimated.bin`; `PlayerSpawns.update`; the regions built from
-  the isoregion flags; fishing splashes and the Lua side of `FishSchoolManager`; `OnIsoObjectChangedItself`, `OnModDataChangeItself` and
+  the isoregion flags; fishing splashes (the Lua side of `FishSchoolManager` came on 2026-12-25); `OnIsoObjectChangedItself`, `OnModDataChangeItself` and
   `chunkLoaded` of the global systems; saving the time's mod data (`GameWindow.save`), so what the crops'
   Lua changes in a session is lost when it ends.
 
@@ -4856,3 +4856,50 @@ Left out, or not as the original:
 - What the scene itself changes (a wall a zombie breaks) reaches no region file.
 - An unexplored container at the edge of the map that already holds an item gets no loot (`new_chunk_loot.rs`).
 - The mannequin's container has no test of its own.
+
+## Traps, fishing and foraging (feat/rest-activities, 2026-12-25, 42.23, Windows)
+
+RUNS IN THE PORT ONLY. Nothing here was compared with the original: the scripts are ready for it (`tests/luatraps_script.lua`,
+`tests/luafishing_script.lua`, `tests/luaforaging_script.lua`; `ZombRand`/`ZombRandFloat` are replaced on both sides by one fixed sequence).
+
+Run on 2026-12-25 with `pz-dump luaticks`: the three scripts reach their end with no Lua error and no missing Java function. Traps: placing,
+bait, a catch, emptying, taking back, destroying, the menu, the noise makers. Fishing: rod, cast, bite, reeling, a fish in the inventory with its
+experience, net, chum. Foraging: 17 kinds of zone, finds, picking up, markers, the window. pz-dump has no camera, so the foraging script answers
+0 for `isoToScreenX/Y` there. Tests: 38 of the touched modules, `a_placed_trap_is_saved` (the trap and its bait reach `gos_trap.bin`) with two
+more of `menu_session`, 4 of `continued_world`; clippy `-D warnings` on engine and client. Not run: the whole battery, the reload of a placed
+trap from Lua (`IsoTrap` has its own round trip test), and each commit of the branch compiled by itself (only the tip was).
+
+What the three share: the zones of `IsoWorld.metaGrid` for Lua while the world runs (`lua/live_zones.rs`: `getZones`, `getZoneAt`,
+`registerZone`, `Zone.contains/intersects/pickRandomLocation`...). The session lends its meta grid to Lua for good and takes it back around
+its own uses.
+
+- Traps: `STrapSystem`/`CTrapSystem` over the global objects, as the farm: placing, bait, the ten-minute and the hourly step, the catch, checking,
+  taking away, the experience. The devices of `zombie.iso.objects.IsoTrap` (`lua/iso_trap.rs`): put, taken, timer, sensor (of the player), remote
+  control, noise, its save (class id 19).
+- Fishing: `FishSchoolManager` in the session (abundance, trash, chum, noise, daily seed), `IsoWaterGeometry`, the rod's states with the
+  character's `AiState::Fishing`, the bobber and the line drawn by the UI, net and chum, the experience.
+- Foraging: the search mode with the finds of a zone, spotting, picking up and `OnItemFound` (the experience); `IsoMarkers` and
+  `WorldMarkers.PlayerHomingPoint` (`lua/foraging.rs`); the search window. UI elements that follow the world are drawn now
+  (`ingame_host.rs`, `ui_elements`), which other windows with `setFollowGameWorld(true)` gain too.
+- The aim key is a state of its own (`CharacterInputComponent.isAnyAimKeyDown`), apart from "is aiming". `IsoGridSquare.isFree` keeps its
+  answer until `RecalcProperties` and `isNotBlocked` asks it. Each of the port's two copies of the world keeps its own answer.
+- A device with a model is drawn on the ground as its item, as `IsoTrap.render` does. Compiled, never looked at.
+- `ClimateManager.getSeason` gives the climate day's own season once there is one, else ErosionMain's; `GameTime.isDay` asks it too. CORRECTED:
+  the header of `exposed_sprites.rs` said that `ErosionMain.mainTimer` does not run in single player; `ingame_time.rs` runs it every ten
+  minutes and writes `erosion.ini`. Only the Lua method of that name is not ported (only the debug demo of erosion calls it).
+
+Blocked, with the reason:
+- Live animals: a trap's catch taken alive (`STrapGlobalObject:addAliveAnimal`), tracks (`IsoAnimalTrack`, `getAndFindNearestTracks`): the
+  session has no animals.
+- What an explosion does around it (hits, fire, smoke; `IsoTrap.drawCircleExplosion`): the session has no `IsoFireManager` nor hits of other
+  characters. The device makes its sound and noise and goes. Said once in the log.
+- `getLightLevel` and `getDarkMulti` are PLACEHOLDER 1: the dark does not hide a find.
+- The search mode's blur, grey and dark ring are kept as values and not drawn by the client.
+- The finds' pictures are drawn over the world, without a depth test: PLACEHOLDER. An item's model does not fade with the distance.
+- The rings of a shoal on the water (`FishSchoolManager.generateSplashes`), a splash's drawing, the controller's fishing (`isJoypadRTPressed`,
+  `getJoypadAimingAxisX`), multiplayer (`sendForage*`, `transmitBigWaterSplash`).
+- Zones registered in play (`ForageZone`, `Fishing`) are not written to `map_zone.bin`; the finds of a zone are in the global mod data, and
+  the zone is registered again when the player searches there.
+
+To run, once each, against the original's window (a mod with the script's text and `emit` as in `tools/oracle.d/2241-luafarming.sh`): the three
+scripts. Never looked at in the port's window: the rod, the bobber, the finds on the ground, the arrow, the search window.
