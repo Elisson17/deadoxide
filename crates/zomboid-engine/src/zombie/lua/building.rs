@@ -783,11 +783,6 @@ pub(super) fn global_method(name: &str) -> Option<Imp> {
             let r = with_sprites(s, |t| Ok(t.sprites.get_sprite(&name)))?;
             ret(cf, sprite_object(s, r, SPRITE))
         },
-        // NOT PORTED: WorldSoundManager.addSound: the noise that draws zombies
-        "addSound" => |_, _, _, n| {
-            want_args(n, false, 6)?;
-            Ok(0)
-        },
         "removeAction" => |_, _, _, _| Ok(0),
         _ => return None,
     })

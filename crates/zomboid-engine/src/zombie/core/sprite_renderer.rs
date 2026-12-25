@@ -166,7 +166,14 @@ impl GenericSpriteRenderState {
     /// zombie.core.sprite.GenericSpriteRenderState.renderPoly(float x1, y1, x2, y2, x3, y3, x4, y4, r, g, b, a): an
     /// untextured quad of the four corners, one colour, no alpha test.
     #[allow(clippy::too_many_arguments)]
-    pub fn render_poly(&mut self, [x1, y1, x2, y2, x3, y3, x4, y4]: [f32; 8], r: f32, g: f32, b: f32, a: f32) {
+    pub fn render_poly(
+        &mut self,
+        [x1, y1, x2, y2, x3, y3, x4, y4]: [f32; 8],
+        r: f32,
+        g: f32,
+        b: f32,
+        a: f32,
+    ) {
         self.check_sprite_slots();
         let n = self.num_sprites;
         self.sprite[n].reset();
@@ -206,6 +213,22 @@ impl GenericSpriteRenderState {
             self.style[n] = self.default_style;
             self.num_sprites += 1;
         }
+    }
+
+    /// zombie.core.SpriteRenderer.render(Texture, double x1, y1, ..., x4, y4, the corners' colours, Consumer): one
+    /// colour for the four corners.
+    pub fn render_texture_quad(&mut self, tex: &TextureRef, xy: [f32; 8], [r, g, b, a]: [f32; 4]) {
+        if !tex.borrow().ready {
+            return;
+        }
+        self.check_sprite_slots();
+        let n = self.num_sprites;
+        self.sprite[n].reset();
+        let c = color_to_abgr(r, g, b, a);
+        let [x0, y0, x1, y1, x2, y2, x3, y3] = xy;
+        self.sprite[n].create(Some(tex), x0, y0, x1, y1, x2, y2, x3, y3, c, c, c, c);
+        self.style[n] = self.default_style;
+        self.num_sprites += 1;
     }
 
     /// The world map Drawer's untextured VBORenderer quads and triangles (WorldMapRenderer.Drawer draws through
@@ -444,7 +467,9 @@ impl SpriteRenderer {
     /// zombie.core.SpriteRenderer.renderPoly(float x1, y1, x2, y2, x3, y3, x4, y4, r, g, b, a)
     #[allow(clippy::too_many_arguments)]
     pub fn render_poly(&mut self, xy: [f32; 8], r: f32, g: f32, b: f32, a: f32) {
-        self.populating.get_active_state().render_poly(xy, r, g, b, a);
+        self.populating
+            .get_active_state()
+            .render_poly(xy, r, g, b, a);
     }
 
     /// zombie.core.SpriteRenderer.renderi(Texture, int x, y, width, height, float r, g, b, a, Consumer) with a null

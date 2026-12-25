@@ -2059,18 +2059,6 @@ pub(super) fn square_method(name: &str) -> Option<Imp> {
             let b = s.state.pick.borrow().seen.contains(&at);
             ret_bool(cf, b)
         },
-        // IsoGridSquare.getWater. The square is water: `init` hides nothing here, and a shore square of the land has a
-        // geometry too (NOT PORTED: it is asked only of water squares)
-        "getWater" => |s, _, cf, n| {
-            want_args(n, true, 0)?;
-            let at = square_xyz(cf)?;
-            let v = if square_has(s, at, &Key::Flag(F::water))? {
-                Object::Userdata(Rc::new(WaterGeometry(at)) as Rc<dyn Userdata>)
-            } else {
-                Object::Nil
-            };
-            ret(cf, v)
-        },
         "isInARoom" => square_is!(|q, _| room_index(q).is_some()),
         "getCurtain" => |s, _, cf, n| {
             want_args(n, true, 1)?;
@@ -2093,21 +2081,6 @@ pub(super) fn square_method(name: &str) -> Option<Imp> {
         },
         _ => return None,
     })
-}
-
-/// zombie.iso.IsoWaterGeometry of a water square
-struct WaterGeometry(At);
-
-impl Userdata for WaterGeometry {
-    fn class(&self) -> &'static JavaClass {
-        class_named("zombie.iso.IsoWaterGeometry")
-    }
-    fn java_to_string(&self) -> String {
-        format!("zombie.iso.IsoWaterGeometry@{:?}", self.0)
-    }
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
 }
 
 /// A square's PropertyContainer.
@@ -2677,14 +2650,6 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 ret_int(cf, e.ordinal)
             })
         }
-        "zombie.iso.IsoWaterGeometry" if name == "isShore" => Some(|s, _, cf, n| {
-            want_args(n, true, 0)?;
-            let u = this::<WaterGeometry>(cf)?;
-            let w = u.as_any().downcast_ref::<WaterGeometry>();
-            let (x, y, _) = w.ok_or_else(npe)?.0;
-            let shore = s.state.map_zones.borrow().water_flow.get_shore(x, y);
-            ret_bool(cf, shore == 0)
-        }),
         "zombie.core.textures.Texture" if name == "splitIcon" => Some(|s, _, cf, n| {
             use super::exposed_game::{texture_object, TextureObject};
             want_args(n, true, 0)?;

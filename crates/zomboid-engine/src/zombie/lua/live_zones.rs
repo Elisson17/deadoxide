@@ -76,6 +76,7 @@ impl MenuSession {
         state.map_zones.borrow_mut().grid = None;
         state.live_zones.objects.borrow_mut().clear();
         state.live_zones.loaded.set(0);
+        self.drop_fish_zones();
     }
 }
 

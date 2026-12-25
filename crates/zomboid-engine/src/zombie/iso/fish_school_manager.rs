@@ -170,6 +170,11 @@ impl FishSchoolManager {
         w.bytes().to_vec()
     }
 
+    /// The world the zones of `zoneCache` belong to is gone. The original keeps them until the next `updateSeed`.
+    pub fn forget_zones(&mut self) {
+        self.zone_cache = TLongHashMap::default();
+    }
+
     /// updateFishingData
     pub fn update_fishing_data(&mut self, w: &mut FishingWorld) {
         let now = w.minutes;

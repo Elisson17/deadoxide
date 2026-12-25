@@ -12,7 +12,6 @@ use crate::zombie::entity::game_entity_manager::GameEntityManager;
 use crate::zombie::game_states::game_loading_state::GameLoadingHost;
 use crate::zombie::global_objects::global_object_lookup::MetaGridBounds;
 use crate::zombie::iso::areas::isoregion::iso_region_worker::IsoRegionWorker;
-use crate::zombie::iso::fish_school_manager::FishSchoolManager;
 use crate::zombie::iso::iso_meta_grid::{BuildingRef, RoomRef};
 use crate::zombie::iso::spawn_points::SpawnPoints;
 use crate::zombie::iso::world_converter::{self, Conversion};
@@ -21,7 +20,6 @@ use crate::zombie::pathfind::polygonal_map2::PolygonalMap2;
 /// The state those systems have after the load.
 #[derive(Default)]
 pub struct WorldSystems {
-    pub fish: FishSchoolManager,
     pub spawn_points: SpawnPoints,
     /// IsoRegions.regionWorker, its jobs applied
     pub iso_regions: IsoRegionWorker,
@@ -70,7 +68,7 @@ impl Session<'_> {
                 let data = self.read_save_file("fishingData.bin");
                 self.client().map(|client| {
                     let mut rand = client.rand_standard.borrow_mut();
-                    let fish = &mut self.load.systems.fish;
+                    let mut fish = self.s.lm.statics.state.fish.borrow_mut();
                     let r = fish.init(data.as_deref(), &mut |n| rand.next(n));
                     self.load.logged.extend(r.err());
                 })

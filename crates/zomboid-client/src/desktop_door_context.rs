@@ -271,6 +271,10 @@ impl DesktopPlayer {
                 p.aiming = false;
                 Ok(false)
             }
+            WorldRequest::SetAiming { aiming } => {
+                self.controller.player.aiming = *aiming;
+                Ok(false)
+            }
             WorldRequest::Walk(_, None) => {
                 if matches!(
                     self.door_context_job,

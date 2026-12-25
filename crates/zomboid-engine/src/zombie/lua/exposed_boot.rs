@@ -698,10 +698,10 @@ pub fn global(name: &str) -> Option<Imp> {
             s.state.ui_manager.borrow_mut().show_paused_message = show;
             Ok(0)
         },
-        // LuaManager.GlobalObject.instanceItem(String) (the InventoryItem and ItemKey overloads: NOT PORTED)
+        // LuaManager.GlobalObject.instanceItem(String), (ItemKey) (InventoryItem: NOT PORTED)
         "instanceItem" => |s, t, cf, n| {
             static_args(n, 1)?;
-            let item_type = string_arg(cf, 0)?.ok_or_else(npe)?;
+            let item_type = super::container_search::type_arg(cf, 0)?.ok_or_else(npe)?;
             let item = super::instance_item::instance_session_item(s, t, &item_type)?;
             ret(cf, item)
         },

@@ -1508,6 +1508,7 @@ impl MenuSession {
                 a.stoves.borrow_mut().retain(|o| !Rc::ptr_eq(o, &v));
             }
         }
+        note("FishSchoolManager.update", super::fishing::update(&s, t));
         note("IsoGenerator.update", super::generator::update_all(&s, t));
         note(
             "ClothingWasherLogic.update",

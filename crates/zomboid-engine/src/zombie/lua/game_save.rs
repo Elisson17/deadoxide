@@ -91,7 +91,7 @@ impl MenuSession {
         self.save_global_mod_data()?;
 
         self.save_world_map();
-        let fish = self.world_load.systems.fish.save();
+        let fish = self.lm.statics.state.fish.borrow().save();
         self.write_to_save("fishingData.bin", &fish);
         let entities = self.world_load.systems.entities.save();
         self.write_to_save("entity_data.bin", &entities);

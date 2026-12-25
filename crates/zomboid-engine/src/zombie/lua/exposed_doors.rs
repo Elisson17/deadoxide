@@ -145,6 +145,8 @@ pub enum WorldRequest {
     Zoom(i32),
     /// IsoPlayer.nullifyAiming
     NullifyAiming,
+    /// IsoGameCharacter.setIsAiming
+    SetAiming { aiming: bool },
     /// IsoGameCharacter.setAimingDelay: the delay the scene's shot keeps
     AimingDelay(f32),
     /// IsoGameCharacter.setSneaking

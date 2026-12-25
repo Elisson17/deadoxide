@@ -128,6 +128,7 @@ impl PlayerLocomotionAssets {
             "hitreaction-enddeath",
             "falldown",
             "fitness",
+            "fishing",
         ] {
             if !action_group.state_lookup.contains_key(name) || !animation_set.contains_state(name)
             {
@@ -282,6 +283,7 @@ enum AiState {
     HitReaction,
     Fitness,
     SitOnGround,
+    Fishing,
     /// SwipeStatePlayer as the root state: a click from standing or walking, before the aim began
     Swipe,
 }
@@ -363,6 +365,7 @@ fn ai_state_for(root: &str) -> Result<AiState, String> {
         "knockeddown" => Ok(AiState::KnockedDown),
         "onground" => Ok(AiState::OnGround),
         "fitness" => Ok(AiState::Fitness),
+        "fishing" => Ok(AiState::Fishing),
         "sitonground" | "sitonground-sitting" | "sitonground-sitting-warmhands" => {
             Ok(AiState::SitOnGround)
         }
@@ -1383,6 +1386,12 @@ impl AnimState {
             self.set_shared("sitgroundanim", None);
             player.ignore_movement = false;
         }
+        if self.ai == AiState::Fishing {
+            // FishingState.exit
+            self.set_shared("forcegetup", None);
+            self.set_shared("fishingfinished", Some(SlotValue::Bool(true)));
+            self.set_shared("fishingstage", None);
+        }
         let previous = self.ai;
         self.ai = ai;
         if ai == AiState::Idle {
@@ -1430,6 +1439,10 @@ impl AnimState {
                     self.set_shared("forcegetup", None);
                     self.set_shared("sitgroundanim", None);
                 }
+            }
+            AiState::Fishing => {
+                // FishingState.enter
+                self.set_shared("fishingfinished", Some(SlotValue::Bool(false)));
             }
             AiState::Fitness => {
                 // FitnessState.enter (ignoreMovement above)
@@ -1518,6 +1531,7 @@ impl AnimState {
             | AiState::OnGround
             | AiState::Fitness
             | AiState::SitOnGround
+            | AiState::Fishing
             | AiState::Swipe
             | AiState::HitReaction => {}
             AiState::Movement => {
@@ -4054,6 +4068,15 @@ impl PlayerController {
             self.state
                 .sit_on_ground(self.player.pressed_movement == Some(true));
         }
+        if self.state.ai == AiState::Fishing
+            && self.state.sit_on_ground
+            && self.player.pressed_movement == Some(true)
+        {
+            // FishingState.execute
+            self.state.stop_actions = true;
+            let on = Some(SlotValue::Bool(true));
+            self.state.set_shared("forcegetup", on);
+        }
         if self.state.ai == AiState::ClimbWindow {
             self.climb_correction = Some(
                 self.state
@@ -4489,6 +4512,7 @@ impl PlayerController {
                         | AiState::OnGround
                         | AiState::ClimbFence
                         | AiState::SitOnGround
+                        | AiState::Fishing
                 )
             {
                 return Err(not_ported("getup outside collision reaction"));
@@ -4914,9 +4938,14 @@ impl PlayerController {
             self.player.action_context.report_event("EventFitness");
         }
         for event in request.reported {
-            // NOT PORTED: the states of the others the player's graph listens to (EventFishing, EventGetOnBed,
-            // EventSitOnFurniture). Entering one would stop the player, so they are left out.
-            let known = ["EventSitOnGround", "EventEmote", "EventDoExt"];
+            // NOT PORTED: the states of the others the player's graph listens to (EventGetOnBed, EventSitOnFurniture).
+            // Entering one would stop the player, so they are left out.
+            let known = [
+                "EventSitOnGround",
+                "EventEmote",
+                "EventDoExt",
+                "EventFishing",
+            ];
             if known.iter().any(|k| event.eq_ignore_ascii_case(k)) {
                 self.player.action_context.report_event(&event);
             }
@@ -6550,6 +6579,77 @@ mod tests {
         assert!(dressed.0 > naked.0, "{dressed:?} against {naked:?}");
     }
 
+    /// The rod's stages: `EventFishing` enters the state, each stage plays its clip, `FishingFinished` leaves it.
+    #[test]
+    #[ignore = "requires real game assets via PZ_ROOT"]
+    fn real_player_asset_fishing() {
+        use crate::zombie::characters::exercise::ExerciseRequest;
+        let root = std::env::var_os("PZ_ROOT").expect("PZ_ROOT");
+        let fs = ZomboidFileSystem::init(std::path::Path::new(&root)).unwrap();
+        let assets = PlayerLocomotionAssets::load(&fs).unwrap();
+        let time = PlayerFrameTime {
+            multiplier: 1.6,
+            thirty_fps_multiplier: 1.0,
+            real_seconds: 1.0 / 30.0,
+            animation_delta: 1.0 / 30.0,
+            delta_minutes_per_day: 1.0,
+            world_seconds: 0.0,
+        };
+        let mut rand = RandAbstract::new(Random::new(42));
+        let mut p = test_player(&mut rand);
+        p.set_resolved_position(10.5, 20.5, 0.0, Some((10, 20, 0)));
+        let mut c = PlayerController::new(p, &assets).unwrap();
+        let mut run = |c: &mut PlayerController, ticks: usize| {
+            let mut clips = std::collections::BTreeSet::new();
+            for _ in 0..ticks {
+                let rates = MovementRateInputs::default();
+                c.begin_tick(LocalPlayerInput::default(), &rates, time)
+                    .unwrap();
+                c.finish_tick(time, false, &mut rand).unwrap();
+                clips.extend(c.active_root_animations());
+            }
+            clips
+        };
+        let text = |v: &str| SlotValue::String(Some(v.into()));
+        run(&mut c, 5);
+        let mut start = vec!["EventFishing".to_string()];
+        let mut seen = std::collections::BTreeSet::new();
+        for stage in [
+            "Idle",
+            "Cast",
+            "Strike",
+            "StrikeMedium",
+            "StrikeHard",
+            "PickUp",
+        ] {
+            c.request_exercise(ExerciseRequest {
+                others: vec![
+                    ("fishingstage".into(), text(stage)),
+                    ("fishingx".into(), text("0.5")),
+                    ("fishingy".into(), text("-0.5")),
+                ],
+                reported: std::mem::take(&mut start),
+                ..Default::default()
+            });
+            let clips = run(&mut c, 20);
+            assert_eq!(c.exercise_news().state, "fishing", "{stage}");
+            println!("{stage}: {clips:?}");
+            seen.extend(clips);
+        }
+        assert!(
+            seen.iter().filter(|c| c.contains("Fish")).count() >= 4,
+            "{seen:?}"
+        );
+        c.request_exercise(ExerciseRequest {
+            others: vec![("fishingfinished".into(), SlotValue::Bool(true))],
+            ..Default::default()
+        });
+        run(&mut c, 5);
+        let news = c.exercise_news();
+        assert_eq!(news.state, "idle");
+        assert!(news.others.contains(&("fishingstage".into(), None)));
+    }
+
     /// Every exercise of the fitness window: the state is entered by its event, its clip loops and tells so, and the
     /// character is idle again once the action sets FitnessFinished.
     #[test]
@@ -7052,7 +7152,7 @@ mod tests {
         let on = Some(SlotValue::Bool(true));
         run(&mut c, 10, false);
         // the states without a port are not entered: the player goes on
-        for event in ["EventFishing", "EventGetOnBed", "EventSitOnFurniture"] {
+        for event in ["EventGetOnBed", "EventSitOnFurniture"] {
             c.request_exercise(ExerciseRequest {
                 reported: vec![event.into()],
                 ..Default::default()
