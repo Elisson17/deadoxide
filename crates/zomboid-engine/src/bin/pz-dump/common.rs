@@ -5186,10 +5186,14 @@ pub fn zomboid_globals(
 
 pub fn body(root: &Path, cases: &Path) -> Result<String, String> {
     use zomboid_engine::se::krka::kahlua::vm::object::Object;
+    use zomboid_engine::zombie::ai::sadistic_ai_director::sleeping_event::{
+        is_waking_up, wake_up, SleepingEventData,
+    };
     use zomboid_engine::zombie::characters::body_damage::body_fields::{
         body_field, char_field, node_field, part_field, thermo_field, BODY_FIELDS, CHAR_FIELDS,
         EFFECT_FIELDS, NODE_FIELDS, PART_FIELDS, THERMO_FIELDS,
     };
+    use zomboid_engine::zombie::characters::body_damage::body_part_type::NECK;
     use zomboid_engine::zombie::characters::body_damage::body_sim::{BodyWorld, PlayerBody};
     use zomboid_engine::zombie::characters::clothing_wetness::WornCloth;
     use zomboid_engine::zombie::characters::stats::{CharacterStat, ALL_STATS};
@@ -5538,6 +5542,8 @@ pub fn body(root: &Path, cases: &Path) -> Result<String, String> {
             pl.ch.room_size
         );
         let clock = opt("clock", "0") == "1";
+        // IsoGameCharacter.forceWakeUpTime
+        let mut wake_at = -1.0f32;
         for n in 1..=ticks {
             if clock {
                 let gt = &mut pl.world.game_time;
@@ -5552,6 +5558,11 @@ pub fn body(root: &Path, cases: &Path) -> Result<String, String> {
             }
             for r in &run {
                 match *r {
+                    // updateInternal does nothing for the dead whose square does not list them: `room` moves the probe's
+                    // player off the square that the constructor put it in
+                    "update"
+                        if (pl.ch.health <= 0.0 || pl.body.overall_body_health <= 0.0)
+                            && !opt("room", "").is_empty() => {}
                     "update" => {
                         pl.update_until_drinking()?;
                         pl.finish_update();
@@ -5560,6 +5571,25 @@ pub fn body(root: &Path, cases: &Path) -> Result<String, String> {
                             for _ in 0..if all_layers { count } else { 0 } {
                                 pl.world.rand.next_bool(95);
                             }
+                        }
+                        // IsoPlayer.processWakingUp (the Lua session does it in the game: `lua/sleep.rs`)
+                        let gt = &pl.world.game_time;
+                        let (now, last) = (gt.time_of_day, gt.last_time_of_day);
+                        let forced = pl.ch.force_wake_up;
+                        if pl.ch.asleep && is_waking_up(&mut wake_at, now, last, 0.0, forced) {
+                            pl.ch.force_wake_up = false;
+                            pl.ch.asleep = false;
+                            pl.ch.all_players_asleep = false;
+                            // GameTime.getMultiplier: no longer the one of the sleep
+                            pl.world.game_time.multiplier = parse_f(&opt("mult", "1.0"))?;
+                            wake_at = -1.0;
+                            wake_up(
+                                &mut SleepingEventData::default(),
+                                &pl.ch.bed_type,
+                                &mut pl.stats,
+                                &mut pl.body.body_parts[NECK],
+                                &mut pl.world.rand,
+                            );
                         }
                     }
                     "nutrition" => pl.update_nutrition(),
