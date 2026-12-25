@@ -1,7 +1,10 @@
 //! The save writes performed when a menu-created world first enters play.
 
 use std::path::Path;
+use zomboid_engine::java::Random;
 use zomboid_engine::zombie::characters::iso_player::{player_db, IsoPlayer, PlayerData};
+use zomboid_engine::zombie::core::random::pz_seed_generator::seed;
+use zomboid_engine::zombie::core::random::rand_abstract::RandAbstract;
 use zomboid_engine::zombie::core::skinnedmodel::visual::human_visual::HumanVisual;
 use zomboid_engine::zombie::game_time::{CorePoisonous, GameTime};
 use zomboid_engine::zombie::iso::chunk_save::WORLD_VERSION;
@@ -63,7 +66,8 @@ pub fn write_initial(
     save_meta_grid(save_dir, &world.meta_grid)?;
     let mut game_time = game_time.clone();
     apply_start_settings(&mut game_time, &sandbox)?;
-    let climate = ClimateManager::default();
+    // the weather's four noise offsets are the world's own; the session writes its ClimateManager over these at a save
+    let climate = ClimateManager::new(&mut RandAbstract::new(Random::new(seed(12345))));
     std::fs::write(
         save_dir.join("map_t.bin"),
         game_time.save_single_player(&CorePoisonous::default(), &climate)?,

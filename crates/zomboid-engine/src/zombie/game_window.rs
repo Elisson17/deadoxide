@@ -25,6 +25,7 @@ use super::ui::text_manager::TextManager;
 use super::zomboid_file_system::ZomboidFileSystem;
 use crate::org::lwjglx::input::keyboard::Keyboard;
 use crate::org::uncommons::maths::random::cellular_automaton_rng::CellularAutomatonRng;
+use crate::zombie::core::random::pz_seed_generator::seed_bytes;
 
 /// What the startup steps leave that the Lua state reads.
 pub struct ClientStartup {
@@ -82,7 +83,8 @@ pub struct Registries<'a> {
 }
 
 /// The seeds of RandStandard and RandLua: the original's come from SecureRandom (PZSeedGenerator); LuaGameProbe
-/// gives both generators these fixed seeds after initShared's `init()`, and so does the port.
+/// gives both generators these fixed seeds after initShared's `init()`, and so does the port unless the client gave
+/// `pz_seed_generator` entropy.
 pub const RAND_STANDARD_SEED: [u8; 4] = [0, 0, 0, 1];
 pub const RAND_LUA_SEED: [u8; 4] = [0, 0, 0, 2];
 
@@ -170,10 +172,12 @@ impl ClientStartup {
             loaded_scripts: OnceCell::new(),
             shared: OnceCell::new(),
             // MainScreenState.main's init; drawn from only after initShared seeds them again
-            rand_standard: RefCell::new(RandAbstract::new(CellularAutomatonRng::new(
+            rand_standard: RefCell::new(RandAbstract::new(CellularAutomatonRng::new(seed_bytes(
                 RAND_STANDARD_SEED,
-            ))),
-            rand_lua: RefCell::new(RandAbstract::new(CellularAutomatonRng::new(RAND_LUA_SEED))),
+            )))),
+            rand_lua: RefCell::new(RandAbstract::new(CellularAutomatonRng::new(seed_bytes(
+                RAND_LUA_SEED,
+            )))),
             keyboard: RefCell::new(keyboard),
         })
     }
@@ -228,8 +232,9 @@ impl ClientStartup {
         // OutfitManager.init, then
         let voice_styles = VoiceStyles::init(&self.root);
         *self.rand_standard.borrow_mut() =
-            RandAbstract::new(CellularAutomatonRng::new(RAND_STANDARD_SEED));
-        *self.rand_lua.borrow_mut() = RandAbstract::new(CellularAutomatonRng::new(RAND_LUA_SEED));
+            RandAbstract::new(CellularAutomatonRng::new(seed_bytes(RAND_STANDARD_SEED)));
+        *self.rand_lua.borrow_mut() =
+            RandAbstract::new(CellularAutomatonRng::new(seed_bytes(RAND_LUA_SEED)));
         let shared = Shared {
             perks,
             scripts,

@@ -810,7 +810,9 @@ fn load_region_from_save_internal(
             ..WorldGenParams::default()
         });
     let world_seed = params.get_seed();
-    let mut rand = RandAbstract::new(java::Random::new(1));
+    let mut rand = RandAbstract::new(java::Random::new(
+        zomboid_engine::zombie::core::random::pz_seed_generator::seed(1),
+    ));
     // zombie.SandboxOptions as its constructor leaves it: declared defaults, then the "Apocalypse" preset.
     let mut sandbox = SandboxOptions::new();
     if let Ok(b) = vfs::read(&root.join("media/lua/shared/Sandbox/Apocalypse.lua")) {

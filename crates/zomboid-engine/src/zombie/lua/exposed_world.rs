@@ -346,9 +346,8 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             Ok(0)
         },
         // zombie.iso.worldgen.WorldGenUtils.generateSeed: 16 letters, each `rnd.nextInt(52)` as 'A'..'Z' (< 26) or
-        // 'a'..'z'. PLACEHOLDER seed: the original's `new Random()` seeds from System.nanoTime (different every run,
-        // so no oracle can compare the letters); the port draws from a fixed seed (no wall clock) and only the value
-        // differs. On the menu the seed goes to MapSpawnSelect's hidden text box and WorldGenParams, never drawn
+        // 'a'..'z'. The original's `new Random()` seeds from System.nanoTime (different every run, so no oracle
+        // can compare the letters); the port takes the run's entropy, or the fixed seed of the probes. On the menu the seed goes to MapSpawnSelect's hidden text box and WorldGenParams, never drawn
         // zombie.iso.worldgen.WorldGenParams.setSeedString: the string and its hashCode (a nil string is the
         // NullPointerException of hashCode, after the field is set)
         ("zombie.iso.worldgen.WorldGenParams", "setSeedString") => {
@@ -381,7 +380,8 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         },
         ("zombie.iso.worldgen.WorldGenUtils", "generateSeed") => |_, _, cf, n| {
             want_args(n, true, 0)?;
-            let mut rnd = crate::java::Random::new(0);
+            let mut rnd =
+                crate::java::Random::new(crate::zombie::core::random::pz_seed_generator::seed(0));
             let mut res = String::new();
             for _ in 0..16 {
                 let r = rnd.next_int_bound(52);

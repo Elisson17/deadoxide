@@ -4,6 +4,7 @@
 use super::DesktopPlayer;
 use std::{collections::HashMap, path::Path, rc::Rc};
 use zomboid_engine::zombie::characters::iso_zombie_thump::LiveThumpBatch;
+use zomboid_engine::zombie::core::random::pz_seed_generator::seed;
 use zomboid_engine::zombie::inventory::inventory_item::InventoryItem;
 use zomboid_engine::zombie::lua::vehicles::fences_bent::FenceFall;
 use zomboid_engine::{
@@ -381,7 +382,7 @@ impl DesktopPlayer {
         };
         let pos = self.collision.position();
         let mut outfit_rng = OutfitRng::default();
-        outfit_rng.set_seed(0x434f4d424154);
+        outfit_rng.set_seed(seed(0x434f4d424154));
         let sandbox = self.assets.inventory_sandbox();
         // The live world must use the installed fence registry rather than
         // silently treating every original fence as non-bendable.
@@ -424,7 +425,7 @@ impl DesktopPlayer {
             // The live player controller owns body damage; do not create a
             // competing headless PlayerCombat instance in the zombie world.
             player_combat: None,
-            rand: RandAbstract::new(Random::new(0x434f4d424154)),
+            rand: RandAbstract::new(Random::new(seed(0x434f4d424154))),
             outfit_rng,
             lore: Lore::from_sandbox(sandbox)?,
             survivors,
@@ -534,8 +535,8 @@ impl DesktopPlayer {
         self.combat.paths = Some(crate::desktop_zombie_paths::ResidentZombiePaths::new(
             scene,
         )?);
-        // Independent java.lang.Math.random stream, deterministic in this local run.
-        self.combat.hearing_math = Some(Random::new(0x48454152494e47));
+        // Independent java.lang.Math.random stream.
+        self.combat.hearing_math = Some(Random::new(seed(0x48454152494e47)));
         let saved_outfits = save_dir
             .map(|d| d.join("z_outfits.bin"))
             .filter(|p| p.is_file())

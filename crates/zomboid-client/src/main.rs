@@ -3702,7 +3702,9 @@ impl App {
 
     fn live_sky(&self) -> LiveSky {
         let mut rng = zomboid_engine::zombie::core::random::rand_abstract::RandAbstract::new(
-            zomboid_engine::java::Random::new(12345),
+            zomboid_engine::java::Random::new(
+                zomboid_engine::zombie::core::random::pz_seed_generator::seed(12345),
+            ),
         );
         // IsoWorld.isHydroPowerOn: decided once, when the world loads
         let weather_limits;
@@ -6249,7 +6251,23 @@ impl ApplicationHandler for App {
 
 fn main() -> anyhow::Result<()> {
     env_logger::init();
-    let r = run_main(std::env::args().collect(), None, None);
+    let args: Vec<String> = std::env::args().collect();
+    // A run that plays is a new world every time; a shot, a trace or a capture repeats, to be compared (`--random-seed`: it does not)
+    let repeats = |s: &String| {
+        s == "--shot"
+            || s.starts_with("--")
+                && ["trace", "capture", "profile", "soak"]
+                    .iter()
+                    .any(|k| s.contains(k))
+    };
+    if !args.iter().any(repeats) || args.iter().any(|s| s == "--random-seed") {
+        use std::hash::{BuildHasher, Hasher};
+        zomboid_engine::zombie::core::random::pz_seed_generator::set_entropy(
+            // std keys the hasher from the system's random source
+            std::hash::RandomState::new().build_hasher().finish(),
+        );
+    }
+    let r = run_main(args, None, None);
     // FMOD Studio is released here, not by the thread-local's destructor: that one runs inside ExitProcess under
     // the loader lock, where Studio::release waits for FMOD's own threads and the process hangs (measured).
     sound::shutdown();

@@ -408,7 +408,9 @@ impl DesktopPlayer {
             .and_then(|(_, v)| v.parse::<f32>().ok())
             .filter(|v| v.is_finite() && *v >= 0.0)
             .ok_or("missing original BareHands weight")?;
-        let mut rng = RandAbstract::new(Random::new(1));
+        let mut rng = RandAbstract::new(Random::new(
+            zomboid_engine::zombie::core::random::pz_seed_generator::seed(1),
+        ));
         let descriptor = character.map_or_else(
             || SurvivorDesc {
                 female: false,
@@ -1875,12 +1877,7 @@ impl DesktopPlayer {
             attack && !melee && combat_gait_allowed && !crouch,
             aim.is_some(),
         )?;
-        self.prepare_stomp_request(
-            scene,
-            zombies,
-            aim,
-            melee && !keys.into_iter().any(|v| v) && combat_gait_allowed && !crouch,
-        )?;
+        self.prepare_stomp_request(scene, zombies, aim, melee)?;
         let candidate = if melee {
             self.standing_shove_target(scene, zombies, aim)
                 .map(|(owner, target)| {
@@ -2647,7 +2644,9 @@ impl DesktopPlayer {
             .ok_or("missing InjurySeverity")?;
         let lua_rng = self.pickup_lua_rng.get_or_insert_with(|| {
             RandAbstract::new(CellularAutomatonRng::new(
-                zomboid_engine::zombie::game_window::RAND_LUA_SEED,
+                zomboid_engine::zombie::core::random::pz_seed_generator::seed_bytes(
+                    zomboid_engine::zombie::game_window::RAND_LUA_SEED,
+                ),
             ))
         });
         self.controller.player.apply_floor_glass_pickup_injury(

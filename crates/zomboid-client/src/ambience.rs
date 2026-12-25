@@ -38,7 +38,7 @@ pub(crate) struct AmbienceState {
     last_visible: i32,
     last_very_close: i32,
     /// The draws of the distant sounds (`audio::meta_sounds`), and the clock of the last two ticks. PLACEHOLDER: the
-    /// original draws from the one Rand; this generator starts from the clock of the world, so a run repeats.
+    /// original draws from the one Rand; this generator has a seed of its own.
     meta: Option<(RefCell<RandAbstract<Random>>, f32, f32)>,
     /// The buildings whose alarm was used up here
     disarmed: HashSet<BuildingRef>,
@@ -47,7 +47,7 @@ pub(crate) struct AmbienceState {
 impl Default for AmbienceState {
     fn default() -> Self {
         AmbienceState {
-            pick: Random::new(42),
+            pick: Random::new(zomboid_engine::zombie::core::random::pz_seed_generator::seed(42)),
             time_since_last_stab: 0.0,
             last_visible: 0,
             last_very_close: 0,
@@ -246,7 +246,9 @@ impl DesktopPlayer {
         };
         let now = gt.time_of_day;
         let (rand, last, last_last) = self.ambience.meta.get_or_insert_with(|| {
-            let seed = gt.get_world_age_hours().to_bits() as i64;
+            let seed = zomboid_engine::zombie::core::random::pz_seed_generator::seed(
+                gt.get_world_age_hours().to_bits() as i64,
+            );
             (RefCell::new(RandAbstract::new(Random::new(seed))), now, now)
         });
         let m = &mut am.meta;

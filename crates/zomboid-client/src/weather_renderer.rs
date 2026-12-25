@@ -386,7 +386,9 @@ impl Weather {
         let fog_pipeline = pipeline("vs_fog", "fs_fog", fog_buffer, true, Some(Compare::Less));
         let mask_pipeline = pipeline("vs_quad", "fs_mask", quad_buffer, false, None);
 
-        let mut rand = RandAbstract::new(Random::new(12345));
+        let mut rand = RandAbstract::new(Random::new(
+            zomboid_engine::zombie::core::random::pz_seed_generator::seed(12345),
+        ));
         let fx = IsoWeatherFx::new(|t| parts.get(&t).map_or((1, 1), |p| p.size), &mut rand);
         Ok(Weather {
             fx,

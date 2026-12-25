@@ -229,7 +229,9 @@ impl LiveBody {
             hydro_power_on: false,
             server: false,
             lock_fps: 30.0,
-            rand: RandAbstract::new(Random::new(0)),
+            rand: RandAbstract::new(Random::new(
+                crate::zombie::core::random::pz_seed_generator::seed(0),
+            )),
         };
         LiveBody {
             body: PlayerBody::new(world),
