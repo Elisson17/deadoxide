@@ -1262,6 +1262,9 @@ pub(super) fn registry_id(cf: &FrameRef) -> Result<&'static str, Fail> {
 }
 
 fn static_method(class: &str, name: &str) -> Option<Imp> {
+    if let Some(f) = super::vehicles::exposed_player::static_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::building::static_method(class, name) {
         return Some(f);
     }

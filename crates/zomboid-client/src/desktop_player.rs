@@ -1,6 +1,7 @@
 //! Desktop integration of the controlled local human. Saved-player rows
 //! supply spawn coordinates, appearance, admitted inventory and stats; native export
 //! rewrites supported fields and preserves the original remaining record.
+use crate::desktop_vehicles::SeatView;
 use crate::zombie_outfit_visual::ZombieOutfitVisualLoader;
 use crate::{
     character_renderer::equipment_visual::{EquipmentAssetLoader, EquipmentVisual, Hand},
@@ -164,6 +165,8 @@ pub struct DesktopPlayer {
     pub collision: PlayerCollision,
     /// The player sits in a vehicle, whose forward direction this is
     pub seated: Option<zomboid_engine::zombie::iso::vector2::Vector2>,
+    /// That vehicle, for the camera
+    pub vehicle: Option<SeatView>,
     rng: RandAbstract<Random>,
     combat: DesktopCombat,
     firearm: DesktopFirearm,
@@ -620,6 +623,7 @@ impl DesktopPlayer {
             door_context_job: None,
             lua_walk: None,
             seated: None,
+            vehicle: None,
             pending_metal: None,
             metal_publication: None,
             pending_lock: None,
@@ -3382,6 +3386,12 @@ impl DesktopPlayer {
 
     pub fn take_context_feedback(&mut self) -> Option<&'static str> {
         self.context_feedback.take()
+    }
+
+    /// The seconds of the clips Bob_SatChairIn and Bob_SatChairOut
+    pub fn seat_clips(&self) -> [f32; 2] {
+        ["Bob_SatChairIn", "Bob_SatChairOut"]
+            .map(|name| self.assets.clips.get(name).map_or(0.0, |c| c.duration))
     }
 
     /// Shift+Interact follows the original curtain-only window context branch.

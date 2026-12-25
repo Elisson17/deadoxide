@@ -80,7 +80,7 @@ use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 454] = [
+pub static JAVA_CLASSES: [JavaClass; 459] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -537,10 +537,15 @@ pub static JAVA_CLASSES: [JavaClass; 454] = [
     JavaClass { name: "zombie.radio.devices.DeviceData", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.radio.devices.DevicePresets", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.radio.devices.PresetEntry", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.core.properties.IsoObjectChange", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.inventory.FixingManager", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.scripting.objects.Fixing", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.scripting.objects.Fixing$Fixer", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.scripting.objects.Fixing$FixerSkill", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 413] = [
+pub static CLASSES: [Exposed; 418] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -3431,6 +3436,41 @@ pub static CLASSES: [Exposed; 413] = [
         has_metatable: true,
         statics: &[("class", S::Class), ("new", S::Method(3))],
         methods: &[("getName", 1), ("setName", 1), ("setFrequency", 1), ("getFrequency", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 454,
+        global: Some("IsoObjectChange"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("values", S::Method(1)), ("valueOf", S::Method(2)), ("lookup", S::Method(2)), ("ENERGY", S::Enum(454, "ENERGY", 0)), ("LIGHT_RADIUS", S::Enum(454, "LIGHT_RADIUS", 1)), ("CONTAINERS", S::Enum(454, "CONTAINERS", 2)), ("CONTAINER", S::Enum(454, "CONTAINER", 3)), ("CONTAINER_CUSTOM_TEMPERATURE", S::Enum(454, "CONTAINER_CUSTOM_TEMPERATURE", 4)), ("NAME", S::Enum(454, "NAME", 5)), ("REPLACE_WITH", S::Enum(454, "REPLACE_WITH", 6)), ("USES_EXTERNAL_WATER_SOURCE", S::Enum(454, "USES_EXTERNAL_WATER_SOURCE", 7)), ("EMPTY_TRASH", S::Enum(454, "EMPTY_TRASH", 8)), ("SPRITE", S::Enum(454, "SPRITE", 9)), ("STATE", S::Enum(454, "STATE", 10)), ("WASHER_STATE", S::Enum(454, "WASHER_STATE", 11)), ("DRYER_STATE", S::Enum(454, "DRYER_STATE", 12)), ("MODE", S::Enum(454, "MODE", 13)), ("BECOME_SKELETON", S::Enum(454, "BECOME_SKELETON", 14)), ("ANIMAL_ROT_STAGE", S::Enum(454, "ANIMAL_ROT_STAGE", 15)), ("ZOMBIE_ROT_STAGE", S::Enum(454, "ZOMBIE_ROT_STAGE", 16)), ("OBJECT_ID", S::Enum(454, "OBJECT_ID", 17)), ("ADD_SHEET", S::Enum(454, "ADD_SHEET", 18)), ("REMOVE_SHEET", S::Enum(454, "REMOVE_SHEET", 19)), ("SET_CURTAIN_OPEN", S::Enum(454, "SET_CURTAIN_OPEN", 20)), ("ADD_ITEM", S::Enum(454, "ADD_ITEM", 21)), ("ADD_ITEM_OF_TYPE", S::Enum(454, "ADD_ITEM_OF_TYPE", 22)), ("ADD_RANDOM_DAMAGE_FROM_ZOMBIE", S::Enum(454, "ADD_RANDOM_DAMAGE_FROM_ZOMBIE", 23)), ("ADD_ZOMBIE_KILL", S::Enum(454, "ADD_ZOMBIE_KILL", 24)), ("REMOVE_ITEM", S::Enum(454, "REMOVE_ITEM", 25)), ("REMOVE_ITEM_ID", S::Enum(454, "REMOVE_ITEM_ID", 26)), ("REMOVE_ITEM_TYPE", S::Enum(454, "REMOVE_ITEM_TYPE", 27)), ("REMOVE_ONE_OF", S::Enum(454, "REMOVE_ONE_OF", 28)), ("REANIMATED_ID", S::Enum(454, "REANIMATED_ID", 29)), ("SHOVE", S::Enum(454, "SHOVE", 30)), ("WAKE_UP", S::Enum(454, "WAKE_UP", 31)), ("MECHANIC_ACTION_DONE", S::Enum(454, "MECHANIC_ACTION_DONE", 32)), ("EXIT_VEHICLE", S::Enum(454, "EXIT_VEHICLE", 33)), ("STOP_BURNING", S::Enum(454, "STOP_BURNING", 34)), ("VEHICLE_NO_KEY", S::Enum(454, "VEHICLE_NO_KEY", 35)), ("ROTATE", S::Enum(454, "ROTATE", 36)), ("LIGHT_SOURCE", S::Enum(454, "LIGHT_SOURCE", 37)), ("PAINTABLE", S::Enum(454, "PAINTABLE", 38)), ("SWAP_ITEM", S::Enum(454, "SWAP_ITEM", 39)), ("PLAY_GAIN_EXPERIENCE_LEVEL_SOUND", S::Enum(454, "PLAY_GAIN_EXPERIENCE_LEVEL_SOUND", 40)), ("SET_HALO_NOTE", S::Enum(454, "SET_HALO_NOTE", 41)), ("COUGH", S::Enum(454, "COUGH", 42)), ("VEHICLE_HIT_OBJECT", S::Enum(454, "VEHICLE_HIT_OBJECT", 43))],
+        methods: &[("toString", 1), ("getName", 1), ("isProperty", 1), ("name", 1), ("equals", 1), ("hashCode", 1), ("compareTo", 2), ("describeConstable", 1), ("getDeclaringClass", 1), ("ordinal", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 455,
+        global: Some("FixingManager"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("getCondRepaired", S::Method(1)), ("getChanceOfFail", S::Method(1)), ("useFixer", S::Method(1)), ("getFixes", S::Method(1)), ("fixItem", S::Method(1)), ("new", S::Method(1))],
+        methods: &[("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 456,
+        global: Some("Fixing"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1)), ("Fixer", S::Nested("zombie.scripting.objects.Fixing$Fixer")), ("FixerSkill", S::Nested("zombie.scripting.objects.Fixing$FixerSkill"))],
+        methods: &[("getName", 1), ("setName", 1), ("Load", 1), ("setGlobalItem", 1), ("setConditionModifier", 1), ("usedInFixer", 1), ("addRequiredItem", 1), ("haveGlobalItem", 1), ("getRequiredFixerItems", 1), ("haveThisFixer", 1), ("getRequiredItems", 1), ("getRequiredItem", 1), ("getConditionModifier", 1), ("getGlobalItem", 1), ("getFixers", 1), ("countUses", 1), ("reset", 1), ("getModule", 1), ("getParent", 1), ("isEnabled", 1), ("debugString", 1), ("setParent", 1), ("getVersion", 1), ("InitLoadPP", 1), ("setModule", 1), ("PreReload", 1), ("addLoadedScriptBody", 1), ("getLoadedScriptBodies", 1), ("getLoadedScriptBodyCount", 1), ("OnScriptsLoaded", 1), ("LoadCommonBlock", 2), ("getScriptObjectName", 1), ("OnLoadedAfterLua", 1), ("OnPostWorldDictionaryInit", 1), ("getScriptLines", 1), ("getBodyScriptLines", 1), ("getScriptVersion", 1), ("isDebugOnly", 1), ("calculateScriptVersion", 1), ("getAllScriptLines", 1), ("getScriptObjectType", 1), ("resetLoadedScriptBodies", 1), ("getObsolete", 1), ("getScriptObjectFullType", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 457,
+        global: Some("Fixer"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("getFixerSkills", 1), ("getFixerName", 1), ("getNumberOfUse", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 458,
+        global: Some("FixerSkill"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("getSkillName", 1), ("getSkillLevel", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
     },
 ];
 

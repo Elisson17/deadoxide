@@ -26,6 +26,7 @@ use zomboid_engine::zombie::game_time::GameTime;
 use zomboid_engine::zombie::iso::iso_world::SharedWorldMetadata;
 use zomboid_engine::zombie::iso::streaming_window::ChunkWindow;
 use zomboid_engine::zombie::lua::exposed_doors::WorldRequest;
+use zomboid_engine::zombie::pathfind::collide_with_obstacles::CollidingVehicle;
 use zomboid_engine::zombie::sandbox_options::SandboxOptions;
 
 enum Command {
@@ -41,6 +42,8 @@ enum Command {
     DoorTarget {
         target: DoorTarget,
     },
+    /// The session's vehicles as they are now
+    Vehicles(Vec<CollidingVehicle>),
     Object(WorldRequest),
     Corpse(Box<crate::scene::corpses::CorpseDrop>),
     CloseMetalDoor {
@@ -347,6 +350,13 @@ impl AsyncWorldStreamer {
     pub fn toggle_door(&self, x: f32, y: f32, z: i32) -> Result<(), String> {
         self.sender
             .send(Command::Door { x, y, z })
+            .map_err(|e| format!("world streaming thread stopped: {e}"))
+    }
+
+    /// The session's vehicles, for the doors they stand in.
+    pub fn set_vehicles(&self, all: Vec<CollidingVehicle>) -> Result<(), String> {
+        self.sender
+            .send(Command::Vehicles(all))
             .map_err(|e| format!("world streaming thread stopped: {e}"))
     }
 
@@ -845,6 +855,12 @@ fn handle_command(
                 result,
             })
             .is_ok()
+        }
+        Command::Vehicles(all) => {
+            if let Some(st) = scene.state.as_mut() {
+                st.set_live_vehicles(&all);
+            }
+            true
         }
         Command::DoorTarget { target } => {
             let result = scene.toggle_door_target_unrebuilt(target);

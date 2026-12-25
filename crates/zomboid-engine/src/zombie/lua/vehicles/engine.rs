@@ -135,7 +135,30 @@ impl VehicleObject {
     /// zombie.vehicles.VehiclePartOwner.hasEnoughGasToRun
     pub fn has_enough_gas_to_run(&self) -> bool {
         let tank = self.part("GasTank");
-        tank.is_some_and(|t| t.get_container_content_amount() > 0.0)
+        tank.is_some_and(|t| {
+            let gas = f64::from(t.get_container_content_amount());
+            crate::se::krka::kahlua::stdlib::string_lib::round_to_precision(gas, 3) > 0.0
+        })
+    }
+    /// zombie.vehicles.VehiclePartOwner.windowsOpen
+    pub fn windows_open(&self) -> i32 {
+        let mut result = 0;
+        for part in &self.parts.borrow().parts {
+            if part.window.borrow().as_ref().is_some_and(|w| w.open.get()) {
+                result += 1;
+            }
+        }
+        result
+    }
+    /// zombie.vehicleSound.VehicleSoundOwner.sirenShutoffTimeExpired
+    pub fn siren_shutoff_time_expired(&self, cx: &mut Cx) -> Result<bool, Fail> {
+        let hours = cx.sandbox_double("SirenShutoffHours")?;
+        if hours <= 0.0 {
+            return Ok(false);
+        }
+        let age = cx.world_age_hours();
+        self.siren_start_time.set(self.siren_start_time.get().min(age));
+        Ok(self.siren_start_time.get() + hours < age)
     }
     pub fn get_remaining_fuel_percentage(&self) -> Result<f32, Fail> {
         let Some(tank) = self.part("GasTank") else {

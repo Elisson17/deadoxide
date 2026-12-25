@@ -9,6 +9,7 @@ mod desktop_corpses;
 mod desktop_inventory;
 mod desktop_player;
 mod desktop_vehicles;
+mod vehicle_renderer;
 mod desktop_zombie_paths;
 mod desktop_zombies;
 mod display;
@@ -35,9 +36,10 @@ mod zombie_outfit_visual;
 use character_renderer::{CharacterRenderer, CharacterView};
 use desktop_player::DesktopPlayer;
 use zomboid_engine::zombie::characters::player_window::WindowMutation;
-use zomboid_engine::zombie::iso::player_camera::Pan;
+use zomboid_engine::zombie::iso::player_camera::{CameraVehicle, Pan};
 use zomboid_engine::zombie::lua::exposed_doors::WorldRequest;
 use zomboid_engine::zombie::lua::ui_runtime::MouseEvent as LuaMouseEvent;
+use zomboid_engine::zombie::lua::vehicles::draw::VehicleDraw;
 mod byte_cache;
 mod fbo_trace;
 mod frame_profile;
@@ -1113,6 +1115,8 @@ struct Gfx {
     painter_keys: Vec<stream_gpu::PainterKey>,
     layered: bool,
     world_depth: Option<world_depth::WorldDepth>,
+    /// The vehicles of a game started from the menu, as the session left them
+    vehicles: Option<(vehicle_renderer::VehicleRenderer, Vec<VehicleDraw>)>,
     depth_error: Option<String>,
     min_level: i32,
     atlas_tex: wgpu::Texture,
@@ -1631,6 +1635,7 @@ impl Gfx {
             painter_keys: Vec::new(),
             layered,
             world_depth,
+            vehicles: None,
             depth_error: None,
             min_level: 0,
             atlas_tex: tex,
@@ -1994,7 +1999,32 @@ impl Gfx {
         if let Some(gpu) = &self.gpu_profiler {
             gpu.mark(&mut enc, 1);
         }
-        if z <= max_z {
+        if let Some((renderer, vehicles)) = &mut self.vehicles {
+            let map = self.cutaway.light_map();
+            let in_room = |x, y, z| {
+                let at = scene.square_outside_room(x, y, z);
+                at.is_some_and(|(_, room)| room.is_some())
+            };
+            renderer.render(
+                &self.device,
+                &self.queue,
+                &mut enc,
+                target,
+                depth,
+                vehicles,
+                vehicle_renderer::VehicleView {
+                    camera_center: cam.center,
+                    zoom: cam.zoom,
+                    viewport: size,
+                    player: center,
+                    lights: map.as_deref().filter(|_| lit),
+                    flat: cam.ambient,
+                    in_room: &in_room,
+                },
+            );
+        }
+        // no vehicle of the game has a passenger that is shown (`showPassenger`)
+        if z <= max_z && player.vehicle.is_none() {
             player.sync_equipment_visuals(
                 scene,
                 renderer,
@@ -3283,7 +3313,7 @@ impl App {
                     self.player_camera.right_click_y,
                 ),
                 zoom_in: square.is_some_and(|q| !q.has(IsoFlagType::exterior)),
-                in_vehicle: false,
+                in_vehicle: p.vehicle.is_some(),
             }
         });
         // GameTime: fpsMultiplier is 60 over the frame rate, getMultiplier has 0.8 more
@@ -4905,6 +4935,7 @@ impl ApplicationHandler for App {
                                 }
                             }
                             let context_allowed = !player.inventory_ui.open
+                                && player.vehicle.is_none()
                                 && !l
                                     .lua_inventory
                                     .as_ref()
@@ -5470,6 +5501,9 @@ impl ApplicationHandler for App {
                         ),
                         |sample| (sample.position.x, sample.position.y, sample.position.z),
                     );
+                    let seat = self.real_player.as_ref().and_then(|p| p.vehicle);
+                    let character_z = z;
+                    let z = seat.map_or(z, |s| s.camera_z);
                     let floor = z.floor() as i32;
                     let c = iso(x, y, floor);
                     let elevation = z - floor as f32;
@@ -5477,7 +5511,7 @@ impl ApplicationHandler for App {
                     let options = view_options::get();
                     let pan = if self.held.contains_key("PanCamera") {
                         Pan::Key
-                    } else if options.is_none_or(|o| o.pan_while_aiming)
+                    } else if options.as_ref().is_none_or(|o| o.pan_while_aiming)
                         && time_scale > 0.0
                         && self
                             .real_player
@@ -5493,14 +5527,33 @@ impl ApplicationHandler for App {
                         Pan::None
                     };
                     let camera = &mut self.player_camera;
-                    camera.update(
-                        (x, y, z),
-                        screen,
-                        self.zoom.zoom(),
-                        (l.cursor[0] as i32, l.cursor[1] as i32),
-                        pan,
-                        now_ms(),
-                    );
+                    let zoom = self.zoom.zoom();
+                    let moved = seat.is_some_and(|s| {
+                        let vehicle = CameraVehicle {
+                            forward: s.forward,
+                            speed_km_hour: s.speed_km_hour,
+                            pan_while_driving: options.as_ref().is_some_and(|o| o.pan_while_driving),
+                            lock_fps: options.as_ref().map_or(60, |o| o.lock_fps),
+                        };
+                        camera.update_in_vehicle(
+                            (x, y, z),
+                            character_z,
+                            &vehicle,
+                            screen,
+                            zoom,
+                            now_ms(),
+                        )
+                    });
+                    if !moved {
+                        camera.update(
+                            (x, y, z),
+                            screen,
+                            zoom,
+                            (l.cursor[0] as i32, l.cursor[1] as i32),
+                            pan,
+                            now_ms(),
+                        );
+                    }
                     self.cam.center = [
                         c[0] + camera.right_click_x,
                         c[1] - elevation * LEVEL_PX as f32 - CAM_OVER_FEET + camera.right_click_y,

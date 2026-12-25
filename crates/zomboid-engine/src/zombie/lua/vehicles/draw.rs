@@ -3,6 +3,7 @@
 //! texture that are lit, damaged, missing or bloody).
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use super::geometry::Quad;
 use super::part::item_stats;
@@ -12,12 +13,18 @@ use crate::org::joml::matrix3f::Matrix3f;
 use crate::org::joml::matrix4f::Matrix4f;
 use crate::org::joml::quaternionf::Quaternionf;
 use crate::org::joml::vector3f::Vector3f;
+use crate::zombie::core::math::pz_math;
 use crate::zombie::core::physics::transform::Transform;
+use crate::zombie::iso::vector2::Vector2;
 use crate::zombie::lua::exposer::Fail;
 use crate::zombie::lua::new_game_player::{client, shared};
+use crate::zombie::scripting::model_script::ModelScript;
 use crate::zombie::scripting::objects::vehicle_script::{Skin, VehicleScript};
 
-/// Sixteen flags of the zones, as the shader's `mat4` reads them (column by column)
+/// A model script by its name
+type ModelOf<'a> = &'a dyn Fn(&str) -> Option<Rc<ModelScript>>;
+
+/// Sixteen flags of the zones, sent transposed: zone `4 * column + row` of the mask is at `4 * row + column`
 pub type Zones = [f32; 16];
 
 /// The matrices of zombie.core.skinnedmodel.model.VehicleModelInstance; `1` holds zones 1 to 16, `2` zones 17 to 27.
@@ -31,10 +38,10 @@ pub struct Overlays {
     pub blood2: [Zones; 2],
 }
 
-/// A model of a vehicle: the name of its model script and its `renderTransform`, without the mesh's own transform.
+/// A model of a vehicle: its model script and its `renderTransform`, without the mesh's own transform.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ModelDraw {
-    pub model: String,
+    pub model: Rc<ModelScript>,
     pub transform: Matrix4f,
 }
 
@@ -53,6 +60,8 @@ pub struct VehicleDraw {
     pub paint: [f32; 3],
     /// `shadowCoord`, its corners 2, 1, 4, 3 as `renderShadow` gives them
     pub shadow: Quad,
+    /// The squares isIntersectingSquare finds under it, for couldSeeIntersectedSquare
+    pub squares: Vec<[i32; 2]>,
     /// What getLocalPos turns a world place with: the inverse transform and the physics world's offset
     pub local: Transform,
     pub offset: [f32; 2],
@@ -73,7 +82,7 @@ impl VehicleDraw {
 fn translation_rotate_scale(t: [f32; 3], q: &Quaternionf, s: [f32; 3]) -> Matrix4f {
     let r = Matrix3f::rotation(q).0;
     let mut m = Matrix4f::default();
-    // its rotation resets the flags: the result is a plain affine matrix
+    // rotationXYZ marks the matrix as affine for `mul`
     m.rotation_xyz(0.0, 0.0, 0.0);
     (m.m00, m.m01, m.m02) = (r[0][0] * s[0], r[0][1] * s[0], r[0][2] * s[0]);
     (m.m10, m.m11, m.m12) = (r[1][0] * s[1], r[1][1] * s[1], r[1][2] * s[1]);
@@ -100,7 +109,7 @@ impl VehicleObject {
     fn update_transform(
         &self,
         script: &VehicleScript,
-        scale_of: &dyn Fn(&str) -> f32,
+        model_of: ModelOf,
     ) -> Option<Vec<ModelDraw>> {
         const ONE: Quaternionf = Quaternionf {
             x: 0.0,
@@ -109,7 +118,8 @@ impl VehicleObject {
             w: 1.0,
         };
         let body = script.models.first()?;
-        let name = body.file.clone()?;
+        // ModelManager.addVehicle: "Failed to find vehicle model"
+        let model = model_of(body.file.as_ref()?)?;
         let scale = body.scale;
         let mut rot = self.jni_transform.get().get_rotation();
         rot.y *= -1.0;
@@ -118,16 +128,19 @@ impl VehicleObject {
         let o = body.offset;
         let at = [o.x * -1.0, o.y, o.z];
         // `invertX` is false in every model script of the game
-        let s = scale * scale_of(&name);
+        let s = scale * model.scale;
         let own = translation_rotate_scale(at, &rotation(body.rotate, 1.0), [s; 3]);
         let vehicle = product(&chassis, &translation_rotate_scale(at, &ONE, [scale; 3]));
         let mut out = vec![ModelDraw {
-            model: name,
+            model,
             transform: product(&chassis, &own),
         }];
         let wheels = self.wheel_info.get();
         for info in self.models.borrow().iter() {
-            let Some(m) = info.part.script(|p| p.models.get(info.script_model).cloned()).flatten()
+            let Some(m) = info
+                .part
+                .script(|p| p.models.as_ref()?.get(info.script_model).cloned())
+                .flatten()
             else {
                 continue;
             };
@@ -136,9 +149,12 @@ impl VehicleObject {
             if wheel.is_none() && on_parent && m.attachment_name_parent.is_some() {
                 continue;
             }
-            let name = m.file.clone().unwrap_or_else(|| info.model_script.clone());
+            let name = m.file.as_ref().unwrap_or(&info.model_script);
+            let Some(model) = model_of(name) else {
+                continue;
+            };
             let yz = if wheel.is_none() { -1.0 } else { 1.0 };
-            let s = m.scale * scale_of(&info.model_script);
+            let s = m.scale * model_of(&info.model_script).map_or(1.0, |m| m.scale);
             let at = [m.offset.x * -1.0, m.offset.y, m.offset.z];
             let own = translation_rotate_scale(at, &rotation(m.rotate, yz), [s; 3]);
             let transform = match wheel.and_then(|i| Some((wheels.get(i)?, script.wheels.get(i)?))) {
@@ -160,7 +176,7 @@ impl VehicleObject {
                 }
             };
             out.push(ModelDraw {
-                model: name,
+                model,
                 transform: product(&vehicle, &transform),
             });
         }
@@ -384,12 +400,12 @@ impl VehicleObject {
     pub fn draw(
         &self,
         cx: &mut Cx,
-        scale_of: &dyn Fn(&str) -> f32,
+        model_of: ModelOf,
     ) -> Result<Option<VehicleDraw>, Fail> {
         let Some(script) = self.script() else {
             return Ok(None);
         };
-        let Some(models) = self.update_transform(&script, scale_of) else {
+        let Some(models) = self.update_transform(&script, model_of) else {
             return Ok(None);
         };
         let Some(polys) = self.polys(cx) else {
@@ -402,6 +418,21 @@ impl VehicleObject {
         let transform = self.jni_transform.get();
         let (x, y, z) = self.xyz();
         let [s1, s2, s3, s4] = polys.shadow;
+        let edge = |of: fn(&Vector2) -> f32| {
+            let v = polys.poly.map(|p| of(&p));
+            let min = v.into_iter().fold(f32::INFINITY, f32::min);
+            let max = v.into_iter().fold(f32::NEG_INFINITY, f32::max);
+            pz_math::fastfloor(min)..max.ceil() as i32
+        };
+        let under = pz_math::fastfloor(z);
+        let mut squares = Vec::new();
+        for sy in edge(|p| p.y) {
+            for sx in edge(|p| p.x) {
+                if self.is_intersecting_square(cx, sx, sy, under) {
+                    squares.push([sx, sy]);
+                }
+            }
+        }
         let mine = cx.world().player_vehicle.borrow().clone();
         let force_seen = mine.is_some_and(|v| {
             std::ptr::eq(&*v, self)
@@ -417,6 +448,7 @@ impl VehicleObject {
             rust: if script.wheels.is_empty() { 0.0 } else { self.rust.get() },
             paint: self.color.get(),
             shadow: [s2, s1, s4, s3],
+            squares,
             local: transform.inverse(),
             offset: cx.world().offset.get(),
             force_seen,
@@ -424,30 +456,30 @@ impl VehicleObject {
     }
 }
 
-/// Every vehicle of the cell, as it is drawn now. `scales` keeps the scale of each model script met.
+/// Every vehicle of the cell, as it is drawn now. `models` keeps each model script met.
 pub fn draw_all(
     cx: &mut Cx,
-    scales: &mut HashMap<String, f32>,
+    models: &mut HashMap<String, Option<Rc<ModelScript>>>,
 ) -> Result<Vec<VehicleDraw>, Fail> {
-    let scales = RefCell::new(scales);
+    let models = RefCell::new(models);
     let c = client(cx.s)?;
     let scripts = &shared(&c)?.scripts;
-    let scale_of = |name: &str| {
-        if let Some(s) = scales.borrow().get(name) {
-            return *s;
+    let model_of = |name: &str| {
+        if let Some(m) = models.borrow().get(name) {
+            return m.clone();
         }
         let module = scripts.get_module("Base");
         let full = module.and_then(|m| scripts.resolve_model_script(m, Some(name)));
         let mut all = scripts.models.iter().flatten();
         let found = full.and_then(|full| all.find(|m| m.get_full_type() == full));
-        let scale = found.map_or(1.0, |m| m.scale);
-        scales.borrow_mut().insert(name.into(), scale);
-        scale
+        let found = found.map(|m| Rc::new(m.clone()));
+        models.borrow_mut().insert(name.into(), found.clone());
+        found
     };
     let all = cx.world().vehicles.borrow().clone();
     let mut out = Vec::with_capacity(all.len());
     for v in all {
-        out.extend(v.draw(cx, &scale_of)?);
+        out.extend(v.draw(cx, &model_of)?);
     }
     Ok(out)
 }

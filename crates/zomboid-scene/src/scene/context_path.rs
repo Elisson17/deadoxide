@@ -1,6 +1,6 @@
 //! Conservative same-level, resident-square contextual walking.
 //! Uses the original standability and actual movement collision port; no
-//! automatic door opening, climb, stairs, vehicles or unloaded shortcuts.
+//! automatic door opening, climb, stairs or unloaded shortcuts.
 use super::{DoorOutcome, DoorTarget, GetSquare, IsoDirections, IsoFlagType, Mover, Scene};
 use std::collections::{HashMap, VecDeque};
 type Square = (i32, i32, i32);
@@ -95,6 +95,66 @@ impl Scene {
         })
     }
 
+    /// A script's walk to a point (PathFindBehavior2 to a vehicle): the squares to pass, none where the straight way is
+    /// clear. PLACEHOLDER: the original's path runs around the corners of the obstacles, not over square centres.
+    pub fn walk_path_to_point(
+        &self,
+        start: Square,
+        from: [f32; 2],
+        to: [f32; 3],
+        keys: &[i32],
+    ) -> Result<Vec<Square>, String> {
+        let z = to[2].floor() as i32;
+        let to = [to[0], to[1]];
+        if start.2 != z {
+            return Err("the walk ends on another floor".into());
+        }
+        if self.walk_line_clear(from, to, z) {
+            return Ok(Vec::new());
+        }
+        let centre = |p: Square| [p.0 as f32 + 0.5, p.1 as f32 + 0.5];
+        self.path_until(
+            start,
+            |p| self.walk_line_clear(centre(p), to, z),
+            |a, b| {
+                self.context_path_edge(a, b)
+                    || (self.context_standable(b) && self.closed_door_between(a, b, keys).is_some())
+            },
+        )
+    }
+
+    /// `!PolygonalMap2.lineClearCollide(fromX, fromY, toX, toY, z, null)`: doors are not looked at
+    fn walk_line_clear(&self, from: [f32; 2], to: [f32; 2], z: i32) -> bool {
+        let Some(st) = self.state.as_ref() else {
+            return false;
+        };
+        let blocked = zomboid_engine::zombie::pathfind::line_clear_collide_main::is_not_clear_old(
+            st,
+            &st.world.alias,
+            from[0],
+            from[1],
+            to[0],
+            to[1],
+            z,
+            3,
+        );
+        blocked == Ok(false) && !st.vehicle_on_line(from, to, z)
+    }
+
+    /// The first of the places around a vehicle (PathFindBehavior2.pathToVehicleAdjacent) where one can stand.
+    pub fn can_stand_beside_vehicle(&self, at: [f32; 3]) -> bool {
+        self.state.as_ref().is_some_and(|st| {
+            zomboid_engine::zombie::pathfind::line_clear_collide_main::can_stand_at_old(
+                st,
+                &st.world.alias,
+                at[0],
+                at[1],
+                at[2].floor(),
+                2,
+            ) == Ok(true)
+        })
+    }
+
     /// The closed door between two neighbours that opens from `a`.
     pub fn closed_door_between(&self, a: Square, b: Square, keys: &[i32]) -> Option<DoorTarget> {
         let dir = match (b.0 - a.0, b.1 - a.1) {
@@ -122,10 +182,19 @@ impl Scene {
         {
             return Err("context approach outside resident walking scope".into());
         }
+        self.path_until(start, |p| p == goal, passes)
+    }
+
+    fn path_until(
+        &self,
+        start: Square,
+        reached: impl Fn(Square) -> bool,
+        passes: impl Fn(Square, Square) -> bool,
+    ) -> Result<Vec<Square>, String> {
         let mut prev = HashMap::from([(start, start)]);
         let mut queue = VecDeque::from([start]);
         while let Some(p) = queue.pop_front() {
-            if p == goal {
+            if reached(p) {
                 let mut path = Vec::new();
                 let mut q = p;
                 while q != start {

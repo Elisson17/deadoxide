@@ -19,3 +19,8 @@ zombie.scripting.objects.VehicleScript$Wheel
 zombie.radio.devices.DeviceData
 zombie.radio.devices.DevicePresets
 zombie.radio.devices.PresetEntry
+zombie.core.properties.IsoObjectChange
+zombie.inventory.FixingManager
+zombie.scripting.objects.Fixing
+zombie.scripting.objects.Fixing$Fixer
+zombie.scripting.objects.Fixing$FixerSkill

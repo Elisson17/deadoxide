@@ -109,6 +109,12 @@ pub enum WorldRequest {
     Walk(u32, Option<At>),
     /// A walk to the nearest of these squares.
     WalkNearest(u32, Vec<At>),
+    /// A walk to the nearest of these points, or straight to the first (`direct`): PathFindBehavior2 to a vehicle.
+    WalkToPoint {
+        number: u32,
+        to: Vec<[f32; 3]>,
+        direct: bool,
+    },
     /// Core.doZoomScroll
     Zoom(i32),
     /// IsoPlayer.nullifyAiming
@@ -135,6 +141,8 @@ pub struct WalkFields {
     /// the walk asked for last, and what the scene said of it
     pub(super) number: Cell<u32>,
     pub(super) result: Cell<BehaviorResult>,
+    /// PathFindBehavior2.targetZ
+    pub(super) target_z: Cell<f32>,
     /// IsoPlayer.pressedMovement
     pub(super) pressed_movement: Cell<bool>,
 }
@@ -1421,7 +1429,7 @@ fn player_method(name: &str) -> Option<Imp> {
     })
 }
 
-fn path_owner(cf: &FrameRef) -> Result<Rc<IsoPlayerObject>, Fail> {
+pub(super) fn path_owner(cf: &FrameRef) -> Result<Rc<IsoPlayerObject>, Fail> {
     let u = this::<PathObject>(cf)?;
     let b = u.as_any().downcast_ref::<PathObject>().ok_or_else(npe)?;
     b.owner.upgrade().ok_or_else(npe)
@@ -1435,6 +1443,7 @@ fn path_method(name: &str) -> Option<Imp> {
             let w = &path_owner(cf)?.walk;
             w.number.set(w.number.get().wrapping_add(1));
             w.result.set(BehaviorResult::Working);
+            w.target_z.set(to.2 as f32);
             request(s, WorldRequest::Walk(w.number.get(), Some(to)));
             Ok(0)
         },
@@ -1462,6 +1471,7 @@ fn path_method(name: &str) -> Option<Imp> {
             if all.len() % 3 != 0 {
                 return Err(bad("locations table should be multiples of x,y,z"));
             }
+            let z = all[2];
             let all = all
                 .as_chunks::<3>()
                 .0
@@ -1471,6 +1481,7 @@ fn path_method(name: &str) -> Option<Imp> {
             let w = &path_owner(cf)?.walk;
             w.number.set(w.number.get().wrapping_add(1));
             w.result.set(BehaviorResult::Working);
+            w.target_z.set(z as f32);
             request(s, WorldRequest::WalkNearest(w.number.get(), all));
             Ok(0)
         },
@@ -1491,7 +1502,7 @@ fn path_method(name: &str) -> Option<Imp> {
             let v = s.field(RESULT, r);
             ret(cf, v)
         },
-        _ => return None,
+        _ => return super::vehicles::path::path_method(name),
     })
 }
 

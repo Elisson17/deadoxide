@@ -338,7 +338,7 @@ impl VehicleObject {
         let (x_min, x_max) = (com.x - ext.x / 2.0, com.x + ext.x / 2.0);
         let (y_min, y_max) = (com.z - ext.z / 2.0, com.z + ext.z / 2.0);
         let out = |v: Vector3f| {
-            let v = self.jni_transform.get().basis.transform(v);
+            let v = self.jni_transform.get().basis.transform(&v);
             Some(Vector2::new(v.x + x, v.z + y))
         };
         if c.x > x_min && c.x < x_max && c.z > y_min && c.z < y_max {

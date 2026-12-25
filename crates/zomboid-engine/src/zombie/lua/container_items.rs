@@ -1053,8 +1053,17 @@ pub(super) fn method(name: &str) -> Option<Imp> {
 fn free_capacity(s: &Rc<JavaStatics>, cf: &FrameRef) -> Result<f32, Fail> {
     let c = receiver(cf)?;
     let chr = character_or_nil(cf, 1)?;
-    let left = effective_capacity(&c, chr.as_ref())? as f32
-        - floating_point_correction(capacity_weight(s, &c)?);
+    free_capacity_of(s, &c, chr.as_ref())
+}
+
+/// zombie.inventory.ItemContainer.getFreeCapacity
+pub(super) fn free_capacity_of(
+    s: &Rc<JavaStatics>,
+    c: &Rc<dyn Userdata>,
+    chr: Option<&Rc<dyn Userdata>>,
+) -> Result<f32, Fail> {
+    let left = effective_capacity(c, chr)? as f32
+        - floating_point_correction(capacity_weight(s, c)?);
     Ok(left.max(0.0))
 }
 

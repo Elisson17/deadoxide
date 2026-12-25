@@ -13,6 +13,7 @@ use crate::zombie::lua::exposed_doors::as_player;
 use crate::zombie::lua::exposed_inventory_item::write_item;
 use crate::zombie::lua::exposed_methods::{npe, translator_get_text};
 use crate::zombie::lua::exposer::Fail;
+use crate::zombie::scripting::item::Value;
 use crate::zombie::lua::item_place::{
     add_item, container_of, containing_item, do_remove_item, id_of, is_bag, item_of, read_item,
     values_of,
@@ -50,7 +51,7 @@ fn set_key_ring(item: &Item, id: Option<i32>) -> Result<(), Fail> {
             // `hasModData` or not, a null value leaves no entry
             None => {
                 if let Some(t) = &mut i.table {
-                    t.rawset(key, L::Nil);
+                    t.rawset_nil(&key);
                 }
             }
         }
@@ -72,7 +73,11 @@ impl VehicleObject {
     fn key_namer_vehicle(&self, cx: &mut Cx, item: &Item) -> Result<(), Fail> {
         let display = with_script_and_all(cx.s, item, |i, script, _| {
             let ring = i.full_type.ends_with(".KeyRing") || has_tag(script, "KeyRing");
-            (!ring).then(|| script.display_name.clone().unwrap_or_default())
+            (!ring).then(|| match script.get("displayName") {
+                // Item.getDisplayName
+                Some(Value::Str(Some(d))) if !d.is_empty() => d.clone(),
+                _ => script.full_name(),
+            })
         })?;
         let Some(display) = display else {
             return Ok(());

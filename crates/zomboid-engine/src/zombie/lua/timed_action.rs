@@ -68,6 +68,13 @@ impl ActionFields {
         source.set_variable_string(pool, key, value);
     }
 
+    /// `isVariable(key, "true")` of a variable that was set
+    pub(super) fn is_true(&self, key: &str) -> bool {
+        let variables = self.variables.borrow();
+        let v = variables.1.get_variable(key);
+        v.is_some_and(|v| v.get_value_string().as_deref() == Some("true"))
+    }
+
     pub(super) fn set_float(&self, key: &str, value: f32) {
         let (pool, source) = &mut *self.variables.borrow_mut();
         source.set_variable_float(pool, key, value);
@@ -538,6 +545,21 @@ fn action(u: &Rc<dyn Userdata>) -> Result<&TimedActionObject, Fail> {
     u.as_any()
         .downcast_ref::<TimedActionObject>()
         .ok_or_else(npe)
+}
+
+/// zombie.characters.IsoPlayer.checkActionsBlockingMovement
+pub(super) fn first_blocks_movement(p: &IsoPlayerObject) -> Result<bool, Fail> {
+    match first(p) {
+        Some(u) => Ok(action(&u)?.a.borrow().block_movement_etc),
+        None => Ok(false),
+    }
+}
+
+/// `if (!getCharacterActions().isEmpty()) setTimedActionToRetrigger(getCharacterActions().getFirst())`
+pub(super) fn retrigger_first(p: &IsoPlayerObject) {
+    if let Some(u) = first(p) {
+        *p.actions.retrigger.borrow_mut() = Some(u);
+    }
 }
 
 /// `if (!getCharacterActions().isEmpty()) getCharacterActions().getFirst().forceStop()` (PlayerHitReactionState.enter)
@@ -1470,7 +1492,7 @@ pub(super) fn player_method(name: &str) -> Option<Imp> {
             Ok(0)
         },
         // IAnimationVariableSource.getVariableString / getVariableBoolean (over the variables that were set)
-        "getVariableString" => |_, _, cf, n| {
+        "getVariableString" | "GetVariable" => |_, _, cf, n| {
             want_args(n, true, 1)?;
             let v = variable(&*player(cf)?, &string_arg_nn(cf, 1)?, |v| {
                 v.get_value_string()

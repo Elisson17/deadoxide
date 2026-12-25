@@ -632,6 +632,19 @@ fn base_method(class: &str, name: &str) -> Option<Imp> {
                 "engineLoudness"
             ))
         }
+        "getConditionLowerNormal" => {
+            of!(ret_float, |_i, script| script_float(
+                script,
+                "conditionLowerStandard"
+            ))
+        }
+        "getConditionLowerOffroad" => {
+            of!(ret_float, |_i, script| script_float(
+                script,
+                "conditionLowerOffroad"
+            ))
+        }
+        "getBrakeForce" => of!(ret_float, |_i, script| script_float(script, "brakeForce")),
         "isCanBandage" => of!(ret_bool, |_i, script| script_bool(script, "canBandage")),
         "isVisualAid" => of!(ret_bool, |_i, script| script_bool(script, "visualAid")),
         "isRemoteController" => {

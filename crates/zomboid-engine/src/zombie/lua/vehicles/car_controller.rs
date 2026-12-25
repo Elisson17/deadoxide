@@ -78,7 +78,7 @@ impl ControllerState {
         self.reset_controls();
     }
     /// zombie.core.physics.CarController.ClientControls.reset
-    fn reset_controls(&self) {
+    pub fn reset_controls(&self) {
         self.steering.set(0.0);
         self.forward.set(false);
         self.backward.set(false);

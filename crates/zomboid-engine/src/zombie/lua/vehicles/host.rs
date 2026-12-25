@@ -9,7 +9,8 @@ use std::thread::JoinHandle;
 use super::car_controller::DrivingKeys;
 use super::draw::{draw_all, VehicleDraw};
 use super::stats::LootRequest;
-use super::vehicle::VehicleObject;
+use super::player::PlayerVehicleUse;
+use super::vehicle::{Chr, VehicleObject};
 use super::world_simulation::WorldSimulation;
 use super::Cx;
 use crate::native::bullet_bridge::BulletBridge;
@@ -19,6 +20,8 @@ use crate::zombie::lua::client_boot::MenuSession;
 use crate::zombie::lua::exposer::Fail;
 use crate::zombie::lua::floor_items::with_factory;
 use crate::zombie::lua::new_game_player::{client, shared};
+use crate::zombie::pathfind::collide_with_obstacles::CollidingVehicle;
+use crate::zombie::scripting::model_script::ModelScript;
 use crate::zombie::vehicles::base_vehicle as saved;
 use crate::zombie::vehicles::spawned_vehicle::SpawnedVehicle;
 use crate::zombie::vehicles::vehicle_type::VehicleTypes;
@@ -48,6 +51,10 @@ pub struct VehicleFrame {
     /// The meta grid's cells: minX, minY, maxX, maxY
     pub bounds: [i32; 4],
     pub keys: DrivingKeys,
+    /// The key "Interact"
+    pub interact: bool,
+    /// The seconds of the clips Bob_SatChairIn and Bob_SatChairOut
+    pub seat_clips: [f32; 2],
     /// The game is paused: nothing moves
     pub paused: bool,
     pub now_ms: i64,
@@ -75,8 +82,9 @@ pub struct VehicleHost {
     read: HashSet<(i32, i32)>,
     stored: HashMap<(i32, i32), Vec<Stored>>,
     ready: bool,
-    /// The scales of the model scripts drawn
-    scales: HashMap<String, f32>,
+    player: PlayerVehicleUse,
+    /// The model scripts drawn
+    models: HashMap<String, Option<Rc<ModelScript>>>,
 }
 
 fn chunk_of(x: f32, y: f32) -> (i32, i32) {
@@ -106,7 +114,8 @@ impl VehicleHost {
             read: HashSet::new(),
             stored: HashMap::new(),
             ready: false,
-            scales: HashMap::new(),
+            player: PlayerVehicleUse::default(),
+            models: HashMap::new(),
         }
     }
     /// Whether the physics library answers
@@ -117,12 +126,14 @@ impl VehicleHost {
     /// One frame of the game.
     pub fn step(&mut self, m: &mut MenuSession, f: VehicleFrame) {
         let s = Rc::clone(&m.lm.statics);
+        let player = m.world_load.player0.clone().map(|p| p as Chr);
         let cx = &mut Cx {
             s: &s,
             t: &mut m.lm.thread,
         };
         cx.world().now_ms.set(f.now_ms);
         cx.world().keys.set(f.keys);
+        self.player.frame_step(f.now_ms, f.interact);
         if !self.ready {
             self.ready = true;
             // the vehicles' positions are the physics world's before the library runs too
@@ -176,8 +187,10 @@ impl VehicleHost {
         } else if matches!(self.physics, Physics::Failed) {
             cx.world().bullet.borrow_mut().clear();
         }
-        if let Err(e) = drive(cx) {
-            log(cx, format!("IsoPlayer.updateWhileInVehicle: {e:?}"));
+        if let Some(p) = &player {
+            if let Err(e) = self.player.update(cx, p, f.seat_clips) {
+                log(cx, format!("IsoPlayer.updateInternal2: {e:?}"));
+            }
         }
         super::update::update_vehicles(cx);
     }
@@ -189,10 +202,21 @@ impl VehicleHost {
             s: &s,
             t: &mut m.lm.thread,
         };
-        draw_all(cx, &mut self.scales).unwrap_or_else(|e| {
+        draw_all(cx, &mut self.models).unwrap_or_else(|e| {
             log(cx, format!("the vehicles' models: {e:?}"));
             Vec::new()
         })
+    }
+
+    /// The vehicles as those on foot, the doors and the paths meet them.
+    pub fn colliding(&self, m: &mut MenuSession) -> Vec<CollidingVehicle> {
+        let s = Rc::clone(&m.lm.statics);
+        let cx = &Cx {
+            s: &s,
+            t: &mut m.lm.thread,
+        };
+        let all = s.state.vehicles.vehicles.borrow();
+        all.iter().filter_map(|v| v.colliding(cx)).collect()
     }
 
     /// The end of BaseVehicle.randomizeContainers, once the containers' loot was drawn: `filled` has the bytes of those
@@ -398,24 +422,4 @@ fn spawn(cx: &mut Cx, at: (i32, i32), sv: SpawnedVehicle) -> Result<(), Fail> {
     v.saved_rot.set(sv.jni_transform.get_rotation());
     v.chunk.set(Some(at));
     v.add_to_world(cx, false)
-}
-
-/// zombie.characters.IsoPlayer.updateWhileInVehicle: the driver's controller, then the keys; without a driver a fast
-/// engine slows down
-fn drive(cx: &mut Cx) -> Result<(), Fail> {
-    let Some(v) = cx.world().player_vehicle.borrow().clone() else {
-        return Ok(());
-    };
-    if v.get_driver().is_some() {
-        v.update_controller(cx)?;
-        // aiming a firearm and loading one take the control away: NOT PORTED for a seated player
-        return v.update_controls(cx);
-    }
-    let idle = f64::from(v.need_script()?.engine_idle_speed);
-    let speed = v.engine.speed.get();
-    if speed > idle {
-        let by = f64::from(50.0 * (cx.multiplier() / 0.8));
-        v.engine.speed.set(idle.max(speed - by));
-    }
-    Ok(())
 }

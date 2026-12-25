@@ -340,6 +340,9 @@ impl App {
                 .core_option_text("autoZoom")
                 .starts_with("true"),
             pan_while_aiming: self.session.core_option_bool("optionPanCameraWhileAiming"),
+            pan_while_driving: self
+                .session
+                .core_option_bool("optionPanCameraWhileDriving"),
             toggle_to_aim: self.session.core_option_bool("toggleToAim"),
             toggle_to_run: self.session.core_option_bool("toggleToRun"),
             toggle_to_sprint: self.session.core_option_bool("toggleToSprint"),
@@ -1271,7 +1274,7 @@ impl ApplicationHandler for Flow<'_, '_> {
                 );
                 menu.vehicles.before(w.as_mut());
                 let tick = menu.tick();
-                menu.vehicles.after(w.as_mut(), &menu.session);
+                menu.vehicles.after(w.as_mut(), &mut menu.session);
                 match tick {
                     Ok(false) => {}
                     Ok(true) => {

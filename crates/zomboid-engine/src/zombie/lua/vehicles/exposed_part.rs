@@ -26,7 +26,9 @@ macro_rules! m {
             let $v = part_arg($cf, 0)?.ok_or_else(npe)?;
             #[allow(unused_variables)]
             let $cx = &mut Cx { s, t };
-            $e
+            // the borrows of `$v` end before it does
+            let r: crate::zombie::lua::exposer::Ret = $e;
+            r
         };
         f
     }};
@@ -74,7 +76,10 @@ pub fn part_method(name: &str) -> Option<Imp> {
             });
             ret_opt(cf, o)
         }),
-        "getCategory" => m!(0, |v, cx, cf| ret_str(cf, v.category.borrow().as_deref())),
+        "getCategory" => m!(0, |v, cx, cf| {
+            let c = v.category.borrow().clone();
+            ret_str(cf, c.as_deref())
+        }),
         "getItemType" => m!(0, |v, cx, cf| {
             let l = v.get_item_type().map(|all| {
                 let all = all.iter().map(|s| Object::str(s)).collect();

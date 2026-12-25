@@ -11,6 +11,9 @@ use crate::zombie::core::physics::transform::Transform;
 use crate::zombie::iso::vector2::Vector2;
 use crate::zombie::lua::exposed_methods::npe;
 use crate::zombie::lua::exposer::Fail;
+use crate::zombie::pathfind::collide_with_obstacles::{
+    contains_point, edges_cross_line, CollidingVehicle,
+};
 use crate::zombie::scripting::objects::vehicle_script::{Area, VehicleScript};
 use crate::zombie::vehicles::spawned_vehicle::get_world_pos;
 
@@ -55,23 +58,6 @@ fn vehicle_poly(t: &Transform, script: &VehicleScript, offset: [f32; 2], radius:
         coords.swap(1, 3);
     }
     coords
-}
-
-/// zombie.pathfind.VehiclePoly.containsPoint
-pub fn contains_point(q: &Quad, x: f32, y: f32) -> bool {
-    let left = |a: Vector2, b: Vector2| (b.x - a.x) * (y - a.y) - (x - a.x) * (b.y - a.y);
-    let mut wn = 0;
-    for i in 0..4 {
-        let (a, b) = (q[i], q[(i + 1) % 4]);
-        if a.y <= y {
-            if b.y > y && left(a, b) > 0.0 {
-                wn += 1;
-            }
-        } else if b.y <= y && left(a, b) < 0.0 {
-            wn -= 1;
-        }
-    }
-    wn != 0
 }
 
 /// zombie.core.math.PZMath.closestPointOnLineSegment(x1, y1, x2, y2, px, py, 0.0, out)
@@ -121,18 +107,6 @@ fn closest_points_on_line_segments(a: [Vector2; 2], b: [Vector2; 2]) -> f32 {
     dx * dx + dy * dy
 }
 
-/// zombie.core.math.PZMath.lineSegmentsIntersect
-fn line_segments_intersect(a: Vector2, b: Vector2, c: Vector2, d: Vector2) -> bool {
-    let det = (d.y - c.y) * (b.x - a.x) - (d.x - c.x) * (b.y - a.y);
-    if det == 0.0 {
-        return false;
-    }
-    let (yd, xd) = (a.y - c.y, a.x - c.x);
-    let ua = ((d.x - c.x) * yd - (d.y - c.y) * xd) / det;
-    let ub = ((b.x - a.x) * yd - (b.y - a.y) * xd) / det;
-    !(ua < 0.0) && !(ua > 1.0) && !(ub < 0.0) && !(ub > 1.0)
-}
-
 impl VehicleObject {
     pub fn xyz(&self) -> (f32, f32, f32) {
         let m = self.moving.borrow();
@@ -171,6 +145,19 @@ impl VehicleObject {
         let mut out = self.get_world_pos(cx, local);
         out.z = pz_math::fastfloor(self.xyz().2) as f32;
         Ok(out)
+    }
+
+    /// The vehicle as a character on foot, a door or a path meets it
+    pub fn colliding(&self, cx: &Cx) -> Option<CollidingVehicle> {
+        let p = self.polys(cx)?;
+        Some(CollidingVehicle {
+            chunk: self.chunk.get()?,
+            square: self.square_at(),
+            z: self.xyz().2,
+            poly: p.poly,
+            plus_radius: p.plus_radius,
+            shadow: p.shadow,
+        })
     }
 
     /// zombie.vehicles.BaseVehicle.getPoly / getPolyPlusRadius
@@ -257,21 +244,7 @@ impl VehicleObject {
         if self.vehicle_id.get() == -1 {
             return false;
         }
-        let (px, py) = (to[1] - from[1], -(to[0] - from[0]));
-        let side = |s: f32| {
-            let mut v = Vector2::new(s * px, s * py);
-            v.normalize();
-            let at = |p: [f32; 2]| Vector2::new(p[0] + v.x * 0.15, p[1] + v.y * 0.15);
-            (at(from), at(to))
-        };
-        let ((p0, p1), (p2, p3)) = (side(1.0), side(-1.0));
-        let line = [p0, p1, p3, p2];
-        (0..4).any(|i| {
-            (0..4).any(|j| {
-                let (a, b) = (line[i], line[(i + 1) % 4]);
-                line_segments_intersect(a, b, p.poly[j], p.poly[(j + 1) % 4])
-            })
-        })
+        edges_cross_line(&p.poly, from, to)
     }
 
     // ---- areas ----
@@ -287,7 +260,7 @@ impl VehicleObject {
         Vector2::new(p.x, p.y)
     }
     /// zombie.vehicles.BaseVehicle.areaPositionLocal
-    fn area_position_local(&self, cx: &Cx, area: &Area) -> Vector2 {
+    pub fn area_position_local(&self, cx: &Cx, area: &Area) -> Vector2 {
         let c = self.area_position_world(cx, area);
         let v = self.get_local_pos(cx, c.x, c.y);
         Vector2::new(v.x, v.z)

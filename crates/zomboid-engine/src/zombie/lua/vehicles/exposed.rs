@@ -9,12 +9,12 @@ use super::script_object::{PieceAt, ScriptObject, ScriptPiece};
 use super::vehicle::{Chr, VehicleObject};
 use super::{BulletCall, Cx};
 use crate::org::joml::vector3f::Vector3f;
+use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
-use crate::se::krka::kahlua::vm::object::Object;
+use crate::se::krka::kahlua::vm::object::{Object, Throwable};
 use crate::zombie::core::math::pz_math;
 use crate::zombie::iso::vector2::Vector2;
 use crate::zombie::lua::exposed_client::Vector3fObject;
-use crate::zombie::lua::exposed_doors::player_arg;
 use crate::zombie::lua::exposed_item_container::MapContainerObject;
 use crate::zombie::lua::exposed_methods::{
     arg_count_error, bool_arg, float_arg, int_arg, npe, ret, ret_bool, ret_float, ret_int, ret_opt,
@@ -92,7 +92,9 @@ macro_rules! m {
             let $v = vehicle_arg($cf, 0)?.ok_or_else(npe)?;
             #[allow(unused_variables)]
             let $cx = &mut Cx { s, t };
-            $e
+            // the borrows of `$v` end before it does
+            let r: Ret = $e;
+            r
         };
         f
     }};
@@ -192,7 +194,8 @@ impl VehicleObject {
             return Ok(false);
         };
         let test = part.get_table(Some(table))?;
-        let test = test.map(|t| t.borrow().rawget_str("test"));
+        let test = test.map(|t| KahluaTableImpl::rawget(&t, &Object::str("test")));
+        let test = test.transpose().map_err(Fail::Lua)?;
         match test {
             Some(o @ Object::String(_)) => {
                 cx.call_true(&o.java_to_string(), &[self.object(), ud(part), chr])
@@ -219,8 +222,8 @@ impl VehicleObject {
             return 0.0;
         };
         let data = part.get_mod_data();
-        let read = |k: &str| match data.borrow().rawget_str(k) {
-            Object::Number(d) => d as f32,
+        let read = |k: &str| match KahluaTableImpl::rawget(&data, &Object::str(k)) {
+            Ok(Object::Number(d)) => d as f32,
             _ => 0.0,
         };
         0.0 + read("temperature") + read("windowtemperature")
@@ -260,7 +263,7 @@ impl VehicleObject {
             return false;
         };
         let local = self.get_local_pos(cx, p.x, p.y);
-        let center = self.area_position_local(&area);
+        let center = self.area_position_local(cx, &area);
         let (w, h) = ((area.w + 0.01) * 0.5, (area.h + 0.01) * 0.5);
         local.x >= center.x - w
             && local.x < center.x + w
@@ -374,6 +377,27 @@ fn method(name: &str) -> Option<Imp> {
         }),
 
         // ---- parts ----
+        "getPartIndex" => m!(1, |v, cx, cf| {
+            let id = string_arg(cf, 1)?;
+            let part = id.and_then(|id| v.part(&id));
+            let parts = v.parts.borrow();
+            let at = part.and_then(|p| parts.parts.iter().position(|q| Rc::ptr_eq(q, &p)));
+            ret_int(cf, at.map_or(-1, |i| i as i32))
+        }),
+        "windowsOpen" => m!(0, |v, cx, cf| ret_int(cf, v.windows_open())),
+        "sirenShutoffTimeExpired" => {
+            m!(0, |v, cx, cf| ret_bool(cf, v.siren_shutoff_time_expired(cx)?))
+        }
+        "hasEnoughGasToRun" => m!(0, |v, cx, cf| ret_bool(cf, v.has_enough_gas_to_run())),
+        // empty in the original
+        "setActiveInBullet" => m!(1, |v, cx, cf| {
+            bool_arg(cf, 1)?;
+            Ok(0)
+        }),
+        "getMovingObjectIndex" => m!(0, |v, cx, cf| {
+            // shortcut: its place in the square's list is not kept, only whether it is there; 0 stands for any place
+            ret_int(cf, if v.removed_from_world.get() { -1 } else { 0 })
+        }),
         "getPartCount" => m!(0, |v, cx, cf| ret_int(cf, v.parts.borrow().parts.len() as i32)),
         "getPartByIndex" => {
             m!(1, |v, cx, cf| ret_opt(cf, v.get_part_by_index(int_arg(cf, 1)?)))
@@ -751,7 +775,11 @@ fn method(name: &str) -> Option<Imp> {
         "setLocked" => m!(1, |v, cx, cf| {
             let locked = bool_arg(cf, 1)?;
             for seat in 0..v.get_max_passengers() {
-                v.set_door_locked(v.get_passenger_door(seat).as_ref(), locked);
+                // BaseVehicle.setDoorLocked
+                let door = v.get_passenger_door(seat);
+                if let Some(d) = door.and_then(|p| p.door.borrow().clone()) {
+                    d.locked.set(locked);
+                }
             }
             v.set_trunk_locked(locked);
             Ok(0)
@@ -805,7 +833,7 @@ fn method(name: &str) -> Option<Imp> {
         }),
         "shutOff" => m!(0..1, |v, cx, cf, n| {
             let _ = n;
-            v.shut_off(cx, super::engine::Reason::PlayerAction)?;
+            v.shut_off(cx, super::engine::Reason::TurnedOff)?;
             Ok(0)
         }),
         "isEngineRunning" => m!(0, |v, cx, cf| ret_bool(cf, v.is_engine_running())),
@@ -1081,7 +1109,7 @@ impl VehicleObject {
 }
 
 /// The vehicles of the loaded chunks `min..max`, chunk by chunk (rows first), as the callers walk `chunk.vehicles`
-fn in_chunks(cx: &Cx, (x0, y0): (i32, i32), (x1, y1): (i32, i32)) -> Vec<Rc<VehicleObject>> {
+pub(super) fn in_chunks(cx: &Cx, (x0, y0): (i32, i32), (x1, y1): (i32, i32)) -> Vec<Rc<VehicleObject>> {
     let all = cx.world().vehicles.borrow();
     let mut out: Vec<_> = all
         .iter()
@@ -1141,44 +1169,6 @@ pub fn get_vehicle_container(cx: &Cx, (x, y, z): (i32, i32, i32)) -> Option<Rc<V
     let max = |v: i32| f64::from((v as f32 + 4.0) / 8.0).ceil() as i32;
     let all = in_chunks(cx, (min(x), min(y)), (max(x), max(y)));
     all.into_iter().find(|v| v.is_intersecting_square(cx, x, y, z))
-}
-
-fn player_method(name: &str) -> Option<Imp> {
-    Some(match name {
-        "getVehicle" => |s, _, cf, n| {
-            want_args(n, true, 0)?;
-            player_arg(cf, 0)?;
-            ret_opt(cf, s.state.vehicles.player_vehicle.borrow().clone())
-        },
-        "isSeatedInVehicle" => |s, _, cf, n| {
-            want_args(n, true, 0)?;
-            let chr = player_arg(cf, 0)?;
-            let v = s.state.vehicles.player_vehicle.borrow().clone();
-            ret_bool(cf, v.is_some_and(|v| v.get_seat(chr.as_ref()) != -1))
-        },
-        "isDriving" => |s, _, cf, n| {
-            want_args(n, true, 0)?;
-            let chr = player_arg(cf, 0)?;
-            let v = s.state.vehicles.player_vehicle.borrow().clone();
-            let driving = v.is_some_and(|v| {
-                v.get_seat(chr.as_ref()) == 0 && v.physics.get() && !v.is_stopped()
-            });
-            ret_bool(cf, driving)
-        },
-        "getUseableVehicle" => |s, t, cf, n| {
-            want_args(n, true, 0)?;
-            let chr = player_arg(cf, 0)?.ok_or_else(npe)?;
-            let v = get_useable_vehicle(&mut Cx { s, t }, &chr)?;
-            ret_opt(cf, v)
-        },
-        "getNearVehicle" => |s, t, cf, n| {
-            want_args(n, true, 0)?;
-            let chr = player_arg(cf, 0)?.ok_or_else(npe)?;
-            let v = get_near_vehicle(&mut Cx { s, t }, &chr)?;
-            ret_opt(cf, v)
-        },
-        _ => return None,
-    })
 }
 
 fn part_of(cf: &FrameRef) -> Option<Rc<VehiclePartObject>> {
@@ -1255,7 +1245,12 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             let d = super::device::item_device(&mut Cx { s, t }, &item)?;
             ret(cf, ud(d))
         }),
-        "zombie.characters.IsoPlayer" => player_method(name),
+        "zombie.characters.IsoPlayer" => super::exposed_player::player_method(name),
+        "zombie.iso.sprite.IsoSpriteInstance" => super::exposed_player::sprite_method(name),
+        "zombie.vehicles.VehicleType" => super::exposed_player::type_method(name),
+        "zombie.iso.IsoObjectPicker" if name == "PickVehicle" => {
+            Some(super::exposed_player::pick_vehicle())
+        }
         "zombie.inventory.ItemContainer" => container_method(name),
         "zombie.iso.IsoCell" if name == "getVehicles" => Some(|s, _, cf, n| {
             want_args(n, true, 0)?;
@@ -1289,6 +1284,19 @@ pub fn global(name: &str) -> Option<Imp> {
         "getVehicleById" => |s, _, cf, n| {
             want_args(n, false, 1)?;
             ret_opt(cf, s.state.vehicles.by_id(int_arg(cf, 0)? as i16))
+        },
+        "sendClientCommand" => super::exposed_player::send_client_command_global(),
+        "getItemNameFromFullType" => |s, _, cf, n| {
+            want_args(n, false, 1)?;
+            let full = string_arg_nn(cf, 0)?;
+            let c = crate::zombie::lua::new_game_player::client(s)?;
+            // Item.OnScriptsLoaded put every script item's name there
+            let name = c
+                .translator
+                .borrow_mut()
+                .get_item_name_from_full_type(&full, None);
+            let name = name.map_err(|e| Fail::Lua(Throwable::runtime(e)))?;
+            ret_str(cf, Some(&name))
         },
         // only a client of a server sends it
         "sendSwitchSeat" => |_, _, _, n| {

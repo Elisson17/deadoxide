@@ -573,6 +573,12 @@ pub(super) fn instance_method(name: &str) -> Option<Imp> {
     ))
 }
 
+/// zombie.input.Mouse.getX, getY: the pointer on the zoomed picture of the world
+fn pointer_on_picture(s: &JavaStatics, axis: usize) -> i32 {
+    let at = s.state.ui_runtime.borrow().pointer[axis] as i32;
+    (at as f32 * s.state.offscreen_buffer.borrow().zoom()) as i32
+}
+
 pub(super) fn global_method(name: &str) -> Option<Imp> {
     Some(live_methods!(name, "zombie.Lua.LuaManager$GlobalObject";
         // LuaManager.GlobalObject.getTimestamp{,Ms} use System.currentTimeMillis,
@@ -588,11 +594,19 @@ pub(super) fn global_method(name: &str) -> Option<Imp> {
         },
         "timSort" => services::tim_sort,
         "getSoundManager" => services::get_sound_manager,
-        "getMouseX" | "getMouseXScaled" => |s, _, cf, _| {
+        "getMouseXScaled" => |s, _, cf, _| {
+            active(s)?;
+            ret_int(cf, pointer_on_picture(s, 0))
+        },
+        "getMouseYScaled" => |s, _, cf, _| {
+            active(s)?;
+            ret_int(cf, pointer_on_picture(s, 1))
+        },
+        "getMouseX" => |s, _, cf, _| {
             active(s)?;
             ret_int(cf, s.state.ui_runtime.borrow().pointer[0] as i32)
         },
-        "getMouseY" | "getMouseYScaled" => |s, _, cf, _| {
+        "getMouseY" => |s, _, cf, _| {
             active(s)?;
             ret_int(cf, s.state.ui_runtime.borrow().pointer[1] as i32)
         },

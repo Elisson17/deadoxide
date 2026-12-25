@@ -1,8 +1,12 @@
 //! Read-only saved vehicle geometry for the original door obstruction queries.
-//! No physics controller is simulated here; only resident saved vehicles are admitted.
+//! No physics controller is simulated here. The saved vehicles are resident until a session has them live
+//! (`SceneState::set_live_vehicles`): then its vehicles are the only ones, and characters on foot collide with them.
 use super::{double_door::DoubleDoorGroup, garage::GarageGroup, GetSquare, SaveFiles, SceneState};
 use std::collections::BTreeMap;
 use zomboid_engine::zombie::core::math::pz_math::fastfloor;
+use zomboid_engine::zombie::pathfind::collide_with_obstacles::{
+    resolve_collision, CollidingVehicle,
+};
 use zomboid_engine::zombie::vehicles::door_obstruction::SavedVehiclePolygons;
 
 #[derive(Clone, Debug)]
@@ -19,6 +23,38 @@ struct SavedEntry {
 pub(super) struct VehicleObstruction {
     chunks: BTreeMap<(i32, i32), Vec<SavedEntry>>,
     unknown: BTreeMap<(i32, i32), Vec<String>>,
+    /// The session's vehicles, once it has them
+    live: Option<Vec<CollidingVehicle>>,
+}
+
+impl SceneState {
+    /// The session's vehicles as they are now: whether something changed.
+    pub fn set_live_vehicles(&mut self, all: &[CollidingVehicle]) -> bool {
+        self.vehicle_obstruction.set_live(all)
+    }
+
+    /// The vehicle part of IsoMovingObject.postupdate (PolygonalMap2.resolveCollision): where a character that wants
+    /// to reach `to` may go.
+    pub(super) fn vehicle_collision(
+        &self,
+        from: (f32, f32, f32),
+        current: Option<(i32, i32, i32)>,
+        to: (f32, f32),
+    ) -> (f32, f32) {
+        let live = self.vehicle_obstruction.live.as_deref();
+        let Some(live) = live.filter(|l| !l.is_empty()) else {
+            return to;
+        };
+        let square = current.and_then(|c| self.get_grid_square(c.0, c.1, c.2));
+        let stairs = square.is_some_and(|s| s.has_stairs());
+        resolve_collision(self, live, from, stairs, to)
+    }
+
+    /// A live vehicle on the straight way between two points
+    pub(super) fn vehicle_on_line(&self, from: [f32; 2], to: [f32; 2], z: i32) -> bool {
+        let live = self.vehicle_obstruction.live.as_deref();
+        live.is_some_and(|l| l.iter().any(|v| v.blocks_line(from, to, z)))
+    }
 }
 
 impl VehicleObstruction {
@@ -92,13 +128,40 @@ impl VehicleObstruction {
                 chunks.insert((wx, wy), entries);
             }
         }
-        Ok(Self { chunks, unknown })
+        Ok(Self {
+            chunks,
+            unknown,
+            live: None,
+        })
     }
     #[cfg(target_arch = "wasm32")]
     pub(super) fn load(_save: &SaveFiles, _offset: [f32; 2]) -> anyhow::Result<Self> {
         Err(anyhow::anyhow!(
             "saved vehicle DB loading requires native SQLite"
         ))
+    }
+
+    fn set_live(&mut self, all: &[CollidingVehicle]) -> bool {
+        if self.live.as_deref() == Some(all) {
+            return false;
+        }
+        self.unknown.clear();
+        self.chunks.clear();
+        for v in all {
+            let quad = |q: &[zomboid_engine::zombie::iso::vector2::Vector2; 4]| q.map(|p| [p.x, p.y]);
+            self.chunks.entry(v.chunk).or_default().push(SavedEntry {
+                #[cfg(test)]
+                id: 0,
+                current: v.square,
+                polygons: SavedVehiclePolygons {
+                    body: quad(&v.poly),
+                    shadow: quad(&v.shadow),
+                    level: fastfloor(v.z),
+                },
+            });
+        }
+        self.live = Some(all.to_vec());
+        true
     }
 
     fn any(
@@ -165,6 +228,11 @@ impl VehicleObstruction {
         st: &SceneState,
         (x, y, z): (i32, i32, i32),
     ) -> Result<bool, String> {
+        if let Some(live) = &self.live {
+            // LineClearCollideMain.canStandAtOld at the square's centre
+            let (cx, cy) = (x as f32 + 0.5, y as f32 + 0.5);
+            return Ok(live.iter().any(|v| v.covers(cx, cy, z)));
+        }
         self.any(
             st,
             (x - 8).div_euclid(8),

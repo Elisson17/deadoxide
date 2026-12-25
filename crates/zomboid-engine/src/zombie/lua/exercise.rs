@@ -269,6 +269,13 @@ pub(super) fn player_method(name: &str) -> Option<Imp> {
             p.actions.set_string(&key, &value.unwrap_or_default());
             Ok(0)
         },
+        // IsoGameCharacter.ClearVariable: clearVariable(String)
+        "ClearVariable" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let p = super::exposed_player::player_receiver(cf)?;
+            p.actions.clear(&string_arg(cf, 1)?.ok_or_else(npe)?);
+            Ok(0)
+        },
         "setSneaking" => |s, _, cf, n| {
             want_args(n, true, 1)?;
             super::exposed_player::player_receiver(cf)?;

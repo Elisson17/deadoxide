@@ -6,18 +6,23 @@ use std::rc::Rc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use winit::application::ApplicationHandler;
+use zomboid_engine::org::joml::vector3f::Vector3f;
+use zomboid_engine::zombie::game_states::game_loading_state::GameLoadingHost;
 use zomboid_engine::zombie::iso::chunk_physics::update_physics_for_level;
 use zomboid_engine::zombie::iso::vector2::Vector2;
 use zomboid_engine::zombie::lua::client_boot::MenuSession;
 use zomboid_engine::zombie::lua::vehicles::car_controller::DrivingKeys;
+use zomboid_engine::zombie::lua::vehicles::draw::VehicleDraw;
 use zomboid_engine::zombie::lua::vehicles::host::{ChunkShape, VehicleFrame, VehicleHost};
 use zomboid_engine::zombie::lua::vehicles::stats::LootRequest;
 use zomboid_engine::zombie::lua::vehicles::Ground;
+use zomboid_engine::zombie::pathfind::collide_with_obstacles::CollidingVehicle;
 use zomboid_scene::new_chunk_loot::vehicles::{FilledContainers, VehicleLoot};
 use zomboid_scene::scene::SceneState;
 use zomboid_scene::vehicle_ground::SceneGround;
 
 use crate::session_ui::SessionInput;
+use crate::vehicle_renderer::VehicleRenderer;
 
 /// The world scene of a game started from the menu.
 pub trait WorldScene: ApplicationHandler {
@@ -37,17 +42,31 @@ pub struct SeenChunks {
     spawned: HashSet<(i32, i32)>,
 }
 
+/// The vehicle the player sits in.
+#[derive(Clone, Copy, Debug)]
+pub struct SeatView {
+    /// BaseVehicle.getForwardVector, getCurrentSpeedKmHour
+    pub forward: Vector3f,
+    pub speed_km_hour: f32,
+    /// IsoCamera.FrameState.calculateCameraZ: `jniTransform.origin.y / 2.44949`
+    pub camera_z: f32,
+}
+
 /// What the vehicles did in a frame that the scene follows.
 #[derive(Debug, Default)]
 pub struct VehicleNews {
-    /// The player sits in a vehicle, and looks this way
-    pub seated: Option<[f32; 2]>,
+    /// The player sits in a vehicle
+    pub seat: Option<SeatView>,
     /// IsoMovingObject.setX, setY, setZ of the player by a vehicle
     pub player_at: Option<[f32; 3]>,
     /// IsoGameCharacter.setForwardDirection of the player by a vehicle
     pub player_facing: Option<[f32; 2]>,
     /// WorldSoundManager.addSound: place, radius, volume
     pub sounds: Vec<([i32; 3], i32, i32)>,
+    /// The vehicles as the frame draws them
+    pub draws: Vec<VehicleDraw>,
+    /// The vehicles as those on foot, the doors and the paths meet them
+    pub colliding: Vec<CollidingVehicle>,
 }
 
 #[derive(Default)]
@@ -103,6 +122,7 @@ impl DesktopVehicles {
             brake: down("Brake"),
             cruise_control: down("CruiseControl"),
         };
+        f.interact = down("Interact");
         let host = self.host.get_or_insert_with(|| {
             let save = GameLoadingHost::current_save_dir(session);
             VehicleHost::new(root, Path::new(&save))
@@ -131,7 +151,10 @@ impl DesktopVehicles {
     }
 
     /// After the session's frame.
-    pub fn after(&mut self, w: &mut dyn WorldScene, session: &MenuSession) {
+    pub fn after(&mut self, w: &mut dyn WorldScene, session: &mut MenuSession) {
+        // with the scene's ground still here
+        let draws = self.host.as_mut().map(|h| h.draw(session));
+        let colliding = self.host.as_ref().map(|h| h.colliding(session));
         let state = self.ground.0.borrow_mut().take();
         let Some(state) = state else {
             return;
@@ -139,9 +162,10 @@ impl DesktopVehicles {
         let world = &session.lm.statics.state.vehicles;
         let vehicle = world.player_vehicle.borrow().clone();
         let news = VehicleNews {
-            seated: vehicle.map(|v| {
-                let f = v.get_forward_vector();
-                [f.x, f.z]
+            seat: vehicle.map(|v| SeatView {
+                forward: v.get_forward_vector(),
+                speed_km_hour: v.get_current_speed_km_hour(),
+                camera_z: v.jni_transform.get().origin.y / 2.44949,
             }),
             player_at: world.player_moved.take(),
             player_facing: world.player_facing.take(),
@@ -151,6 +175,8 @@ impl DesktopVehicles {
                 .iter()
                 .map(|s| (s.at, s.radius, s.volume))
                 .collect(),
+            draws: draws.unwrap_or_default(),
+            colliding: colliding.unwrap_or_default(),
         };
         // NOT PORTED: what a vehicle breaks in the world, and the vehicles' own sounds
         world.object_hits.borrow_mut().clear();
@@ -181,7 +207,10 @@ fn chunk_grid_width((w, h): (u32, u32)) -> i32 {
 
 impl WorldScene for crate::App {
     fn lend(&mut self, seen: &mut SeenChunks) -> Option<(SceneState, VehicleFrame)> {
-        let player = self.real_player.as_ref()?.position();
+        let (player, seat_clips) = {
+            let p = self.real_player.as_ref()?;
+            (p.position(), p.seat_clips())
+        };
         let size = self.live.as_ref().map(|l| (l.config.width, l.config.height))?;
         let mut st = self.scene.state.take()?;
         let mut f = VehicleFrame::default();
@@ -190,6 +219,7 @@ impl WorldScene for crate::App {
         let width = chunk_grid_width(size);
         let at = |v: f32| (v / 8.0).floor() as i32 - width / 2;
         f.window = [at(player.x), at(player.y), width];
+        f.seat_clips = seat_clips;
         let here: HashSet<_> = st.chunks.iter().map(|c| (c.wx, c.wy)).collect();
         let gone = seen.revisions.keys().filter(|c| !here.contains(c));
         f.unloaded = gone.copied().collect();
@@ -238,7 +268,16 @@ impl WorldScene for crate::App {
         let (Some(p), Some(did)) = (&mut self.real_player, did) else {
             return;
         };
-        p.seated = did.seated.map(|[x, y]| Vector2::new(x, y));
+        if let Some(st) = &mut self.scene.state {
+            // the worker opens and closes the doors
+            if st.set_live_vehicles(&did.colliding) {
+                if let Some(Err(e)) = self.async_stream.as_ref().map(|w| w.set_vehicles(did.colliding)) {
+                    log::error!("{e}");
+                }
+            }
+        }
+        p.vehicle = did.seat;
+        p.seated = did.seat.map(|s| Vector2::new(s.forward.x, s.forward.z));
         if let Some(at) = did.player_at {
             p.collision.place(&self.scene, at);
             p.collision.sync(&mut p.controller.player);
@@ -248,6 +287,12 @@ impl WorldScene for crate::App {
         }
         for (at, radius, volume) in did.sounds {
             p.vehicle_noise(at, radius, volume);
+        }
+        if let Some(live) = &mut self.live {
+            let gfx = &mut live.gfx;
+            let (device, format) = (&gfx.device, gfx.format);
+            let renderer = || (VehicleRenderer::new(device, format, &self.root), Vec::new());
+            gfx.vehicles.get_or_insert_with(renderer).1 = did.draws;
         }
     }
 }
