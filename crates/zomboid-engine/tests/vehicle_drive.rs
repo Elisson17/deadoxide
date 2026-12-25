@@ -189,6 +189,17 @@ fn a_car_is_entered_started_and_driven() {
         assert!(parked.physics_enable.get() && !parked.is_static.get());
     }
 
+    // VehicleUtils.createPartInventoryItem: every part whose script names item types holds one
+    s.run_lua(
+        "local vs = getCell():getVehicles() local bare = {} \
+         for j = 0, vs:size() - 1 do local v = vs:get(j) \
+           for i = 0, v:getPartCount() - 1 do local part = v:getPartByIndex(i) local t = part:getItemType() \
+             if t and not t:isEmpty() and not part:getInventoryItem() then \
+               bare[#bare + 1] = v:getScriptName() .. ':' .. part:getId() end end end \
+         assert(#bare == 0, table.concat(bare, ' '))",
+    )
+    .expect("parts with their items");
+
     // the Lua's own view of it, then the seat and the engine
     s.run_lua(
         "local v = getCell():getVehicles():get(0) local p = getSpecificPlayer(0) \
@@ -282,6 +293,29 @@ fn a_car_is_entered_started_and_driven() {
     }
     let speed = v.get_current_speed_km_hour();
     assert!(speed.abs() < 2.0, "{speed} km/h after 5 s of brake");
+    // the dashboard radio: on, volume, channel; DeviceData.update turns it off once the battery is flat
+    s.run_lua(
+        "local v = getCell():getVehicles():get(0) v:shutOff() \
+         local d = v:getPartById('Radio'):getDeviceData() d:setIsTurnedOn(true) d:setDeviceVolume(0.5) \
+         local c = d:getMinChannelRange() + 200 d:setChannel(c) \
+         assert(d:getIsTurnedOn() and d:getDeviceVolume() == 0.5 and d:getChannel() == c, 'radio on')",
+    )
+    .expect("the radio plays");
+    for _ in 0..120 {
+        step(&mut host, &mut s, VehicleFrame::default(), none);
+    }
+    s.run_lua(
+        "local v = getCell():getVehicles():get(0) \
+         assert(not v:isEngineRunning() and v:getPartById('Radio'):getDeviceData():getIsTurnedOn(), 'still on') \
+         VehicleUtils.chargeBattery(v, -1)",
+    )
+    .expect("on the battery");
+    step(&mut host, &mut s, VehicleFrame::default(), none);
+    s.run_lua(
+        "local d = getCell():getVehicles():get(0):getPartById('Radio'):getDeviceData() \
+         assert(not d:getIsTurnedOn(), 'flat') d:setIsTurnedOn(true) assert(not d:getIsTurnedOn(), 'no power')",
+    )
+    .expect("a flat battery");
     // zombie.iso.IsoGridSquare.checkForIntersectingCrops: a farming object under the car has SFarmingSystem.destroyPlant
     // asked for by its next update, and not once its state is "destroyed" (GlobalObject.destroyThisObject)
     s.run_lua(

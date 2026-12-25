@@ -10,6 +10,7 @@ use zomboid_engine::org::joml::vector3f::Vector3f;
 use zomboid_engine::zombie::characters::iso_player::SavedVehicle;
 use zomboid_engine::zombie::characters::iso_zombie_vehicle::VehicleHit;
 use zomboid_engine::zombie::game_states::game_loading_state::GameLoadingHost;
+use zomboid_engine::zombie::inventory::inventory_item::InventoryItem;
 use zomboid_engine::zombie::iso::chunk_physics::update_physics_for_level;
 use zomboid_engine::zombie::iso::lighting_jni::VehicleFacts;
 use zomboid_engine::zombie::iso::lighting_lights::{LightItem, MovingLights};
@@ -88,6 +89,8 @@ pub struct VehicleNews {
     pub hits: Vec<(usize, VehicleHit)>,
     /// The zombies a collapsing fence throws down
     pub falls: Vec<(usize, FenceFall)>,
+    /// IsoZombie.addItemToSpawnAtDeath: the car keys
+    pub death_items: Vec<(usize, InventoryItem)>,
     /// IsoPlayer.triggerMusicIntensityEvent ids
     pub music: Vec<&'static str>,
     /// WorldSoundManager.addSound: place, radius, volume
@@ -246,6 +249,7 @@ impl DesktopVehicles {
             player_facing: world.player_facing.take(),
             hits: world.pedestrian_hits.take(),
             falls: world.fence_falls.take(),
+            death_items: world.death_items.take(),
             music: world.music.take(),
             sounds: world
                 .world_sounds
@@ -421,6 +425,7 @@ impl WorldScene for crate::App {
         }
         p.vehicle_hits(&did.hits);
         p.fence_falls(&did.falls);
+        p.death_items(did.death_items);
         did.music
             .into_iter()
             .for_each(crate::desktop_player::ambience::music_event);

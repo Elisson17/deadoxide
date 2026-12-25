@@ -24,6 +24,126 @@ use crate::zombie::scripting::item::Value;
 
 const KEY_RING: &str = "Base.KeyRing";
 
+/// zombie.characters.IsoZombie.shouldZombieHaveKey. NOT PORTED: a skeleton, which has none.
+fn should_zombie_have_key(outfit: Option<&str>, allow_bandits: bool) -> bool {
+    let Some(o) = outfit else {
+        return true;
+    };
+    let has = ["Inmate", "Backpacker", "Stripper", "Naked"];
+    let is = [
+        "Bathrobe",
+        "Bedroom",
+        "Hobbo",
+        "HockeyPyscho",
+        "HospitalPatient",
+        "Swimmer",
+    ];
+    !(has.iter().any(|p| o.contains(p))
+        || (!allow_bandits && (o.contains("Evacuee") || o == "Bandit"))
+        || is.contains(&o))
+}
+
+/// The rest of zombie.vehicles.BaseVehicle.checkZombieKeyForVehicle, after the outfit and the script's zombie types:
+/// `classes` is `!young/student || (Small && Rand.Next(2) == 0)`, the branch of the car classes.
+fn zombie_outfit_fits(kind: &str, outfit: &str, skin: i32, classes: bool) -> bool {
+    let v = |s: &str| kind.contains(s);
+    let o = |s: &str| outfit.contains(s);
+    let any_o = |l: &[&str]| l.iter().any(|s| outfit.contains(s));
+    let any_v = |l: &[&str]| l.iter().any(|s| kind.contains(s));
+    for special in ["Fire", "Police", "Spiffo"] {
+        if v(special) || o(special) {
+            return v(special) && o(special);
+        }
+    }
+    if v("Ranger") || (v("Lights") && skin == 0) {
+        return o("Ranger");
+    }
+    if (v("Lights") && skin == 1) || (v("VanSpecial") && skin == 0) || v("Fossoil") {
+        return any_o(&[
+            "ConstructionWorker",
+            "Fossoil",
+            "Foreman",
+            "Mechanic",
+            "MetalWorker",
+        ]);
+    }
+    if o("Postal") {
+        return v("Mail") || (v("VanSpecial") && skin == 2);
+    }
+    if v("Mccoy") || (v("VanSpecial") && skin == 1) {
+        return o("Foreman") || o("Mccoy");
+    }
+    if v("Taxi") {
+        return o("Generic");
+    }
+    if any_o(&["Cook", "Security", "Waiter"]) {
+        return any_v(&["Normal", "Small"]);
+    }
+    if any_o(&["Farmer", "Fisherman", "Hunter"]) {
+        return any_v(&["Pickup", "OffRoad", "SUV"])
+            || kind == "Trailer_Horsebox"
+            || kind == "Trailer_Livestock";
+    }
+    if o("Teacher") {
+        return any_v(&["Normal", "Small", "StationWagon", "SUV"]);
+    }
+    if !classes {
+        return false;
+    }
+    if any_v(&["Luxury", "Modern", "SUV"]) {
+        return any_o(&[
+            "Classy",
+            "Doctor",
+            "Dress",
+            "Generic",
+            "Golfer",
+            "OfficeWorker",
+            "Foreman",
+            "Priest",
+            "Thug",
+            "Trader",
+            "FitnessInstructor",
+        ]);
+    }
+    if v("Sports") {
+        return any_o(&[
+            "Classy",
+            "Doctor",
+            "Dress",
+            "Generic",
+            "Golfer",
+            "OfficeWorker",
+            "Trader",
+            "Bandit",
+            "Biker",
+            "Redneck",
+            "Veteran",
+            "Thug",
+            "Foreman",
+        ]);
+    }
+    if any_v(&["Small", "StationWagon"])
+        && any_o(&["Foreman", "Classy", "Doctor", "Golfer", "Trader", "Biker"])
+    {
+        return false;
+    }
+    if any_v(&["Pickup", "Van"]) && any_o(&["Classy", "Doctor", "Golfer", "Trader"]) {
+        return false;
+    }
+    if any_o(&["ConstructionWorker", "Fossoil"]) {
+        return any_v(&["Pickup", "Offroad"]);
+    }
+    if v("OffRoad") {
+        return any_o(&[
+            "Classy", "Doctor", "Generic", "Golfer", "Foreman", "Trader", "Biker", "Redneck",
+        ]);
+    }
+    if any_o(&["Redneck", "Thug", "Veteran"]) {
+        return any_v(&["Normal", "Pickup", "Offroad", "Small"]);
+    }
+    !o("Biker") || any_v(&["Normal", "Pickup", "Offroad"])
+}
+
 /// The containers trySpawnVehicleKeyInObject takes
 const HIDING_PLACES: [&str; 13] = [
     "counter",
@@ -365,8 +485,7 @@ impl VehicleObject {
         Ok(false)
     }
 
-    /// zombie.vehicles.BaseVehicle.checkSquareForVehicleKeySpot. NOT PORTED: the square's zombies, which the world scene
-    /// holds, so a crashed or burnt vehicle's key only ever lies on the ground (`attemptedKeyDrop`).
+    /// zombie.vehicles.BaseVehicle.checkSquareForVehicleKeySpot
     fn check_square_for_vehicle_key_spot(
         &self,
         cx: &mut Cx,
@@ -374,9 +493,121 @@ impl VehicleObject {
         crashed: bool,
     ) -> Result<bool, Fail> {
         if self.is_burnt() || self.is_smashed() || crashed {
+            return self.check_square_for_vehicle_key_spot_zombie(cx, at);
+        }
+        Ok(self.check_square_for_vehicle_key_spot_container(cx, at)?
+            || self.check_square_for_vehicle_key_spot_zombie(cx, at)?)
+    }
+
+    /// zombie.vehicles.BaseVehicle.checkSquareForVehicleKeySpotZombie. The square's zombies are the host's list, in
+    /// its order, where the original walks `getMovingObjects`.
+    fn check_square_for_vehicle_key_spot_zombie(
+        &self,
+        cx: &mut Cx,
+        at: (i32, i32, i32),
+    ) -> Result<bool, Fail> {
+        let here: Vec<(usize, Option<String>)> = cx
+            .world()
+            .pedestrians
+            .borrow()
+            .iter()
+            .filter(|p| {
+                let [x, y, z] = p.at.map(crate::zombie::core::math::pz_math::fastfloor);
+                (x, y, z) == at && p.alive
+            })
+            .map(|p| (p.id, p.outfit.clone()))
+            .collect();
+        for (id, outfit) in here {
+            if should_zombie_have_key(outfit.as_deref(), true)
+                && self.try_spawn_vehicle_key_on_zombie(cx, id, outfit.as_deref())?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// zombie.vehicles.BaseVehicle.trySpawnVehicleKeyOnZombie
+    pub(super) fn try_spawn_vehicle_key_on_zombie(
+        &self,
+        cx: &mut Cx,
+        zombie: usize,
+        outfit: Option<&str>,
+    ) -> Result<bool, Fail> {
+        if !should_zombie_have_key(outfit, true)
+            || !self.check_zombie_key_for_vehicle(cx, outfit)?
+        {
             return Ok(false);
         }
-        // checkSquareForVehicleKeySpotContainer
+        let Some(key) = self.create_vehicle_key(cx)? else {
+            return Ok(false);
+        };
+        self.key_spawned.set(1);
+        let script = self.need_script()?;
+        let special = script
+            .special_key_ring
+            .as_ref()
+            .is_some_and(|l| !l.is_empty());
+        let mut random_ring = false;
+        if special {
+            // getSpecialKeyRingChance
+            let chance = self
+                .key_spawn_chance_d100(cx)?
+                .max(script.special_key_ring_chance as f32);
+            random_ring = chance > 0.0 && (cx.rand(|r| r.next(100))? as f32) < chance;
+        }
+        let mut given = key.clone();
+        if random_ring || cx.rand(|r| r.next(2))? != 0 {
+            if let Some(ring) = self.try_create_key_ring(cx)? {
+                add_item(cx.s, cx.t, &inner(&ring)?, &key)?;
+                self.randomly_add_nearest_building_key(cx, &inner(&ring)?)?;
+                given = ring;
+            }
+        }
+        let item = read_item(&given, |i| Ok(i.clone()))?;
+        cx.world().death_items.borrow_mut().push((zombie, item));
+        Ok(true)
+    }
+
+    /// zombie.vehicles.BaseVehicle.checkZombieKeyForVehicle
+    fn check_zombie_key_for_vehicle(
+        &self,
+        cx: &mut Cx,
+        outfit: Option<&str>,
+    ) -> Result<bool, Fail> {
+        let kind = self.script_name.borrow().clone();
+        if kind.contains("Burnt") || kind == "Trailer" || kind == "TrailerAdvert" {
+            return Ok(false);
+        }
+        let Some(outfit) = outfit else {
+            return Ok(false);
+        };
+        // `getZombieType() != null && hasZombieType(outfit)`: hasZombieType compares the strings with `==`, which
+        // an outfit's name and the script's never pass
+        if outfit.contains("Survivalist") {
+            return Ok(true);
+        }
+        if self.need_script()?.zombie_type.is_some() {
+            return Ok(false);
+        }
+        let skin = self.skin_index.get();
+        // `vehicleType.contains("Small") && Rand.Next(2) == 0`, drawn only for a young or student outfit
+        let young = outfit.contains("Young") || outfit.contains("Student");
+        let small_draw = young && kind.contains("Small") && cx.rand(|r| r.next(2))? == 0;
+        Ok(zombie_outfit_fits(
+            &kind,
+            outfit,
+            skin,
+            !young || small_draw,
+        ))
+    }
+
+    /// zombie.vehicles.BaseVehicle.checkSquareForVehicleKeySpotContainer
+    fn check_square_for_vehicle_key_spot_container(
+        &self,
+        cx: &mut Cx,
+        at: (i32, i32, i32),
+    ) -> Result<bool, Fail> {
         let room = cx.square(at.0, at.1, at.2).and_then(|s| s.room);
         if room.is_some_and(|r| is_shop_room(cx, &r)) {
             return Ok(false);
@@ -652,4 +883,25 @@ fn item_with_id(c: &Rc<dyn Userdata>, id: i32) -> Result<Option<Item>, Fail> {
         }
     }
     Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{should_zombie_have_key as has_key, zombie_outfit_fits as fits};
+
+    /// The answers of IsoZombie.shouldZombieHaveKey and BaseVehicle.checkZombieKeyForVehicle, read off the Java.
+    #[test]
+    fn outfits_and_their_cars() {
+        assert!(has_key(None, true) && has_key(Some("Bandit"), true));
+        assert!(!has_key(Some("InmateEscaped"), true) && !has_key(Some("Bandit"), false));
+        assert!(fits("Base.CarLightsPolice", "Police", 0, true));
+        assert!(!fits("Base.CarNormal", "Police", 0, true));
+        assert!(fits("Base.PickUpVanLightsRanger", "Ranger", 1, true));
+        assert!(fits("Base.VanSpecial", "Postal", 2, true));
+        assert!(fits("Base.CarTaxi", "Generic01", 0, true));
+        assert!(fits("Base.SmallCar", "Cook_Generic", 0, false));
+        assert!(!fits("Base.CarNormal", "Student", 0, false));
+        assert!(fits("Base.SportsCar", "Biker", 0, true));
+        assert!(!fits("Base.SmallCar", "Biker", 0, true));
+    }
 }

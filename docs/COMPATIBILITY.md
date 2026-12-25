@@ -4768,18 +4768,27 @@ driven car's way; 3 s of throttle give the 35 to 39 km/h that `CarController`'s 
 - Chain-link fences bend and collapse (`BentFences`, `lua/vehicles/fences_bent.rs`, 2026-12-25). Not ported: a player on foot under a collapsing
   fence, `MapCollisionData.squareChanged`, `IsoRegions.squareChanged`. `vehicle_drive` bends a fence six squares long through
   `BentFences:bendFence` and finds the sprites of `BentFences.lua`; no fence has been hit by a car in a run.
-- The car key is never on a zombie, so a crashed car's key can only lie on the ground (the squares' zombies, their outfit and
-  `addItemToSpawnAtDeath` are the world scene's). The shop test of a square is `SuburbsDistributions[room].isShop`, which is what
-  `IsoRoom.isShop` reads through `ItemPickerJava.rooms`. `Callout` is answered (`lua/exposed_window_methods.rs`); not tried inside a car.
+- A new vehicle's key goes to the ignition, the glove box, a hiding container, a zombie on the square or the ground, as
+  `addKeyToWorld` says; a zombie's key is in its corpse (`itemsToSpawnAtDeath`). The zombies are the host's list (in its order),
+  none counts as a skeleton, and their corpses hold nothing else (`DoZombieInventory`'s clothes and loot are not ported). No key
+  has been looked for in a run.
 - The raised road ramps and the vehicles' meshes have their shapes in the physics (`core/physics/physics_meshes.rs`, `Bullet.initPhysicsMeshes`):
   oracle `physicsmeshes`, OK, 180 lines identical (Windows). No car has driven up one in a run.
 - The way around a vehicle is a search over squares, not `PolygonalMap2`'s visibility graph. Zombies run `CollideWithObstacles` only near a vehicle.
 - Sounds (`sounds.rs`): the vehicle's own emitter, the loops of `VehicleSounds` and the hits on characters and bodies. The road material never tells of
-  snow or puddles. The dashboard radio is silent. The music gets `VehicleHitObject`, `VehicleCrash`, `VehicleHitCharacter`, `VehicleHorn` and
+  snow or puddles. The dashboard radio turns on and off, keeps channel and volume, tells `ZomboidRadio` what is listened to, drains the
+  car battery with the engine off and stops without power (`vehicle_drive`); no broadcast reaches it, and it makes no static,
+  no text and no programme: only the zap of a new channel. The music gets `VehicleHitObject`, `VehicleCrash`, `VehicleHitCharacter`, `VehicleHorn` and
   `AlarmNearby`; not `VehicleFailsToStartWithZombiesTargeting` and `VehicleStartsWithZombiesTargeting` (not heard: nothing of it ran in a window).
 - Headlights and the lightbar light the world as well as the vehicle's model since 2026-12-25; nothing of it has run (next section).
 - An empty fuel pump may get its "out of gas" sign, and a pump powered by a generator fills; neither has run.
-- `VirtualVehicleManager`, animals in trailers, sky reflections and part animations are not ported, and trees do not shudder.
+- Not ported, and what each needs: `VirtualVehicleManager` (a vehicle of an unloaded chunk going on with its engine, alarm or
+  siren, and its wheel on the world map: needs `VirtualVehicle` and `VehiclesDB2`'s meta list); animals in trailers (the animals
+  system); sky reflections; trees shaking (`IsoObject` render effects, none ported); the two music events of a start with zombies
+  targeting (`Stats.musicZombiesTargetingNearbyMoving/NotMoving`).
+- Part animations: in 42.23's scripts only `vehicle_car_modern_martin` and `vehicle_car_sports_ez` give their doors, hood and
+  trunk a clip (`anim = ..._closing`); the other vehicles' `anim` blocks of doors only name a sound and the character's clip.
+  `playPartAnim` keeps the clip, and the renderer does not skin vehicle models, so those two vehicles' parts do not move.
 - A car destroys the crops under it (`checkForIntersectingCrops`, `destroyThisObject`):
   `vehicle_drive` sees `SFarmingSystem.destroyPlant` asked for. `IsoGridSquare.getModData` is not ported on this branch, so
   `SFarmingSystem:plow` itself fails: no real furrow was trampled.

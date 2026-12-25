@@ -1,12 +1,13 @@
 //! zombie.radio.devices.DeviceData of a vehicle's radio and of a Radio item, as far as `Vehicles.Create.Radio` and
-//! `Vehicles.InstallComplete.Radio` use it. NOT PORTED: signals, sounds, media, headphones, the device window's
+//! `Vehicles.InstallComplete.Radio` use it, and its updates. NOT PORTED: signals, most sounds, media, headphones, the device window's
 //! presets list.
 #![allow(clippy::neg_cmp_op_on_partial_ord)] // the comparisons as written in Java: a NaN takes the same branch
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
 use super::part::{Item, VehiclePartObject};
+use super::sounds::play_world_sound;
 use super::Cx;
 use crate::se::krka::kahlua::vm::object::{JavaClass, Userdata};
 use crate::zombie::inventory::inventory_item::ItemKind;
@@ -14,6 +15,7 @@ use crate::zombie::inventory::item_picker_roll::{
     script_bool, script_float, script_int, script_str,
 };
 use crate::zombie::lua::container_items::with_script_and_all;
+use crate::zombie::lua::exposed_game_time::with_game_time;
 use crate::zombie::lua::exposed_inventory_item::write_item;
 use crate::zombie::lua::exposed_methods::{
     bool_arg, float_arg, int_arg, npe, ret, ret_bool, ret_float, ret_int, ret_str, string_arg_nn,
@@ -28,6 +30,9 @@ pub struct DeviceObject {
     pub data: RefCell<DeviceData>,
     pub part: Weak<VehiclePartObject>,
     pub item: Option<Item>,
+    /// DeviceData.lastMinuteStamp and listenCnt, not saved
+    last_minute_stamp: Cell<i64>,
+    listen_cnt: Cell<i32>,
 }
 
 impl Userdata for DeviceObject {
@@ -181,6 +186,8 @@ pub fn item_device(cx: &mut Cx, item: &Item) -> Result<Rc<DeviceObject>, Fail> {
         data: RefCell::new(data),
         part: Weak::new(),
         item: Some(item.clone()),
+        last_minute_stamp: Cell::new(-1),
+        listen_cnt: Cell::new(0),
     });
     o.keep()?;
     Ok(o)
@@ -193,7 +200,44 @@ impl DeviceObject {
             data: RefCell::new(data.unwrap_or_default()),
             part: Rc::downgrade(part),
             item: None,
+            last_minute_stamp: Cell::new(-1),
+            listen_cnt: Cell::new(0),
         })
+    }
+    /// zombie.vehicles.VehiclePart.updateSignalDevice and zombie.radio.devices.DeviceData.update, of a vehicle's
+    /// radio. The player is taken to be in range (BaseVehicle.playerWithinBounds is true at nearly any distance).
+    /// NOT PORTED: the static noises and texts, IsoGenerator.updateGenerator.
+    pub(super) fn update_signal_device(&self, cx: &mut Cx) -> Result<(), Fail> {
+        let mut now = 0;
+        with_game_time(cx.s, |g| now = g.minutes_stamp);
+        if self.last_minute_stamp.get() == -1 {
+            self.last_minute_stamp.set(now);
+        }
+        if now > self.last_minute_stamp.get() {
+            let diff = now - self.last_minute_stamp.replace(now);
+            let count = (i64::from(self.listen_cnt.get()) + diff) as i32;
+            let count = if count >= 10 { 0 } else { count };
+            self.listen_cnt.set(count);
+            let mut d = self.data.borrow_mut();
+            if d.is_turned_on && (count == 0 || count == 5) {
+                let mut r = cx.s.state.radio.borrow_mut();
+                r.radio
+                    .player_listens_channel(d.channel, true, d.is_television);
+            }
+            if d.is_turned_on && d.is_battery_powered && d.power_delta > 0.0 {
+                d.power_delta = (d.power_delta - d.use_delta * diff as f32).clamp(0.0, 1.0);
+            }
+        }
+        let (on, flat) = {
+            let d = self.data.borrow();
+            let flat = d.is_battery_powered && d.power_delta <= 0.0;
+            (d.is_turned_on, flat)
+        };
+        if on && (flat || !self.can_be_powered_here(cx)?) {
+            self.data.borrow_mut().is_turned_on = false;
+            self.last_minute_stamp.set(-1);
+        }
+        Ok(())
     }
     /// An item's state goes back to the item.
     pub fn keep(&self) -> Result<(), Fail> {
@@ -343,12 +387,33 @@ pub fn method(name: &str) -> Option<Imp> {
         "setMediaType" => set!(int_arg, |d, v| d.media_type = v as i8),
         "setNoTransmit" => set!(bool_arg, |d, v| d.no_transmit = v),
         "setChannelRaw" => set!(int_arg, |d, v| d.channel = v),
-        // the zap sound and TriggerPlayerListening: NOT PORTED
-        "setChannel" => set!(int_arg, |d, v| {
-            if v >= d.min_channel_range && v <= d.max_channel_range {
-                d.channel = v;
+        // DeviceData.setChannel(c, true): a vehicle radio zaps. NOT PORTED: the sound of the other devices
+        "setChannel" => |s, t, cf, n| {
+            want_args(n, true, 1)?;
+            let u = this::<DeviceObject>(cf)?;
+            let o = u.as_any().downcast_ref::<DeviceObject>().ok_or_else(npe)?;
+            let v = int_arg(cf, 1)?;
+            let (in_range, on, tv) = {
+                let mut d = o.data.borrow_mut();
+                let in_range = v >= d.min_channel_range && v <= d.max_channel_range;
+                if in_range {
+                    d.channel = v;
+                }
+                (in_range, d.is_turned_on, d.is_television)
+            };
+            if in_range {
+                if let Some(part) = o.part.upgrade() {
+                    let (x, y, z) = part.owner()?.xyz();
+                    play_world_sound(&Cx { s, t }, "VehicleRadioZap", [x, y, z], None);
+                }
+                if on {
+                    let mut r = s.state.radio.borrow_mut();
+                    r.radio.player_listens_channel(v, true, tv);
+                }
+                o.keep()?;
             }
-        }),
+            Ok(0)
+        },
         "generatePresets" => draw!(|cx, d| generate_presets(cx, d)?),
         "setRandomChannel" => draw!(|cx, d| set_random_channel(cx, d)?),
         "addEmergencyChannel" => draw!(|cx, d| {
@@ -379,6 +444,9 @@ pub fn method(name: &str) -> Option<Imp> {
                 let mut d = o.data.borrow_mut();
                 let flat = d.is_battery_powered && !(d.power_delta > 0.0);
                 d.is_turned_on = powered && !flat && on;
+                if !d.is_turned_on {
+                    o.last_minute_stamp.set(-1);
+                }
             }
             o.keep()?;
             Ok(0)

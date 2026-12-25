@@ -766,14 +766,6 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             let u = this::<IsoPlayerObject>(cf)?;
             ret(cf, super::exposed_creation::human_visual_object(s, &u))
         },
-        // IsoGameCharacter.getUseableVehicle: a vehicle within reach the player can use; null when no vehicle was
-        // loaded in the chunks around, like getVehicleContainer. PLACEHOLDER: null next to one too
-        // getNearVehicle: likewise
-        "getUseableVehicle" | "getNearVehicle" => |_, _, cf, n| {
-            want_args(n, true, 0)?;
-            me(cf)?;
-            ret(cf, Object::Nil)
-        },
         // IsoPlayer.triggerMusicIntensityEvent
         "triggerMusicIntensityEvent" => |s, _, cf, n| {
             want_args(n, true, 1)?;
@@ -1025,29 +1017,6 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 p,
                 super::exposed_character::part(cf, p, super::exposed_character::CHARACTER_TRAITS)
             )
-        },
-        // IsoGameCharacter.getVehicle: `vehicle`, null after IsoPlayer.load (a saved vehicle seat is restored when
-        // the vehicle loads, NOT PORTED)
-        // IsoGameCharacter.isDriving: false out of a vehicle
-        "isDriving" => |_, _, cf, n| {
-            want_args(n, true, 0)?;
-            player!(cf, p, {
-                if p.player.borrow().saved_vehicle.is_some() {
-                    return Err(not_ported("IsoGameCharacter.isDriving (a saved seat)"));
-                }
-                ret_bool(cf, false)
-            })
-        },
-        "getVehicle" => |_, _, cf, n| {
-            want_args(n, true, 0)?;
-            player!(cf, p, {
-                if p.player.borrow().saved_vehicle.is_some() {
-                    return Err(not_ported(
-                        "zombie.characters.IsoGameCharacter.getVehicle (a saved seat)",
-                    ));
-                }
-                ret(cf, Object::Nil)
-            })
         },
         // IsoObject.getCell: `IsoWorld.instance.currentCell`
         "getCell" => |s, _, cf, n| {
@@ -1980,29 +1949,6 @@ fn square_method(name: &str) -> Option<Imp> {
             square_at(cf)?;
             super::exposed_methods::ret_float(cf, 1.0)
         },
-        // IsoGridSquare.getVehicleContainer: the first vehicle of the chunks within 4 tiles that intersects the
-        // square; no BaseVehicle is made from a loaded vehicle row, so a row in those chunks is NOT PORTED
-        "getVehicleContainer" => {
-            |s, _, cf, n| {
-                want_args(n, true, 0)?;
-                let (x, y, _) = square_at(cf)?;
-                let (x, y) = (x as f32, y as f32);
-                let min_x = crate::zombie::core::math::pz_math::fastfloor((x - 4.0) / 8.0);
-                let min_y = crate::zombie::core::math::pz_math::fastfloor((y - 4.0) / 8.0);
-                let max_x = ((x + 4.0) / 8.0).ceil() as i32;
-                let max_y = ((y + 4.0) / 8.0).ceil() as i32;
-                let near =
-                    s.state.vehicle_chunks.borrow().iter().any(|&(wx, wy)| {
-                        (min_x..max_x).contains(&wx) && (min_y..max_y).contains(&wy)
-                    });
-                if near {
-                    return Err(Fail::Lua(Throwable::runtime(
-                        "not ported: IsoGridSquare.getVehicleContainer near a loaded vehicle",
-                    )));
-                }
-                ret(cf, Object::Nil)
-            }
-        }
         _ => return None,
     })
 }

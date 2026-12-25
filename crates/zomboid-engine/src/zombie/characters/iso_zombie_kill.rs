@@ -268,7 +268,11 @@ impl IsoZombie {
             desc: self.character.descriptor.clone(),
             zombie_rot_stage_at_death: human_visual.zombie_rot_stage,
             human_visual,
-            container: Some(ItemContainer::default()),
+            // DoZombieInventory's itemsToSpawnAtDeath. NOT PORTED: the clothes and the random loot it adds too
+            container: Some(ItemContainer {
+                items: std::mem::take(&mut self.sp.items_to_spawn_at_death),
+                ..ItemContainer::default()
+            }),
             worn_items: Vec::new(),
             attached_items: Vec::new(),
             death_time: 0.0,

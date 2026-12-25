@@ -2572,12 +2572,6 @@ fn container_method(name: &str) -> Option<Imp> {
             let v = call(s, t, CLASS, "getSourceGrid", &[outer])?;
             ret(cf, v)
         },
-        // ItemContainer.getVehicle: null, no container handed to Lua is a vehicle part's
-        "getVehicle" => |_, _, cf, n| {
-            want_args(n, true, 0)?;
-            container(cf)?;
-            ret(cf, Object::Nil)
-        },
         // ItemContainer.getSoapList(result, includeLiquidSoap)
         "getSoapList" => |s, t, cf, n| {
             want_args(n, true, 2)?;
