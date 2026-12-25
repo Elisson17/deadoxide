@@ -7877,6 +7877,7 @@ dependencies = [
  "chrono",
  "libc",
  "log",
+ "sha2",
  "zomboid-content",
  "zomboid-engine",
 ]

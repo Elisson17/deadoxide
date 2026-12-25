@@ -308,11 +308,7 @@ pub(super) fn item_method(class: &str, name: &str) -> Option<Imp> {
 /// zombie.inventory.InventoryItem.getClothingItem: the script's asset. NOT PORTED: the asset of an alternate model
 /// name (LeftHand, RightHand, WithoutDrainable)
 fn clothing_item(s: &Rc<JavaStatics>, cf: &FrameRef, u: &Value) -> Ret {
-    let full_type = read_item(u, |i| {
-        Ok(i.visual
-            .is_some()
-            .then(|| i.full_type.clone()))
-    })?;
+    let full_type = read_item(u, |i| Ok(i.visual.is_some().then(|| i.full_type.clone())))?;
     let Some(full_type) = full_type else {
         return ret(cf, Object::Nil);
     };
@@ -353,14 +349,15 @@ fn clothing_method(name: &str) -> Option<Imp> {
         // Clothing.getCoveredParts: BloodClothingType.getCoveredParts(the script's BloodLocation)
         "getCoveredParts" => |s, _, cf, n| {
             want_args(n, true, 0)?;
-            let parts = with_script_and_all(s, &item_arg(cf, 0)?, |_, script, _| {
-                blood_parts(script)
-            })??;
+            let parts =
+                with_script_and_all(s, &item_arg(cf, 0)?, |_, script, _| blood_parts(script))??;
             let parts = parts.unwrap_or_default();
             let of = |p: &usize| s.field(BLOOD_PART, BLOOD_PARTS[*p]);
             ret(cf, list_result(parts.iter().map(of).collect()))
         },
-        "getScratchDefense" => garment!(ret_float, |i, script| defence(i, script, "scratchdefense")),
+        "getScratchDefense" => {
+            garment!(ret_float, |i, script| defence(i, script, "scratchdefense"))
+        }
         "getBiteDefense" => garment!(ret_float, |i, script| defence(i, script, "bitedefense")),
         "getBulletDefense" => garment!(ret_float, |i, script| defence(i, script, "bulletdefense")),
         "getCombatSpeedModifier" => garment!(ret_float, |_, script| script_float(
@@ -400,6 +397,11 @@ fn clothing_method(name: &str) -> Option<Imp> {
             let v = read_item(&item_arg(cf, 0)?, super::transfer::blood_level)?;
             ret_float(cf, v)
         },
+        "getWetness" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = read_item(&item_arg(cf, 0)?, |i| Ok(clothing(i)?.wetness))?;
+            ret_float(cf, v)
+        },
         "getDirtiness" => |_, _, cf, n| {
             want_args(n, true, 0)?;
             let v = read_item(&item_arg(cf, 0)?, |i| {
@@ -428,9 +430,7 @@ fn clothing_method(name: &str) -> Option<Imp> {
             let u = item_arg(cf, 0)?;
             let (chr, part, fabric) = (character_arg(cf, 1)?, part_arg(cf, 2)?, item_arg(cf, 3)?);
             let kind = with_script_and_all(s, &fabric, |_, i, _| {
-                FABRICS
-                    .iter()
-                    .position(|f| Some(f.1) == fabric_type(i))
+                FABRICS.iter().position(|f| Some(f.1) == fabric_type(i))
             })?;
             let (condition, loss, open) = with_script_and_all(s, &u, |i, script, _| {
                 Ok::<_, Fail>((

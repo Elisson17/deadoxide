@@ -271,19 +271,7 @@ impl Session<'_> {
                 // File.mkdir's false is ignored
                 let _ = std::fs::create_dir(&dir);
             }
-            let header = std::fs::read(dir.join("RegionHeader.bin")).ok();
-            let mut names: Vec<PathBuf> = std::fs::read_dir(&dir)
-                .map(|d| d.flatten().map(|e| e.path()).collect())
-                .unwrap_or_default();
-            names.retain(|p| {
-                let name = p.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-                name.starts_with("datachunk_") && name.ends_with(".bin")
-            });
-            names.sort();
-            let files: Vec<Vec<u8>> = names.iter().flat_map(std::fs::read).collect();
-            let r = worker.load_save_map(header.as_deref(), &files);
-            self.load.logged.extend(r.err());
-            worker.apply_jobs();
+            self.load.logged.extend(worker.load_folder(&dir).err());
         }
         self.load.systems.iso_regions = worker;
     }

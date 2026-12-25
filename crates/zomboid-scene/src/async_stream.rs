@@ -81,6 +81,7 @@ enum Command {
     SaveChanged {
         reply: Sender<Result<usize, String>>,
     },
+    HotSave,
     ExportNative {
         request: crate::scene::NativeInteractionExport,
         reply: Sender<Result<usize, String>>,
@@ -124,6 +125,8 @@ pub enum Completion {
     ThumpResult {
         result: Result<(), String>,
     },
+    /// `hot_save` wrote chunks: the player and the session's files are due (ChunkSaveWorker.HotsaveAncilliarySystems)
+    HotSaved,
     Failed(String),
 }
 
@@ -584,6 +587,13 @@ impl AsyncWorldStreamer {
             .map_err(|e| e.to_string())
     }
 
+    /// Asks for `Scene::hot_save_chunks`; the answer is `Completion::HotSaved`, if anything was written.
+    pub fn hot_save(&self) -> Result<(), String> {
+        self.sender
+            .send(Command::HotSave)
+            .map_err(|e| e.to_string())
+    }
+
     /// Close-time barrier: the worker writes every changed chunk (`Scene::save_changed_chunks`).
     pub fn save_changed_chunks(&mut self) -> Result<usize, String> {
         let (reply, rx) = mpsc::channel();
@@ -804,6 +814,14 @@ fn handle_command(
             );
             true
         }
+        Command::HotSave => match scene.hot_save_chunks() {
+            Ok(0) => true,
+            Ok(_) => tx.send(Completion::HotSaved).is_ok(),
+            Err(e) => {
+                log::error!("hot save: {e:#}");
+                true
+            }
+        },
         Command::ExportNative { request, reply } => {
             let _ = reply.send(scene.export_native_interactions(request));
             true

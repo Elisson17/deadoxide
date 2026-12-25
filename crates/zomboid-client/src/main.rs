@@ -340,6 +340,8 @@ thread_local! {
     pub(crate) static PLAYER_NOT_SAVED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The next `exiting` is a save of the game that goes on
     pub(crate) static SAVE_IN_GAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Chunks were hot saved and the player after them: the session's files are due (`MenuSession::hot_save`)
+    pub(crate) static HOT_SAVED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Set by the menu's flow while it asks the world scene to save and leave for the main menu; the scene clears it
     /// once it has saved.
     pub(crate) static TO_MENU: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -2658,6 +2660,7 @@ struct Live {
 /// The same scheduler is used by the desktop and the offscreen benchmark.
 struct StreamPublication {
     pending: VecDeque<Completion>,
+    hot_saved: bool,
     door_results: Vec<(scene::DoorTarget, Result<bool, String>)>,
     door_metal_results: Vec<
         scene::metal_barricade::MetalBarricadeMutation<scene::metal_barricade::DoorMetalTarget>,
@@ -2672,6 +2675,7 @@ impl StreamPublication {
     fn new(budget_ms: f64) -> Self {
         Self {
             pending: VecDeque::new(),
+            hot_saved: false,
             door_results: Vec::new(),
             door_metal_results: Vec::new(),
             thump_results: Vec::new(),
@@ -2746,6 +2750,11 @@ impl StreamPublication {
                         self.thump_results.push(result);
                     }
                     break;
+                }
+                Completion::HotSaved => {
+                    self.pending.pop_front();
+                    self.hot_saved = true;
+                    continue;
                 }
                 Completion::Failed(e) => return Err(e.clone()),
             };
@@ -3029,6 +3038,7 @@ struct App {
     root: std::path::PathBuf,
     save_dir: Option<std::path::PathBuf>,
     new_game_save: bool,
+    hot_save_at: std::time::Instant,
     /// `--persist-worldgen`
     writes_chunks: bool,
     hud_opts: hud_bridge::HudOptions,
@@ -3601,6 +3611,19 @@ impl App {
         self.save_chunks();
     }
 
+    /// zombie.iso.ChunkSaveWorker.HotsaveAncilliarySystems, once the chunks are written: PlayerDB.savePlayers and
+    /// `map_meta.bin` here, the rest by the session (`HOT_SAVED`).
+    fn save_after_hot_save(&mut self) {
+        if let Err(e) = self.persist_new_game() {
+            log::error!("hot save: the player was not saved: {e}");
+            return;
+        }
+        self.persist_continued_game();
+        if !PLAYER_NOT_SAVED.take() {
+            HOT_SAVED.set(true);
+        }
+    }
+
     fn save_chunks(&mut self) {
         // the worker owns the chunks when there is one
         let saved = match &mut self.async_stream {
@@ -4140,6 +4163,9 @@ impl ApplicationHandler for App {
         if matches!(ev, WindowEvent::RedrawRequested) && self.live.is_some() {
             self.update_input();
             self.update_zoom(self.last.elapsed().as_secs_f32());
+        }
+        if std::mem::take(&mut self.stream_publication.hot_saved) {
+            self.save_after_hot_save();
         }
         let Some(l) = &mut self.live else { return };
         // The window's devices go to the session's Lua UI (Mouse.update, GameKeyboard.update); while its in-game menu
@@ -5606,6 +5632,16 @@ impl ApplicationHandler for App {
                         let clock = DesktopPlayer::inventory_clock(self.world.clock.as_ref());
                         if let Err(e) = worker.set_clock(&clock) {
                             log::error!("stream clock: {e}");
+                        }
+                    }
+                    // IsoChunkMap.hotSaveFrequency: UpdateLimit(1000); a paused game does not update its chunks
+                    if self.save_dir.is_some()
+                        && !session_ui::input().paused
+                        && self.hot_save_at.elapsed().as_millis() > 1000
+                    {
+                        self.hot_save_at = std::time::Instant::now();
+                        if let Err(e) = worker.hot_save() {
+                            log::error!("hot save: {e}");
                         }
                     }
                 }
@@ -9671,6 +9707,7 @@ fn run_main_with_character(
         root,
         save_dir,
         new_game_save: selected_character.is_some(),
+        hot_save_at: std::time::Instant::now(),
         writes_chunks: persist_worldgen,
         hud_opts,
         scene,

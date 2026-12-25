@@ -4,16 +4,23 @@
 use std::rc::Rc;
 
 use super::client_boot::MenuSession;
+use super::exposed_boot::worn_set_item;
 use super::exposed_doors::{change_at, on, room_index, with_room, WorldRequest};
 use super::exposed_methods::npe;
-use super::exposed_player::MapObjectObject;
+use super::exposed_player::{script_of, MapObjectObject};
 use super::exposed_world::{the, ContainerOverlaysObject};
 use super::exposer::{Fail, JavaStatics};
 use super::floor_items::with_factory;
+use super::item_place::not_ported;
+use crate::java_nio::ByteBuffer;
 use crate::se::krka::kahlua::vm::object::{Object, Userdata};
+use crate::zombie::inventory::inventory_item::ItemKind;
 use crate::zombie::inventory::item_container::ItemContainer;
+use crate::zombie::inventory::item_picker_roll::script_complex;
 use crate::zombie::inventory::runtime::dress_up::PlayerInventoryBlob;
+use crate::zombie::iso::chunk_save::{ClassSave, MannequinSave, WORLD_VERSION};
 use crate::zombie::iso::container_overlays::{ContainerOverlay, ContainerOverlayEntry};
+use crate::zombie::iso::iso_object::ObjectKind;
 use crate::zombie::scripting::objects::resource_location::ResourceLocation;
 use crate::zombie::util::location_rng::LocationRng;
 use crate::zombie::util::string_utils::is_null_or_whitespace;
@@ -27,7 +34,7 @@ pub type GivenInventory = (
 );
 
 /// Every container of the map that changed since the last call becomes a request to the world scene.
-pub(super) fn changed_containers(s: &JavaStatics) {
+pub(super) fn changed_containers(s: &Rc<JavaStatics>) {
     let mut found = Vec::new();
     for (at, q) in s.state.squares.borrow().iter() {
         let mut here = Vec::new();
@@ -35,6 +42,9 @@ pub(super) fn changed_containers(s: &JavaStatics) {
         found.extend(here.into_iter().map(|c| (*at, c)));
     }
     changed_corpses(s);
+    if let Err(e) = super::building::changed_mod_data(s) {
+        eprintln!("a table of the map is not written: {e:?}");
+    }
     for (at, (index, number, c)) in found {
         let mut not_written = Vec::new();
         let made = with_factory(s, |factory| {
@@ -52,7 +62,20 @@ pub(super) fn changed_containers(s: &JavaStatics) {
             // a look inside (`setDrawDirty`, a list made) is no change
             Ok(now) if now.raw == c.c.borrow().raw => {}
             Ok(now) => {
+                let class = mannequin_wears(s, at, index, &c.c.borrow().raw, &now);
                 c.c.borrow_mut().raw.clone_from(&now.raw);
+                match class {
+                    Ok(Some(class)) => {
+                        let class = Box::new(class);
+                        let r = WorldRequest::Class { at, index, class };
+                        s.state.world_requests.borrow_mut().push(r);
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
+                        eprintln!("the mannequin at {at:?} is not written: {e:?}");
+                        continue;
+                    }
+                }
                 s.state
                     .world_requests
                     .borrow_mut()
@@ -66,6 +89,72 @@ pub(super) fn changed_containers(s: &JavaStatics) {
             Err(e) => eprintln!("the container at {at:?} is not written: {e:?}"),
         }
     }
+}
+
+/// What a mannequin wears after its container changed, as its `save` leaves it: `checkClothing` for the items that are
+/// gone, then `setWornItem` of each item of the container. None: the object is no mannequin.
+fn mannequin_wears(
+    s: &Rc<JavaStatics>,
+    at: (i32, i32, i32),
+    index: usize,
+    before: &[u8],
+    now: &ItemContainer,
+) -> Result<Option<ClassSave>, Fail> {
+    let grid = s.state.world_grid.borrow().clone().ok_or_else(npe)?;
+    let mannequin = {
+        let mut grid = grid.borrow_mut();
+        let q = grid.square_mut(at).ok_or_else(npe)?;
+        let o = q.objects.get(index).ok_or_else(npe)?;
+        if !matches!(o.kind, ObjectKind::IsoMannequin) {
+            return Ok(None);
+        }
+        match o.save.as_ref().map(|v| &v.class) {
+            Some(ClassSave::Mannequin(m)) => (**m).clone(),
+            _ => MannequinSave::default(),
+        }
+    };
+    let mut worn: Vec<(ResourceLocation, i32)> = Vec::new();
+    if !before.is_empty() {
+        let was = with_factory(s, |f| {
+            ItemContainer::default().load(&mut ByteBuffer::wrap(before), WORLD_VERSION, f)
+        })?;
+        for (location, i) in &mannequin.worn_items {
+            let item = usize::try_from(*i).ok().and_then(|i| was.get(i)?.as_ref());
+            let item = item.filter(|w| now.items.iter().any(|i| i.id == w.id));
+            if let (Some(item), Ok(location)) = (item, ResourceLocation::of(location)) {
+                worn.push((location, item.id));
+            }
+        }
+    }
+    let client = s.state.client.borrow().clone();
+    let shared = client.as_ref().and_then(|c| c.shared.get());
+    let scripts = &shared.ok_or_else(npe)?.scripts;
+    let group = s.state.body_locations.borrow_mut().get_group("Human")?;
+    for item in now.items.iter().filter(|i| i.visual.is_some()) {
+        let key = match item.kind {
+            ItemKind::Clothing(..) => "bodylocation",
+            ItemKind::Container(_) => "canbeequipped",
+            _ => continue,
+        };
+        let script = script_of(scripts, item).map_err(|e| not_ported(&e))?;
+        let location = script_complex(script, key).map(crate::java::trim);
+        if let Some(location) = location.and_then(|l| ResourceLocation::of(l).ok()) {
+            worn_set_item(&group, &mut worn, location, Some(item.id), |a, b| a == b)?;
+        }
+    }
+    let saved = |id: i32| now.items.iter().position(|i| i.id == id);
+    let class = ClassSave::Mannequin(Box::new(MannequinSave {
+        worn_items: worn
+            .into_iter()
+            .map(|(l, id)| (l.to_string(), saved(id).map_or(-1, |i| i as i16)))
+            .collect(),
+        ..mannequin
+    }));
+    let left = class.clone();
+    change_at(s, at, index, |o| {
+        o.save.get_or_insert_default().class = left;
+    })?;
+    Ok(Some(class))
 }
 
 fn tell_not_written(s: &JavaStatics, at: (i32, i32, i32), not_written: Vec<String>) {

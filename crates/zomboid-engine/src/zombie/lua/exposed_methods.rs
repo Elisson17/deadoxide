@@ -92,6 +92,8 @@ pub struct State {
     pub iso_player_instance: RefCell<Option<Object>>,
     /// IsoWorld.instance.currentCell (= IsoCell.instance), the Lua object of the cell IsoWorld.init loaded.
     pub iso_cell: RefCell<Option<Object>>,
+    /// IsoWorld.weather once Lua set it ("sunny" before)
+    pub weather: RefCell<Option<Object>>,
     /// IsoCell.drag of that cell: each player's dragged building item (a Lua table), null until setDrag
     pub iso_cell_drag: RefCell<[Option<crate::se::krka::kahlua::vm::object::TableRef>; 4]>,
     /// IsoObjectPicker.Instance, UIManager.picked and the squares seen
@@ -2246,6 +2248,26 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         ("zombie.core.textures.ColorInfo", "getA") => {
             |_, _, cf, _| with_this!(cf, ColorInfo, c, ret_float(cf, c.a.get()))
         }
+        // equals: the four channels of another ColorInfo
+        ("zombie.core.textures.ColorInfo", "equals") => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let b = with_this!(
+                cf,
+                ColorInfo,
+                c,
+                match cf.get(1) {
+                    Object::Userdata(u) =>
+                        u.as_any().downcast_ref::<ColorInfo>().is_some_and(|o| {
+                            c.r.get() == o.r.get()
+                                && c.g.get() == o.g.get()
+                                && c.b.get() == o.b.get()
+                                && c.a.get() == o.a.get()
+                        }),
+                    _ => false,
+                }
+            );
+            ret_bool(cf, b)
+        },
         // toColor: `new Color(r, g, b, a)` (clamped to [0, 1])
         ("zombie.core.textures.ColorInfo", "toColor") => |_, _, cf, n| {
             want_args(n, true, 0)?;

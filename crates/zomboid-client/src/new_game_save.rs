@@ -209,7 +209,7 @@ fn copy_live_state(player: &mut IsoPlayer, live: &DesktopPlayer) {
 pub fn writes_chunks(save_dir: &Path) -> bool {
     let version = player_db::load_local_players(&save_dir.join("players.db"))
         .map(|rows| rows.iter().find(|r| r.sql_id == 1).map(|r| r.world_version));
-    let writes = matches!(version, Ok(Some(WORLD_VERSION)));
+    let writes = matches!(version, Ok(Some(249..=WORLD_VERSION)));
     if !writes {
         log::warn!("the map of this save is not written: its player cannot be ({version:?})");
     }
@@ -229,7 +229,8 @@ pub fn write_continued_player(
         .into_iter()
         .find(|row| row.sql_id == 1)
         .ok_or("local player missing")?;
-    if row.world_version != WORLD_VERSION {
+    // the items' own bytes of 249 to 252 are read alike in the present version (`IsoChunk::writes_back`)
+    if !(249..=WORLD_VERSION).contains(&row.world_version) {
         return Err(format!("the save is of version {}", row.world_version));
     }
     if live.controller.player.is_dead() {
@@ -237,6 +238,8 @@ pub fn write_continued_player(
     }
     let mut player = player_db::load_saved_player(root, &db, 1, scripts)?;
     copy_live_state(&mut player, live);
+    player.leave_legacy_version();
+    row.world_version = WORLD_VERSION;
     let dictionary = DictionaryData::load_from_byte_buffer(
         &std::fs::read(save_dir.join("WorldDictionary.bin")).map_err(|e| e.to_string())?,
     )?;
@@ -319,7 +322,7 @@ pub fn save_meta_grid(save_dir: &Path, meta_grid: &IsoMetaGrid) -> Result<(), St
 
 #[cfg(test)]
 mod tests {
-    /// The chunks of a save are written only where its player is: not with a player of version 249.
+    /// The chunks of a save are written only where its player is: a player of version 249 is saved in the present one.
     #[test]
     fn the_map_is_written_with_its_player() {
         let profile = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../profile");
@@ -329,7 +332,7 @@ mod tests {
             eprintln!("skipped: no saves");
             return;
         }
-        assert!(!super::writes_chunks(&old));
+        assert!(super::writes_chunks(&old));
         assert!(super::writes_chunks(&new));
         assert!(!super::writes_chunks(&profile.join("no such save")));
     }

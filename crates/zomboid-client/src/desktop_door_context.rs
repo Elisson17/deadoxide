@@ -186,6 +186,7 @@ impl DesktopPlayer {
             | WorldRequest::RemoveObject { .. }
             | WorldRequest::HaveConstruction { .. }
             | WorldRequest::DisableErosion { .. }
+            | WorldRequest::SquareModData { .. }
             | WorldRequest::AddFloorItem { .. }
             | WorldRequest::RemoveFloorItem { .. } => match worker {
                 Some(w) => w.set_object(r.clone()).map(|()| false),
