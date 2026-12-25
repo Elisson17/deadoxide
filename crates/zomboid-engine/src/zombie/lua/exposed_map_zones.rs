@@ -117,7 +117,7 @@ fn register(s: &Rc<JavaStatics>, cf: &FrameRef, n: i32, f: Register) -> Ret {
 }
 
 /// zombie.iso.IsoMetaGrid.getLotDirectories: of `Core.gameMap`, "DEFAULT" replaced by the one group of maps there is.
-fn lot_directories(s: &Rc<JavaStatics>) -> Result<Vec<String>, Fail> {
+pub(super) fn lot_directories(s: &Rc<JavaStatics>) -> Result<Vec<String>, Fail> {
     let mut map = s.state.game.borrow().game_map.clone();
     if map == "DEFAULT" {
         map = super::exposed_spawn_select::default_map(s)?;

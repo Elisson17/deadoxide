@@ -17,7 +17,6 @@ use crate::zombie::iso::iso_meta_grid::{BuildingRef, RoomRef};
 use crate::zombie::iso::spawn_points::SpawnPoints;
 use crate::zombie::iso::world_converter::{self, Conversion};
 use crate::zombie::pathfind::polygonal_map2::PolygonalMap2;
-use crate::zombie::world_map::symbols::world_map_symbols::WorldMapSymbols;
 
 /// The state those systems have after the load.
 #[derive(Default)]
@@ -28,8 +27,6 @@ pub struct WorldSystems {
     pub iso_regions: IsoRegionWorker,
     /// PathfindNative (PolygonalMap2 with `native`) or PolygonalMap2.instance
     pub path_map: Option<PolygonalMap2>,
-    /// The symbols of MapItem.getSingleton()
-    pub world_map_symbols: WorldMapSymbols,
     /// ZombiePopulationManager.playerSpawns
     pub player_spawns: Vec<PlayerSpawn>,
     /// GameEntityManager's static state
@@ -92,8 +89,8 @@ impl Session<'_> {
             }
             "inventory.types.MapItem.LoadWorldMap" => {
                 let data = self.read_save_file("map_symbols.bin");
-                let symbols = &mut self.load.systems.world_map_symbols;
-                let r = symbols.load_world_map(data.as_deref());
+                let item = super::exposed_map_symbols::get_singleton(&self.s.lm.statics);
+                let r = item.symbols.borrow_mut().load_world_map(data.as_deref());
                 self.load.logged.extend(r.err());
                 Ok(())
             }

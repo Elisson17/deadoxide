@@ -11,7 +11,7 @@ use crate::java_nio::{read_string, write_string, ByteBuffer, ByteBufferWriter};
 use crate::zombie::inventory::inventory_item::ItemFactory;
 use crate::zombie::inventory::item_container::ItemContainer;
 use crate::zombie::radio::devices::device_data::DeviceData;
-use crate::zombie::world_map::symbols::world_map_symbols::WorldMapSymbols;
+use crate::zombie::world_map::symbols::world_map_symbols::{SymbolsRef, WorldMapSymbols};
 
 /// zombie.inventory.types.Key, the saved fields.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -99,21 +99,21 @@ impl RadioSave {
 #[derive(Clone, Debug, PartialEq)]
 pub struct MapItemSave {
     pub map_id: String,
-    pub symbols: WorldMapSymbols,
+    pub symbols: SymbolsRef,
 }
 
 impl MapItemSave {
     /// zombie.inventory.types.MapItem.save after `super.save`: saveData
     pub fn save(&self, w: &mut ByteBufferWriter) {
         write_string(w, Some(&self.map_id));
-        self.symbols.save(w);
+        self.symbols.borrow().save(w);
     }
 
     /// zombie.inventory.types.MapItem.load after `super.load`.
     pub fn load(b: &mut ByteBuffer) -> Result<Self, String> {
         Ok(MapItemSave {
             map_id: read_string(b)?,
-            symbols: WorldMapSymbols::load(b)?,
+            symbols: std::rc::Rc::new(std::cell::RefCell::new(WorldMapSymbols::load(b)?)),
         })
     }
 }

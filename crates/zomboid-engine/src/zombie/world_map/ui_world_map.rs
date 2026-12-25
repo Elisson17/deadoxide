@@ -496,6 +496,8 @@ pub struct UIWorldMapObject {
     pub markers: Rc<crate::zombie::lua::exposed_map_windows::Markers>,
     /// zombie.worldMap.WorldMap's streets and the streets API's mouse-over street
     pub streets: RefCell<super::streets::world_map_streets::StreetData>,
+    /// zombie.worldMap.UIWorldMap.symbols, symbolsLayoutData and the Drawer's symbol state
+    pub symbols: RefCell<super::symbols::symbols_state::SymbolsState>,
 }
 
 impl UIWorldMapObject {
@@ -515,6 +517,7 @@ impl UIWorldMapObject {
             style: Default::default(),
             markers: Default::default(),
             streets: Default::default(),
+            symbols: Default::default(),
         })
     }
 }

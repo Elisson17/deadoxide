@@ -269,6 +269,8 @@ pub struct State {
             Rc<super::exposed_game::AngelCodeFontObject>,
         )>,
     >,
+    /// MapItem.worldMapInstance and the symbols of the other map items Lua showed on a map
+    pub map_items: RefCell<super::exposed_map_symbols::MapItems>,
     /// zombie.core.Colors' tables and their Lua objects (made by the first use, see `exposed_colors`).
     pub colors: RefCell<Option<super::exposed_colors::ColorsState>>,
     /// AccountDBHelper.instance (getInstance makes it; it holds the server list database's connection).
@@ -1364,6 +1366,9 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::exposed_moodles_ui::static_method(class, name) {
         return Some(f);
     }
+    if let Some(f) = super::exposed_map_symbols::static_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_map_visited::static_method(class, name) {
         return Some(f);
     }
@@ -1621,6 +1626,7 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         return Some(f);
     }
     if let Some(f) = super::exposed_world_map::instance_method(class, name)
+        .or_else(|| super::exposed_map_symbols::instance_method(class, name))
         .or_else(|| super::exposed_map_style::instance_method(class, name))
         .or_else(|| super::exposed_map_streets::instance_method(class, name))
     {

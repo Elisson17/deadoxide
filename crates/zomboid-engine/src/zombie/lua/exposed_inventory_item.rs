@@ -386,7 +386,7 @@ fn with_item<R>(
     with_item_arg(cf, 0, f)
 }
 
-fn with_item_arg<R>(
+pub(super) fn with_item_arg<R>(
     cf: &FrameRef,
     i: i32,
     f: impl FnOnce(&InventoryItem, Option<&IsoPlayerObject>) -> Result<R, Fail>,

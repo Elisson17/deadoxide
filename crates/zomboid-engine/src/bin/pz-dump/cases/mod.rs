@@ -88,6 +88,7 @@ cases! {
     mapmeta,
     mapmetasave,
     mapstreets,
+    mapsymbols,
     mapver,
     mapzone,
     mapzones,

@@ -119,6 +119,25 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             let api = super::exposed_map_streets::streets_api(&api_ui(cf)?);
             ret(cf, api)
         },
+        // zombie.worldMap.UIWorldMapV1.setMapItem and getSymbolsAPI, UIWorldMapV2.getSymbolsAPI and getSymbolsAPIv2
+        (UI_WORLD_MAP_V3, "setMapItem") => {
+            |s, _, cf, n| super::exposed_map_symbols::set_map_item(s, cf, n)
+        }
+        (UI_WORLD_MAP_V3, "getSymbolsAPI") => {
+            |_, _, cf, n| super::exposed_map_symbols::symbols_api(cf, n, false)
+        }
+        (UI_WORLD_MAP_V3, "getSymbolsAPIv2") => {
+            |_, _, cf, n| super::exposed_map_symbols::symbols_api(cf, n, true)
+        }
+        (UI_WORLD_MAP, "DrawSymbol") => {
+            |s, _, cf, n| super::exposed_map_symbols::draw_symbol(s, cf, n)
+        }
+        (UI_WORLD_MAP, "DrawTextSdf") => {
+            |s, _, cf, n| super::exposed_map_symbols::draw_text_sdf(s, cf, n)
+        }
+        (UI_WORLD_MAP, "DrawTextSdfRotated") => {
+            |s, _, cf, n| super::exposed_map_symbols::draw_text_sdf_rotated(s, cf, n)
+        }
         // zombie.worldMap.UIWorldMapV1.setBackgroundRGBA / setDropShadowWidth
         (UI_WORLD_MAP_V3, "setBackgroundRGBA") => |_, _, cf, n| {
             let c = rgba_args(cf, n)?;

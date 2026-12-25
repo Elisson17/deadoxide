@@ -3010,7 +3010,7 @@ pub mod save_dump {
             }
             ItemKind::Map(m) => {
                 let _ = write!(x, "\t{}", st(Some(&m.map_id)));
-                for sy in &m.symbols.symbols {
+                for sy in &m.symbols.borrow().symbols {
                     let (name, base) = match sy {
                         WorldMapSymbol::Text { base, .. } => ("WorldMapTextSymbol", base),
                         WorldMapSymbol::Texture { base, .. } => ("WorldMapTextureSymbol", base),

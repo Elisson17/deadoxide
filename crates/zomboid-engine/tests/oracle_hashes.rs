@@ -362,6 +362,11 @@ fn fonts_matches_original() {
 }
 
 #[test]
+fn mapsymbols_matches_original() {
+    check("mapsymbols", &["-"]);
+}
+
+#[test]
 fn lotheaders_match_original() {
     check("lotheaders", &["Muldraugh, KY"]);
 }
