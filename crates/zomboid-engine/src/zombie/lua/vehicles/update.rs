@@ -502,6 +502,7 @@ impl VehicleObject {
                 damage: force.abs() / 300.0,
                 from: [self.xyz().0, self.xyz().1],
                 speed: self.get_current_speed_km_hour(),
+                collision: true,
             });
         } else if !o.square_collides {
             self.apply_impulse_from_hit_object(cx, at, (force * 10.0 / 200.0).abs());
@@ -556,6 +557,7 @@ impl VehicleObject {
                     damage,
                     from: [x, y],
                     speed: self.get_current_speed_km_hour(),
+                    collision: false,
                 });
             }
         }

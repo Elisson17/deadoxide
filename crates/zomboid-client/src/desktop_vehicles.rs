@@ -17,6 +17,7 @@ use zomboid_engine::zombie::iso::vector2::Vector2;
 use zomboid_engine::zombie::lua::client_boot::MenuSession;
 use zomboid_engine::zombie::lua::vehicles::car_controller::DrivingKeys;
 use zomboid_engine::zombie::lua::vehicles::draw::VehicleDraw;
+use zomboid_engine::zombie::lua::vehicles::fences_bent::FenceFall;
 use zomboid_engine::zombie::lua::vehicles::host::{ChunkShape, VehicleFrame, VehicleHost};
 use zomboid_engine::zombie::lua::vehicles::pedestrians::CorpseAt;
 use zomboid_engine::zombie::lua::vehicles::stats::LootRequest;
@@ -78,6 +79,8 @@ pub struct VehicleNews {
     pub player_facing: Option<[f32; 2]>,
     /// The zombies the vehicles touched
     pub hits: Vec<(usize, VehicleHit)>,
+    /// The zombies a collapsing fence throws down
+    pub falls: Vec<(usize, FenceFall)>,
     /// WorldSoundManager.addSound: place, radius, volume
     pub sounds: Vec<([i32; 3], i32, i32)>,
     /// The vehicles as the frame draws them
@@ -233,6 +236,7 @@ impl DesktopVehicles {
             player_at: world.player_moved.take(),
             player_facing: world.player_facing.take(),
             hits: world.pedestrian_hits.take(),
+            falls: world.fence_falls.take(),
             sounds: world
                 .world_sounds
                 .take()
@@ -392,6 +396,7 @@ impl WorldScene for crate::App {
             p.controller.player.base.forward_direction = Vector2::new(x, y);
         }
         p.vehicle_hits(&did.hits);
+        p.fence_falls(&did.falls);
         for (at, radius, volume) in did.sounds {
             p.vehicle_noise(at, radius, volume);
         }

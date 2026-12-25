@@ -60,6 +60,22 @@ fn damage_from_run_over(speed: f32) -> f32 {
 }
 
 impl IsoZombie {
+    /// The zombies' half of zombie.iso.BentFences.collapse: `trip` for those that stood before the fence
+    pub fn fall_from_fence(&mut self, [x, y]: [f32; 2], trip: bool) {
+        // zombie.characters.IsoGameCharacter.isObjectBehind
+        let mut to = Vector2::new(self.character.moving.x - x, self.character.moving.y - y);
+        let mut dir = self.character.forward_direction;
+        to.normalize();
+        dir.normalize();
+        let behind = to.x * dir.x + to.y * dir.y > 0.6;
+        if trip && behind {
+            return;
+        }
+        self.on_floor = true;
+        self.sp.fall_on_front = trip || behind;
+        self.sp.hit_reaction = "Floor".into();
+    }
+
     /// zombie.characters.IsoZombie.isGettingUp
     pub fn is_getting_up(&self) -> bool {
         self.current_state == Some(ZombieState::GetUp)

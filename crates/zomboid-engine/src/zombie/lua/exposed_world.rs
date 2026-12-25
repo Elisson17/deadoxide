@@ -244,6 +244,14 @@ fn direction_arg(cf: &FrameRef) -> Result<crate::zombie::iso::iso_directions::Is
         .ok_or_else(npe)
 }
 
+/// An argument that is a Java object; null is the original's NullPointerException.
+fn object_arg(cf: &FrameRef, i: i32) -> Result<Rc<dyn Userdata>, Fail> {
+    match cf.get(i) {
+        Object::Userdata(u) => Ok(u),
+        _ => Err(npe()),
+    }
+}
+
 /// The instance methods this module owns.
 pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     if class == "zombie.randomizedWorld.RandomizedWorldBase" {
@@ -293,6 +301,26 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 o,
                 o.0.borrow_mut().add_fence_tiles(version, &t)
             )?;
+            Ok(0)
+        },
+        // BentFences.isBentObject, BentFences.bendFence: what the debug menu calls
+        ("zombie.iso.BentFences", "isBentObject") => |s, t, cf, n| {
+            want_args(n, true, 1)?;
+            let o = object_arg(cf, 1)?;
+            let cx = &mut super::vehicles::Cx { s, t };
+            let bent = super::vehicles::fences_bent::bend_stage(cx, &o)? > 0;
+            super::exposed_methods::ret_bool(cf, bent)
+        },
+        ("zombie.iso.BentFences", "bendFence") => |s, t, cf, n| {
+            want_args(n, true, 2)?;
+            let o = object_arg(cf, 1)?;
+            let dir = enum_arg(cf, 2, "zombie.iso.IsoDirections", "IsoDirections")?
+                .and_then(|v| {
+                    let v = v.as_any().downcast_ref::<JavaEnum>()?;
+                    crate::zombie::iso::iso_directions::IsoDirections::from_string(v.name)
+                })
+                .ok_or_else(npe)?;
+            super::vehicles::fences_bent::bend(&mut super::vehicles::Cx { s, t }, &o, dir)?;
             Ok(0)
         },
         ("zombie.iso.BrokenFences", "addBrokenTiles") => |_, _, cf, n| {

@@ -278,5 +278,21 @@ fn a_car_is_entered_started_and_driven() {
     }
     let speed = v.get_current_speed_km_hour();
     assert!(speed.abs() < 2.0, "{speed} km/h after 5 s of brake");
+    // zombie.iso.BentFences.bendFence on a chain-link fence six squares long: the sprites of each stage are those of
+    // media/lua/server/Items/BentFences.lua ("bent north, no corner"), and the third bend lays the span down
+    s.run_lua(
+        "local p = getSpecificPlayer(0) local x, y, z = math.floor(p:getX()) - 9, math.floor(p:getY()) - 4, 0 \
+         local function square(i) return getCell():getGridSquare(x + i, y, z) end \
+         local row = {} \
+         for i = 0, 5 do row[i] = square(i):addTileObject(i % 2 == 0 and 'fencing_01_56' or 'fencing_01_57') end \
+         local fences = BentFences.getInstance() assert(not fences:isBentObject(row[2])) \
+         for _, first in ipairs{0, 64, 96} do \
+           fences:bendFence(row[2], IsoDirections.N) \
+           for i = 0, 5 do local name = row[i]:getSprite():getName() \
+             assert(name == 'fencing_damaged_02_' .. (first + i), i .. ': ' .. name) end \
+           assert(fences:isBentObject(row[2])) \
+         end",
+    )
+    .expect("the fence bends");
     let _ = std::fs::remove_dir_all(&cache);
 }
