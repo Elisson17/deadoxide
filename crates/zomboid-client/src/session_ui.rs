@@ -586,17 +586,17 @@ pub fn take_doors() -> Vec<ChangedDoor> {
         .unwrap_or_default()
 }
 
-static CURSOR_ITEM: Mutex<Option<zomboid_engine::zombie::lua::placement::CursorItem>> =
-    Mutex::new(None);
+static CURSOR_ITEMS: Mutex<Vec<zomboid_engine::zombie::lua::placement::CursorItem>> =
+    Mutex::new(Vec::new());
 
-pub fn set_cursor_item(item: Option<zomboid_engine::zombie::lua::placement::CursorItem>) {
-    if let Ok(mut g) = CURSOR_ITEM.lock() {
-        *g = item;
+pub fn set_cursor_items(items: Vec<zomboid_engine::zombie::lua::placement::CursorItem>) {
+    if let Ok(mut g) = CURSOR_ITEMS.lock() {
+        *g = items;
     }
 }
 
-pub fn cursor_item() -> Option<zomboid_engine::zombie::lua::placement::CursorItem> {
-    CURSOR_ITEM.lock().ok().and_then(|g| g.clone())
+pub fn cursor_items() -> Vec<zomboid_engine::zombie::lua::placement::CursorItem> {
+    CURSOR_ITEMS.lock().map(|g| g.clone()).unwrap_or_default()
 }
 
 pub fn push_world_requests(r: Vec<zomboid_engine::zombie::lua::exposed_doors::WorldRequest>) {

@@ -380,6 +380,7 @@ pub(super) fn method(class: &str, name: &str) -> Option<Imp> {
                 "alcoholPower"
             ))
         }
+        "isCosmetic" => script!(ret_bool, |_: &InventoryItem, i| script_bool(i, "cosmetic")),
         "isAlcoholic" => script!(ret_bool, |_: &InventoryItem, i| script_bool(i, "alcoholic")),
         // GameEntity.hasComponent: false for null
         "hasComponent" => |_, _, cf, n| {
@@ -725,6 +726,8 @@ pub(super) fn method(class: &str, name: &str) -> Option<Imp> {
         "getFatigueChange" if class == "Food" => food!(ret_float, |f: &FoodSave| f.fatigue_change),
         "getPainReduction" => food!(ret_float, |f: &FoodSave| f.pain_reduction),
         "getFluReduction" => food!(ret_int, |f: &FoodSave| f.flu_reduction),
+        "getPoisonDetectionLevel" => food!(ret_int, |f: &FoodSave| f.poison_detection_level),
+        "setPoisonDetectionLevel" => set_food!(int_arg, poison_detection_level),
         "getPoisonPower" => food!(ret_int, |f: &FoodSave| f.poison_power),
         "setPoisonPower" => set_food!(int_arg, poison_power),
         "getCalories" => food!(ret_float, |f: &FoodSave| f.calories),

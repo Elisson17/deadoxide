@@ -53,6 +53,7 @@ pub mod exposed_stats;
 pub mod exposed_survival_guide;
 pub mod exposed_vehicle_gauge;
 mod fishing;
+mod foraging;
 mod game_save;
 pub mod live_zones;
 mod traps;

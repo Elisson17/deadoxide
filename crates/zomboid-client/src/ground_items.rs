@@ -32,7 +32,7 @@ use crate::zombie_outfit_visual::{blend, colorize, stain, Rgba};
 
 /// What a frame is drawn with.
 pub struct GroundView<'a> {
-    pub cursor_item: Option<zomboid_engine::zombie::lua::placement::CursorItem>,
+    pub cursor_items: Vec<zomboid_engine::zombie::lua::placement::CursorItem>,
     pub size: (u32, u32),
     /// The camera's centre in world pixels, the display pixels per world pixel and the light without a light map.
     pub camera: [f32; 2],
@@ -710,8 +710,8 @@ impl GroundItems {
         self.refresh(view.scene);
         let lights = view.cutaway.light_map();
         let frame = view.cutaway.frame();
-        // the item of the 3D placement cursor, drawn with the items on the ground
-        let cursor = view.cursor_item.as_ref().and_then(|c| {
+        // the item of the 3D placement cursor and the foraging finds, drawn with the items on the ground
+        let cursor = view.cursor_items.iter().filter_map(|c| {
             let world = &view.scene.state.as_ref()?.world;
             let script = world.scripts.item(&c.item.full_type)?;
             let [x, y, z] = c.at;
@@ -719,6 +719,7 @@ impl GroundItems {
             let zoff = z - square.2 as f32;
             Some(self.ground_item(world, &c.item, script, None, c.at, square, zoff, false))
         });
+        let cursor: Vec<GroundItem> = cursor.collect();
         let mut instances = Vec::new();
         let mut missing = Vec::new();
         // (pipeline, mesh or None for the picture, image)

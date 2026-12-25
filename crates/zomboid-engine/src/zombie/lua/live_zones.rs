@@ -13,6 +13,7 @@ use super::exposed_methods::{
 };
 use super::exposed_player::square_xyz;
 use super::exposer::{class_named, Fail, Imp, JavaStatics, Ret};
+use super::foraging::LocationObject;
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, Throwable, Userdata};
 use crate::zombie::iso::iso_meta_grid::{IsoMetaGrid, ZoneRef};
@@ -296,6 +297,25 @@ fn zone_method(name: &str) -> Option<Imp> {
             let [x, y, z, w, h] = five(cf)?;
             let v = with_zone(s, cf, |zone| zone.intersects(x, y, z, w, h))?;
             ret_bool(cf, v)
+        },
+        "pickRandomLocation" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let to = cf.get(1);
+            let client = s.state.client.borrow().clone().ok_or_else(npe)?;
+            let v = with_zone(s, cf, |z| {
+                let mut rand = client.rand_standard.borrow_mut();
+                z.pick_random_location(&mut rand, &mut Clipper::default())
+            })?;
+            let v = v.map_err(|e| Fail::Lua(Throwable::runtime(format!("{e:?}"))))?;
+            let Some(v) = v else {
+                return ret(cf, Object::Nil);
+            };
+            let Object::Userdata(u) = &to else {
+                return Err(npe());
+            };
+            let location = u.as_any().downcast_ref::<LocationObject>();
+            location.ok_or_else(npe)?.0.set(v);
+            ret(cf, to)
         },
         "setName" => |s, _, cf, n| {
             want_args(n, true, 1)?;

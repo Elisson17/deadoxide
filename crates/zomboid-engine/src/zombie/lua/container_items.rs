@@ -32,6 +32,34 @@ use crate::zombie::scripting::script_manager::ScriptManager;
 
 type Value = Rc<dyn Userdata>;
 
+/// zombie.inventory.ItemContainer.getItemCountFromTypeRecurse(String, int, Set): the full type as it is written, bags
+/// as they come, 16 deep, each container once.
+fn count_from_type(
+    c: &Value,
+    ty: Option<&str>,
+    depth: i32,
+    visited: &mut Vec<Value>,
+) -> Result<i32, Fail> {
+    visited.push(c.clone());
+    let mut count = 0;
+    let items = items_of(c)?.0.borrow().clone();
+    for o in &items {
+        let Object::Userdata(u) = o else {
+            return Err(npe());
+        };
+        if read_item(u, |i| Ok(ty == Some(i.full_type.as_str())))? {
+            count += 1;
+        }
+        if depth < 16 && is_bag(u)? {
+            let inner: Value = item_of(u)?.bag_container(u);
+            if !visited.iter().any(|v| Rc::ptr_eq(v, &inner)) {
+                count += count_from_type(&inner, ty, depth + 1, visited)?;
+            }
+        }
+    }
+    Ok(count)
+}
+
 /// An InventoryItem argument: null for nil.
 fn item_or_nil(cf: &FrameRef, i: i32) -> Result<Option<Value>, Fail> {
     match cf.get(i) {
@@ -802,6 +830,12 @@ pub(super) fn method(name: &str) -> Option<Imp> {
                 "getCountType"
             };
             super::container_search::method(name).ok_or_else(npe)?(s, t, cf, n.min(2))
+        },
+        "getItemCountFromTypeRecurse" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let ty = string_arg(cf, 1)?;
+            let v = count_from_type(&receiver(cf)?, ty.as_deref(), 0, &mut Vec::new())?;
+            ret_int(cf, v)
         },
         // ItemContainer.getNumberOfItem(type[, includeReplaceOnDeplete[, insideInv]]). NOT PORTED: the container list
         "getNumberOfItem" => |s, _, cf, n| {

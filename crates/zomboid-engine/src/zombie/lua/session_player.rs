@@ -344,9 +344,11 @@ impl MenuSession {
         }
     }
 
-    /// The item under the 3D placement cursor, if this frame drew one.
-    pub fn take_cursor_item(&self) -> Option<super::placement::CursorItem> {
-        self.lm.statics.state.cursor_item.borrow_mut().take()
+    /// The items this frame's Lua draws on the ground: under the 3D placement cursor, and the foraging finds.
+    pub fn take_cursor_items(&self) -> Vec<super::placement::CursorItem> {
+        let mut items = self.marker_items();
+        items.extend(self.lm.statics.state.cursor_item.borrow_mut().take());
+        items
     }
 
     /// What this frame's Lua changed in the world, for the world scene.

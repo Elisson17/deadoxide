@@ -144,6 +144,9 @@ impl MenuSession {
 
 impl IngameHost for MenuSession {
     fn call(&mut self, member: &str) -> Result<(), String> {
+        if let Some(id) = member.strip_prefix("ui.UIElementInterface.render ") {
+            return self.render_world_element(id);
+        }
         let (name, args) = split_call(member);
         match name {
             "Lua.LuaEventManager.triggerEvent" => return self.ingame_event(&args),
@@ -249,6 +252,18 @@ impl IngameHost for MenuSession {
             }
             "ui.ActionProgressBar.render" => {
                 self.render_progress_bar();
+                return Ok(());
+            }
+            "iso.WorldMarkers.render" => {
+                self.render_world_markers();
+                return Ok(());
+            }
+            "iso.IsoMarkers.render" => {
+                self.render_iso_markers();
+                return Ok(());
+            }
+            "iso.IsoMarkers.reset" => {
+                self.reset_markers();
                 return Ok(());
             }
             "ui.TextDrawObject.RenderBatch" => {
@@ -481,10 +496,21 @@ impl IngameHost for MenuSession {
     }
 
     fn ui_elements(&mut self) -> Vec<UiElement> {
-        // renderframetext's elements that follow the game world (names, speech): none of the port's UI elements
-        // reports `isFollowGameWorld`
-        self.not_ported("ui.UIElementInterface.isFollowGameWorld");
-        Vec::new()
+        // the progress bar is not in the port's list
+        let ui = super::exposed_ui::ui_manager(&self.lm.statics).borrow();
+        let elements = ui.ui.iter().enumerate();
+        elements
+            .filter_map(|(id, u)| {
+                let e = crate::zombie::ui::ui_element::ui_element(u)?.0.borrow();
+                Some(UiElement {
+                    id,
+                    progress_bar: false,
+                    visible: e.visible,
+                    follow_game_world: e.follow_game_world,
+                    render_this_player_only: e.render_this_player_only,
+                })
+            })
+            .collect()
     }
 
     fn grid_square(&mut self, _x: i32, _y: i32, _z: i32) -> Option<DebugSquare> {

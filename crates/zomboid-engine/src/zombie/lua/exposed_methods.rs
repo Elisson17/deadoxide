@@ -168,6 +168,8 @@ pub struct State {
     /// What the `OnLoadMapZones` handlers register into
     pub map_zones: RefCell<super::exposed_map_zones::MapZones>,
     pub live_zones: super::live_zones::LiveZones,
+    /// IsoMarkers.instance and WorldMarkers.instance
+    pub markers: super::foraging::Markers,
     /// FishSchoolManager.INSTANCE
     pub fish: RefCell<crate::zombie::iso::fish_school_manager::FishSchoolManager>,
     /// GlobalModData.instance, and the statics of TemplateText and StashSystem
@@ -918,6 +920,9 @@ pub fn global(name: &str) -> Option<Imp> {
     if let Some(f) = super::live_zones::global(name) {
         return Some(f);
     }
+    if let Some(f) = super::foraging::global(name) {
+        return Some(f);
+    }
     if let Some(f) = super::fishing::global(name) {
         return Some(f);
     }
@@ -1329,6 +1334,9 @@ pub(super) fn registry_id(cf: &FrameRef) -> Result<&'static str, Fail> {
 }
 
 fn static_method(class: &str, name: &str) -> Option<Imp> {
+    if let Some(f) = super::foraging::static_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::fishing::static_method(class, name) {
         return Some(f);
     }
@@ -1601,6 +1609,9 @@ fn location_arg(cf: &FrameRef, i: i32) -> Object {
 
 fn instance_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::live_zones::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::foraging::instance_method(class, name) {
         return Some(f);
     }
     if let Some(f) = super::fishing::instance_method(class, name) {

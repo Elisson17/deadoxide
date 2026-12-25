@@ -2067,7 +2067,7 @@ impl Gfx {
                 target,
                 depth,
                 &ground_items::GroundView {
-                    cursor_item: session_ui::cursor_item(),
+                    cursor_items: session_ui::cursor_items(),
                     size,
                     camera: cam.center,
                     zoom: cam.zoom,

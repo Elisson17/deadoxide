@@ -2,8 +2,10 @@
 //! zone stories). A zone is a rectangle, a point, a polygon or a polyline with a width; the meta grid registers it in
 //! every 8x8 meta chunk it intersects.
 use super::zone_geometry_type::ZoneGeometryType;
+use crate::java::JavaRandom;
 use crate::java_nio::{ByteBuffer, ByteBufferWriter};
 use crate::zombie::core::math::pz_math;
+use crate::zombie::core::random::rand_abstract::RandAbstract;
 use crate::zombie::iso::vector2::Vector2;
 use crate::zombie::pathfind::liang_barsky;
 use crate::zombie::vehicles::clipper::{Clipper, JavaException};
@@ -671,6 +673,78 @@ impl Zone {
         Ok(self.triangles.as_deref())
     }
 
+    /// zombie.iso.zones.Zone.pickRandomTriangle
+    fn pick_random_triangle(
+        &mut self,
+        rand: &mut RandAbstract<impl JavaRandom>,
+        clipper: &mut Clipper,
+    ) -> Result<Option<usize>, JavaException> {
+        let triangles = if self.is_polygon() {
+            self.get_polygon_triangles(clipper)?
+        } else {
+            self.get_polyline_outline_triangles(clipper)?
+        };
+        let Some(triangles) = triangles.map(|t| t.len() / 6) else {
+            return Ok(None);
+        };
+        let r = rand.next_float(0.0, self.total_area);
+        let mut total_area = 0.0f32;
+        for (i, area) in self.triangle_areas.iter().flatten().enumerate() {
+            total_area += area;
+            if total_area >= r {
+                return Ok(Some(i));
+            }
+        }
+        Ok(Some(rand.next(triangles as i32) as usize))
+    }
+
+    /// zombie.iso.zones.Zone.pickRandomPointInTriangle
+    fn pick_random_point_in_triangle(
+        &self,
+        triangle: usize,
+        rand: &mut RandAbstract<impl JavaRandom>,
+    ) -> (f32, f32) {
+        let t = self.triangles.as_deref().unwrap_or(&[]);
+        let at = |i: usize| t.get(triangle * 6 + i).copied().unwrap_or(0.0);
+        let (ax, ay, bx, by, cx, cy) = (at(0), at(1), at(2), at(3), at(4), at(5));
+        let s = rand.next_float(0.0, 1.0);
+        let t = rand.next_float(0.0, 1.0);
+        let (s, t) = if s + t <= 1.0 {
+            (s, t)
+        } else {
+            (1.0 - s, 1.0 - t)
+        };
+        let px = s * (bx - ax) + t * (cx - ax);
+        let py = s * (by - ay) + t * (cy - ay);
+        (px + ax, py + ay)
+    }
+
+    /// zombie.iso.zones.Zone.pickRandomLocation
+    pub fn pick_random_location(
+        &mut self,
+        rand: &mut RandAbstract<impl JavaRandom>,
+        clipper: &mut Clipper,
+    ) -> Result<Option<[i32; 3]>, JavaException> {
+        if self.is_polygon() || self.is_polyline() && self.polyline_width > 0 {
+            let Some(triangle) = self.pick_random_triangle(rand, clipper)? else {
+                return Ok(None);
+            };
+            for _ in 0..20 {
+                let (x, y) = self.pick_random_point_in_triangle(triangle, rand);
+                if self.contains(x as i32, y as i32, self.z) {
+                    return Ok(Some([x as i32, y as i32, self.z]));
+                }
+            }
+            return Ok(None);
+        }
+        if self.is_point() || self.is_polyline() {
+            return Ok(None);
+        }
+        let x = rand.next_range(self.x, self.x + self.w);
+        let y = rand.next_range(self.y, self.y + self.h);
+        Ok(Some([x, y, self.z]))
+    }
+
     /// zombie.iso.zones.Zone.initTriangleAreas
     fn init_triangle_areas(&mut self) {
         let t = self.triangles.as_deref().unwrap_or(&[]);
@@ -715,6 +789,25 @@ mod tests {
         z.geometry_type = ZoneGeometryType::Polygon;
         z.points = points.to_vec();
         z
+    }
+
+    #[test]
+    fn random_location_is_inside() {
+        let mut rand = RandAbstract::new(crate::java::Random::new(7));
+        let clipper = &mut Clipper::default();
+        let mut rectangle = Zone::new("", "Forest", 10, 20, 0, 5, 3);
+        let mut triangle = polygon(&[0, 0, 16, 0, 0, 16]);
+        for _ in 0..200 {
+            for z in [&mut rectangle, &mut triangle] {
+                let p = z.pick_random_location(&mut rand, clipper);
+                let [x, y, level] = p.expect("no exception").expect("a place");
+                assert!(z.contains(x, y, level), "{x} {y}");
+            }
+        }
+        let mut point = Zone::new("", "Forest", 10, 20, 0, 1, 1);
+        point.geometry_type = ZoneGeometryType::Point;
+        let p = point.pick_random_location(&mut rand, clipper);
+        assert_eq!(p.expect("no exception"), None);
     }
 
     /// A right triangle with legs of 16 along the axes: the 8x8 chunk at its right angle and the one on the
