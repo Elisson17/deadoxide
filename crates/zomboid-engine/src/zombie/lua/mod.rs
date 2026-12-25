@@ -74,6 +74,7 @@ pub mod generator;
 pub mod ingame_host;
 mod ingame_members;
 pub mod ingame_time;
+mod laundry;
 mod instance_item;
 pub mod inventory_ui;
 pub mod item_fields;

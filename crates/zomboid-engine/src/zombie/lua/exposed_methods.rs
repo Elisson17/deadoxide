@@ -154,6 +154,8 @@ pub struct State {
     pub appliances: super::appliances::Appliances,
     /// IsoGenerator.AllGenerators
     pub generators: super::generator::Generators,
+    /// IsoCell.processIsoObject, its washers and dryers
+    pub machines: super::laundry::Machines,
     /// The `getModData` tables of items that Lua holds
     pub item_mod_data: RefCell<
         Vec<(

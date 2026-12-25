@@ -93,6 +93,9 @@ struct Stove {
 struct Processed {
     item: Value,
     temperature_time_accum: Cell<f32>,
+    /// an alarm clock's ringing
+    emitter: EmitterOwner,
+    sound: Cell<i64>,
 }
 
 /// The saved fields of an IsoStove.
@@ -716,7 +719,12 @@ fn add_items_to_process_items(s: &Js, o: &MapObjectObject) -> Result<(), Fail> {
 pub(super) fn add_to_process_items(s: &Js, item: &Value) -> Result<(), Fail> {
     let (food, bag) = read_item(item, |i| {
         Ok((
-            matches!(i.kind, ItemKind::Food(_)),
+            match &i.kind {
+                ItemKind::Food(_) => true,
+                // AlarmClock.shouldUpdateInWorld
+                ItemKind::AlarmClock(a) | ItemKind::Clothing(_, Some(a)) => a.alarm_set,
+                _ => false,
+            },
             matches!(i.kind, ItemKind::Container(_)),
         ))
     })?;
@@ -734,6 +742,8 @@ pub(super) fn add_to_process_items(s: &Js, item: &Value) -> Result<(), Fail> {
             .push(Rc::new(Processed {
                 item: item.clone(),
                 temperature_time_accum: Cell::new(0.0),
+                emitter: Default::default(),
+                sound: Cell::new(-1),
             }));
     }
     Ok(())
@@ -1360,16 +1370,18 @@ pub(super) fn chunk_loaded(state: &super::exposed_methods::State, (wx, wy): (i32
         !gone
     });
     super::generator::chunk_gone(state, (wx, wy));
+    super::laundry::chunk_gone(state, (wx, wy));
     a.new_chunks.borrow_mut().push((wx, wy));
 }
 
 /// zombie.iso.objects.IsoStove.addToWorld of the chunk's stoves that are on. The others start with the first use: their
 /// addToWorld only makes the first maximum temperature (`stove_state`).
 fn add_to_world(s: &Js, (wx, wy): (i32, i32)) -> Result<(), Fail> {
-    let (found, generators) = super::exposed_player::with_tables(s, |g, _| {
+    let (found, generators, machines) = super::exposed_player::with_tables(s, |g, _| {
         use crate::zombie::iso::iso_grid_square::GetSquare;
         let mut found: Vec<(At, usize)> = Vec::new();
         let mut generators: Vec<(At, usize)> = Vec::new();
+        let mut machines: Vec<(At, usize)> = Vec::new();
         for z in -32..32 {
             for (x, y) in (0..64).map(|i| (wx * 8 + i % 8, wy * 8 + i / 8)) {
                 let Some(q) = g.get_grid_square(x, y, z) else {
@@ -1389,10 +1401,18 @@ fn add_to_world(s: &Js, (wx, wy): (i32, i32)) -> Result<(), Fail> {
                     if matches!(o.kind, ObjectKind::IsoGenerator) {
                         generators.push(((x, y, z), i));
                     }
+                    if matches!(
+                        o.kind,
+                        ObjectKind::IsoClothingWasher
+                            | ObjectKind::IsoClothingDryer
+                            | ObjectKind::IsoCombinationWasherDryer
+                    ) {
+                        machines.push(((x, y, z), i));
+                    }
                 }
             }
         }
-        Ok((found, generators))
+        Ok((found, generators, machines))
     })?;
     for (at, index) in found {
         let Object::Userdata(u) = object_at(s, at, Some(index))? else {
@@ -1405,6 +1425,7 @@ fn add_to_world(s: &Js, (wx, wy): (i32, i32)) -> Result<(), Fail> {
             set_activated(s, &v, true)?;
         }
     }
+    super::laundry::add_to_world(s, &machines)?;
     super::generator::chunk_loaded(s, (wx, wy), &generators)
 }
 
@@ -1453,11 +1474,26 @@ impl MenuSession {
             }
         }
         for c in std::mem::take(&mut *a.new_chunks.borrow_mut()) {
+            note(
+                "MapObjects.newGridSquare",
+                super::generator::new_grid_squares(&s, t, c),
+            );
             note("IsoStove.addToWorld", add_to_world(&s, c));
         }
         let items = a.items.borrow().clone();
         for p in items {
-            match update_food(&s, t, &p, multiplier, player.as_ref()) {
+            let alarm = read_item(&p.item, |i| {
+                Ok(matches!(
+                    i.kind,
+                    ItemKind::AlarmClock(_) | ItemKind::Clothing(_, Some(_))
+                ))
+            });
+            let updated = if matches!(alarm, Ok(true)) {
+                update_alarm(&s, &p, player.as_ref())
+            } else {
+                update_food(&s, t, &p, multiplier, player.as_ref())
+            };
+            match updated {
                 Ok(true) => {}
                 Ok(false) => remove_from_process_items(&s, &p.item),
                 Err(e) => {
@@ -1477,7 +1513,120 @@ impl MenuSession {
             }
         }
         note("IsoGenerator.update", super::generator::update_all(&s, t));
+        note(
+            "ClothingWasherLogic.update",
+            super::laundry::update_all(&s, t),
+        );
         self.ingame_errors.extend(errors);
+    }
+}
+
+// ---- zombie.inventory.types.AlarmClock ----
+
+/// AlarmClock.update and updateSound (AlarmClockClothing's are the same), with wakeUpPlayers. false when it leaves
+/// the processed items (`finishupdate`: the alarm is not set). NOT PORTED: the hearing of worn items, a clock's own
+/// alarm sound, a clock on the ground or in the map's containers that no script set
+fn update_alarm(s: &Js, p: &Processed, player: Option<&Rc<IsoPlayerObject>>) -> Result<bool, Fail> {
+    let at = item_of(&p.item)?.place();
+    let (minutes, hour) = {
+        let mut v = (0, 0);
+        with_game_time(s, |g| v = (g.get_minutes(), g.get_hour()));
+        v
+    };
+    let now = world_age_hours(s);
+    let square = match outermost_container(&p.item)?
+        .as_ref()
+        .and_then(parent_object)
+    {
+        Some(o) => Some(o.at),
+        None => match world_item(&p.item)? {
+            Some(o) => Some(o.at),
+            None => player.map(|p| {
+                let ip = p.player.borrow();
+                let m = &ip.character.moving;
+                (m.x.floor() as i32, m.y.floor() as i32, m.z.floor() as i32)
+            }),
+        },
+    };
+    let (set, ringing) = write_item(&at, |i| match &mut i.kind {
+        ItemKind::AlarmClock(a) | ItemKind::Clothing(_, Some(a)) => {
+            if a.alarm_set {
+                if a.ring_since < 0.0
+                    && a.force_dont_ring != minutes
+                    && a.alarm_hour == hour
+                    && a.alarm_minutes == minutes
+                {
+                    a.ring_since = now as f32;
+                }
+                if a.ring_since >= 0.0 {
+                    a.ring_since = f64::from(a.ring_since).min(now) as f32;
+                    if square.is_none() || f64::from(a.ring_since) + 0.5 < now {
+                        a.ring_since = -1.0;
+                        a.force_dont_ring = minutes / 10 * 10;
+                    }
+                }
+                if a.force_dont_ring != minutes {
+                    a.force_dont_ring = -1;
+                }
+            }
+            (a.alarm_set, a.ring_since >= 0.0)
+        }
+        _ => (false, false),
+    })?;
+    let audio = s.state.audio.borrow().clone();
+    if let Some(audio) = audio {
+        let mut a = audio.system.borrow_mut();
+        if ringing && p.sound.get() == -1 {
+            if let Some((x, y, z)) = square {
+                let id = a.get_free_emitter_at(x as f32 + 0.5, y as f32 + 0.5, z as f32);
+                p.emitter.set(Some(id));
+                a.set_emitter_owner(id, &p.emitter);
+                let (e, core) = a.emitter(id);
+                p.sound.set(e.play_sound(core, "AlarmClockLoop"));
+            }
+        } else if !ringing && p.sound.get() != -1 {
+            if let Some(id) = p.emitter.take() {
+                let (e, core) = a.emitter(id);
+                e.stop_sound(core, p.sound.get());
+                e.play_sound(core, "AlarmClockRingingStop");
+            }
+            p.sound.set(-1);
+        }
+    }
+    if ringing {
+        if let Some((x, y, z)) = square {
+            // getSoundRadius: 40
+            s.state.vehicles.add_world_sound([x, y, z], 40, 3);
+            if let Some(player) = player {
+                wake_by_alarm(player, (x, y, z));
+            }
+        }
+    }
+    Ok(set)
+}
+
+/// AlarmClock.wakeUpPlayers: SleepingEvent.wakeUp, through the wake of the next step
+fn wake_by_alarm(p: &Rc<IsoPlayerObject>, (x, y, z): At) {
+    let (deaf, hard) = (
+        super::sleep::has_trait(p, "base:deaf"),
+        super::sleep::has_trait(p, "base:hardofhearing"),
+    );
+    let near = {
+        let ip = p.player.borrow();
+        let c = &ip.character;
+        let (px, py, pz) = (
+            c.moving.x.floor() as i32,
+            c.moving.y.floor() as i32,
+            c.moving.z.floor() as i32,
+        );
+        let mut dist = ((x - px) * (x - px) + (y - py) * (y - py)) as f32;
+        if hard {
+            dist *= 4.5 * 4.5;
+        }
+        c.asleep && !deaf && pz >= (z - 3).max(-32) && pz < (z + 3).min(31) && dist <= 1600.0
+    };
+    if near {
+        p.sleep.state.borrow_mut().force_wake_up = true;
     }
 }
 

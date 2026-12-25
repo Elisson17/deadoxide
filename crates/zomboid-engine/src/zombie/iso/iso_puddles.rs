@@ -36,6 +36,22 @@ pub struct IsoPuddles {
     pub climate_floats: [PuddlesFloat; 5],
 }
 
+impl PuddlesFloat {
+    /// setFinalValue, addFinalValue and addFinalValueForMax: `Math.max(0.0F, Math.min(max, f))`
+    fn set(&mut self, f: f32, max: f32) {
+        self.final_value = f.min(max).max(0.0);
+    }
+
+    /// getFinalValue
+    pub fn value(&self) -> f32 {
+        if self.is_admin_override {
+            self.admin_value
+        } else {
+            self.final_value
+        }
+    }
+}
+
 impl IsoPuddles {
     /// zombie.iso.IsoPuddles(), not on a server: `texture` is Texture.getSharedTexture, `get_text`
     /// Translator.getText; the two numbers as in `apply_puddles_quality`.
@@ -53,6 +69,31 @@ impl IsoPuddles {
         puddles.puddles_param_wind_int = (0.0, 0.0);
         puddles.setup(get_text);
         puddles
+    }
+
+    /// zombie.iso.IsoPuddles.update, in single player (no network values): how wet the ground is, its mud and the size
+    /// of the puddles, from the climate's rain and temperature. NOT PORTED: the wind's angle and strength and the
+    /// puddles' time, which only the drawing reads.
+    pub fn update(&mut self, rain_intensity: f32, temperature: f32, thirty_fps_multiplier: f32) {
+        let [rain_float, wet, mud, size, shown] = &mut self.climate_floats;
+        rain_float.set(rain_intensity, 1.0);
+        let time = thirty_fps_multiplier;
+        let drying_ground = 2.0E-5f32 * time * temperature;
+        let drying_puddles = 2.0E-5f32 * time;
+        let particle_deposition = 2.0E-4f32 * time;
+        let rain = rain_float.value();
+        let rain = rain * rain * 0.05f32 * time;
+        shown.set(rain_float.value() * 2.0f32, 1.0);
+        wet.set(wet.final_value + rain, 1.0);
+        mud.set(mud.final_value + rain * 2.0f32, 1.0);
+        size.set(size.final_value + rain * 0.01f32, 0.7);
+        if rain == 0.0 {
+            wet.set(wet.final_value + -drying_ground, 1.0);
+            mud.set(mud.final_value + -particle_deposition, 1.0);
+        }
+        if wet.value() == 0.0 {
+            size.set(size.final_value + -drying_puddles, 1.0);
+        }
     }
 
     /// zombie.iso.IsoPuddles.setup: five new PuddlesFloats with their ids and translated names.
@@ -84,5 +125,21 @@ impl IsoPuddles {
                 self.effect = Some("puddles_hq");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// rain 1 for one 30 FPS step: wet 0.05, puddles 0.0005; then dry air at 20 degrees takes 4.0E-4 of the wetness
+    #[test]
+    fn rain_wets_the_ground_and_it_dries() {
+        let mut p = IsoPuddles::default();
+        p.update(1.0, 20.0, 1.0);
+        assert!((p.climate_floats[1].value() - 0.05).abs() < 1.0e-6);
+        assert!((p.climate_floats[3].value() - 0.0005).abs() < 1.0e-7);
+        p.update(0.0, 20.0, 1.0);
+        assert!((p.climate_floats[1].value() - 0.0496).abs() < 1.0e-6);
     }
 }

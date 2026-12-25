@@ -14,7 +14,7 @@ use super::exposed_methods::{
     bool_arg, float_arg, int_arg, npe, registry_id, ret, ret_bool, ret_float, ret_int, ret_str,
     string_arg, string_arg_nn, type_error, want_args,
 };
-use super::exposed_player::object as player_object;
+use super::exposed_player::{object as player_object, IsoPlayerObject};
 use super::exposer::{Fail, Imp, JavaObject, JavaStatics, Ret};
 use super::item_place::{character_of, hand, item_of, not_ported, read_item};
 use super::item_state::set;
@@ -383,7 +383,7 @@ pub fn item_method(class: &str, name: &str) -> Option<Imp> {
         .or_else(|| base_method(class, name))
 }
 
-/// `f` on an item without `activeLight`, a weapon's attached part that is a torch
+/// `f` on an item and the script its light comes from
 fn lit<R>(
     s: &Rc<JavaStatics>,
     cf: &FrameRef,
@@ -398,15 +398,20 @@ fn lit_item<R>(
     item: &Rc<dyn Userdata>,
     f: impl FnOnce(&InventoryItem, &ScriptItem) -> R,
 ) -> Result<R, Fail> {
+    // zombie.inventory.types.HandWeapon: the light getters answer for `activeLight`, its first attached part with a
+    // torch cone (setWeaponPart), when it has one.
+    // shortcut: `canEmitLight` of a weapon that gives light of its own besides the part's; no weapon script has both.
     with_script_and_all(s, item, |i, script, all| {
-        if let ItemKind::Weapon(w) = &i.kind {
-            let torch = |p: &String| all.item(p).is_some_and(|p| script_bool(p, "torchCone"));
-            if w.parts.iter().any(torch) {
-                return Err(not_ported("HandWeapon.activeLight"));
-            }
-        }
-        Ok(f(i, script))
-    })?
+        let torch = match &i.kind {
+            ItemKind::Weapon(w) => w
+                .parts
+                .iter()
+                .filter_map(|p| all.item(p))
+                .find(|p| script_bool(p, "torchCone")),
+            _ => None,
+        };
+        f(i, torch.unwrap_or(script))
+    })
 }
 
 /// zombie.inventory.InventoryItem.canEmitLight: a Drainable needs uses left
@@ -416,34 +421,37 @@ fn can_emit_light(i: &InventoryItem, script: &ScriptItem) -> bool {
 }
 
 impl MenuSession {
-    /// zombie.characters.IsoGameCharacter.getActiveLightItems of the session's player: the secondary hand, the primary and
-    /// the attached items that emit light (InventoryItem.isEmittingLight), once each. NOT PORTED: the light of a weapon's
-    /// attached part (HandWeapon.activeLight), which gives nothing here.
+    /// The lights of the session's player ([`light_items`]).
     pub fn active_light_items(&self) -> Vec<LightItem> {
-        let Some(p) = &self.world_load.player0 else {
-            return Vec::new();
-        };
-        let hands = [hand(p, false), hand(p, true)];
-        let mut items: Vec<Rc<dyn Userdata>> = Vec::new();
-        let hands = hands.into_iter().filter_map(|h| h.ok().flatten());
-        for item in hands.chain(p.actions.attached.borrow().iter().map(|(_, i)| i.clone())) {
-            if !items.iter().any(|i| Rc::ptr_eq(i, &item)) {
-                items.push(item);
-            }
+        match &self.world_load.player0 {
+            Some(p) => light_items(&self.lm.statics, p),
+            None => Vec::new(),
         }
-        let light = |i: &InventoryItem, script: &ScriptItem| {
-            let on = !script_bool(script, "activatedItem") || i.activated;
-            (can_emit_light(i, script) && on).then(|| LightItem {
-                distance: script_int(script, "lightDistance"),
-                strength: script_float(script, "lightStrength"),
-                cone: script_bool(script, "torchCone"),
-                dot: script_float(script, "torchDot"),
-            })
-        };
-        let s = &self.lm.statics;
-        let lights = items.iter().filter_map(|i| lit_item(s, i, light).ok());
-        lights.flatten().collect()
     }
+}
+
+/// zombie.characters.IsoGameCharacter.getActiveLightItems: the secondary hand, the primary and the attached items that
+/// emit light (InventoryItem.isEmittingLight), once each. The first is IsoPlayer.getActiveLightItem.
+pub(super) fn light_items(s: &Rc<JavaStatics>, p: &Rc<IsoPlayerObject>) -> Vec<LightItem> {
+    let hands = [hand(p, false), hand(p, true)];
+    let mut items: Vec<Rc<dyn Userdata>> = Vec::new();
+    let hands = hands.into_iter().filter_map(|h| h.ok().flatten());
+    for item in hands.chain(p.actions.attached.borrow().iter().map(|(_, i)| i.clone())) {
+        if !items.iter().any(|i| Rc::ptr_eq(i, &item)) {
+            items.push(item);
+        }
+    }
+    let light = |i: &InventoryItem, script: &ScriptItem| {
+        let on = !script_bool(script, "activatedItem") || i.activated;
+        (can_emit_light(i, script) && on).then(|| LightItem {
+            distance: script_int(script, "lightDistance"),
+            strength: script_float(script, "lightStrength"),
+            cone: script_bool(script, "torchCone"),
+            dot: script_float(script, "torchDot"),
+        })
+    };
+    let lights = items.iter().filter_map(|i| lit_item(s, i, light).ok());
+    lights.flatten().collect()
 }
 
 /// Condition, breaking and the checks that wear an item.

@@ -282,6 +282,49 @@ pub(super) fn item_method(class: &str, name: &str) -> Option<Imp> {
         }
     }
     Some(match name {
+        // InventoryItem.getBlood, getDirt, setBlood, setDirt: the visual's; nothing without one
+        "getBlood" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let part = part_arg(cf, 1)?;
+            let v = read_item(&item_arg(cf, 0)?, |i| {
+                Ok(i.visual
+                    .as_ref()
+                    .map_or(0.0, |v| part_byte(v.blood.as_ref(), part)))
+            })?;
+            ret_float(cf, v)
+        },
+        "getDirt" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let part = part_arg(cf, 1)?;
+            let v = read_item(&item_arg(cf, 0)?, |i| {
+                Ok(i.visual
+                    .as_ref()
+                    .map_or(0.0, |v| part_byte(v.dirt.as_ref(), part)))
+            })?;
+            ret_float(cf, v)
+        },
+        "setBlood" => |_, _, cf, n| {
+            want_args(n, true, 2)?;
+            let part = part_arg(cf, 1)?;
+            let v = super::exposed_methods::float_arg(cf, 2)?;
+            ops::write(&item_arg(cf, 0)?, |i| {
+                if let Some(visual) = &mut i.visual {
+                    set_part_byte(&mut visual.blood, part, v);
+                }
+            })?;
+            Ok(0)
+        },
+        "setDirt" => |_, _, cf, n| {
+            want_args(n, true, 2)?;
+            let part = part_arg(cf, 1)?;
+            let v = super::exposed_methods::float_arg(cf, 2)?;
+            ops::write(&item_arg(cf, 0)?, |i| {
+                if let Some(visual) = &mut i.visual {
+                    set_part_byte(&mut visual.dirt, part, v);
+                }
+            })?;
+            Ok(0)
+        },
         // InventoryItem.getVisual: null without a ClothingItem asset
         "getVisual" => |_, _, cf, n| {
             want_args(n, true, 0)?;
@@ -515,6 +558,35 @@ fn clothing_method(name: &str) -> Option<Imp> {
             })?;
             Ok(0)
         },
+        // Clothing.setFilterType. NOT PORTED: the improvised mask's icon
+        "setFilterType" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = super::exposed_methods::string_arg(cf, 1)?.ok_or_else(npe)?;
+            ops::write(&item_arg(cf, 0)?, |i| {
+                ops::set_mod_data(
+                    i,
+                    LuaValue::String("filterType".into()),
+                    LuaValue::String(v),
+                );
+            })?;
+            Ok(0)
+        },
+        // Clothing.getWetness, setWetness: `PZMath.clamp(percent, 0.0F, 100.0F)`
+        "getWetness" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = read_item(&item_arg(cf, 0)?, |i| Ok(clothing(i)?.wetness))?;
+            ret_float(cf, v)
+        },
+        "setWetness" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = super::exposed_methods::float_arg(cf, 1)?;
+            ops::write(&item_arg(cf, 0)?, |i| {
+                if let ItemKind::Clothing(c, _) = &mut i.kind {
+                    c.wetness = v.clamp(0.0, 100.0);
+                }
+            })?;
+            Ok(0)
+        },
         // Clothing.getUsedDelta: the mod data's, which is set to 0 when it has none
         "getUsedDelta" => |_, _, cf, n| {
             want_args(n, true, 0)?;
@@ -529,8 +601,7 @@ fn clothing_method(name: &str) -> Option<Imp> {
     })
 }
 
-/// The methods an AlarmClock and an AlarmClockClothing share. NOT PORTED: the ringing itself (`update`, the sound and
-/// the attraction of zombies), so a clock never rings and stopRinging has no sound to stop.
+/// The methods an AlarmClock and an AlarmClockClothing share; the ringing is `appliances::update_alarm`.
 fn alarm_method(name: &str) -> Option<Imp> {
     /// stopRinging: `forceDontRing = GameTime.instance.getMinutes() / 10 * 10`
     fn stop(s: &Rc<JavaStatics>, a: &mut AlarmClockSave) {
@@ -564,10 +635,14 @@ fn alarm_method(name: &str) -> Option<Imp> {
         "setAlarmSet" => |s, _, cf, n| {
             want_args(n, true, 1)?;
             let v = bool_arg(cf, 1)?;
-            set_alarm(cf, |a| {
+            let done = set_alarm(cf, |a| {
                 stop(s, a);
                 a.alarm_set = v;
-            })
+            })?;
+            if v {
+                super::appliances::add_to_process_items(s, &item_arg(cf, 0)?)?;
+            }
+            Ok(done)
         },
         "setHour" => |_, _, cf, n| {
             want_args(n, true, 1)?;
@@ -676,6 +751,12 @@ fn patch_method(name: &str) -> Option<Imp> {
         },
         _ => return None,
     })
+}
+
+/// ItemVisual.setBlood / setDirt: `(byte)(Math.max(0, Math.min(1, amount)) * 255)`, the array made on first use
+fn set_part_byte(bytes: &mut Option<[i8; 18]>, part: usize, amount: f32) {
+    let all = bytes.get_or_insert([0; 18]);
+    all[part] = (amount.clamp(0.0, 1.0) * 255.0) as u8 as i8;
 }
 
 fn visual_method(name: &str) -> Option<Imp> {

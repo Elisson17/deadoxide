@@ -1731,6 +1731,9 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 Some("IsoLightSwitch") => light_switch_method(name),
                 Some("IsoStove") => super::appliances::stove_method(name),
                 Some("IsoGenerator") => super::generator::generator_method(name),
+                Some("IsoClothingWasher" | "IsoClothingDryer" | "IsoCombinationWasherDryer") => {
+                    super::laundry::machine_method(name)
+                }
                 None if class != "zombie.iso.IsoObject" => return None,
                 _ => None,
             };

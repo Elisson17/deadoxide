@@ -264,7 +264,7 @@ impl Moodle {
     }
 
     /// zombie.characters.Moodles.Moodle.Update: true when the level changed. The paths that need the thermoregulator's
-    /// chevrons, a building or a toxic-air protection answer `Err("not ported: ...")` when reached.
+    /// chevrons answer `Err("not ported: ...")` when reached.
     pub fn update(&mut self, c: &mut MoodleCtx) -> Result<bool, String> {
         use MoodleType as T;
         let mut level = MIN_LEVEL;
@@ -511,11 +511,8 @@ impl Moodle {
             }
         }
         if t == T::NoxiousSmell && alive {
-            if c.ch.in_toxic_building {
-                return Err(
-                    "not ported: Moodle NOXIOUS_SMELL in a toxic building (isProtectedFromToxic)"
-                        .into(),
-                );
+            if c.ch.in_toxic_building && !c.ch.protected_from_toxic {
+                level = MAX_LEVEL;
             } else if c.corpse_health_impact != 1 {
                 let rate = c.ch.corpse_sickness_rate;
                 if rate > 0.0 {

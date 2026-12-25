@@ -783,11 +783,12 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             }
             Ok(0)
         },
-        // IsoPlayer.getTorchStrength: getActiveLightItem's light. PLACEHOLDER: 0 (a lit torch in hand is not read)
-        "getTorchStrength" => |_, _, cf, n| {
+        // IsoPlayer.getTorchStrength: getActiveLightItem's light
+        "getTorchStrength" => |s, _, cf, n| {
             want_args(n, true, 0)?;
-            me(cf)?;
-            super::exposed_methods::ret_float(cf, 0.0)
+            let lights = super::item_fields::light_items(s, &player_receiver(cf)?);
+            let v = lights.first().map_or(0.0, |l| l.strength);
+            super::exposed_methods::ret_float(cf, v)
         },
         // IsoGameCharacter.getZombieKills: `zombieKills`
         "getZombieKills" => |_, _, cf, n| {

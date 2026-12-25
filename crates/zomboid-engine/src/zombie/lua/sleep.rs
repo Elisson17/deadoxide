@@ -2,8 +2,7 @@
 //! IsoPlayer.processWakingUp use them. The session has the clock, so falling asleep and waking up are decided here; the
 //! simulated player takes `SleepState` over and sleeps (`characters::live_body`), and may ask to be woken (`force_wake_up`).
 //!
-//! NOT PORTED: the wake states of the music (SoundManager.setMusicWakeState), the noise of the fright
-//! (WorldSoundManager.addSound with radius 6), sleeping in a vehicle, and sitting on furniture: its path always fails, and
+//! NOT PORTED: the wake states of the music (SoundManager.setMusicWakeState), sleeping in a vehicle, and sitting on furniture: its path always fails, and
 //! the game's own Lua then sits the player on the ground beside the bed.
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -41,7 +40,7 @@ pub struct SleepFields {
     pub(super) state: RefCell<SleepState>,
 }
 
-fn has_trait(p: &IsoPlayerObject, name: &str) -> bool {
+pub(super) fn has_trait(p: &IsoPlayerObject, name: &str) -> bool {
     ResourceLocation::of(name).is_ok_and(|t| p.player.borrow().character.traits.get(&t))
 }
 
@@ -136,6 +135,13 @@ impl MenuSession {
             asleep_time,
         );
         if woken.is_some() {
+            // WorldSoundManager.addSound(chr, ..., 6, 1): the noise of the fright
+            let at = {
+                let ip = p.player.borrow();
+                let m = &ip.character.moving;
+                [m.x, m.y, m.z].map(crate::zombie::core::math::pz_math::fastfloor)
+            };
+            self.lm.statics.state.vehicles.add_world_sound(at, 6, 1);
             self.wake_up(&p);
         }
         let s = self.lm.statics.clone();
@@ -229,6 +235,31 @@ pub(super) fn global(name: &str) -> Option<Imp> {
         },
         _ => return None,
     })
+}
+
+/// zombie.iso.areas.IsoBuilding.forceAwake: IsoGameCharacter.forceAwake of the players in it (the session has no
+/// other characters).
+/// shortcut: a player in one of its rooms, not on any square of the def's rectangle and floors 0 to 4; the session
+/// keeps no def rectangle
+pub(super) fn wake_in_building(s: &Rc<JavaStatics>, building: usize) -> Result<(), Fail> {
+    let players = s.state.iso_players.borrow().clone();
+    for o in players.iter().flatten() {
+        let Object::Userdata(u) = o else { continue };
+        let Some(p) = u.as_any().downcast_ref::<IsoPlayerObject>() else {
+            continue;
+        };
+        let at = {
+            let ip = p.player.borrow();
+            let m = &ip.character.moving;
+            (m.x.floor() as i32, m.y.floor() as i32, m.z.floor() as i32)
+        };
+        if super::generator::square_building(s, at)?.2 == Some(building)
+            && p.player.borrow().character.asleep
+        {
+            p.sleep.state.borrow_mut().force_wake_up = true;
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn static_method(class: &str, name: &str) -> Option<Imp> {

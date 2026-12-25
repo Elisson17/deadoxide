@@ -319,6 +319,52 @@ impl Water<'_> {
         }
         Ok(0.0)
     }
+    /// IsoObject.useFluid: what was taken. NOT PORTED: a sync of the container (multiplayer)
+    fn use_up(&mut self, u: &Rc<dyn Userdata>, amount: f32) -> Result<f32, Fail> {
+        let o = map_object(u)?;
+        if on(self.s, o, |_, o, _, _| Ok(o.sprite.is_none()))? {
+            return Ok(0.0);
+        }
+        if self.external(o)? {
+            if self.infinite(o)? {
+                return Ok(amount);
+            }
+            return self.source(o)?.map_or(Ok(0.0), |o| self.use_up(&o, amount));
+        }
+        if flag(self.s, o, F::water)? || self.infinite(o)? {
+            return Ok(amount);
+        }
+        let old = self.amount(u)?;
+        let used = amount.clamp(0.0, old.max(0.0));
+        if used > 0.0 {
+            if let Some((c, _)) = self.amount_in(u)?.filter(|c| c.1 > 0.0) {
+                self.fc(&c, "removeFluid", &[Object::Number(f64::from(used))])?;
+                let env = self.s.env()?;
+                let args = [Object::Userdata(u.clone()), Object::Number(f64::from(old))];
+                self.s
+                    .events
+                    .trigger_event("OnWaterAmountChange", &env, self.t, &args)
+                    .map_err(Fail::Lua)?;
+            } else if self.unmoved(o)? && self.reserve(o)? > 0.0 {
+                let left = (self.reserve(o)? - used).clamp(0.0, self.reserve_max(o)?.max(0.0));
+                let t = o.mod_data(self.s)?;
+                if raw(self.s, o, "waterMaxAmount")?.is_nil() {
+                    let current = f64::from(self.reserve(o)?);
+                    KahluaTableImpl::rawset(
+                        &t,
+                        Object::str("waterMaxAmount"),
+                        Object::Number(current),
+                    );
+                }
+                KahluaTableImpl::rawset(
+                    &t,
+                    Object::str("waterAmount"),
+                    Object::Number(left.into()),
+                );
+            }
+        }
+        Ok(used)
+    }
     /// IsoObject.getFluidCapacity
     fn capacity(&mut self, u: &Rc<dyn Userdata>) -> Result<f32, Fail> {
         let o = map_object(u)?;
@@ -852,6 +898,25 @@ fn screen_pos(
     ))
 }
 
+/// IsoObject.getFluidAmount, for the machines
+pub(super) fn water_amount(
+    s: &Rc<JavaStatics>,
+    t: &mut KahluaThread,
+    u: &Rc<dyn Userdata>,
+) -> Result<f32, Fail> {
+    Water { s, t }.amount(u)
+}
+
+/// IsoObject.useFluid, for the machines
+pub(super) fn use_fluid(
+    s: &Rc<JavaStatics>,
+    t: &mut KahluaThread,
+    u: &Rc<dyn Userdata>,
+    amount: f32,
+) -> Result<f32, Fail> {
+    Water { s, t }.use_up(u, amount)
+}
+
 /// Methods of the map's objects by their class.
 pub(super) fn object_method(class: &str, name: &str) -> Option<Imp> {
     let class = class.strip_prefix("zombie.iso.objects.").unwrap_or("");
@@ -867,6 +932,26 @@ pub(super) fn object_method(class: &str, name: &str) -> Option<Imp> {
         (_, "getUsesExternalWaterSource") => {
             water!(ret_bool, |w, o| w.external(map_object(o)?))
         }
+        (_, "useFluid") => |s, t, cf, n| {
+            want_args(n, true, 1)?;
+            let amount = super::exposed_methods::float_arg(cf, 1)?;
+            let used = use_fluid(s, t, &receiver(cf)?, amount)?;
+            ret_float(cf, used)
+        },
+        // IsoObject.setUsesExternalWaterSource
+        (_, "setUsesExternalWaterSource") => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let b = super::exposed_methods::bool_arg(cf, 1)?;
+            super::building::change(s, map_object(&receiver(cf)?)?, |o| {
+                o.save.get_or_insert_default().uses_external_water_source = b;
+                Ok(())
+            })?;
+            Ok(0)
+        },
+        // IsoObject.sendObjectChange: nothing to send in single player, the object is this one
+        (_, "sendObjectChange") => |_, _, _, _| Ok(0),
+        // IsoObject.transmitModData: nothing to send in single player
+        (_, "transmitModData") => |_, _, _, _| Ok(0),
         (_, "FindExternalWaterSource") => water!(ret, |w, o| Ok::<_, Fail>(
             w.source(map_object(o)?)?
                 .map_or(Object::Nil, Object::Userdata)
@@ -1227,6 +1312,10 @@ pub(super) fn object_method(class: &str, name: &str) -> Option<Imp> {
             })
         }
         ("IsoCombinationWasherDryer", "isModeWasher") => is!(|_, o, _, _| !matches!(
+            o.save.as_ref().map(|v| &v.class),
+            Some(ClassSave::WasherDryer { dryer: true, .. })
+        )),
+        ("IsoCombinationWasherDryer", "isModeDryer") => is!(|_, o, _, _| matches!(
             o.save.as_ref().map(|v| &v.class),
             Some(ClassSave::WasherDryer { dryer: true, .. })
         )),
@@ -2095,6 +2184,32 @@ fn building_method(class: &str, name: &str) -> Option<Imp> {
             want_args(n, true, 0)?;
             of!(cf, b);
             ret(cf, building_part(s, b.index, b.key_id, BUILDING_DEF))
+        },
+        // IsoBuilding.forceAwake: everyone of its rectangle, on the floors 0 to 4
+        (BUILDING, "forceAwake") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            of!(cf, b);
+            super::sleep::wake_in_building(s, b.index)?;
+            Ok(0)
+        },
+        // IsoBuilding.isToxic / setToxic: the air a running generator fouls
+        (BUILDING, "isToxic") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            of!(cf, b);
+            let v = s.state.generators.toxic.borrow().contains(&b.index);
+            ret_bool(cf, v)
+        },
+        (BUILDING, "setToxic") => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = super::exposed_methods::bool_arg(cf, 1)?;
+            of!(cf, b);
+            let mut all = s.state.generators.toxic.borrow_mut();
+            if v {
+                all.insert(b.index);
+            } else {
+                all.remove(&b.index);
+            }
+            Ok(0)
         },
         (BUILDING_DEF, "getKeyId") => |_, _, cf, n| {
             want_args(n, true, 0)?;

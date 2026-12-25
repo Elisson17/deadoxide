@@ -4654,23 +4654,35 @@ A chunk of a continued game with a generator or a switched stove is written by t
 
 ### Left out, or not as the original
 
-- The body: `updateLOS` (darkness of the head's square, the jump scare, the return to speed 1); puddles and mud are always none; the toxic air of a
-  building; stress from sounds; the size of a room is its area; the own weight of a partly eaten food; the cough of a smoker; drying of clothes
-  nobody wears; `removeOnBroken` garments that get wet; filters of gas masks and air tanks; the words and animation of a sneeze; dirt; the wet
+- The body: `updateLOS` (darkness of the head's square, the jump scare, the return to speed 1); puddles and mud are always none; stress from sounds; the size of a room is its area; the own weight of a partly eaten food; the cough of a smoker; the drying of worn clothes by the air
+  (only a dryer dries what is not worn); `removeOnBroken` garments that get wet; filters of gas masks and air tanks; the words and animation of a sneeze; dirt; the wet
   weight of clothes; beds of shelters; vehicles.
-- Sleep: zombies that break in, music, the noise of waking, sitting on furniture, alarm clocks, `building.forceAwake`, `save(false)`; zombies and sounds keep
+- Sleep: zombies that break in, music, sitting on furniture, `save(false)`; zombies and sounds keep
   their pace. The place of `SleepingEvent` and `IsoGenerator` in the exposed Lua table was added by hand: UNKNOWN whether the original's order is the same.
-- Weather: snow on the tiles, puddles (`IsoPuddles`), the sky box, moving water, flares; the flash does not brighten the daylight's strength. Fog rectangles, splashes and
+- Weather: snow on the tiles, the puddles of each square (`IsoPuddlesCompute`, `getPuddlesInGround`) and their drawing, the sky box, moving water, flares; the flash does not brighten the daylight's strength. Fog rectangles, splashes and
   the flash have no oracle.
 - Items on the ground: UNKNOWN: which side of a triangle is drawn, the depth of an icon. All are drawn in one pass before the player. No
   `HighResDepthMultiplier`, weapon parts, highlight, ghost of the item being placed, `WorldItemAtlas`. The random look of a garment not seen yet is its first. An item that
   rots where it lies changes its picture only when its chunk does. `itemmodel` leaves out clothing and fluid containers.
 - Food: burnt food and metal in a microwave start no fire (a line in the log says so); no hatching eggs, compost, fluids' heat, cooking sounds or `isTainted`; food
   that no script has looked at since the load is not processed; the list is walked every frame, not every ten ticks for `finishupdate`.
-- Appliances: the light of a lit stove, fires, barbecues and fireplaces that burn (read as they were saved), washers and dryers, plumbing
-  (`ISPlumbItem`), car battery chargers, fuel pumps. Taps and the water cut were ported before this branch and did not change.
-- Generators: one that the map or its loot places does not appear (`MapObjects.OnNewWithSprite` is not called); no noise for zombies, no toxic air indoors, no fire of
-  a worn one; the order of `getItemsPowered` is the port's.
+- Appliances: fires (stoves and barbecues have no light source of their own in the original), the burning of a fireplace's fuel, car battery chargers, fuel pumps. Taps and the water cut were ported before this branch and did not change.
+- Generators: no fire and no explosion of a worn one (`IsoFireManager` is not ported); the order of `getItemsPowered` is the port's. Since
+  `feat/rest-survival`, NOT RUN: one that the map or its loot places becomes an `IsoGenerator` when the session reads its chunk (only these sprites of
+  `MapObjects.OnNewWithSprite`; the other `MapObjects` files still do not run, and `OnLoadWithSprite` neither); its noise reaches the zombies through the
+  vehicles' queue; the air of its building is toxic (kept by the session, sent to the body with the clock) and a gas mask or an SCBA protects
+  (`isProtectedFromToxic`, the filter drains). Since the second part of
+  `feat/rest-survival` `IsoBuilding.isToxic`/`setToxic` answer Lua and the noxious smell moodle goes to its highest level.
+- Washers, dryers and combinations (`lua/laundry.rs`), plumbing: the machines switch on, use water, wash blood and dirt, clean what has
+  `ItemAfterCleaning`, dry and turn what has `ItemWhenDry`, make their noise and stop after 90 minutes; `setUsesExternalWaterSource`
+  and `useFluid` for `ISPlumbItem`. Not ported: the washer's sound parameter, the blood of a washed bag, the loot window's rules of a
+  running machine.
+- Alarm clocks (`appliances::update_alarm`): they ring, make their noise for zombies and wake the player, only those the player carries or
+  a script set. `building.forceAwake` wakes a player in one of the building's rooms (the original takes the whole rectangle).
+- Puddles: `IsoPuddles.update` in the session (wet ground, mud, size of the puddles), without the wind.
+
+RUN (port only, never compared with the original): `tests/survival_generator_script.lua` and `tests/survival_laundry_script.lua` through
+`pz-dump luaticks ROOT scratch save script`; the same text is meant for the original's window.
 - `InventoryItem.getModData` now gives Lua the same table as long as it holds it, and what Lua writes is saved with the item.
 
 ## The windows of a game (2026-12-25, branch `feat/ui-windows`, 42.23)
@@ -4779,9 +4791,10 @@ sh tools/oracle.sh vehicles; sh tools/oracle.sh vehload; sh tools/oracle.sh chun
   lamps of the lightbar and the script's `leftCol` / `rightCol`.
 - The flashlight: `getActiveLightItems` (secondary hand, primary hand, attached items, four at most) of the session's player; not when dead, and in a
   vehicle only while aiming. `calculateVisionCone` and `updatePlayer` now take their vehicle branch, so headlights keep the view 36 degrees wide.
-- Limits: a weapon's attached light (`HandWeapon.activeLight`) gives nothing; `isLookingWhileInVehicle` is always false; `addTempLight` is not
+- Limits: `isLookingWhileInVehicle` is always false; `addTempLight` is not
   ported; the look angle is the model's, without twist or head look; a placed lamp's id is not the original's (they start at 17, after the torches of
-  the players), so where the original's ids happen to meet, a square's list differs; the Lua's `IsoPlayer.getTorchStrength` still answers 0.
+  the players), so where the original's ids happen to meet, a square's list differs. Since `feat/rest-survival`, NOT RUN: a weapon's attached torch
+  (`HandWeapon.activeLight`) lights as its part's script says, `IsoPlayer.getTorchStrength` answers, and a fireplace saved as burning is a lamp.
 - UNKNOWN: the pass has only been read, never compared. The frame in which the library first uses a new torch is assumed to be that of `addLight`.
 
 NOT RUN, everything below:
