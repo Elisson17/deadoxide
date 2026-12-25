@@ -11,7 +11,7 @@ use crate::zombie::inventory::inventory_item::{ItemKind, ItemType};
 use crate::zombie::lua::container_search::list_result;
 use crate::zombie::lua::crafting::item_ops::set_condition;
 use crate::zombie::lua::exposed_doors::{as_player, player_arg};
-use crate::zombie::lua::exposed_inventory_item::item_arg;
+use crate::zombie::lua::exposed_inventory_item::{item_arg, write_item};
 use crate::zombie::lua::exposed_item_container::items_of;
 use crate::zombie::lua::exposed_methods::{
     npe, ret, ret_float, ret_int, ret_str, type_error, ud, want_args,
@@ -20,7 +20,7 @@ use crate::zombie::lua::exposed_player::IsoPlayerObject;
 use crate::zombie::lua::exposed_xp::add_xp;
 use crate::zombie::lua::exposer::{class_named, Fail, Imp};
 use crate::zombie::lua::item_place::{
-    hand, is_bag, item_of, not_ported, read_item, remove, set_hand, write_item,
+    hand, is_bag, item_of, not_ported, read_item, remove, set_hand,
 };
 use crate::zombie::lua::item_uses::use_item;
 use crate::zombie::lua::new_game_player::{client, perk_level, shared};

@@ -139,7 +139,7 @@ impl VehicleObject {
     pub fn should_update_in_meta(&self, cx: &mut Cx) -> Result<bool, Fail> {
         // isSirenActive: hasSiren, a mode, battery
         Ok(self.is_alarm_active(cx)?
-            || (self.has_lightbar()
+            || (self.script().is_some_and(|s| s.lightbar.enable)
                 && self.lightbar_siren_mode.get() > 0
                 && self.get_battery_charge(cx)? > 0.0)
             || self.is_engine_running())

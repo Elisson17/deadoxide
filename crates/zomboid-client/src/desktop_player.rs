@@ -167,6 +167,8 @@ pub struct DesktopPlayer {
     pub seated: Option<zomboid_engine::zombie::iso::vector2::Vector2>,
     /// That vehicle, for the camera
     pub vehicle: Option<SeatView>,
+    /// IsoPlayer.mechanicsItem as the session's Lua left it (None: never told)
+    pub mechanics_item: Option<std::collections::BTreeMap<i64, i64>>,
     rng: RandAbstract<Random>,
     combat: DesktopCombat,
     firearm: DesktopFirearm,
@@ -624,6 +626,7 @@ impl DesktopPlayer {
             lua_walk: None,
             seated: None,
             vehicle: None,
+            mechanics_item: None,
             pending_metal: None,
             metal_publication: None,
             pending_lock: None,

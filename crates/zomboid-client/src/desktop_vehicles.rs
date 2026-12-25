@@ -1,6 +1,6 @@
 //! The vehicles between the world scene and the menu session: the session holds them (they are Lua's objects), the scene
 //! holds the chunks. For the session's frame the scene lends its `SceneState`, then follows what the vehicles did.
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -8,6 +8,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use winit::application::ApplicationHandler;
 use zomboid_engine::org::joml::vector3f::Vector3f;
 use zomboid_engine::zombie::characters::iso_player::SavedVehicle;
+use zomboid_engine::zombie::characters::iso_zombie_vehicle::VehicleHit;
 use zomboid_engine::zombie::game_states::game_loading_state::GameLoadingHost;
 use zomboid_engine::zombie::iso::chunk_physics::update_physics_for_level;
 use zomboid_engine::zombie::iso::vector2::Vector2;
@@ -15,6 +16,7 @@ use zomboid_engine::zombie::lua::client_boot::MenuSession;
 use zomboid_engine::zombie::lua::vehicles::car_controller::DrivingKeys;
 use zomboid_engine::zombie::lua::vehicles::draw::VehicleDraw;
 use zomboid_engine::zombie::lua::vehicles::host::{ChunkShape, VehicleFrame, VehicleHost};
+use zomboid_engine::zombie::lua::vehicles::pedestrians::{CorpseAt, Pedestrian};
 use zomboid_engine::zombie::lua::vehicles::stats::LootRequest;
 use zomboid_engine::zombie::lua::vehicles::Ground;
 use zomboid_engine::zombie::pathfind::collide_with_obstacles::CollidingVehicle;
@@ -66,12 +68,16 @@ pub struct VehicleNews {
     pub player_at: Option<[f32; 3]>,
     /// IsoGameCharacter.setForwardDirection of the player by a vehicle
     pub player_facing: Option<[f32; 2]>,
+    /// The zombies the vehicles touched
+    pub hits: Vec<(usize, VehicleHit)>,
     /// WorldSoundManager.addSound: place, radius, volume
     pub sounds: Vec<([i32; 3], i32, i32)>,
     /// The vehicles as the frame draws them
     pub draws: Vec<VehicleDraw>,
     /// The vehicles as those on foot, the doors and the paths meet them
     pub colliding: Vec<CollidingVehicle>,
+    /// IsoPlayer.mechanicsItem, which the session's Lua fills
+    pub mechanics_item: Option<BTreeMap<i64, i64>>,
 }
 
 #[derive(Default)]
@@ -193,6 +199,7 @@ impl DesktopVehicles {
             }),
             player_at: world.player_moved.take(),
             player_facing: world.player_facing.take(),
+            hits: world.pedestrian_hits.take(),
             sounds: world
                 .world_sounds
                 .take()
@@ -201,6 +208,11 @@ impl DesktopVehicles {
                 .collect(),
             draws: draws.unwrap_or_default(),
             colliding: colliding.unwrap_or_default(),
+            mechanics_item: session
+                .world_load
+                .player0
+                .as_ref()
+                .map(|p| p.player.borrow().mechanics_item.clone()),
         };
         // NOT PORTED: what a vehicle breaks in the world, and the vehicles' own sounds
         world.object_hits.borrow_mut().clear();
@@ -231,9 +243,9 @@ fn chunk_grid_width((w, h): (u32, u32)) -> i32 {
 
 impl WorldScene for crate::App {
     fn lend(&mut self, seen: &mut SeenChunks) -> Option<(SceneState, VehicleFrame)> {
-        let (player, seat_clips) = {
+        let (player, seat_clips, pedestrians) = {
             let p = self.real_player.as_ref()?;
-            (p.position(), p.seat_clips())
+            (p.position(), p.seat_clips(), p.pedestrians())
         };
         let size = self.live.as_ref().map(|l| (l.config.width, l.config.height))?;
         let mut st = self.scene.state.take()?;
@@ -244,6 +256,23 @@ impl WorldScene for crate::App {
         let at = |v: f32| (v / 8.0).floor() as i32 - width / 2;
         f.window = [at(player.x), at(player.y), width];
         f.seat_clips = seat_clips;
+        f.pedestrians = pedestrians;
+        // a vehicle reaches a body from less than a chunk away, and those the player does not see do not move
+        let (cx, cy) = ((player.x / 8.0).floor() as i32, (player.y / 8.0).floor() as i32);
+        for at in (-2..=2).flat_map(|y| (-2..=2).map(move |x| (cx + x, cy + y))) {
+            let Some(c) = st.chunk_index.get(&at).and_then(|i| st.chunks.get(*i)) else {
+                continue;
+            };
+            for z in c.get_min_level()..=c.get_max_level() {
+                let squares = (0..64).filter_map(|i| c.get_grid_square(i % 8, i / 8, z));
+                let saves = squares.filter_map(|s| s.save.as_ref());
+                let bodies = saves.flat_map(|s| &s.static_moving_objects);
+                f.corpses.extend(bodies.map(|b| CorpseAt {
+                    at: [b.moving.x, b.moving.y, b.moving.z],
+                    angle: b.angle,
+                }));
+            }
+        }
         let here: HashSet<_> = st.chunks.iter().map(|c| (c.wx, c.wy)).collect();
         let gone = seen.revisions.keys().filter(|c| !here.contains(c));
         f.unloaded = gone.copied().collect();
@@ -304,6 +333,7 @@ impl WorldScene for crate::App {
                 }
             }
         }
+        p.mechanics_item = did.mechanics_item.or(p.mechanics_item.take());
         p.vehicle = did.seat;
         p.seated = did.seat.map(|s| Vector2::new(s.forward.x, s.forward.z));
         if let Some(at) = did.player_at {
@@ -313,6 +343,7 @@ impl WorldScene for crate::App {
         if let Some([x, y]) = did.player_facing {
             p.controller.player.base.forward_direction = Vector2::new(x, y);
         }
+        p.vehicle_hits(&did.hits);
         for (at, radius, volume) in did.sounds {
             p.vehicle_noise(at, radius, volume);
         }

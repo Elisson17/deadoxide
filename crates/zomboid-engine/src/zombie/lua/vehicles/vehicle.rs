@@ -207,6 +207,10 @@ pub struct VehicleObject {
     pub abandon_reattach_seconds: Cell<f32>,
     /// `impulsesFromHitObjects`: the impulse and where it hits, relative to the vehicle
     pub impulses: RefCell<Vec<[Vector3f; 2]>>,
+    /// `impulsesFromSquishedBodies`, one per wheel
+    pub squished: RefCell<[Option<[Vector3f; 2]>; 4]>,
+    /// `pedestrianContacts`
+    pub contacts: RefCell<super::pedestrians::Contacts>,
     /// `breakingObjectsList`
     pub breaking_list: RefCell<Vec<super::HitObject>>,
     pub scrape_sound_at: Cell<i64>,
@@ -345,6 +349,8 @@ impl VehicleObject {
             begin_attach_trailer_ms: Cell::new(0),
             abandon_reattach_seconds: Cell::new(0.0),
             impulses: RefCell::default(),
+            squished: RefCell::default(),
+            contacts: RefCell::default(),
             breaking_list: RefCell::default(),
             scrape_sound_at: Cell::new(i64::MIN / 2),
             world_sound_at: Cell::new(i64::MIN / 2),

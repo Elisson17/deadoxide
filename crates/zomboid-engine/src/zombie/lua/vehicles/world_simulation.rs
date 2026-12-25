@@ -197,7 +197,7 @@ impl WorldSimulation {
             let all = cx.world().vehicles.borrow().clone();
             for _ in 0..steps {
                 for v in &all {
-                    // applyAllImpulsesFromProneCharacters: nothing lies under a vehicle here
+                    v.apply_squished_impulses(cx);
                     v.apply_accumulated_impulses(cx);
                     v.check_surrounding_chunks(cx);
                 }

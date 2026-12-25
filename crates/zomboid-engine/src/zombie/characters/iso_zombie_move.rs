@@ -162,7 +162,7 @@ impl IsoZombie {
     }
 
     /// IsoMovingObject.slideAwayToCollisionPos(collNewPosX, collNewPosY, instant)
-    fn slide_away_to_collision_pos(
+    pub(crate) fn slide_away_to_collision_pos(
         &mut self,
         coll_new_pos_x: f32,
         coll_new_pos_y: f32,
@@ -225,7 +225,7 @@ impl IsoZombie {
 
     /// IsoGameCharacter.resolveCollisionWithNeighboringSquares(inRadius, newPos): whether the next position is past a
     /// wall of the square the zombie stands on, and where it is pushed to.
-    fn resolve_collision_with_neighboring_squares(
+    pub(crate) fn resolve_collision_with_neighboring_squares(
         &mut self,
         rd: &SpRead,
         in_radius: f32,

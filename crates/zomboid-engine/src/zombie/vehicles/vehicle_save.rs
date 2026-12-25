@@ -196,6 +196,12 @@ mod tests {
         fn create_item(&self, _: i16) -> Option<ItemTemplate> {
             None
         }
+        fn is_obsolete(&self, _: &str) -> bool {
+            false
+        }
+        fn media_data_from_index(&self, _: i16) -> Option<String> {
+            None
+        }
     }
 
     fn vehicle() -> BaseVehicle {

@@ -47,7 +47,7 @@ impl IsoZombie {
         &mut self,
         world: &mut ZombieWorld,
         rd: &SpRead,
-        weapon: &HitWeapon,
+        weapon: Option<&HitWeapon>,
     ) -> Result<(), String> {
         // setAttackedBy(killer), addOnDiedListener(null, true): the stand-in; nothing
         self.character.health = 0.0;
@@ -65,7 +65,7 @@ impl IsoZombie {
         &mut self,
         world: &mut ZombieWorld,
         rd: &SpRead,
-        weapon: &HitWeapon,
+        weapon: Option<&HitWeapon>,
         gory: bool,
     ) -> Result<(), String> {
         // IsoGameCharacter.onKilled is empty; `GameServer.server` is false; DoZombieInventory: the harness zombie
@@ -80,7 +80,7 @@ impl IsoZombie {
         &mut self,
         world: &mut ZombieWorld,
         rd: &SpRead,
-        weapon: &HitWeapon,
+        weapon: Option<&HitWeapon>,
         gory: bool,
     ) -> Result<(), String> {
         self.do_death_splatter_and_sounds(world, rd, weapon, gory)
@@ -92,11 +92,11 @@ impl IsoZombie {
         &mut self,
         world: &mut ZombieWorld,
         rd: &SpRead,
-        weapon: &HitWeapon,
+        weapon: Option<&HitWeapon>,
     ) -> Result<(), String> {
         // `isCloseKilled()` is false; `isKilledBySlicingWeapon()` reads `killer.getAttackingWeapon()` for the
         // `LONG_BLADE` category
-        let file = Some(if weapon.is_of_category("longblade") {
+        let file = Some(if weapon.is_some_and(|w| w.is_of_category("longblade")) {
             "HeadSlice"
         } else {
             "HeadSmash"
@@ -111,7 +111,7 @@ impl IsoZombie {
         &mut self,
         world: &mut ZombieWorld,
         rd: &SpRead,
-        weapon: &HitWeapon,
+        weapon: Option<&HitWeapon>,
         gory: bool,
     ) -> Result<(), String> {
         // onDeath_ShouldDoSplatterAndSounds: `!isReanimatedForGrappleOnly()`
@@ -124,7 +124,7 @@ impl IsoZombie {
         }
         let blood_level = rd.world.blood_level;
         // the giblets' height `dz` only places them
-        if blood_level > 1 && gory {
+        if let (Some(weapon), true) = (weapon, blood_level > 1 && gory) {
             let mut spn = weapon.splat_number;
             if spn < 1 {
                 spn = 1;
@@ -190,7 +190,7 @@ impl IsoZombie {
     }
 
     /// IsoGameCharacter.playBloodSplatterSound: `getEmitter().playSoundImpl("BloodSplatter", this)`.
-    fn play_blood_splatter_sound(
+    pub(crate) fn play_blood_splatter_sound(
         &mut self,
         world: &mut ZombieWorld,
         rd: &SpRead,

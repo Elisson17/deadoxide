@@ -14,6 +14,7 @@ pub mod keys;
 pub mod part;
 pub mod exposed_player;
 pub mod path;
+pub mod pedestrians;
 mod player;
 pub mod script_object;
 pub mod stats;
@@ -36,6 +37,7 @@ use crate::org::uncommons::maths::random::cellular_automaton_rng::CellularAutoma
 use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
 use crate::se::krka::kahlua::vm::object::Object;
 use crate::zombie::core::random::rand_abstract::RandAbstract;
+use crate::zombie::characters::iso_zombie_vehicle::VehicleHit;
 use crate::zombie::iso::iso_directions::IsoDirections;
 use crate::zombie::iso::vector2::Vector2;
 use crate::zombie::sandbox_options::Value;
@@ -375,6 +377,11 @@ pub struct VehicleWorld {
     pub deleted: RefCell<Vec<i32>>,
     /// IsoObject.HitByVehicle and IsoObject.Hit by a vehicle: the object and the damage, for the host
     pub object_hits: RefCell<Vec<(HitObject, f32)>>,
+    /// The scene's zombies and corpses, given by the host each frame
+    pub pedestrians: RefCell<Vec<pedestrians::Pedestrian>>,
+    pub corpses: RefCell<Vec<pedestrians::CorpseAt>>,
+    /// The zombies the vehicles touched, for the host
+    pub pedestrian_hits: RefCell<Vec<(usize, VehicleHit)>>,
     /// The next id of a towing constraint
     pub next_constraint: Cell<i32>,
     /// `BaseVehicle.wheelParams`, a static

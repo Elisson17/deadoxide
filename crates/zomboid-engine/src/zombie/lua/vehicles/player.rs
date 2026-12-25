@@ -8,6 +8,7 @@ use super::Cx;
 use crate::se::krka::kahlua::vm::object::Object;
 use crate::zombie::characters::character_input::TimedInputHandler;
 use crate::zombie::core::math::pz_math;
+use crate::zombie::lua::exercise::calendar_millis;
 use crate::zombie::lua::exposed_doors::as_player;
 use crate::zombie::lua::exposed_game_time::with_game_time;
 use crate::zombie::lua::exposer::Fail;
@@ -58,6 +59,12 @@ impl PlayerVehicleUse {
                 v.update_controller(cx)?;
             }
             return Ok(());
+        }
+        // zombie.characters.IsoPlayer.updateMechanicsItems: a part worked on more than a day ago gives experience again
+        {
+            let now = calendar_millis(cx.s);
+            let mut p = as_player(chr)?.player.borrow_mut();
+            p.mechanics_item.retain(|_, milli| now <= *milli + 86_400_000);
         }
         self.enter_exit_vehicle(cx, chr)?;
         self.check_action_group(cx, chr)?;

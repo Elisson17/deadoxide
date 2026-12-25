@@ -15,6 +15,7 @@ use crate::se::krka::kahlua::vm::object::{Object, Throwable};
 use crate::zombie::core::math::pz_math;
 use crate::zombie::iso::vector2::Vector2;
 use crate::zombie::lua::exposed_client::Vector3fObject;
+use crate::zombie::lua::exposed_doors::player_arg;
 use crate::zombie::lua::exposed_item_container::MapContainerObject;
 use crate::zombie::lua::exposed_methods::{
     arg_count_error, bool_arg, float_arg, int_arg, npe, ret, ret_bool, ret_float, ret_int, ret_opt,

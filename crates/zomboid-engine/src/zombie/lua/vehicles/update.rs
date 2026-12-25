@@ -1,6 +1,6 @@
 //! zombie.vehicles.BaseVehicle.update and what it reaches: position from the physics, crashes, the objects a vehicle
 //! drives through, impulses. NOT PORTED: the animals, the heavy items a trailer drops, the crops, the lightbar's
-//! light sources, `surroundVehicle`, the ambience sounds, zombies and corpses under the wheels.
+//! light sources, `surroundVehicle`, the ambience sounds.
 use std::rc::Rc;
 
 use super::engine::EngineState;
@@ -11,26 +11,26 @@ use crate::zombie::core::math::pz_math;
 use crate::zombie::iso::vector2::Vector2;
 use crate::zombie::lua::exposer::Fail;
 
-fn dot(a: Vector3f, b: Vector3f) -> f32 {
+pub(super) fn dot(a: Vector3f, b: Vector3f) -> f32 {
     a.x * b.x + a.y * b.y + a.z * b.z
 }
-fn length(a: Vector3f) -> f32 {
+pub(super) fn length(a: Vector3f) -> f32 {
     f64::from(dot(a, a)).sqrt() as f32
 }
-fn scaled(a: Vector3f, by: f32) -> Vector3f {
+pub(super) fn scaled(a: Vector3f, by: f32) -> Vector3f {
     Vector3f::new(a.x * by, a.y * by, a.z * by)
 }
-fn plus(a: Vector3f, b: Vector3f) -> Vector3f {
+pub(super) fn plus(a: Vector3f, b: Vector3f) -> Vector3f {
     Vector3f::new(a.x + b.x, a.y + b.y, a.z + b.z)
 }
-fn cross(a: Vector3f, b: Vector3f) -> Vector3f {
+pub(super) fn cross(a: Vector3f, b: Vector3f) -> Vector3f {
     Vector3f::new(
         a.y * b.z - a.z * b.y,
         a.z * b.x - a.x * b.z,
         a.x * b.y - a.y * b.x,
     )
 }
-fn normalized(a: Vector3f) -> Vector3f {
+pub(super) fn normalized(a: Vector3f) -> Vector3f {
     scaled(a, 1.0 / length(a))
 }
 
@@ -327,13 +327,21 @@ impl VehicleObject {
             return None;
         }
         let script = self.script()?;
-        let (ext, com) = (script.extents, script.center_of_mass_offset);
+        let ext = script.extents;
         let self_radius = (ext.x / 2.0).max(ext.z / 2.0) + r + 1.0;
         let (x, y, _) = self.xyz();
         let (dx, dy) = (at[0] - x, at[1] - y);
         if dx * dx + dy * dy > self_radius * self_radius {
             return None;
         }
+        self.circle_against_box(cx, at, r)
+    }
+    /// The shared end of testCollisionWithObject and testCollisionWithCharacter: where a circle that touches the
+    /// vehicle's box is pushed to
+    pub(super) fn circle_against_box(&self, cx: &Cx, at: [f32; 2], r: f32) -> Option<Vector2> {
+        let script = self.script()?;
+        let (ext, com) = (script.extents, script.center_of_mass_offset);
+        let (x, y, _) = self.xyz();
         let c = self.get_local_pos(cx, at[0], at[1]);
         let (x_min, x_max) = (com.x - ext.x / 2.0, com.x + ext.x / 2.0);
         let (y_min, y_max) = (com.z - ext.z / 2.0, com.z + ext.z / 2.0);
@@ -392,11 +400,15 @@ impl VehicleObject {
         out
     }
 
-    /// zombie.vehicles.BaseVehicle.breakingObjects: the objects (zombies and corpses are NOT PORTED)
-    fn breaking_objects(&self, cx: &mut Cx) {
+    /// zombie.vehicles.BaseVehicle.shouldCollideWithObjects
+    pub(super) fn should_collide_with_objects(&self) -> bool {
         let by = self.towed_by.borrow().upgrade();
-        // shouldCollideWithObjects
-        if !by.map_or_else(|| self.is_engine_running(), |b| b.is_engine_running()) {
+        by.map_or_else(|| self.is_engine_running(), |b| b.is_engine_running())
+    }
+
+    /// zombie.vehicles.BaseVehicle.breakingObjects: the objects (the zombies and corpses: `breaking_characters`)
+    fn breaking_objects(&self, cx: &mut Cx) {
+        if !self.should_collide_with_objects() {
             return;
         }
         let list = &self.breaking_list;
@@ -515,15 +527,22 @@ impl VehicleObject {
     }
 }
 
-/// zombie.iso.IsoCell.update as far as the vehicles go: each vehicle's update, then the new ones join the cell.
-pub fn update_vehicles(cx: &mut Cx) {
+/// zombie.iso.IsoCell.update as far as the vehicles go: each vehicle's update, then the zombies they meet.
+/// `seconds`: GameTime.getPhysicsSecondsSinceLastUpdate.
+pub fn update_vehicles(cx: &mut Cx, seconds: f32) {
     let added = std::mem::take(&mut *cx.world().add_vehicles.borrow_mut());
     cx.world().vehicles.borrow_mut().extend(added);
     let all: Vec<Rc<VehicleObject>> = cx.world().vehicles.borrow().clone();
+    let mut tested = Vec::new();
     for v in all {
+        *v.squished.borrow_mut() = Default::default();
         if let Err(e) = v.update(cx) {
             let line = format!("BaseVehicle.update {}: {e:?}", v.vehicle_id.get());
             cx.world().log.borrow_mut().push(line);
         }
+        if !v.removed_from_world.get() {
+            v.breaking_characters(cx, &mut tested);
+        }
     }
+    super::pedestrians::hit_pedestrians(cx, &tested, seconds);
 }

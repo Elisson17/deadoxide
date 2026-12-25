@@ -8,6 +8,7 @@ use std::thread::JoinHandle;
 
 use super::car_controller::DrivingKeys;
 use super::draw::{draw_all, VehicleDraw};
+use super::pedestrians::{CorpseAt, Pedestrian};
 use super::player::PlayerVehicleUse;
 use super::stats::LootRequest;
 use super::store::{put_in_vehicle, VehicleStore};
@@ -56,6 +57,9 @@ pub struct VehicleFrame {
     pub interact: bool,
     /// The seconds of the clips Bob_SatChairIn and Bob_SatChairOut
     pub seat_clips: [f32; 2],
+    /// The zombies and the corpses near the player
+    pub pedestrians: Vec<Pedestrian>,
+    pub corpses: Vec<CorpseAt>,
     /// The game is paused: nothing moves
     pub paused: bool,
     pub now_ms: i64,
@@ -145,6 +149,8 @@ impl VehicleHost {
         };
         cx.world().now_ms.set(f.now_ms);
         cx.world().keys.set(f.keys);
+        *cx.world().pedestrians.borrow_mut() = f.pedestrians;
+        *cx.world().corpses.borrow_mut() = f.corpses;
         self.player.frame_step(f.now_ms, f.interact);
         if !self.ready {
             self.ready = true;
@@ -215,7 +221,7 @@ impl VehicleHost {
                 log(cx, format!("IsoPlayer.updateInternal2: {e:?}"));
             }
         }
-        super::update::update_vehicles(cx);
+        super::update::update_vehicles(cx, seconds);
     }
 
     /// The vehicles for the renderer.
