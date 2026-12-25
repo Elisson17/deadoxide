@@ -13,6 +13,7 @@ pub mod geometry;
 pub mod host;
 pub mod keys;
 pub mod lights;
+pub mod fences_bent;
 pub mod object_hits;
 pub mod part;
 pub mod path;
@@ -402,6 +403,10 @@ pub struct VehicleWorld {
     pub corpses: RefCell<Vec<pedestrians::CorpseAt>>,
     /// The zombies the vehicles touched, for the host
     pub pedestrian_hits: RefCell<Vec<(usize, VehicleHit)>>,
+    /// The zombies a collapsing fence throws down (BentFences.collapse), for the host
+    pub fence_falls: RefCell<Vec<(usize, fences_bent::FenceFall)>>,
+    /// IsoPlayer.triggerMusicIntensityEvent ids of the local player
+    pub music: RefCell<Vec<&'static str>>,
     /// The next id of a towing constraint
     pub next_constraint: Cell<i32>,
     /// `BaseVehicle.wheelParams`, a static

@@ -4747,25 +4747,36 @@ the loot window; `CarController`, `EngineRPM`, tyres, brakes, battery, fuel, lig
 the mechanics window's Lua; `BaseVehicle.save` and the rows of `vehicles.db`. A vehicle collides with walls and vehicles (the library), objects, trees
 and fences (`object_hits.rs`), zombies and corpses (`pedestrians.rs`, `iso_zombie_vehicle.rs`); characters and zombies on foot go around it.
 
-None of it has been compared with the played game, and no test or client has run with it (everything compiles, tests included). Differences written on purpose:
+None of it has been compared with the played game. Of its tests only `vehicle_drive` has run (2026-12-25, passes: the parked police car had stood in the
+driven car's way; 3 s of throttle give the 35 to 39 km/h that `CarController`'s forces predict, the original's own speed is UNKNOWN until
+`tests/vehicle_drive_script.lua` runs in its window); no client has run with it. Differences written on purpose:
 
-- A zombie hit by a vehicle falls with an animation, not as a ragdoll. A zombie's hit is applied in its next update.
-- Fences that bend (`BentFences`, the chain-link ones) stay standing; only those of `BrokenFences` break.
-- The car key is never on a zombie, so a crashed car's key can only lie on the ground; the shop test of a square is `SuburbsDistributions[room].isShop`.
-- The raised road ramps (90 shapes of `models_isoobject_physicsShape.txt`, `Bullet.initPhysicsMeshes`) have no shape in the physics.
+- A zombie hit by a vehicle falls with an animation, not as a ragdoll. A zombie's hit is applied in its next update. The library has the ragdoll calls;
+  what is missing is the Java side (`RagdollController`, `RagdollSettingsManager`, `RagdollStateData`, `RagdollBuilder`, the bone transforms of
+  `AnimationPlayer`) and the bridge's commands.
+- Chain-link fences bend and collapse (`BentFences`, `lua/vehicles/fences_bent.rs`, 2026-12-25). Not ported: a player on foot under a collapsing
+  fence, `MapCollisionData.squareChanged`, `IsoRegions.squareChanged`. `vehicle_drive` bends a fence six squares long through
+  `BentFences:bendFence` and finds the sprites of `BentFences.lua`; no fence has been hit by a car in a run.
+- The car key is never on a zombie, so a crashed car's key can only lie on the ground (the squares' zombies, their outfit and
+  `addItemToSpawnAtDeath` are the world scene's). The shop test of a square is `SuburbsDistributions[room].isShop`, which is what
+  `IsoRoom.isShop` reads through `ItemPickerJava.rooms`. `Callout` is answered (`lua/exposed_window_methods.rs`); not tried inside a car.
+- The raised road ramps and the vehicles' meshes have their shapes in the physics (`core/physics/physics_meshes.rs`, `Bullet.initPhysicsMeshes`):
+  oracle `physicsmeshes`, OK, 180 lines identical (Windows). No car has driven up one in a run.
 - The way around a vehicle is a search over squares, not `PolygonalMap2`'s visibility graph. Zombies run `CollideWithObstacles` only near a vehicle.
 - Sounds (`sounds.rs`): the vehicle's own emitter, the loops of `VehicleSounds` and the hits on characters and bodies. The road material never tells of
-  snow or puddles. The dashboard radio is silent, and so are the music's intensity events.
+  snow or puddles. The dashboard radio is silent. The music gets `VehicleHitObject`, `VehicleCrash`, `VehicleHitCharacter`, `VehicleHorn` and
+  `AlarmNearby`; not `VehicleFailsToStartWithZombiesTargeting` and `VehicleStartsWithZombiesTargeting` (not heard: nothing of it ran in a window).
 - Headlights and the lightbar light the world as well as the vehicle's model since 2026-12-25; nothing of it has run (next section).
-- A fuel pump that is empty takes the draws of its "out of gas" sign, but the sign is not put on the ground; a pump fed by a generator is not told.
-- `VirtualVehicleManager`, animals in trailers, sky reflections and part animations are not ported; a car does not trample crops
-  (`checkForIntersectingCrops`) and trees do not shudder.
+- An empty fuel pump may get its "out of gas" sign, and a pump powered by a generator fills; neither has run.
+- `VirtualVehicleManager`, animals in trailers, sky reflections and part animations are not ported, and trees do not shudder.
+- A car destroys the crops under it (`checkForIntersectingCrops`, `destroyThisObject`):
+  `vehicle_drive` sees `SFarmingSystem.destroyPlant` asked for. `IsoGridSquare.getModData` is not ported on this branch, so
+  `SFarmingSystem:plow` itself fails: no real furrow was trampled.
 - A save of version 249 (42.21) is read but its `vehicles.db` is not written.
 
 NOT RUN, everything below (`vehicle_resave` needs a save of 42.23 in `profile/Saves253/<mode>/<save>`; the zombie changes ask for `zombieai` again):
 
 ```sh
-cargo test --release -p zomboid-engine --test vehicle_drive    # spawn, enter, start, drive, brake with the real library
 cargo test --release -p zomboid-engine --test vehicle_resave
 cargo test --release -p zomboid-engine --lib vehicle_save
 cargo test --release -p zomboid-engine --lib fixing

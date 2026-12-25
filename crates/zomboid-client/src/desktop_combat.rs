@@ -4,6 +4,7 @@
 use super::DesktopPlayer;
 use std::{collections::HashMap, path::Path, rc::Rc};
 use zomboid_engine::zombie::characters::iso_zombie_thump::LiveThumpBatch;
+use zomboid_engine::zombie::lua::vehicles::fences_bent::FenceFall;
 use zomboid_engine::{
     java::Random,
     zombie::{
@@ -646,6 +647,14 @@ impl DesktopPlayer {
         for (id, hit) in hits {
             if let Some(Some(a)) = self.combat.actors.get_mut(*id) {
                 a.sp.vehicle_hit = Some(*hit);
+            }
+        }
+    }
+
+    pub(crate) fn fence_falls(&mut self, falls: &[(usize, FenceFall)]) {
+        for (id, fall) in falls {
+            if let Some(Some(a)) = self.combat.actors.get_mut(*id) {
+                a.fall_from_fence(fall.fence, fall.trip);
             }
         }
     }

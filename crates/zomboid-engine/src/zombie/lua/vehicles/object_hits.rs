@@ -1,12 +1,12 @@
 //! What a vehicle does to the objects it hits: zombie.iso.IsoObject.Hit and HitByVehicle, zombie.iso.objects.IsoTree's
-//! own, and zombie.iso.BrokenFences.destroyFence.
+//! own, and zombie.iso.BrokenFences.destroyFence. The fences that bend are in `fences_bent.rs`.
 //!
 //! The session's squares change, and the world scene follows through its requests (`building.rs`).
-//! NOT PORTED: fences that bend (BentFences: they stay as they are), the stump of a jumbo tree, the tile type a damaged
-//! sprite takes, `triggerMusicIntensityEvent`.
+//! NOT PORTED: the stump of a jumbo tree, the tile type a damaged sprite takes, `triggerMusicIntensityEvent`.
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use super::fences_bent;
 use super::sounds::play_world_sound;
 use super::{Cx, HitObject};
 use crate::se::krka::kahlua::vm::object::{Object, Userdata};
@@ -33,12 +33,16 @@ pub struct ObjectHit {
     pub from: [f32; 2],
     /// getCurrentSpeedKmHour of the vehicle
     pub speed: f32,
+    /// IsoObject.Collision (driving into it) rather than IsoObject.Hit (damageObjects)
+    pub collision: bool,
+    /// getDriverRegardlessOfTow is the player
+    pub driver: bool,
 }
 
-type Held = Rc<dyn Userdata>;
+pub(super) type Held = Rc<dyn Userdata>;
 
 /// The square's objects, in their order
-fn objects_of(cx: &Cx, (x, y, z): At) -> Result<Vec<Held>, Fail> {
+pub(super) fn objects_of(cx: &Cx, (x, y, z): At) -> Result<Vec<Held>, Fail> {
     let list = square_object(&cx.s.state, x, y, z).objects(cx.s)?;
     let list = list.0.borrow();
     let held = list.iter().filter_map(|o| match o {
@@ -49,25 +53,29 @@ fn objects_of(cx: &Cx, (x, y, z): At) -> Result<Vec<Held>, Fail> {
 }
 
 /// What the hits read of the object's sprite
-struct Look {
-    sprite: String,
-    north: bool,
-    west: bool,
+pub(super) struct Look {
+    pub(super) sprite: String,
+    pub(super) north: bool,
+    pub(super) west: bool,
     thumpable: bool,
     tree: Option<(i32, i32)>,
-    properties: HashMap<&'static str, String>,
+    pub(super) properties: HashMap<&'static str, String>,
+    /// IsoFlagType.attachedN, W, S or E: a sign on a fence
+    pub(super) attached: bool,
 }
 
-const READ: [&str; 6] = [
+const READ: [&str; 8] = [
     "DamagedSprite",
     "ThumpSound",
     "HitByCar",
     "Material",
     "Material2",
     "Material3",
+    "CornerNorthWall",
+    "CornerWestWall",
 ];
 
-fn look(cx: &Cx, o: &MapObjectObject) -> Result<Look, Fail> {
+pub(super) fn look(cx: &Cx, o: &MapObjectObject) -> Result<Look, Fail> {
     on(cx.s, o, |_, obj, _, t| {
         let mut l = Look {
             sprite: String::new(),
@@ -79,11 +87,15 @@ fn look(cx: &Cx, o: &MapObjectObject) -> Result<Look, Fail> {
                 _ => None,
             },
             properties: HashMap::new(),
+            attached: false,
         };
         if let Some(s) = obj.sprite.map(|r| t.sprites.sprite(r)) {
             l.sprite = s.name.clone().unwrap_or_default();
             l.north = s.properties.has(F::collideN);
             l.west = s.properties.has(F::collideW);
+            l.attached = [F::attachedN, F::attachedW, F::attachedS, F::attachedE]
+                .iter()
+                .any(|f| s.properties.has(*f));
             for name in READ {
                 if let Some(v) = s.properties.get(&t.alias, name) {
                     l.properties.insert(name, v.to_owned());
@@ -146,6 +158,10 @@ fn hit(cx: &mut Cx, h: &ObjectHit) -> Result<(), Fail> {
         .borrow_mut()
         .insert(key.clone(), damage);
     sound(cx, "VehicleHitObject");
+    // IsoObject.HitByVehicle: triggerMusicIntensityEvent
+    if h.driver {
+        cx.world().music.borrow_mut().push("VehicleHitObject");
+    }
     cx.world().add_world_sound([at.0, at.1, at.2], 20, 20);
     let mut sprite = l.sprite.clone();
     let hit_by_car = l.properties.contains_key("HitByCar");
@@ -167,44 +183,56 @@ fn hit(cx: &mut Cx, h: &ObjectHit) -> Result<(), Fail> {
         all.insert((at, sprite.clone()), damage);
     }
     let breakable = is_breakable(cx, &sprite);
-    if damage <= 40 && hit_by_car && !breakable && !bends(cx, &sprite) {
+    // HitByVehicle's removal
+    if damage <= 40 && hit_by_car && !breakable && !fences_bent::is_bendable(cx, &u)? {
         cx.world().object_damage.borrow_mut().remove(&(at, sprite));
         return transmit_remove(cx.s, cx.t, &held(&u)?);
     }
-    if damage <= 0 && breakable && !bends(cx, &sprite) {
-        let [vx, vy] = h.from;
-        let l = look(cx, map_object(&u)?)?;
-        let dir = if l.north {
-            if vy >= at.1 as f32 {
-                D::N
-            } else {
-                D::S
-            }
-        } else if vx >= at.0 as f32 {
-            D::W
+    if damage > 0 {
+        return Ok(());
+    }
+    // the end of Collision (breakable only) or of Hit (breakable or unbent)
+    let (bends, destroys) = if h.collision {
+        let bendable = breakable && fences_bent::is_bendable(cx, &u)?;
+        (bendable, breakable)
+    } else {
+        let unbent = fences_bent::is_unbent(cx, &u)?;
+        (unbent, breakable || unbent)
+    };
+    if !bends && !destroys {
+        return Ok(());
+    }
+    let [vx, vy] = h.from;
+    let l = look(cx, map_object(&u)?)?;
+    let dir = if l.north {
+        if vy >= at.1 as f32 {
+            D::N
         } else {
-            D::E
-        };
+            D::S
+        }
+    } else if vx >= at.0 as f32 {
+        D::W
+    } else {
+        D::E
+    };
+    if !bends {
         cx.world().object_damage.borrow_mut().remove(&(at, sprite));
         return destroy_fence(cx, &u, dir);
     }
-    Ok(())
+    if fences_bent::bend_stage(cx, &u)? == 0 {
+        cx.world()
+            .object_damage
+            .borrow_mut()
+            .insert((at, sprite), 50);
+        fences_bent::bend(cx, &u, dir)
+    } else {
+        fences_bent::smash(cx, &u, dir, -1)
+    }
 }
 
 /// The square's own object as the removal wants it
-fn held(u: &Held) -> Result<Rc<MapObjectObject>, Fail> {
+pub(super) fn held(u: &Held) -> Result<Rc<MapObjectObject>, Fail> {
     map_object(u)?.weak().upgrade().ok_or_else(super::npe)
-}
-
-/// zombie.iso.BentFences.isBendableFence: only by the sprite, as no fence bends here
-fn bends(cx: &Cx, sprite: &str) -> bool {
-    let Object::Userdata(u) = the(cx.s, "zombie.iso.BentFences") else {
-        return false;
-    };
-    let f = u
-        .as_any()
-        .downcast_ref::<crate::zombie::lua::exposed_world::BentFencesObject>();
-    f.is_some_and(|f| f.0.borrow().fence_map.contains_key(sprite))
 }
 
 fn with_fences<R>(
@@ -220,12 +248,12 @@ fn with_fences<R>(
 }
 
 /// zombie.iso.BrokenFences.isBreakableObject
-fn is_breakable(cx: &Cx, sprite: &str) -> bool {
+pub(super) fn is_breakable(cx: &Cx, sprite: &str) -> bool {
     with_fences(cx, |b| b.is_breakable_sprite(sprite)).unwrap_or(false)
 }
 
 /// PZArrayUtil.pickRandom(List): a draw only for a list with something in it
-fn pick(cx: &mut Cx, all: Option<Vec<String>>) -> Result<Option<String>, Fail> {
+pub(super) fn pick(cx: &mut Cx, all: Option<Vec<String>>) -> Result<Option<String>, Fail> {
     let Some(all) = all.filter(|a| !a.is_empty()) else {
         return Ok(None);
     };
@@ -233,7 +261,7 @@ fn pick(cx: &mut Cx, all: Option<Vec<String>>) -> Result<Option<String>, Fail> {
     Ok(all.get(i as usize).cloned())
 }
 
-fn recalc(cx: &Cx, at: At) -> Result<(), Fail> {
+pub(super) fn recalc(cx: &Cx, at: At) -> Result<(), Fail> {
     let grid =
         cx.s.state
             .world_grid
@@ -258,7 +286,7 @@ fn step((x, y, z): At, d: D) -> At {
 }
 
 /// zombie.iso.BrokenFences.destroyFence
-fn destroy_fence(cx: &mut Cx, u: &Held, dir: D) -> Result<(), Fail> {
+pub(super) fn destroy_fence(cx: &mut Cx, u: &Held, dir: D) -> Result<(), Fail> {
     let mut u = u.clone();
     let l = look(cx, map_object(&u)?)?;
     if !is_breakable(cx, &l.sprite) {
@@ -301,7 +329,7 @@ fn destroy_fence(cx: &mut Cx, u: &Held, dir: D) -> Result<(), Fail> {
 }
 
 /// `IsoObject.getNew(square, sprite, null, false)` put on its square; -1: last
-fn put_object(cx: &mut Cx, at: At, sprite: &str, index: i32) -> Result<Held, Fail> {
+pub(super) fn put_object(cx: &mut Cx, at: At, sprite: &str, index: i32) -> Result<Held, Fail> {
     let q = square_object(&cx.s.state, at.0, at.1, at.2);
     let square: Held = q.clone();
     let o: Held = new_object(
@@ -318,7 +346,7 @@ fn put_object(cx: &mut Cx, at: At, sprite: &str, index: i32) -> Result<Held, Fai
 }
 
 /// zombie.iso.BrokenFences.updateSprite
-fn update_sprite(cx: &mut Cx, u: &Held, left: bool, right: bool) -> Result<(), Fail> {
+pub(super) fn update_sprite(cx: &mut Cx, u: &Held, left: bool, right: bool) -> Result<(), Fail> {
     let o = map_object(u)?;
     let now = look(cx, o)?.sprite;
     let choices = with_fences(cx, |b| {
@@ -422,7 +450,7 @@ fn drop_near(cx: &mut Cx, at: At, item: &str) -> Result<(), Fail> {
 }
 
 /// zombie.iso.BrokenFences.addItems
-fn add_items(cx: &mut Cx, l: &Look, at: At) -> Result<(), Fail> {
+pub(super) fn add_items(cx: &mut Cx, l: &Look, at: At) -> Result<(), Fail> {
     let made_of = |what: &str| {
         let all = ["Material", "Material2", "Material3"];
         all.iter()

@@ -109,6 +109,26 @@ pub struct WorldGrid {
     pub power_grid_exists: bool,
 }
 
+impl crate::zombie::iso::iso_grid_square::GetSquare for WorldGrid {
+    /// IsoCell.getGridSquare
+    fn get_grid_square(
+        &self,
+        x: i32,
+        y: i32,
+        z: i32,
+    ) -> Option<&crate::zombie::iso::iso_grid_square::IsoGridSquare> {
+        let map = &self.cell.as_ref()?.chunk_map[0];
+        let (min_x, min_y) = map.world_min_tiles(&self.chunks);
+        let (sx, sy) = (x - min_x, y - min_y);
+        if sx < 0 || sy < 0 {
+            return None;
+        }
+        let c = map.get_chunk(&self.chunks, sx / 8, sy / 8).ok()??;
+        let c = self.chunks.chunks.get(c).filter(|c| c.loaded)?;
+        c.get_grid_square(x.rem_euclid(8), y.rem_euclid(8), z)
+    }
+}
+
 /// A zombie.iso.areas.IsoRoom: its definition's name and `building.def.keyId`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SessionRoom {

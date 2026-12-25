@@ -18,6 +18,7 @@ use zomboid_engine::zombie::iso::vector2::Vector2;
 use zomboid_engine::zombie::lua::client_boot::MenuSession;
 use zomboid_engine::zombie::lua::vehicles::car_controller::DrivingKeys;
 use zomboid_engine::zombie::lua::vehicles::draw::VehicleDraw;
+use zomboid_engine::zombie::lua::vehicles::fences_bent::FenceFall;
 use zomboid_engine::zombie::lua::vehicles::host::{ChunkShape, VehicleFrame, VehicleHost};
 use zomboid_engine::zombie::lua::vehicles::pedestrians::CorpseAt;
 use zomboid_engine::zombie::lua::vehicles::stats::LootRequest;
@@ -54,6 +55,10 @@ pub struct SeenChunks {
     revisions: HashMap<(i32, i32), u64>,
     /// The chunks whose new vehicles were handed over: a parked chunk comes back with the same list
     spawned: HashSet<(i32, i32)>,
+    /// Bullet.physicsShapeNameToIndex, once the library has its meshes
+    meshes: HashMap<String, i32>,
+    /// The levels' commands were made without them: make them all again
+    remesh: bool,
 }
 
 /// The vehicle the player sits in.
@@ -81,6 +86,10 @@ pub struct VehicleNews {
     pub player_facing: Option<[f32; 2]>,
     /// The zombies the vehicles touched
     pub hits: Vec<(usize, VehicleHit)>,
+    /// The zombies a collapsing fence throws down
+    pub falls: Vec<(usize, FenceFall)>,
+    /// IsoPlayer.triggerMusicIntensityEvent ids
+    pub music: Vec<&'static str>,
     /// WorldSoundManager.addSound: place, radius, volume
     pub sounds: Vec<([i32; 3], i32, i32)>,
     /// The vehicles as the frame draws them
@@ -236,6 +245,8 @@ impl DesktopVehicles {
             player_at: world.player_moved.take(),
             player_facing: world.player_facing.take(),
             hits: world.pedestrian_hits.take(),
+            falls: world.fence_falls.take(),
+            music: world.music.take(),
             sounds: world
                 .world_sounds
                 .take()
@@ -261,6 +272,12 @@ impl DesktopVehicles {
                 containers: request.containers(),
             });
             self.waiting.push((request, answer));
+        }
+        if self.seen.meshes.is_empty() {
+            if let Some(names) = self.host.as_ref().and_then(|h| h.mesh_names.as_ref()) {
+                self.seen.meshes = names.clone();
+                self.seen.remesh = true;
+            }
         }
         w.give_back(state, self.host.is_some().then_some(news));
     }
@@ -334,8 +351,7 @@ impl WorldScene for crate::App {
         for c in &f.unloaded {
             seen.revisions.remove(c);
         }
-        // the shapes of the levels: no meshes are known to the library yet
-        let meshes = HashMap::new();
+        let remesh = std::mem::take(&mut seen.remesh);
         for c in &mut st.chunks {
             let at = (c.wx, c.wy);
             if !c.vehicles.is_empty() {
@@ -349,7 +365,7 @@ impl WorldScene for crate::App {
             if before.is_none() {
                 f.loaded.push(at);
             }
-            if before == Some(revision) {
+            if before == Some(revision) && !remesh {
                 continue;
             }
             let levels = (c.get_min_level(), c.get_max_level());
@@ -359,7 +375,7 @@ impl WorldScene for crate::App {
                     chunk: at,
                     levels,
                     level,
-                    command: update_physics_for_level(c, level, sprites, alias, &meshes),
+                    command: update_physics_for_level(c, level, sprites, alias, &seen.meshes),
                 });
             }
         }
@@ -404,6 +420,10 @@ impl WorldScene for crate::App {
             p.controller.player.base.forward_direction = Vector2::new(x, y);
         }
         p.vehicle_hits(&did.hits);
+        p.fence_falls(&did.falls);
+        did.music
+            .into_iter()
+            .for_each(crate::desktop_player::ambience::music_event);
         for (at, radius, volume) in did.sounds {
             p.vehicle_noise(at, radius, volume);
         }

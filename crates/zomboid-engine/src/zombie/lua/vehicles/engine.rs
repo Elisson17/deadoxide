@@ -433,6 +433,10 @@ impl VehicleObject {
     /// zombie.vehicles.VehicleAlarm.onAlarmStart
     pub fn on_alarm_start(&self, cx: &Cx) {
         self.alarm_sound_on.set(true);
+        // BaseVehicle.onVehicleAlarmEvent(ACTIVATED)
+        if self.script().is_some_and(|s| s.sound.alarm_enable) && self.get_driver().is_some() {
+            cx.world().music.borrow_mut().push("VehicleHorn");
+        }
         if self.has_alarm() {
             let (x, y, z) = self.square_at();
             cx.world().add_world_sound([x, y, z], 150, 150);
@@ -481,6 +485,7 @@ impl VehicleObject {
             self.alarm_start_time.set(0.0);
             return Ok(());
         }
+        self.check_music_alarm_nearby(cx);
         let looping = self.is_chosen_sound_looping(cx)?;
         if looping && !self.alarm_sound_on.get() {
             self.on_alarm_start(cx);
@@ -510,6 +515,26 @@ impl VehicleObject {
             cx.world().add_world_sound([x, y, z], 150, 150);
         }
         Ok(())
+    }
+    /// zombie.vehicles.BaseVehicle.checkMusicIntensityEvent_AlarmNearby: every update while the alarm is active
+    fn check_music_alarm_nearby(&self, cx: &Cx) {
+        let (x, y, _) = self.xyz();
+        let near = crate::zombie::lua::object_picker::with_player(cx.s, |p| {
+            if crate::zombie::lua::exposed_player::has_trait(p, &["deaf"])
+                || crate::zombie::lua::ingame_time::is_dead(p)
+            {
+                return false;
+            }
+            let Ok(player) = p.player.try_borrow() else {
+                return false;
+            };
+            let at = &player.character.moving;
+            let (dx, dy) = (at.x - x, at.y - y);
+            dx * dx + dy * dy <= 2500.0
+        });
+        if matches!(near, Ok(true)) {
+            cx.world().music.borrow_mut().push("AlarmNearby");
+        }
     }
     fn set_alarm_lights(&self, cx: &Cx, on: bool) {
         self.alarm_lights_on.set(on);
@@ -549,6 +574,9 @@ impl VehicleObject {
         if self.script().is_some_and(|s| s.sound.horn_enable) {
             let (x, y, z) = self.square_at();
             cx.world().add_world_sound([x, y, z], 150, 150);
+            if self.get_driver().is_some() {
+                cx.world().music.borrow_mut().push("VehicleHorn");
+            }
         }
     }
     pub fn set_lightbar_siren_mode(&self, mode: i32) {

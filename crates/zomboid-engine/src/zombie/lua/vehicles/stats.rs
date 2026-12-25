@@ -312,7 +312,7 @@ impl VehicleObject {
 
     // ---- crashes ----
 
-    /// zombie.vehicles.BaseVehicle.crash. NOT PORTED: the statistics, the animals and the music.
+    /// zombie.vehicles.BaseVehicle.crash. NOT PORTED: the statistics and the animals.
     pub fn crash(&self, cx: &mut Cx, delta: f32, front: bool) -> Result<(), Fail> {
         let modifier = match cx.sandbox_int("CarDamageOnImpact")? {
             1 => 1.9f32,
@@ -339,6 +339,9 @@ impl VehicleObject {
         let towed = self.towing.borrow().upgrade();
         if let Some(towed) = towed {
             towed.crash(cx, delta, front)?;
+        }
+        if self.get_driver_regardless_of_tow().is_some() {
+            cx.world().music.borrow_mut().push("VehicleCrash");
         }
         Ok(())
     }

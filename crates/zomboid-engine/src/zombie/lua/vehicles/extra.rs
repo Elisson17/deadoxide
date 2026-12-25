@@ -8,6 +8,8 @@ use crate::java_formatter::FormatArg;
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, Userdata};
 use crate::zombie::inventory::item_picker_roll::script_int;
+use crate::zombie::iso::iso_directions::IsoDirections;
+use crate::zombie::iso::iso_grid_square::GetSquare;
 use crate::zombie::lua::exposed_character::{owner, part_object, BODY_DAMAGE, BODY_PART};
 use crate::zombie::lua::exposed_methods::{
     npe, ret, ret_opt, ret_str, string_arg_nn, this, want_args,
@@ -38,8 +40,8 @@ impl Userdata for PresetsObject {
     }
 }
 
-/// zombie.iso.IsoObject.getPipedFuelAmount of an object with a sprite. NOT PORTED: the "out of gas" sign beside an
-/// empty pump (its draws are taken); a generator's power (`haveElectricity`).
+/// zombie.iso.IsoObject.getPipedFuelAmount of an object with a sprite. An empty pump may get the "out of gas"
+/// sign beside it.
 pub fn piped_fuel_amount(cx: &mut Cx, o: &MapObjectObject) -> Result<i32, Fail> {
     let table = o.mod_data(cx.s)?;
     let key = Object::str(FUEL_AMOUNT);
@@ -53,7 +55,10 @@ pub fn piped_fuel_amount(cx: &mut Cx, o: &MapObjectObject) -> Result<i32, Fail> 
     if cx.sandbox_bool("FuelStationGasInfinite")? {
         return Ok(1000);
     }
-    if amount == -1.0 && grid_power(cx.s, o.at)? {
+    let generator = amount == -1.0
+        && crate::zombie::lua::generator::allow_exterior(cx.s)?
+        && crate::zombie::lua::object_power::have_electricity(cx.s, o.at)?;
+    if amount == -1.0 && (generator || grid_power(cx.s, o.at)?) {
         let mut min = cx.sandbox_double("FuelStationGasMin")? as f32;
         let max = cx.sandbox_double("FuelStationGasMax")? as f32;
         if min > max {
@@ -66,11 +71,64 @@ pub fn piped_fuel_amount(cx: &mut Cx, o: &MapObjectObject) -> Result<i32, Fail> 
             amount = 0.0;
         }
         if amount == 0.0 && cx.rand(|r| r.next_bool(2))? {
-            cx.rand(|r| r.next_bool(2))?;
+            put_out_of_gas_sign(cx, o)?;
         }
         KahluaTableImpl::rawset(&table, key, Object::Number(amount));
     }
     Ok(amount as i32)
+}
+
+/// The sign part of zombie.iso.IsoObject.getPipedFuelAmount: beside the pump, on the side it faces (or, by a draw,
+/// across from it for E and S)
+fn put_out_of_gas_sign(cx: &mut Cx, o: &MapObjectObject) -> Result<(), Fail> {
+    use IsoDirections as D;
+    let mut facing = match o.property(cx.s, "Facing")?.as_deref() {
+        Some("N") => D::N,
+        Some("S") => D::S,
+        Some("W") => D::W,
+        _ => D::E,
+    };
+    if cx.rand(|r| r.next_bool(2))? {
+        if facing == D::E {
+            facing = D::W;
+        }
+        if facing == D::S {
+            facing = D::N;
+        }
+    }
+    let (x, y, z) = o.at;
+    let at = (x + facing.dx(), y + facing.dy(), z);
+    let count = |cx: &Cx, (x, y, z): (i32, i32, i32)| {
+        let grid = cx.s.state.world_grid.borrow().clone()?;
+        let grid = grid.borrow();
+        grid.get_grid_square(x, y, z).map(|q| q.objects.len())
+    };
+    let zones = cx.zones(at.0, at.1);
+    let sides = match facing {
+        D::E | D::W => [(at.0, at.1 - 1, z), (at.0, at.1 + 1, z)],
+        _ => [(at.0 + 1, at.1, z), (at.0 - 1, at.1, z)],
+    };
+    let free = |q| count(cx, q).is_some_and(|n| n < 2);
+    let no_gas = zones.iter().any(|(t, _)| t == "NoGas");
+    if no_gas || !free(at) || !sides.into_iter().all(free) {
+        return Ok(());
+    }
+    // IsoGridSquare.getZombiesType
+    let kind = cx.zones(x, y).into_iter();
+    let kind = kind
+        .filter(|(t, _)| t.eq_ignore_ascii_case("ZombiesType"))
+        .find_map(|(_, name)| Some(name));
+    let (sign, mut last) = match kind.flatten().as_deref() {
+        Some("Fossoil") => ("location_shop_fossoil_01_", 8),
+        Some("Gas2Go") => ("location_shop_gas2go_01_", 8),
+        _ => ("signs_one-off_07_", 5),
+    };
+    if matches!(facing, D::E | D::W) {
+        last += 1;
+    }
+    // IsoGridSquare.addTileObject; NOT PORTED: MapObjects.newGridSquare and loadGridSquare
+    super::object_hits::put_object(cx, at, &format!("{sign}{last}"), -1)?;
+    Ok(())
 }
 
 /// zombie.iso.IsoObject.setPipedFuelAmount
@@ -86,6 +144,14 @@ pub fn set_piped_fuel_amount(cx: &mut Cx, o: &MapObjectObject, units: i32) -> Re
 
 pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     Some(match (class, name) {
+        // zombie.iso.IsoGridSquare.addTileObject(String); NOT PORTED: MapObjects.newGridSquare and loadGridSquare
+        ("zombie.iso.IsoGridSquare", "addTileObject") => |s, t, cf, n| {
+            want_args(n, true, 1)?;
+            let name = string_arg_nn(cf, 1)?;
+            let at = square_xyz(cf)?;
+            let o = super::object_hits::put_object(&mut Cx { s, t }, at, &name, -1)?;
+            ret(cf, Object::Userdata(o))
+        },
         // zombie.iso.IsoGridSquare.getSquareRegion
         ("zombie.iso.IsoGridSquare", "getSquareRegion") => |s, t, cf, n| {
             want_args(n, true, 0)?;
