@@ -117,6 +117,19 @@ pub struct IsoMetaGrid {
 }
 
 impl IsoMetaGrid {
+    /// A grid of one empty cell at 0,0.
+    #[cfg(test)]
+    pub(crate) fn one_cell() -> Self {
+        IsoMetaGrid {
+            width: 1,
+            height: 1,
+            max_x: 0,
+            max_y: 0,
+            grid: vec![None],
+            ..Default::default()
+        }
+    }
+
     /// LotHeader has no runtime room/building handles. Its mutation during
     /// CreateStep1/2 is complete before this call; the independent map index
     /// may still temporarily remove/reinsert a header during chunk loading.

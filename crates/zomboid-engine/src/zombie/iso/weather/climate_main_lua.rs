@@ -8,7 +8,7 @@
 //! game's file at run time, none are kept in the source. Lua numbers are doubles; Kahlua converts them to the
 //! float parameters with a `(float)` cast, as here.
 use super::climate_color_info::ClimateColorInfo;
-use super::climate_manager::ClimateManager;
+use super::climate_manager::{ClimateManager, COLOR_GLOBAL_LIGHT};
 
 /// Which colour object a local variable (`c`) points at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,6 +26,8 @@ pub enum Target {
     CloudPurplish,
     CloudTropical,
     CloudBlizzard,
+    /// `globalLight.finalValue`
+    GlobalLight,
 }
 
 /// The colour object `t` of `cm`.
@@ -44,6 +46,7 @@ pub fn color_mut(cm: &mut ClimateManager, t: Target) -> &mut ClimateColorInfo {
         Target::CloudPurplish => &mut cm.weather_period.cloud_color_purplish,
         Target::CloudTropical => &mut cm.weather_period.cloud_color_tropical,
         Target::CloudBlizzard => &mut cm.weather_period.cloud_color_blizzard,
+        Target::GlobalLight => &mut cm.climate_colors[COLOR_GLOBAL_LIGHT].final_value,
     }
 }
 
@@ -52,6 +55,7 @@ pub fn manager_getter(name: &str) -> Option<Target> {
     Some(match name {
         "getColNightNoMoon" => Target::NightNoMoon,
         "getColNightMoon" => Target::NightMoon,
+        "getGlobalLight" => Target::GlobalLight,
         "getColFog" => Target::Fog,
         "getColFogLegacy" => Target::FogLegacy,
         "getColFogNew" => Target::FogNew,

@@ -58,6 +58,8 @@ pub struct IsoPlayerObject {
     /// IsoGameCharacter.isAiming, isPerformingAttackAnim/ShoveAnim/StompAnim and the grapple-grab animation: false
     /// until IsoPlayer.update and the animation states set them, which the session does not run
     pub is_aiming: std::cell::Cell<bool>,
+    /// CharacterInputComponent.isAnyAimKeyDown
+    pub aim_key: std::cell::Cell<bool>,
     /// IsoPlayer.isPlayerMoving, IsoGameCharacter.isRunning() and isSprinting(): the simulated player's
     /// (`session_player`), all false before the first frame in game, as the fields start
     pub motion: std::cell::Cell<(bool, bool, bool)>,
@@ -547,6 +549,7 @@ impl IsoPlayerObject {
             current: RefCell::new(None),
             attack_anim_throw_timer: now_ms,
             is_aiming: Default::default(),
+            aim_key: Default::default(),
             motion: std::cell::Cell::new((false, false, false)),
             inv_page_dirty: std::cell::Cell::new(false),
             max_weight: std::cell::Cell::new(8),
@@ -2002,6 +2005,7 @@ fn object_name(k: &ObjectKind) -> &'static str {
         ObjectKind::IsoWorldInventoryObject => "WorldInventoryItem",
         ObjectKind::IsoBrokenGlass => "IsoBrokenGlass",
         ObjectKind::IsoFire => "Fire",
+        ObjectKind::IsoTrap => "IsoTrap",
     }
 }
 

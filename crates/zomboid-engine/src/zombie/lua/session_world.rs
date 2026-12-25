@@ -117,7 +117,10 @@ impl MenuSession {
             }
             self.world_load.follow.chunks.insert((wx, wy), now);
             let data = crate::vfs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-            self.replace_chunk(wx, wy, &data)?;
+            self.take_meta_grid();
+            let replaced = self.replace_chunk(wx, wy, &data);
+            self.lend_meta_grid();
+            replaced?;
             p.inv_page_dirty.set(true);
             break;
         }

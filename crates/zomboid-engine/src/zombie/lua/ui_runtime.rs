@@ -1246,7 +1246,6 @@ mod tests {
         let inactive = r#"
 local element = UIElement.new({})
 local cases = {
-    { function() getMouseXScaled() end, 'zombie.Lua.LuaManager$GlobalObject.getMouseXScaled' },
     -- DrawTextureScaledColor is ported (exposed_ui, the menudraw oracle) and validates its arguments first; this
     -- one only the live runtime answers
     { function() element:DrawTextureScaled() end, 'zombie.ui.UIElement.DrawTextureScaled' },

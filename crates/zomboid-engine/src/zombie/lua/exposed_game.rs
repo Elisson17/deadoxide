@@ -1089,6 +1089,14 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 ret_str(cf, Some(script_complex(i, "icon").unwrap_or("None")))
             })
         },
+        ("zombie.scripting.objects.Item", "getTooltip") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_item(s, cf, |i| ret_str(cf, script_str(i, "tooltip")))
+        },
+        ("zombie.scripting.objects.Item", "getWeaponSprite") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_item(s, cf, |i| ret_str(cf, script_str(i, "weaponSprite")))
+        },
         ("zombie.scripting.objects.Item", "getClothingItem" | "getSpriteName") => {
             if name == "getSpriteName" {
                 |s, _, cf, n| {

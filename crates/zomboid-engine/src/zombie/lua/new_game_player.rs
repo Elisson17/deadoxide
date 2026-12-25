@@ -9,7 +9,8 @@ use super::exposed_boot::SurvivorDescObject;
 use super::exposed_character::{owner, part, trait_arg, CHARACTER_TRAITS};
 use super::exposed_inventory_item::write_item;
 use super::exposed_methods::{
-    bool_arg, npe, ret, ret_bool, ret_str, string_arg, type_error, ud, want_args, ArrayListObject,
+    bool_arg, int_arg, npe, ret, ret_bool, ret_str, string_arg, type_error, ud, want_args,
+    ArrayListObject,
 };
 use super::exposed_player::{has_trait, object, player_receiver, IsoPlayerObject};
 use super::exposer::{Fail, Imp, JavaObject, JavaStatics};
@@ -1021,6 +1022,18 @@ fn player_method(name: &str) -> Option<Imp> {
             let check = n < 3 || bool_arg(cf, 2)?;
             let client = client(s)?;
             ret_bool(cf, learn_recipe(shared(&client)?, &p, &name, check))
+        },
+        // IsoGameCharacter.setPerkLevelDebug(Perk, int): no event, no limit
+        "setPerkLevelDebug" => |_, _, cf, n| {
+            want_args(n, true, 2)?;
+            let (p, perk, level) = (player_receiver(cf)?, perk_arg(cf, 1)?, int_arg(cf, 2)?);
+            let mut player = p.player.borrow_mut();
+            let list = &mut player.character.xp.perk_list;
+            match list.iter_mut().find(|(id, _)| id == perk) {
+                Some((_, l)) => *l = level,
+                None => list.push((perk.to_string(), level)),
+            }
+            Ok(0)
         },
         // IsoGameCharacter.LevelPerk(Perk[, boolean]): the boolean is not read
         "LevelPerk" => |s, t, cf, n| {

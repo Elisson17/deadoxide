@@ -1756,7 +1756,7 @@ impl ClimateManager {
 
     /// zombie.iso.weather.ClimateManager.updateDayInfo: on a new date (day 1-based), the current, previous and
     /// next day infos; a day change is only flagged once there was a current day.
-    fn update_day_info(&mut self, day: i32, month: i32, year: i32) {
+    pub(crate) fn update_day_info(&mut self, day: i32, month: i32, year: i32) {
         self.tick_is_day_change = false;
         let changed = match &self.current_day {
             None => true,

@@ -22,7 +22,7 @@ use super::exposed_player::{
     MapObjectObject,
 };
 use super::exposed_sprites::{key_arg, sprite_object, sprite_ref, with_sprites, Key, SPRITE};
-use super::exposer::{class_named, Fail, Imp, JavaStatics, Ret};
+use super::exposer::{Fail, Imp, JavaStatics, Ret};
 use super::instance_item::shared_texture;
 use super::item_place::{not_ported, read_item};
 use crate::java;
@@ -698,21 +698,6 @@ pub(super) fn call_object(
     })
 }
 
-/// IsoGridSquare.zone, by its square
-struct SquareZone(At);
-
-impl Userdata for SquareZone {
-    fn class(&self) -> &'static crate::se::krka::kahlua::vm::object::JavaClass {
-        class_named("zombie.iso.zones.Zone")
-    }
-    fn java_to_string(&self) -> String {
-        "zombie.iso.zones.Zone".into()
-    }
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-}
-
 fn opt_table(o: Object) -> Result<Option<TableRef>, Fail> {
     match o {
         Object::Table(t) => Ok(Some(t)),
@@ -798,11 +783,6 @@ pub(super) fn global_method(name: &str) -> Option<Imp> {
             let r = with_sprites(s, |t| Ok(t.sprites.get_sprite(&name)))?;
             ret(cf, sprite_object(s, r, SPRITE))
         },
-        // NOT PORTED: WorldSoundManager.addSound: the noise that draws zombies
-        "addSound" => |_, _, _, n| {
-            want_args(n, false, 6)?;
-            Ok(0)
-        },
         "removeAction" => |_, _, _, _| Ok(0),
         _ => return None,
     })
@@ -811,18 +791,6 @@ pub(super) fn global_method(name: &str) -> Option<Imp> {
 pub(super) fn instance_method(class: &str, name: &str) -> Option<Imp> {
     match class {
         SQUARE => square_method(name),
-        "zombie.iso.zones.Zone" if name == "setHaveConstruction" => Some(|s, _, cf, n| {
-            want_args(n, true, 1)?;
-            let Object::Userdata(u) = cf.get(0) else {
-                return Err(npe());
-            };
-            let zone = u.as_any().downcast_ref::<SquareZone>().ok_or_else(npe)?;
-            if !bool_arg(cf, 1)? {
-                return Err(not_ported("Zone.setHaveConstruction(false)"));
-            }
-            request(s, WorldRequest::HaveConstruction { at: zone.0 });
-            Ok(0)
-        }),
         CELL | "zombie.iso.IsoWorld" => world_method(name),
         SPRITE => sprite_method(name),
         "zombie.characters.IsoPlayer" => player_method(name),
@@ -1224,12 +1192,6 @@ fn square_method(name: &str) -> Option<Imp> {
             })?;
             ret_bool(cf, v)
         },
-        // PLACEHOLDER: the zones are the world scene's: a square without one answers with a zone too
-        "getZone" => |_, _, cf, n| {
-            want_args(n, true, 0)?;
-            let zone = SquareZone(square_xyz(cf)?);
-            ret(cf, super::exposed_methods::ud(Rc::new(zone)))
-        },
         // shortcut: a new list per call where Java returns the square's own list, once a caller keeps it
         "getSpecialObjects" => |s, _, cf, n| {
             want_args(n, true, 0)?;
@@ -1333,8 +1295,36 @@ fn object_method(name: &str) -> Option<Imp> {
         "setThumpSound" => set!(string_arg, |o, v| {
             thumpable(o)?.thump_sound = v.unwrap_or_default();
         }),
+        "isBlockAllTheSquare" => ask!(ret_bool, |t| t.block_all_the_square),
+        // IsoThumpable.destroy, in single player: OnDestroyIsoThumpable first, whose handlers may take the object away.
+        // NOT PORTED: what is in its container falls (IsoObjectUtils.dumpContentsInSquare), refused here
+        "destroy" => |s, t, cf, n| {
+            want_args(n, true, 0)?;
+            let u = receiver(cf)?;
+            let o = map_object(&u)?;
+            // `destroyed` goes with being out of the square: this is the only place that sets it
+            if o.loose.object.borrow().is_some() {
+                return Ok(0);
+            }
+            if !o.containers(s)?.is_empty() {
+                return Err(not_ported("IsoThumpable.destroy with a container"));
+            }
+            let args = [Object::Userdata(u.clone()), Object::Nil];
+            s.events
+                .trigger_event("OnDestroyIsoThumpable", &s.env()?, t, &args)?;
+            change(s, o, |o| {
+                thumpable(o)?.health = 0;
+                Ok(())
+            })?;
+            if o.loose.object.borrow().is_none() {
+                let q = square_object(&s.state, o.at.0, o.at.1, o.at.2);
+                super::floor_items::transmit_remove_from(s, t, &q, &u)?;
+            }
+            Ok(0)
+        },
         "getMaxHealth" => ask!(ret_int, |t| t.max_health),
         "getHealth" => ask!(ret_int, |t| t.health),
+        "isCanPassThrough" => ask!(ret_bool, |t| t.can_pass_through),
         "isCorner" => ask!(ret_bool, |t| t.is_corner),
         // `isBarricaded() ? true : isThumpable`: the barricades are the world scene's
         "isThumpable" => ask!(ret_bool, |t| t.is_thumpable),

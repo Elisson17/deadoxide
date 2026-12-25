@@ -1889,6 +1889,7 @@ fn simulated(s: &MenuSession) -> zomboid_engine::zombie::lua::session_player::Si
         running: true,
         sprinting: false,
         aiming: false,
+        aim_key: false,
         pressed_movement: false,
         walk: None,
     }
@@ -2840,4 +2841,35 @@ fn the_map_opens_and_a_dead_player_gets_the_death_screen() {
     assert!(!s.ingame_errors.iter().any(|e| e.contains("setPlayerMouse")));
     frames(&mut s, 3);
     let _ = std::fs::remove_dir_all(&cache);
+}
+
+/// A trap placed by the game's Lua is in the save's `gos_trap.bin` with its bait, which it was not before.
+/// Not covered: its object on the square, which the world scene saves with the chunk.
+#[test]
+fn a_placed_trap_is_saved() {
+    let Some((mut s, cache, mut step)) = in_the_real_save("trap") else {
+        return;
+    };
+    let saved = |cache: &Path| {
+        let b = std::fs::read(cache.join("Saves/Sandbox/R/gos_trap.bin")).unwrap_or_default();
+        let has = |t: &str| b.windows(t.len()).any(|w| w == t.as_bytes());
+        [has("Base.TrapSnare"), has("Base.Carrots")]
+    };
+    let _ = std::fs::remove_file(cache.join("Saves/Sandbox/R/gos_trap.bin"));
+    s.run_lua(
+        "local p = getSpecificPlayer(0) \
+         local bo = TrapBO:new(p, p:getInventory():AddItem('Base.TrapSnare')) \
+         local sq = p:getCurrentSquare() \
+         bo:create(sq:getX(), sq:getY(), sq:getZ(), false, bo.sprite) \
+         local trap = STrapSystem.instance:getLuaObjectOnSquare(sq) \
+         trap.trapBait = 'Base.Carrots'",
+    )
+    .expect("to place the trap");
+    for _ in 0..3 {
+        step(&mut s, &[]);
+    }
+    assert_eq!(saved(&cache), [false, false]);
+    let errors = s.save_game();
+    assert_eq!(saved(&cache), [true, true], "{errors:?}");
+    let _ = std::fs::remove_dir_all(cache);
 }

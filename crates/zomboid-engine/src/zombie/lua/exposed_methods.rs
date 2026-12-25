@@ -150,6 +150,7 @@ pub struct State {
     pub world_requests: RefCell<Vec<super::exposed_doors::WorldRequest>>,
     /// The stoves and the foods that change with the clock
     pub appliances: super::appliances::Appliances,
+    pub traps: super::iso_trap::Traps,
     /// IsoGenerator.AllGenerators
     pub generators: super::generator::Generators,
     /// IsoCell.processIsoObject, its washers and dryers
@@ -166,6 +167,11 @@ pub struct State {
     pub unsaved_items: RefCell<std::collections::BTreeSet<String>>,
     /// What the `OnLoadMapZones` handlers register into
     pub map_zones: RefCell<super::exposed_map_zones::MapZones>,
+    pub live_zones: super::live_zones::LiveZones,
+    /// IsoMarkers.instance and WorldMarkers.instance
+    pub markers: super::foraging::Markers,
+    /// FishSchoolManager.INSTANCE
+    pub fish: RefCell<crate::zombie::iso::fish_school_manager::FishSchoolManager>,
     /// GlobalModData.instance, and the statics of TemplateText and StashSystem
     pub world_state: RefCell<super::world_state::WorldState>,
     /// zombie.characters.HaloTextHelper's statics
@@ -911,6 +917,18 @@ pub fn global(name: &str) -> Option<Imp> {
     if let Some(f) = super::world_click::global(name) {
         return Some(f);
     }
+    if let Some(f) = super::live_zones::global(name) {
+        return Some(f);
+    }
+    if let Some(f) = super::foraging::global(name) {
+        return Some(f);
+    }
+    if let Some(f) = super::fishing::global(name) {
+        return Some(f);
+    }
+    if let Some(f) = super::traps::global(name) {
+        return Some(f);
+    }
     if let Some(f) = super::building::global_method(name) {
         return Some(f);
     }
@@ -1320,6 +1338,15 @@ pub(super) fn registry_id(cf: &FrameRef) -> Result<&'static str, Fail> {
 }
 
 fn static_method(class: &str, name: &str) -> Option<Imp> {
+    if let Some(f) = super::foraging::static_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::fishing::static_method(class, name) {
+        return Some(f);
+    }
+    if class == super::iso_trap::CLASS {
+        return super::iso_trap::static_method(name);
+    }
     if class == super::generator::CLASS {
         return super::generator::static_method(name);
     }
@@ -1593,6 +1620,18 @@ fn location_arg(cf: &FrameRef, i: i32) -> Object {
 }
 
 fn instance_method(class: &str, name: &str) -> Option<Imp> {
+    if let Some(f) = super::live_zones::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::foraging::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::fishing::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::traps::instance_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::vehicles::extra::instance_method(class, name) {
         return Some(f);
     }

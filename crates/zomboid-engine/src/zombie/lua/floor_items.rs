@@ -34,7 +34,7 @@ const WORLD_OBJECT: &str = "zombie.iso.objects.IsoWorldInventoryObject";
 
 /// The bytes of the item as it lies on the ground, turned by the constructor of the world object. An item whose
 /// writer is missing keeps the turn it was loaded with.
-fn saved_bytes(
+pub(super) fn saved_bytes(
     s: &Rc<JavaStatics>,
     before: &InventoryItem,
     now: &InventoryItem,
@@ -258,6 +258,7 @@ pub(super) fn remove_floor_object(
             "zombie.iso.IsoObject"
                 | "zombie.iso.objects.IsoThumpable"
                 | "zombie.iso.objects.IsoTree"
+                | "zombie.iso.objects.IsoTrap"
         )
     {
         return Err(not_ported(&format!(

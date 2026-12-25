@@ -126,7 +126,10 @@ pub(super) fn set(
     Ok(0)
 }
 
-pub(super) fn set_weapon(cf: &FrameRef, f: impl FnOnce(&mut HandWeaponSave)) -> super::exposer::Ret {
+pub(super) fn set_weapon(
+    cf: &FrameRef,
+    f: impl FnOnce(&mut HandWeaponSave),
+) -> super::exposer::Ret {
     set(cf, |i| match &mut i.kind {
         ItemKind::Weapon(w) => {
             f(w);
@@ -377,6 +380,7 @@ pub(super) fn method(class: &str, name: &str) -> Option<Imp> {
                 "alcoholPower"
             ))
         }
+        "isCosmetic" => script!(ret_bool, |_: &InventoryItem, i| script_bool(i, "cosmetic")),
         "isAlcoholic" => script!(ret_bool, |_: &InventoryItem, i| script_bool(i, "alcoholic")),
         // GameEntity.hasComponent: false for null
         "hasComponent" => |_, _, cf, n| {
@@ -690,6 +694,26 @@ pub(super) fn method(class: &str, name: &str) -> Option<Imp> {
                 Ok(())
             })
         },
+        // InventoryItem.setWeight: the weight without a custom one, which the port reads from the script.
+        // NOT PORTED: a weight that is not followed by setCustomWeight(true)
+        "setWeight" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            float_arg(cf, 1)?;
+            item_arg(cf, 0)?;
+            Ok(0)
+        },
+        // Food.multiplyFoodValues
+        "multiplyFoodValues" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let percentage = float_arg(cf, 1)?;
+            set(cf, |i| match &mut i.kind {
+                ItemKind::Food(f) => {
+                    f.multiply_food_values(percentage);
+                    Ok(())
+                }
+                _ => Err(npe()),
+            })
+        },
         "getHungerChange" => food!(ret_float, hunger_change),
         "getThirstChange" => food!(ret_float, thirst_change),
         "getThirstChangeUnmodified" => food!(ret_float, |f: &FoodSave| f.thirst_change),
@@ -702,6 +726,8 @@ pub(super) fn method(class: &str, name: &str) -> Option<Imp> {
         "getFatigueChange" if class == "Food" => food!(ret_float, |f: &FoodSave| f.fatigue_change),
         "getPainReduction" => food!(ret_float, |f: &FoodSave| f.pain_reduction),
         "getFluReduction" => food!(ret_int, |f: &FoodSave| f.flu_reduction),
+        "getPoisonDetectionLevel" => food!(ret_int, |f: &FoodSave| f.poison_detection_level),
+        "setPoisonDetectionLevel" => set_food!(int_arg, poison_detection_level),
         "getPoisonPower" => food!(ret_int, |f: &FoodSave| f.poison_power),
         "setPoisonPower" => set_food!(int_arg, poison_power),
         "getCalories" => food!(ret_float, |f: &FoodSave| f.calories),

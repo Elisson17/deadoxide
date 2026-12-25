@@ -1,8 +1,9 @@
 //! The tile sprites as Lua sees them (zombie.iso.sprite.IsoSpriteManager, IsoSprite, their PropertyContainer) and the
 //! erosion system (zombie.erosion.ErosionMain, ErosionConfig, season.ErosionSeason). The sprites are those of the
 //! session's world load (`ChunkTables`): what Lua changes in a tile's properties does not reach the world scene, which
-//! loads its own. NOT PORTED for a single player: ErosionMain.mainTimer (the season stays that of the loaded day),
-//! LoadGridsquare, ChunkLoaded.
+//! loads its own. ErosionMain.mainTimer runs every ten minutes of the game (`ingame_time`); the Lua
+//! method of that name is NOT PORTED, nor for a single player LoadGridsquare, ChunkLoaded.
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::exposed_methods::{
@@ -18,9 +19,11 @@ use crate::zombie::core::properties::iso_property_type;
 use crate::zombie::core::properties::property_container::PropertyContainer;
 use crate::zombie::core::tile_property_alias_map::TilePropertyAliasMap;
 use crate::zombie::erosion::erosion_main::ErosionMain;
+use crate::zombie::erosion::season::erosion_season::ErosionSeason;
 use crate::zombie::iso::sprite::iso_sprite::IsoSprite;
 use crate::zombie::iso::sprite::iso_sprite_manager::SpriteRef;
 use crate::zombie::iso::sprite_details::iso_flag_type::{IsoFlagType, VALUES as FLAGS};
+use crate::zombie::iso::weather::climate_manager::ClimateManager;
 
 pub(super) const SPRITE: &str = "zombie.iso.sprite.IsoSprite";
 /// An attached sprite of an object: the port keeps no IsoSpriteInstance, so all of one sprite are one Lua value
@@ -166,6 +169,15 @@ fn flag_at(i: i32) -> Result<IsoFlagType, Fail> {
                 )),
             })
         })
+}
+
+/// IsoObjectType.index() of an IsoObjectType argument.
+pub(super) fn object_type_arg(cf: &FrameRef, i: i32) -> Option<i32> {
+    let Object::Userdata(u) = cf.get(i) else {
+        return None;
+    };
+    let e = u.as_any().downcast_ref::<JavaEnum>()?;
+    (e.class.name == OBJECT_TYPE).then_some(e.ordinal)
 }
 
 pub(super) fn key_arg(cf: &FrameRef, i: i32) -> Result<Key, Fail> {
@@ -452,36 +464,91 @@ fn main_method(name: &str) -> Option<Imp> {
     })
 }
 
+/// zombie.iso.weather.ClimateManager.DayInfo.season of `currentDay`: a season of its own, not ErosionMain's.
+pub(super) struct DaySeason(pub(super) Rc<RefCell<ClimateManager>>);
+
+impl Userdata for DaySeason {
+    fn class(&self) -> &'static JavaClass {
+        class_named(SEASON)
+    }
+    fn java_to_string(&self) -> String {
+        format!(
+            "{SEASON}@{:x}",
+            (std::ptr::from_ref(self) as usize >> 4) & 0x7fff_ffff
+        )
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+impl DaySeason {
+    pub(super) fn with<R>(
+        &self,
+        f: impl FnOnce(&mut ErosionSeason) -> Result<R, Fail>,
+    ) -> Result<R, Fail> {
+        let mut manager = self.0.borrow_mut();
+        let day = manager.current_day.as_mut().ok_or_else(npe)?;
+        f(day.season.as_mut().ok_or_else(npe)?)
+    }
+}
+
+/// Runs `f` on the ErosionSeason the method was called on.
+fn with_season<R>(
+    s: &JavaStatics,
+    cf: &FrameRef,
+    f: impl FnOnce(&mut ErosionSeason) -> Result<R, Fail>,
+) -> Result<R, Fail> {
+    if let Object::Userdata(u) = cf.get(0) {
+        if let Some(day) = u.as_any().downcast_ref::<DaySeason>() {
+            return day.with(f);
+        }
+    }
+    with_erosion(s, |m| f(&mut m.season))
+}
+
+/// A getter without parameters of ErosionSeason: `|season| value`.
+macro_rules! season_get {
+    ($ret:ident, $f:expr) => {
+        |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let f: fn(&mut ErosionSeason) -> _ = $f;
+            let v = with_season(s, cf, |m| Ok(f(m)))?;
+            $ret(cf, v)
+        }
+    };
+}
+
 fn season_method(name: &str) -> Option<Imp> {
     Some(match name {
-        "getLat" => erosion_get!(ret_int, |m| m.season.get_lat()),
-        "getTempMax" => erosion_get!(ret_int, |m| m.season.get_temp_max()),
-        "getTempMin" => erosion_get!(ret_int, |m| m.season.get_temp_min()),
-        "getTempDiff" => erosion_get!(ret_int, |m| m.season.get_temp_diff()),
-        "getSeasonLag" => erosion_get!(ret_int, |m| m.season.get_season_lag()),
-        "getHighNoon" => erosion_get!(ret_float, |m| m.season.get_high_noon()),
-        "getSeedA" => erosion_get!(ret_int, |m| m.season.get_seed_a()),
-        "getSeedB" => erosion_get!(ret_int, |m| m.season.get_seed_b()),
-        "getSeedC" => erosion_get!(ret_int, |m| m.season.get_seed_c()),
-        "getCurDayPercent" => erosion_get!(ret_float, |m| m.season.get_cur_day_percent()),
+        "getLat" => season_get!(ret_int, |m| m.get_lat()),
+        "getTempMax" => season_get!(ret_int, |m| m.get_temp_max()),
+        "getTempMin" => season_get!(ret_int, |m| m.get_temp_min()),
+        "getTempDiff" => season_get!(ret_int, |m| m.get_temp_diff()),
+        "getSeasonLag" => season_get!(ret_int, |m| m.get_season_lag()),
+        "getHighNoon" => season_get!(ret_float, |m| m.get_high_noon()),
+        "getSeedA" => season_get!(ret_int, |m| m.get_seed_a()),
+        "getSeedB" => season_get!(ret_int, |m| m.get_seed_b()),
+        "getSeedC" => season_get!(ret_int, |m| m.get_seed_c()),
+        "getCurDayPercent" => season_get!(ret_float, |m| m.get_cur_day_percent()),
         "getMaxDaylightWinter" => {
-            erosion_get!(ret_double, |m| m.season.get_max_daylight_winter())
+            season_get!(ret_double, |m| m.get_max_daylight_winter())
         }
         "getMaxDaylightSummer" => {
-            erosion_get!(ret_double, |m| m.season.get_max_daylight_summer())
+            season_get!(ret_double, |m| m.get_max_daylight_summer())
         }
-        "getDusk" => erosion_get!(ret_float, |m| m.season.get_dusk()),
-        "getDawn" => erosion_get!(ret_float, |m| m.season.get_dawn()),
-        "getDaylight" => erosion_get!(ret_float, |m| m.season.get_daylight()),
-        "getDayTemperature" => erosion_get!(ret_float, |m| m.season.get_day_temperature()),
+        "getDusk" => season_get!(ret_float, |m| m.get_dusk()),
+        "getDawn" => season_get!(ret_float, |m| m.get_dawn()),
+        "getDaylight" => season_get!(ret_float, |m| m.get_daylight()),
+        "getDayTemperature" => season_get!(ret_float, |m| m.get_day_temperature()),
         "getDayMeanTemperature" => {
-            erosion_get!(ret_float, |m| m.season.get_day_mean_temperature())
+            season_get!(ret_float, |m| m.get_day_mean_temperature())
         }
-        "getSeason" => erosion_get!(ret_int, |m| m.season.get_season()),
-        "getDayHighNoon" => erosion_get!(ret_float, |m| m.season.get_day_high_noon()),
+        "getSeason" => season_get!(ret_int, |m| m.get_season()),
+        "getDayHighNoon" => season_get!(ret_float, |m| m.get_day_high_noon()),
         "getSeasonName" => |s, _, cf, n| {
             want_args(n, true, 0)?;
-            let v = with_erosion(s, |m| Ok(m.season.get_season_name()))?;
+            let v = with_season(s, cf, |m| Ok(m.get_season_name()))?;
             ret_str(cf, Some(v))
         },
         // ErosionSeason.getSeasonNameTranslated: `namesTranslated[curSeason]`
@@ -490,7 +557,7 @@ fn season_method(name: &str) -> Option<Imp> {
             const KEYS: [&str; 6] = [
                 "Default", "Spring", "SummerE", "SummerL", "Autumn", "Winter",
             ];
-            let i = with_erosion(s, |m| Ok(m.season.get_season()))?;
+            let i = with_season(s, cf, |m| Ok(m.get_season()))?;
             let key = KEYS.get(i as usize).ok_or_else(npe)?;
             let text = translator_get_text(s, &format!("IGUI_Season_{key}"), &[])?;
             ret_str(cf, Some(&text))
@@ -498,23 +565,23 @@ fn season_method(name: &str) -> Option<Imp> {
         "isSeason" => |s, _, cf, n| {
             want_args(n, true, 1)?;
             let v = int_arg(cf, 1)?;
-            let b = with_erosion(s, |m| Ok(m.season.is_season(v)))?;
+            let b = with_season(s, cf, |m| Ok(m.is_season(v)))?;
             ret_bool(cf, b)
         },
-        "getSeasonDay" => erosion_get!(ret_float, |m| m.season.get_season_day()),
-        "getSeasonDays" => erosion_get!(ret_float, |m| m.season.get_season_days()),
-        "getSeasonStrength" => erosion_get!(ret_float, |m| m.season.get_season_strength()),
+        "getSeasonDay" => season_get!(ret_float, |m| m.get_season_day()),
+        "getSeasonDays" => season_get!(ret_float, |m| m.get_season_days()),
+        "getSeasonStrength" => season_get!(ret_float, |m| m.get_season_strength()),
         "getSeasonProgression" => {
-            erosion_get!(ret_float, |m| m.season.get_season_progression())
+            season_get!(ret_float, |m| m.get_season_progression())
         }
-        "getDayNoiseVal" => erosion_get!(ret_float, |m| m.season.get_day_noise_val()),
-        "isRainDay" => erosion_get!(ret_bool, |m| m.season.is_rain_day()),
-        "getRainDayStrength" => erosion_get!(ret_float, |m| m.season.get_rain_day_strength()),
-        "getRainYearAverage" => erosion_get!(ret_float, |m| m.season.get_rain_year_average()),
-        "isThunderDay" => erosion_get!(ret_bool, |m| m.season.is_thunder_day()),
-        "isSunnyDay" => erosion_get!(ret_bool, |m| m.season.is_sunny_day()),
-        "isEndlessDay" => erosion_get!(ret_bool, |m| m.season.is_endless_day()),
-        "isEndlessNight" => erosion_get!(ret_bool, |m| m.season.is_endless_night()),
+        "getDayNoiseVal" => season_get!(ret_float, |m| m.get_day_noise_val()),
+        "isRainDay" => season_get!(ret_bool, |m| m.is_rain_day()),
+        "getRainDayStrength" => season_get!(ret_float, |m| m.get_rain_day_strength()),
+        "getRainYearAverage" => season_get!(ret_float, |m| m.get_rain_year_average()),
+        "isThunderDay" => season_get!(ret_bool, |m| m.is_thunder_day()),
+        "isSunnyDay" => season_get!(ret_bool, |m| m.is_sunny_day()),
+        "isEndlessDay" => season_get!(ret_bool, |m| m.is_endless_day()),
+        "isEndlessNight" => season_get!(ret_bool, |m| m.is_endless_night()),
         "getWinterStartDay" => |_, _, _, _| Err(not_ported("ErosionSeason.getWinterStartDay")),
         // ErosionSeason.init(lat, tempMax, tempMin, tempDiff, seasonLag, noon, seedA, seedB, seedC)
         "init" => |s, _, cf, n| {
@@ -523,8 +590,8 @@ fn season_method(name: &str) -> Option<Imp> {
             let (a, b, c, d, e) = (i(1)?, i(2)?, i(3)?, i(4)?, i(5)?);
             let noon = float_arg(cf, 6)?;
             let (sa, sb, sc) = (i(7)?, i(8)?, i(9)?);
-            with_erosion(s, |m| {
-                m.season.init(a, b, c, d, e, noon, sa, sb, sc);
+            with_season(s, cf, |m| {
+                m.init(a, b, c, d, e, noon, sa, sb, sc);
                 Ok(())
             })?;
             Ok(0)
@@ -536,8 +603,8 @@ fn season_method(name: &str) -> Option<Imp> {
             for (m, i) in months.iter_mut().zip(1..) {
                 *m = float_arg(cf, i)?;
             }
-            with_erosion(s, |m| {
-                m.season.set_rain(months);
+            with_season(s, cf, |m| {
+                m.set_rain(months);
                 Ok(())
             })?;
             Ok(0)
@@ -546,8 +613,8 @@ fn season_method(name: &str) -> Option<Imp> {
         "setDay" => |s, _, cf, n| {
             want_args(n, true, 3)?;
             let (d, mo, y) = (int_arg(cf, 1)?, int_arg(cf, 2)?, int_arg(cf, 3)?);
-            with_erosion(s, |m| {
-                m.season.set_day(d, mo, y);
+            with_season(s, cf, |m| {
+                m.set_day(d, mo, y);
                 Ok(())
             })?;
             Ok(0)
@@ -555,8 +622,8 @@ fn season_method(name: &str) -> Option<Imp> {
         "setCurSeason" => |s, _, cf, n| {
             want_args(n, true, 1)?;
             let v = int_arg(cf, 1)?;
-            with_erosion(s, |m| {
-                m.season.set_cur_season(v);
+            with_season(s, cf, |m| {
+                m.set_cur_season(v);
                 Ok(())
             })?;
             Ok(0)

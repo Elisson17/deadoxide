@@ -209,7 +209,8 @@ impl MenuSession {
         std::sync::Arc<crate::zombie::scripting::script_manager::ScriptManager>,
         crate::zombie::iso::iso_meta_grid::IsoMetaGrid,
     )> {
-        let grid = self.world_load.meta_grid.clone()?;
+        let lent = self.lm.statics.state.map_zones.borrow().grid.clone();
+        let grid = lent.or_else(|| self.world_load.meta_grid.clone())?;
         let client = self.lm.statics.state.client.borrow().clone()?;
         let scripts = client.shared.get()?.scripts.clone();
         Some((scripts, grid))

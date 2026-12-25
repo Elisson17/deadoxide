@@ -58,6 +58,11 @@ fn with_script<R>(
         .transpose()
 }
 
+/// Item.daysFresh of the script `getItem(itemType)` finds
+pub(super) fn days_fresh(s: &Rc<JavaStatics>, item_type: &str) -> Result<Option<i32>, Fail> {
+    with_script(s, item_type, |i| Ok(script_int(i, "daysFresh")))
+}
+
 /// Item.getDisplayName
 fn display_name(i: &Item) -> String {
     script_str(i, "displayName")

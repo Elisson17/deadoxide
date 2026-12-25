@@ -3,6 +3,8 @@
 //! separate original passes; they are not manufactured by this classifier.
 use super::*;
 use std::sync::Arc;
+use zomboid_engine::zombie::core::skinnedmodel::model::item_model_renderer::weapon_has_model;
+use zomboid_engine::zombie::iso::chunk_save::ClassSave;
 use zomboid_engine::zombie::iso::iso_object::IsoObject;
 use zomboid_engine::zombie::scripting::script_parser::{parse, Block};
 
@@ -314,6 +316,16 @@ fn classify(
     };
     if matches!(object.kind, ObjectKind::IsoWorldInventoryObject) {
         return (WorldItem, 1.0);
+    }
+    // zombie.iso.objects.IsoTrap.render: a device with a model is drawn as its item, not as its placed sprite
+    if let Some(ClassSave::Trap(t)) = object.save.as_ref().map(|s| &s.class) {
+        let shown_as_item = t.item.as_ref().is_some_and(|item| {
+            let script = world.scripts.item(&item.full_type);
+            script.is_some_and(|script| weapon_has_model(&world.scripts, item, script))
+        });
+        if shown_as_item {
+            return (WorldItem, 0.0);
+        }
     }
     if has(F::transparentFloor) {
         return (TranslucentFloor, 1.0);

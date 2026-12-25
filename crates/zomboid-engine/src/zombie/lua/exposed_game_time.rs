@@ -46,7 +46,6 @@ impl ClimateReading {
         wind_power: 0.0,
         moon_phase: 0,
         moon_float: 0.0,
-        has_current_day: false,
     };
 
     pub fn of(m: &crate::zombie::iso::weather::climate_manager::ClimateManager) -> ClimateReading {
@@ -62,7 +61,6 @@ impl ClimateReading {
             wind_power: m.wind_power,
             moon_phase: m.moon.get_current_moon_phase(),
             moon_float: m.moon.get_moon_float(),
-            has_current_day: m.current_day.is_some(),
         }
     }
 }
@@ -80,8 +78,6 @@ pub struct ClimateReading {
     /// ClimateMoon.currentPhase and currentFloat
     pub moon_phase: i32,
     pub moon_float: f32,
-    /// `currentDay != null`
-    pub has_current_day: bool,
 }
 
 /// zombie.iso.weather.ClimateMoon.instance as a Lua value: it reads what the ClimateManager object holds.
@@ -134,9 +130,29 @@ fn climate(s: &Rc<JavaStatics>) -> ClimateReading {
 #[derive(Default)]
 pub struct ClimateManagerObject {
     reading: std::cell::Cell<ClimateReading>,
-    pub(super) manager: RefCell<ClimateManager>,
+    pub(super) manager: Rc<RefCell<ClimateManager>>,
+    /// `currentDay.season`, one Lua value for as long as the manager lives
+    season: std::cell::OnceCell<Object>,
     /// The Lua values of its colours and of its WeatherPeriod (None), made at first use
     pub(super) parts: RefCell<Vec<(Option<Target>, Object)>>,
+}
+
+impl ClimateManagerObject {
+    /// `currentDay.getSeason()`; None while there is no day
+    fn day_season(&self) -> Option<Object> {
+        self.manager
+            .borrow()
+            .current_day
+            .as_ref()?
+            .season
+            .as_ref()?;
+        let new = || {
+            ud(Rc::new(super::exposed_sprites::DaySeason(
+                self.manager.clone(),
+            )))
+        };
+        Some(self.season.get_or_init(new).clone())
+    }
 }
 
 impl Userdata for ClimateManagerObject {
@@ -170,7 +186,8 @@ pub(super) fn new_game_time(s: &JavaStatics) {
 pub(super) fn climate_object(manager: ClimateManager) -> Object {
     ud(Rc::new(ClimateManagerObject {
         reading: std::cell::Cell::new(ClimateReading::of(&manager)),
-        manager: RefCell::new(manager),
+        manager: Rc::new(RefCell::new(manager)),
+        season: Default::default(),
         parts: RefCell::default(),
     }))
 }
@@ -199,7 +216,7 @@ pub fn with_climate<R>(
     Ok(r)
 }
 
-/// The ClimateManager getters (NOT PORTED: the current day's season, the wind's angle, the colours and the character temperature).
+/// The ClimateManager getters (NOT PORTED: the wind's angle, the colours and the character temperature).
 fn climate_method(name: &str) -> Option<Imp> {
     macro_rules! read {
         ($f:ident) => {
@@ -221,11 +238,8 @@ fn climate_method(name: &str) -> Option<Imp> {
         // ClimateManager.getSeason: `currentDay`'s season, else `season` (ErosionMain's) while there is no day yet
         "getSeason" => |s, _, cf, n| {
             want_args(n, true, 0)?;
-            let day = with_this!(cf, ClimateManagerObject, c, c.reading.get().has_current_day);
-            if day {
-                return Err(super::item_place::not_ported("DayInfo.season"));
-            }
-            ret(cf, super::exposed_sprites::season(s))
+            let day = with_this!(cf, ClimateManagerObject, c, c.day_season());
+            ret(cf, day.unwrap_or_else(|| super::exposed_sprites::season(s)))
         },
         // ClimateManager.getSeasonName: of `season`, ErosionMain's
         "getSeasonName" => |s, _, cf, n| {
@@ -549,16 +563,15 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             let m = with_this!(cf, GameTimeObject, g, g.0.borrow().month);
             super::exposed_methods::ret_int(cf, m)
         },
-        (GAME_TIME, "getTimeOfDay") => |_, _, cf, n| {
-            want_args(n, true, 0)?;
-            let t = with_this!(cf, GameTimeObject, g, g.0.borrow().time_of_day);
-            ret_float(cf, t)
-        },
-        // GameTime.getHour, getMinutes and daysInMonth
         (GAME_TIME, "getHour") => |_, _, cf, n| {
             want_args(n, true, 0)?;
             let v = with_this!(cf, GameTimeObject, g, g.0.borrow().get_hour());
             super::exposed_methods::ret_int(cf, v)
+        },
+        (GAME_TIME, "getTimeOfDay") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let t = with_this!(cf, GameTimeObject, g, g.0.borrow().time_of_day);
+            ret_float(cf, t)
         },
         (GAME_TIME, "getMinutes") => |_, _, cf, n| {
             want_args(n, true, 0)?;
@@ -705,5 +718,50 @@ pub(super) fn month(s: &std::rc::Rc<super::exposer::JavaStatics>) -> i32 {
             .downcast_ref::<GameTimeObject>()
             .map_or(0, |g| g.0.borrow().month),
         _ => 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::zombie::erosion::season::erosion_season::erosion_main_season;
+
+    /// The season Lua holds follows the day of the ClimateManager, whatever ErosionMain's season says.
+    #[test]
+    fn the_season_of_a_day_that_turns() {
+        let mut season = erosion_main_season(3, 1);
+        season.set_day(8, 6, 1993);
+        let mut manager = ClimateManager::default();
+        manager.season.clone_from(&season);
+        let object = ClimateManagerObject {
+            manager: Rc::new(RefCell::new(manager)),
+            ..Default::default()
+        };
+        assert!(object.day_season().is_none());
+        let at = |day, month| {
+            object
+                .manager
+                .borrow_mut()
+                .update_day_info(day, month, 1993);
+            let Some(Object::Userdata(u)) = object.day_season() else {
+                panic!("no season");
+            };
+            let season = u
+                .as_any()
+                .downcast_ref::<super::super::exposed_sprites::DaySeason>();
+            let read = season
+                .expect("the day's")
+                .with(|s| Ok((s.get_dawn(), s.get_dusk(), s.is_season(5))));
+            (u.clone(), read.unwrap_or_else(|_| panic!("no day")))
+        };
+        let (first, july) = at(9, 6);
+        let (second, next) = at(10, 6);
+        let (_, december) = at(25, 11);
+        assert!(Rc::ptr_eq(&first, &second));
+        // after midsummer each day is shorter, December's are the shortest, and it is winter then
+        let long = |v: (f32, f32, bool)| v.1 - v.0;
+        assert!(long(next) < long(july), "{july:?} {next:?}");
+        assert!(long(december) < long(next) - 3.0, "{december:?}");
+        assert_eq!([july.2, december.2], [false, true]);
     }
 }

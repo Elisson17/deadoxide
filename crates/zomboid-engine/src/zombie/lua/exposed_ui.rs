@@ -146,7 +146,7 @@ fn element_arg(cf: &FrameRef, i: i32) -> Result<Option<Rc<dyn Userdata>>, Fail> 
 }
 
 /// The receiver, a UIElement (or a subclass).
-fn me(cf: &FrameRef) -> Result<Rc<dyn Userdata>, Fail> {
+pub(super) fn me(cf: &FrameRef) -> Result<Rc<dyn Userdata>, Fail> {
     match cf.get(0) {
         Object::Userdata(u) if ui_element(&u).is_some() => Ok(u),
         o => Err(type_error("zombie.ui.UIElement", &o)),

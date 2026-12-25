@@ -23,7 +23,7 @@ pub struct MapZone {
 }
 
 /// java.util.UUID.randomUUID: from the system's randomness, as the original's; no seeded stream draws for it.
-fn random_uuid() -> (i64, i64) {
+pub fn random_uuid() -> (i64, i64) {
     use std::hash::{BuildHasher, RandomState};
     let (most, least) = (
         RandomState::new().hash_one(0),

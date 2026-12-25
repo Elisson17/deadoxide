@@ -216,6 +216,7 @@ fn write_object(
         ObjectKind::IsoDoor(_) => 17,
         ObjectKind::IsoThumpable(_) => 18,
         ObjectKind::IsoBrokenGlass => 20,
+        ObjectKind::IsoTrap => 19,
         ObjectKind::IsoGenerator => 22,
         ObjectKind::IsoFire => 32,
         ObjectKind::IsoCompost => 23,
@@ -797,6 +798,10 @@ fn write_object(
             w.put_int(v.condition);
             w.put_int(v.last_hour);
         }
+        ObjectKind::IsoTrap => match &s.class {
+            ClassSave::Trap(v) => v.save(w),
+            _ => return Err("trap saved class is incompatible".into()),
+        },
         // zombie.iso.objects.IsoCompost.save
         ObjectKind::IsoCompost => {
             let (compost, last, health, max) = match &s.class {
@@ -1313,6 +1318,52 @@ mod tests {
         let save = loaded.save.expect("metadata");
         assert_eq!(save.key_id, 123456);
         assert!(matches!(save.class, ClassSave::Door { key_id: 123456, .. }));
+    }
+
+    /// IsoTrap.save, load: class id 19, then the fields in the original's order.
+    #[test]
+    fn trap_roundtrip() {
+        use crate::zombie::iso::chunk_save::TrapSave;
+        let mut sprites = IsoSpriteManager::new();
+        let trap = TrapSave {
+            sensor_range: 1,
+            fire_starting_chance: 2,
+            fire_starting_energy: 3,
+            fire_range: 4,
+            explosion_power: 5,
+            explosion_range: 6,
+            explosion_duration: 7,
+            explosion_start_time: 8.5,
+            smoke_range: 9,
+            noise_range: 10,
+            noise_duration: 11,
+            noise_start_time: 12.5,
+            extra_damage: 13.5,
+            remote_control_id: 14,
+            timer_before_explosion: 15,
+            count_down_sound: Some("Tick".into()),
+            explosion_sound: Some("feedback".into()),
+            ..TrapSave::default()
+        };
+        let mut obj = IsoObject::new(ObjectKind::IsoTrap, None);
+        obj.save = Some(Box::new(ObjectSave {
+            class: ClassSave::Trap(Box::new(trap.clone())),
+            ..Default::default()
+        }));
+        let mut w = ByteBufferWriter::new();
+        write_object(&mut w, &obj, &sprites, None, -1).expect("trap");
+        assert_eq!(w.bytes()[..2], [1, 19]);
+        let tail: Vec<u8> = (1..=7i32).flat_map(i32::to_be_bytes).collect();
+        assert!(w.bytes().windows(tail.len()).any(|v| v == tail));
+        let loaded = read_native_object(w.bytes(), &mut sprites);
+        assert_eq!(loaded.kind, ObjectKind::IsoTrap);
+        // the old name of the noise trap's sound is renamed by the load
+        let renamed = TrapSave {
+            explosion_sound: Some("NoiseTrapExplosion".into()),
+            ..trap
+        };
+        let class = loaded.save.expect("saved part").class;
+        assert_eq!(class, ClassSave::Trap(Box::new(renamed)));
     }
 
     #[test]

@@ -7,6 +7,8 @@ use super::exposed_game_time::{ClimateManagerObject, CLIMATE_MANAGER};
 use super::exposed_methods::{bool_arg, float_arg, hash, int_arg, npe, ret, this, ud, want_args};
 use super::exposer::{class_named, Fail, Imp};
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, Throwable, Userdata};
+use crate::zombie::core::color::Color;
+use crate::zombie::iso::weather::climate_color_info::ClimateColorInfo;
 use crate::zombie::iso::weather::climate_main_lua::{
     color_mut, manager_getter, period_getter, Target,
 };
@@ -136,12 +138,13 @@ fn index(i: i32, length: usize) -> Result<usize, Fail> {
         })
 }
 
-/// The instance methods this module owns. NOT PORTED: ClimateColorInfo's getters and Color overloads, and the rest of
+/// The instance methods this module owns. NOT PORTED: ClimateColorInfo's Color overloads, and the rest of
 /// WeatherPeriod.
 pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     Some(match (class, name) {
         (CLIMATE_MANAGER, "getColNightNoMoon") => colour_getter!("getColNightNoMoon"),
         (CLIMATE_MANAGER, "getColNightMoon") => colour_getter!("getColNightMoon"),
+        (CLIMATE_MANAGER, "getGlobalLight") => colour_getter!("getGlobalLight"),
         (CLIMATE_MANAGER, "getColFog") => colour_getter!("getColFog"),
         (CLIMATE_MANAGER, "getColFogLegacy") => colour_getter!("getColFogLegacy"),
         (CLIMATE_MANAGER, "getColFogNew") => colour_getter!("getColFogNew"),
@@ -161,6 +164,15 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         (WEATHER_PERIOD, "getCloudColorPurplish") => cloud_getter!("getCloudColorPurplish"),
         (WEATHER_PERIOD, "getCloudColorTropical") => cloud_getter!("getCloudColorTropical"),
         (WEATHER_PERIOD, "getCloudColorBlizzard") => cloud_getter!("getCloudColorBlizzard"),
+        // ClimateColorInfo.getInterior, getExterior. shortcut: a copy, so a change of it is not one of the climate's
+        (COLOR_INFO, "getInterior") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            colour(cf, |c| c.interior)
+        },
+        (COLOR_INFO, "getExterior") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            colour(cf, |c| c.exterior)
+        },
         // ClimateColorInfo.setInterior / setExterior(r, g, b, a)
         (COLOR_INFO, "setInterior") => |_, _, cf, n| {
             want_args(n, true, 4)?;
@@ -184,6 +196,18 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         },
         _ => return None,
     })
+}
+
+fn colour(
+    cf: &crate::se::krka::kahlua::vm::coroutine::FrameRef,
+    f: impl FnOnce(&ClimateColorInfo) -> [f32; 4],
+) -> super::exposer::Ret {
+    let c = with_part(&this::<PartObject>(cf)?, |m, t| {
+        t.map(|t| f(color_mut(m, t)))
+    })?;
+    let [r, g, b, a] = c.ok_or_else(npe)?;
+    let color = super::exposed_boot::ColorObject(std::cell::RefCell::new(Color { r, g, b, a }));
+    ret(cf, ud(Rc::new(color)))
 }
 
 fn rgba(cf: &crate::se::krka::kahlua::vm::coroutine::FrameRef) -> Result<[f32; 4], Fail> {
