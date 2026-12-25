@@ -46,7 +46,10 @@ fn floats(out: &mut String, values: &[f32]) {
 
 fn itemmodel(root: &Path) -> Result<String, String> {
     let manager = ScriptManager::load(root)?;
-    let scripts = Scripts::new_with_clothing(&manager, root)?;
+    // a radio is made with no channel to tune: its model does not depend on it
+    let channels = Default::default();
+    let mut scripts = Scripts::new_with_clothing(&manager, root)?;
+    scripts.radio_channels = Some(&channels);
     let mut dictionary = DictionaryData::new_empty();
     register_vanilla_items(&mut dictionary, &manager)?;
     let factory = InventoryItemFactory::new(&dictionary, &manager, RecordedMedia::default(), "");
@@ -65,16 +68,25 @@ fn itemmodel(root: &Path) -> Result<String, String> {
         {
             continue;
         }
-        if full == "Base.Animal" {
-            // AnimalInventoryItem, not ported: the script names no model, and the original prints nothing for it
+        if full == "Base.Animal" || full.starts_with("Base.Corpse") {
+            // AnimalInventoryItem and the items that lie as an IsoDeadBody, not ported: the scripts name no model, and
+            // the original prints nothing for them
             continue;
         }
         let mut world = World::new(&scripts, SandboxOptions::new(), multiplier, 0);
+        // every class of item, as the game's own session makes them
+        world.session = true;
         let Some(id) = world.create_item_for_load(&full)? else {
             continue;
         };
         let mut square = IsoGridSquare::new(0, 0, 0);
-        square.add_world_inventory_item(&mut world, &mut sprites, &factory, id, (0.5, 0.5, 0.0))?;
+        if let Err(e) =
+            square.add_world_inventory_item(&mut world, &mut sprites, &factory, id, (0.5, 0.5, 0.0))
+        {
+            // its lines are missing from the comparison, which then fails; the others are still compared
+            eprintln!("{full}: {e}");
+            continue;
+        }
         let made = square.objects.last().and_then(|o| o.save.as_ref());
         let Some(ClassSave::WorldInventory(w)) = made.map(|s| &s.class) else {
             // a WorldObjectSprite: an object, not an item on the ground
