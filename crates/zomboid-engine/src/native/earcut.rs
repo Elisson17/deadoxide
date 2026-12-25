@@ -378,9 +378,7 @@ impl Earcut {
             return;
         };
         let bridge_reverse = self.split_polygon(bridge, hole);
-        // filter collinear points around the cuts
-        let bn = self.nodes[bridge].next;
-        self.filter_points(bridge, Some(bn));
+        // filter collinear points around the cut (the reverse side only)
         let brn = self.nodes[bridge_reverse].next;
         self.filter_points(bridge_reverse, Some(brn));
     }

@@ -129,6 +129,10 @@ impl Clipper {
             for path in paths {
                 offset.add_paths(&[path], jt, EndType::Polygon);
             }
+            // the open result paths are thickened as well (butt ends), and still listed afterwards as they are
+            for path in &open {
+                offset.add_paths(std::slice::from_ref(path), jt, EndType::Butt);
+            }
             offset.execute_tree(delta * 1000.0, &mut tree);
         }
         for &top in tree.children(0) {
@@ -274,5 +278,20 @@ mod tests {
             c.triangulate(1, 3072),
             Err(JavaException("native std::out_of_range"))
         );
+    }
+
+    /// The values the original prints (oracle `mapclipper`): a miter offset of 1 grows the square by 1 on each side.
+    #[test]
+    fn an_offset_square_grows_and_is_indexed() {
+        let mut c = Clipper::new();
+        c.add_path(
+            &[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)],
+            false,
+            true,
+        );
+        assert_eq!(c.generate_polygons(3, 1.0, 3), Ok(1));
+        let (points, indices) = c.triangulate2(0, 3072).expect("triangles");
+        assert_eq!(points, [11.0, 11.0, -1.0, 11.0, -1.0, -1.0, 11.0, -1.0]);
+        assert_eq!(indices, [2, 3, 0, 0, 1, 2]);
     }
 }

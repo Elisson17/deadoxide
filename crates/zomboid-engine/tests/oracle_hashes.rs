@@ -2047,3 +2047,9 @@ fn character_input_matches_original() {
 fn worldshaders_matches_original() {
     check("worldshaders", &["-"]);
 }
+
+/// zombie.vehicles.Clipper (the native PZClipper): clip, offset, earcut over ClipperProbe's polygons.
+#[test]
+fn map_clipper_matches_original() {
+    check("mapclipper", &[]);
+}
