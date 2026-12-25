@@ -175,6 +175,14 @@ impl IsoPlayer {
         }
     }
 
+    /// What IsoPlayer.load does with a player from before 253, whose flags byte it drops: `save` then writes the
+    /// present version.
+    pub fn leave_legacy_version(&mut self) {
+        if let ExtraInfoFlags::Legacy(_) = self.extra_info_flags {
+            self.extra_info_flags = ExtraInfoFlags::Current(PlayerCheats::default());
+        }
+    }
+
     /// `save` with the inventory of a live arena (`player_inventory_blob`): its container, hand indexes and the worn
     /// slots it carries replace the loaded view's.
     pub fn save_with(

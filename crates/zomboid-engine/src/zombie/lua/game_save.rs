@@ -90,6 +90,15 @@ impl MenuSession {
         self.save_radio();
         self.save_global_mod_data()?;
 
+        self.save_world_map();
+        let fish = self.world_load.systems.fish.save();
+        self.write_to_save("fishingData.bin", &fish);
+        let entities = self.world_load.systems.entities.save();
+        self.write_to_save("entity_data.bin", &entities);
+        Ok(())
+    }
+
+    fn save_world_map(&mut self) {
         // MapItem.SaveWorldMap
         let mut w = ByteBufferWriter::new();
         w.put_bytes(b"WMSY");
@@ -104,11 +113,22 @@ impl MenuSession {
         if let Some(data) = visited.map(|v| v.0.borrow().save()) {
             self.write_to_save("map_visited.bin", &data);
         }
-        let fish = self.world_load.systems.fish.save();
-        self.write_to_save("fishingData.bin", &fish);
+    }
+
+    /// zombie.iso.ChunkSaveWorker.HotsaveAncilliarySystems, after the world scene wrote its chunks and the player: the
+    /// meta grid, the time, the world map and the entities. No Lua event. What fails is given back.
+    pub fn hot_save(&mut self) -> Vec<String> {
+        self.world_load.logged.clear();
+        let mut errors: Vec<String> = self.save_zones().err().into_iter().collect();
+        match self.game_time_bytes() {
+            Ok(time) => self.write_to_save("map_t.bin", &time),
+            Err(e) => errors.push(e),
+        }
+        self.save_world_map();
         let entities = self.world_load.systems.entities.save();
         self.write_to_save("entity_data.bin", &entities);
-        Ok(())
+        errors.append(&mut self.world_load.logged);
+        errors
     }
 
     /// zombie.GameWindow.save as the game is left, for the window client: what fails is in the errors given back.

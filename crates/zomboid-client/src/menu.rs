@@ -1344,6 +1344,11 @@ impl ApplicationHandler for Flow<'_, '_> {
                 let vehicles = menu.vehicles.save_in_game(&mut menu.session);
                 save_session(&mut menu.session, vehicles);
             }
+            if crate::HOT_SAVED.take() {
+                for e in menu.session.hot_save() {
+                    eprintln!("ingame: hot save: {e}");
+                }
+            }
             // GameWindow.closeRequested (the pause menu's quit): the scene saves and leaves the loop as for the window's
             // close button; when it keeps the session (a rejected save) the request is dropped
             if menu.session.lm.statics.state.close_requested.replace(false) {

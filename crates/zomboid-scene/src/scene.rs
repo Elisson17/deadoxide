@@ -17,9 +17,13 @@ use zomboid_engine::java;
 use zomboid_engine::vfs;
 use zomboid_engine::zombie::core::random::rand_abstract::RandAbstract;
 use zomboid_engine::zombie::inventory::inventory_item_factory::InventoryItemFactory;
+use zomboid_engine::zombie::iso::areas::isoregion::iso_region_worker::{
+    calculate_square_flags, IsoRegionWorker, SquareChange,
+};
 use zomboid_engine::zombie::iso::cell_loader::{self, LoadContext};
 use zomboid_engine::zombie::iso::chunk_save::{ChunkSave, SaveLoadContext};
 use zomboid_engine::zombie::iso::iso_chunk::IsoChunk;
+use zomboid_engine::zombie::iso::iso_chunk_map::START_CHUNK_GRID_WIDTH;
 use zomboid_engine::zombie::iso::iso_directions::IsoDirections;
 use zomboid_engine::zombie::iso::iso_grid_square::{
     line_clear, GetSquare, IsoGridSquare, TestResults,
@@ -121,6 +125,9 @@ pub struct Scene {
     /// Only these chunks can differ after the last completed WorldStreamer job.
     stream_touched: HashSet<(i32, i32)>,
     interaction_dirty: HashSet<(i32, i32)>,
+    /// IsoRegions.regionWorker with the save's regions (read at the first change), and its files not written yet
+    iso_regions: Option<IsoRegionWorker>,
+    iso_region_files: BTreeMap<String, Vec<u8>>,
     /// Metadata revisions are independent of the global flat instance offsets.
     fbo_revision_clock: u64,
     fbo_revision_base: u64,
@@ -1321,6 +1328,8 @@ fn load_region_from_save_internal(
         presentation_bands: PresentationBands::default(),
         stream_touched: HashSet::new(),
         interaction_dirty: HashSet::new(),
+        iso_regions: None,
+        iso_region_files: BTreeMap::new(),
         pending_atlas_delta: AtlasDelta::default(),
         fbo_revision_clock: 0,
         fbo_revision_base: 0,
@@ -3301,13 +3310,7 @@ impl Scene {
     /// (their blending flags are in the file, the next load goes on from them). As in ChunkSaveWorker.WriteQueuedSave, a
     /// chunk that fails does not stop the others; it stays changed. Returns how many were written.
     pub fn save_changed_chunks(&mut self, leaving: bool) -> Result<usize> {
-        let Some(st) = self.state.as_mut() else {
-            return Ok(0);
-        };
-        let Some(stream) = st.stream.as_mut().filter(|s| s.persist_worldgen) else {
-            return Ok(0);
-        };
-        let Some(sv) = stream.save.as_ref() else {
+        let Some(stream) = self.state.as_ref().and_then(|st| st.stream.as_ref()) else {
             return Ok(0);
         };
         let mut keys: Vec<_> = stream
@@ -3318,8 +3321,45 @@ impl Scene {
             .copied()
             .collect();
         keys.sort_unstable();
+        self.write_chunks(keys)
+    }
+
+    /// zombie.iso.IsoChunkMap.update's hot saves (ChunkSaveWorker.AddHotSave): the chunks where something was changed
+    /// by hand (`requiresHotSave`) and that are not written yet, ten at most; the others wait for the next time.
+    pub fn hot_save_chunks(&mut self) -> Result<usize> {
+        let Some(stream) = self.state.as_ref().and_then(|st| st.stream.as_ref()) else {
+            return Ok(0);
+        };
+        let mut keys: Vec<_> = (self.interaction_dirty.iter())
+            .filter(|k| stream.dirty.contains(k) && !stream.kept_files.contains(k))
+            .copied()
+            .collect();
+        keys.sort_unstable();
+        keys.truncate(10);
+        self.write_chunks(keys)
+    }
+
+    fn write_chunks(&mut self, keys: Vec<(i32, i32)>) -> Result<usize> {
+        let Some(st) = self.state.as_mut() else {
+            return Ok(0);
+        };
+        let Some(stream) = st.stream.as_mut().filter(|s| s.persist_worldgen) else {
+            return Ok(0);
+        };
+        let Some(sv) = stream.save.as_ref() else {
+            return Ok(0);
+        };
         let mut written = 0;
         let mut failed = Vec::new();
+        let regions = sv.dir.join("isoregiondata");
+        self.iso_region_files.retain(|name, data| {
+            let done = std::fs::create_dir_all(&regions)
+                .and_then(|()| std::fs::write(regions.join(name), data));
+            if let Err(e) = &done {
+                failed.push(format!("{name}: {e}"));
+            }
+            done.is_err()
+        });
         for (wx, wy) in keys {
             let resident = st.chunks.iter().find(|c| (c.wx, c.wy) == (wx, wy));
             let Some(chunk) = resident.or_else(|| stream.parked.get(&(wx, wy))) else {
@@ -5878,6 +5918,24 @@ impl Scene {
             }
             return Ok(());
         }
+        if let R::SquareModData { at, data } = r {
+            let (x, y, z) = *at;
+            let st = self.state.as_mut().ok_or("player world unavailable")?;
+            if !can_change_chunks(st, *at, 0) {
+                return Err("a chunk that is not written back".into());
+            }
+            let ci = st.chunk(x, y).ok_or("chunk not resident")?;
+            let sq = st.chunks[ci].get_grid_square_mut(x.rem_euclid(8), y.rem_euclid(8), z);
+            let save = &mut sq.ok_or("square not resident")?.save;
+            save.get_or_insert_default().mod_data = Some(data.clone());
+            let key = (x.div_euclid(8), y.div_euclid(8));
+            if let Some(stream) = st.stream.as_mut() {
+                stream.dirty.insert(key);
+            }
+            self.stream_touched.insert(key);
+            self.interaction_dirty.insert(key);
+            return Ok(());
+        }
         if let R::Corpse { at, body } = r {
             return self.set_corpse(*at, body);
         }
@@ -5998,10 +6056,7 @@ impl Scene {
             R::Container {
                 number, container, ..
             } => {
-                if matches!(obj.kind, ObjectKind::IsoMannequin) {
-                    // its worn items are saved as indices into the container's items
-                    return Err("a mannequin's container cannot be replaced yet".into());
-                }
+                // a mannequin's worn items, indexes into these, come before it as a `Class`
                 let old = save
                     .containers
                     .get_mut(*number)
@@ -6122,6 +6177,7 @@ impl Scene {
         let sq = st.chunks[ci]
             .get_grid_square_mut(cx, cy, z)
             .ok_or("square not resident")?;
+        let previous = calculate_square_flags(Some(sq));
         match r {
             R::AddObject { index, object, .. } => {
                 if *index > sq.objects.len() {
@@ -6143,6 +6199,15 @@ impl Scene {
             _ => return Err("not a change of a built object".into()),
         }
         sq.recalc_properties(sprites);
+        let change = SquareChange {
+            at,
+            removal: matches!(r, R::RemoveObject { .. }),
+            flags: calculate_square_flags(Some(sq)),
+        };
+        if change.flags != previous && !matches!(r, R::SetObject { .. }) {
+            self.region_square_changed(change);
+        }
+        let st = self.state.as_mut().ok_or("player world unavailable")?;
         // its pictures: no chunk may have had this sprite yet
         if let (R::AddObject { object, .. } | R::SetObject { object, .. }, Some(stream)) =
             (r, st.stream.as_mut())
@@ -6166,6 +6231,29 @@ impl Scene {
             self.interaction_dirty.insert(key);
         }
         Ok(())
+    }
+
+    /// zombie.iso.areas.isoregion.IsoRegions.squareChanged: the files wait for the save of the changed chunks, where the
+    /// original's worker thread writes them at once.
+    /// NOT PORTED: the changes that are no request of a script (what zombies break).
+    fn region_square_changed(&mut self, change: SquareChange) {
+        let Some(st) = self.state.as_ref() else {
+            return;
+        };
+        let stream = st.stream.as_ref().filter(|s| s.persist_worldgen);
+        let Some(save) = stream.and_then(|s| s.save.as_ref()) else {
+            return;
+        };
+        let worker = self.iso_regions.get_or_insert_with(|| {
+            let mut w = IsoRegionWorker::new();
+            if let Err(e) = w.load_folder(&save.dir.join("isoregiondata")) {
+                log::warn!("isoregiondata: {e}");
+            }
+            w
+        });
+        let chunk = |wx: i32, wy: i32| st.chunk(wx * 8, wy * 8).map(|c| &st.chunks[c]);
+        let files = worker.square_changed(change, START_CHUNK_GRID_WIDTH, chunk);
+        self.iso_region_files.extend(files);
     }
 
     /// Explicit object interaction, for ISBarricadeAction:start closing
@@ -11606,6 +11694,8 @@ mod low_fence_tests {
             presentation_bands: PresentationBands::default(),
             stream_touched: HashSet::new(),
             interaction_dirty: HashSet::new(),
+            iso_regions: None,
+            iso_region_files: BTreeMap::new(),
             fbo_revision_clock: 0,
             fbo_revision_base: 0,
             fbo_chunk_revisions: HashMap::new(),

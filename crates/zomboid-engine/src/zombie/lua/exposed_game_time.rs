@@ -227,6 +227,12 @@ fn climate_method(name: &str) -> Option<Imp> {
             }
             ret(cf, super::exposed_sprites::season(s))
         },
+        // ClimateManager.getSeasonName: of `season`, ErosionMain's
+        "getSeasonName" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = super::exposed_sprites::with_erosion(s, |m| Ok(m.season.get_season_name()))?;
+            ret(cf, Object::str(v))
+        },
         _ => return None,
     })
 }
@@ -382,7 +388,8 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
         // zombie.iso.objects.RainManager.isRaining: `ClimateManager.getInstance().isRaining()`
         ("zombie.iso.objects.RainManager", "isRaining") => |s, _, cf, n| {
             want_args(n, false, 0)?;
-            let raining = with_climate(s, |c| c.is_raining()).map_err(super::exposed_ui::box_fail)?;
+            let raining =
+                with_climate(s, |c| c.is_raining()).map_err(super::exposed_ui::box_fail)?;
             ret_bool(cf, raining)
         },
         // zombie.GameTime.getInstance: `instance`
@@ -466,6 +473,11 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             let v = super::exposed_methods::int_arg(cf, 1)?;
             with_this!(cf, GameTimeObject, g, g.0.borrow_mut().day = v);
             Ok(0)
+        },
+        (GAME_TIME, "getNightsSurvived") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_this!(cf, GameTimeObject, g, g.0.borrow().nights_survived);
+            super::exposed_methods::ret_int(cf, v)
         },
         (GAME_TIME, "setNightsSurvived") => |_, _, cf, n| {
             want_args(n, true, 1)?;

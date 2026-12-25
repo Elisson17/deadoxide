@@ -145,6 +145,9 @@ pub struct GridSquareObject {
     pub z: i32,
     /// `objects` as a Lua list (made by the first getObjects)
     objects: RefCell<Option<Rc<super::exposed_methods::ArrayListObject>>>,
+    /// `table` as Lua has it (made by the first getModData), and whether Lua asked for it since the last look
+    pub(super) mod_data: RefCell<Option<crate::se::krka::kahlua::vm::object::TableRef>>,
+    pub(super) mod_data_read: std::cell::Cell<bool>,
 }
 
 /// The `index`-th zombie.iso.IsoObject of a loaded square (its class: the object's own).
@@ -164,6 +167,8 @@ pub struct MapObjectObject {
     pub(super) corpse: Option<super::corpse_object::CorpseFields>,
     /// IsoObject.table as Lua has it (made by the first getModData)
     pub(super) mod_data: RefCell<Option<crate::se::krka::kahlua::vm::object::TableRef>>,
+    /// Lua asked for it since the last look (`building::changed_mod_data`)
+    pub(super) mod_data_read: std::cell::Cell<bool>,
     /// The object itself while it is on no square
     pub(super) loose: super::building::LooseObject,
     me: Weak<MapObjectObject>,
@@ -222,6 +227,7 @@ impl MapObjectObject {
             floor_item: RefCell::new(None),
             fluid: RefCell::new(None),
             mod_data: RefCell::new(None),
+            mod_data_read: Default::default(),
             loose: Default::default(),
             me: me.clone(),
         })
@@ -315,11 +321,12 @@ impl MapObjectObject {
             ))
         })
     }
-    /// zombie.iso.IsoObject.getModData: the saved table, or a new one. NOT PORTED: what Lua writes there is not saved.
+    /// zombie.iso.IsoObject.getModData: the saved table, or a new one.
     pub(super) fn mod_data(
         &self,
         s: &JavaStatics,
     ) -> Result<crate::se::krka::kahlua::vm::object::TableRef, Fail> {
+        self.mod_data_read.set(true);
         if let Some(t) = &*self.mod_data.borrow() {
             return Ok(t.clone());
         }
@@ -446,9 +453,42 @@ impl GridSquareObject {
             }
         }
     }
+    /// zombie.iso.IsoGridSquare.getModData: the saved table, or a new one.
+    pub(super) fn mod_data(
+        &self,
+        s: &JavaStatics,
+    ) -> Result<crate::se::krka::kahlua::vm::object::TableRef, Fail> {
+        self.mod_data_read.set(true);
+        if let Some(t) = &*self.mod_data.borrow() {
+            return Ok(t.clone());
+        }
+        let t = with_world(s, |g, _| {
+            let q = g.get_grid_square(self.x, self.y, self.z).ok_or_else(npe)?;
+            let saved = q.save.as_ref().and_then(|v| v.mod_data.as_ref());
+            Ok(saved.map_or_else(
+                crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl::new_ref,
+                |t| t.to_live(),
+            ))
+        })?;
+        *self.mod_data.borrow_mut() = Some(t.clone());
+        Ok(t)
+    }
+    /// The objects of the list whose table Lua asked for since the last call.
+    pub(super) fn objects_with_mod_data(&self) -> Vec<Rc<MapObjectObject>> {
+        let objects = self.objects.borrow();
+        let objects = objects.as_ref().map(|l| l.0.borrow());
+        let objects = objects.iter().flat_map(|l| l.iter());
+        let asked = objects.filter_map(|o| {
+            let Object::Userdata(u) = o else { return None };
+            let o = u.as_any().downcast_ref::<MapObjectObject>()?;
+            o.mod_data_read.take().then(|| o.me.upgrade())?
+        });
+        asked.collect()
+    }
     /// The square's chunk was replaced: `objects` is read again from the new one.
     pub fn forget_objects(&self) {
         *self.objects.borrow_mut() = None;
+        *self.mod_data.borrow_mut() = None;
     }
 }
 
@@ -2262,6 +2302,8 @@ pub fn square_object(
                 y,
                 z,
                 objects: RefCell::new(None),
+                mod_data: RefCell::new(None),
+                mod_data_read: Default::default(),
             })
         })
         .clone()

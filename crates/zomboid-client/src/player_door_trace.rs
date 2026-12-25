@@ -133,6 +133,7 @@ fn wait_door(
                 }
                 Completion::WindowResult { .. }
                 | Completion::DoorMetalResult { .. }
+                | Completion::HotSaved
                 | Completion::ThumpResult { .. } => {
                     return Err(anyhow!("unexpected window/metal/thump acknowledgement"))
                 }
@@ -424,6 +425,7 @@ fn wait_window(
                 }
                 Completion::DoorResult { .. }
                 | Completion::DoorMetalResult { .. }
+                | Completion::HotSaved
                 | Completion::ThumpResult { .. } => {
                     return Err(anyhow!("unexpected door/thump acknowledgement"))
                 }

@@ -111,6 +111,11 @@ pub enum WorldRequest {
         index: usize,
         object: Box<super::building::PlacedObject>,
     },
+    /// IsoGridSquare.table of the square, as a script left it.
+    SquareModData {
+        at: At,
+        data: crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTable,
+    },
     /// Zone.setHaveConstruction(true) of the square's zone.
     HaveConstruction { at: At },
     /// The object at `objects[index]` is gone from the square.
