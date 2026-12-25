@@ -2065,6 +2065,7 @@ impl Gfx {
                     size,
                     camera: cam.center,
                     zoom: cam.zoom,
+                    cursor_item: session_ui::cursor_item(),
                     ambient: cam.ambient,
                     center,
                     scene,

@@ -144,6 +144,8 @@ pub struct State {
     >,
     /// The Lua value of each building and of its definition
     pub buildings: RefCell<HashMap<(usize, &'static str), Rc<super::world_object::BuildingObject>>>,
+    /// Render3DItem's item of the last frame, until the host takes it
+    pub cursor_item: RefCell<Option<super::placement::CursorItem>>,
     /// What Lua changed in the world, until the host gives it to the world scene
     pub world_requests: RefCell<Vec<super::exposed_doors::WorldRequest>>,
     /// The stoves and the foods that change with the clock

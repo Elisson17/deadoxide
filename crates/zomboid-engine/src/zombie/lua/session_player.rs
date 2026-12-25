@@ -341,6 +341,11 @@ impl MenuSession {
         }
     }
 
+    /// The item under the 3D placement cursor, if this frame drew one.
+    pub fn take_cursor_item(&self) -> Option<super::placement::CursorItem> {
+        self.lm.statics.state.cursor_item.borrow_mut().take()
+    }
+
     /// What this frame's Lua changed in the world, for the world scene.
     pub fn take_world_requests(&self) -> Vec<WorldRequest> {
         super::container_follow::changed_containers(&self.lm.statics);

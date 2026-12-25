@@ -1,90 +1,43 @@
 //! Putting an item down by hand (ISPlace3DItemCursor, ISExtendedPlacementUI): the item under the cursor, the lines and
 //! circles drawn over the world, and where a lying item stands on its square.
-//! PLACEHOLDER: LuaManager.Render3DItem draws the item's picture, as the original does while its model loads.
 use std::rc::Rc;
 
 use super::exposed_client::static_args;
 use super::exposed_doors::{change_at, map_object, on, receiver, request, WorldRequest};
-use super::exposed_inventory_item::{item_arg, texture, with_item};
+use super::exposed_inventory_item::with_item;
 use super::exposed_methods::{
     bool_arg, float_arg, int_arg, npe, ret, ret_bool, ret_float, ret_int, want_args,
 };
 use super::exposed_player::{player_receiver, square_xyz, with_tables, xyz, MapObjectObject};
 use super::exposed_world::meta_grid_bounds;
 use super::exposer::{Fail, Imp, JavaStatics, Ret};
-use super::instance_item::shared_texture;
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::object::Object;
-use crate::zombie::inventory::item_picker_roll::{script_bool, script_float, script_str};
+use crate::zombie::inventory::inventory_item::InventoryItem;
 use crate::zombie::iso::chunk_save::{ClassSave, WorldInventorySave};
-use crate::zombie::iso::fbo_render_chunk::fbo_render_levels::{x_to_screen, y_to_screen};
 use crate::zombie::iso::iso_directions::IsoDirections as D;
 use crate::zombie::iso::iso_grid_square::{GetSquare, IsoGridSquare};
 use crate::zombie::iso::iso_object::ObjectKind;
 use crate::zombie::iso::sprite_details::iso_flag_type::IsoFlagType as F;
 
-/// LuaManager.GlobalObject.Render3DItem, its part for a model that is not ready (always here)
+/// The item ISPlace3DItemCursor draws this frame: the host draws it as an item on the ground.
+#[derive(Clone, Debug)]
+pub struct CursorItem {
+    pub item: Box<InventoryItem>,
+    pub at: [f32; 3],
+}
+
+/// LuaManager.GlobalObject.Render3DItem: WorldItemModelDrawer.renderMain with the cursor's rotation. The host draws
+/// the model, or the picture while it loads.
 fn render_3d_item(s: &Rc<JavaStatics>, cf: &FrameRef) -> Result<(), Fail> {
     if cf.get(0).is_nil() || cf.get(1).is_nil() {
         return Ok(());
     }
-    let item = item_arg(cf, 0)?;
-    let (x, y, z) = (float_arg(cf, 2)?, float_arg(cf, 3)?, float_arg(cf, 4)?);
-    float_arg(cf, 5)?;
-    let class = item.class().name;
-    let icon = with_item(cf, |i, _| texture(s, i, class))?.ok_or_else(npe)?;
-    let icon = icon.borrow().name.clone();
-    // Item: `worldTextureName = itemName.replace("Item_", "media/inventory/world/WItem_") + ".png"`
-    let (world, scale) = super::container_items::with_script_and_all(s, &item, |_, script, _| {
-        let world = script_bool(script, "useWorldItem").then(|| {
-            let icon = script_str(script, "icon").unwrap_or("None");
-            format!("media/inventory/world/WItem_{icon}.png")
-        });
-        (world, script_float(script, "scaleWorldIcon"))
-    })?;
-    let world = match world {
-        Some(w) => shared_texture(s, &w)?,
-        None => None,
-    };
-    let tex = match world {
-        Some(t) => t,
-        None => match shared_texture(s, &icon)? {
-            Some(t) => t,
-            None => return Ok(()),
-        },
-    };
-    let camera = s.state.camera.borrow();
-    let Some(c) = &*camera else { return Ok(()) };
-    let sx = x_to_screen(x, y, 2) - c.get_off_x();
-    let sy = y_to_screen(x, y, z, 0, 2) - c.get_off_y();
-    let (dx, dy, ox, oy, w, h) = {
-        let t = tex.borrow();
-        (
-            t.width_orig as f32 * scale / 2.0f32,
-            t.height_orig as f32 * scale * 3.0f32 / 4.0f32,
-            t.offset_x as f32,
-            t.offset_y as f32,
-            t.width as f32,
-            t.height as f32,
-        )
-    };
-    let zoom = c.zoom;
-    s.state
-        .sprite_renderer
-        .borrow_mut()
-        .populating
-        .get_active_state()
-        .render(
-            Some(&tex),
-            (sx - dx + ox) / zoom,
-            (sy - dy + oy) / zoom,
-            w / zoom,
-            h / zoom,
-            1.0,
-            1.0,
-            1.0,
-            1.0,
-        );
+    let at = [float_arg(cf, 2)?, float_arg(cf, 3)?, float_arg(cf, 4)?];
+    let rotation = float_arg(cf, 5)?;
+    let mut item = with_item(cf, |i, _| Ok(Box::new(i.clone())))?;
+    item.world_z_rotation = rotation;
+    *s.state.cursor_item.borrow_mut() = Some(CursorItem { item, at });
     Ok(())
 }
 

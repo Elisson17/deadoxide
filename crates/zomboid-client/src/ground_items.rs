@@ -17,9 +17,11 @@ use zomboid_engine::zombie::core::skinnedmodel::model::item_model_renderer::{
     self as renderer, ItemModel,
 };
 use zomboid_engine::zombie::core::skinnedmodel::model::model_instance::interpolate_light;
+use zomboid_engine::zombie::inventory::inventory_item::InventoryItem;
 use zomboid_engine::zombie::iso::chunk_save::ClassSave;
 use zomboid_engine::zombie::iso::iso_grid_square::GetSquare as _;
-use zomboid_engine::zombie::scripting::item::Value;
+use zomboid_engine::zombie::iso::iso_world::IsoWorld;
+use zomboid_engine::zombie::scripting::item::{Item, Value};
 use zomboid_scene::cutaway_view::CutawayView;
 use zomboid_scene::scene::{iso, Scene};
 
@@ -30,6 +32,7 @@ use crate::zombie_outfit_visual::{blend, colorize, stain, Rgba};
 
 /// What a frame is drawn with.
 pub struct GroundView<'a> {
+    pub cursor_item: Option<zomboid_engine::zombie::lua::placement::CursorItem>,
     pub size: (u32, u32),
     /// The camera's centre in world pixels, the display pixels per world pixel and the light without a light map.
     pub camera: [f32; 2],
@@ -509,58 +512,24 @@ impl GroundItems {
                     if !matches!(script.get("worldRender"), Some(Value::Bool(true))) {
                         continue;
                     }
-                    let clothing = match script.get("clothingItem") {
-                        Some(Value::Str(Some(name))) => {
-                            let loader = &self.loader;
-                            let known = self.clothing.entry(name.clone()).or_insert_with(|| {
-                                loader
-                                    .load_clothing_item(name)
-                                    .map_err(|e| log::warn!("ground item {name}: {e}"))
-                                    .ok()
-                            });
-                            known.as_ref()
-                        }
-                        _ => None,
-                    };
-                    // item.getFluidContainer(), else the one the object on the ground took over
                     let of_object = object.save.as_ref().map(|s| &s.components);
-                    let fluid = item
-                        .components
-                        .iter()
-                        .chain(of_object)
-                        .find_map(|c| renderer::fluid_look(&world.scripts, &self.colors, c));
-                    let model = renderer::choose(&world.scripts, item, script, clothing, fluid);
-                    out.push(GroundItem {
-                        position: [
-                            (chunk.wx * 8 + i % 8) as f32 + w.xoff,
-                            (chunk.wy * 8 + i / 8) as f32 + w.yoff,
-                            z as f32 + w.zoff,
-                        ],
-                        square: (chunk.wx * 8 + i % 8, chunk.wy * 8 + i / 8, z),
-                        zoff: w.zoff,
-                        on_carpet: square.properties.property_equals(
-                            &world.alias,
-                            "FootstepMaterial",
-                            "Carpet",
-                        ),
-                        model: model.map(|m| {
-                            let key = ImageKey::Model {
-                                name: m.texture_name.clone(),
-                                world_static: m.world_static,
-                                tint: m.tint.map(f32::to_bits),
-                                blood: m.blood_level.to_bits(),
-                                fluid: (m.fluid.filter(|f| f.filled_ratio > 0.0))
-                                    .map(|f| (f.filled_ratio.to_bits(), f.color.map(f32::to_bits))),
-                            };
-                            (m, key)
-                        }),
-                        icon: ImageKey::Icon(icon_name(item, script)),
-                        icon_scale: match script.get("scaleWorldIcon") {
-                            Some(Value::F32(s)) => *s,
-                            _ => 1.0,
-                        },
-                        icon_tint: [item.col[0], item.col[1], item.col[2]],
-                    });
+                    let on_carpet = square.properties.property_equals(
+                        &world.alias,
+                        "FootstepMaterial",
+                        "Carpet",
+                    );
+                    let (x, y) = (chunk.wx * 8 + i % 8, chunk.wy * 8 + i / 8);
+                    let position = [x as f32 + w.xoff, y as f32 + w.yoff, z as f32 + w.zoff];
+                    out.push(self.ground_item(
+                        world,
+                        item,
+                        script,
+                        of_object,
+                        position,
+                        (x, y, z),
+                        w.zoff,
+                        on_carpet,
+                    ));
                 }
                 // FBORenderCell.renderWorldInventoryObjects
                 let distance = |i: &GroundItem| {
@@ -571,6 +540,64 @@ impl GroundItems {
             }
         }
         out
+    }
+
+    /// ItemModelRenderer's choice of model and picture for one item.
+    #[allow(clippy::too_many_arguments)]
+    fn ground_item(
+        &mut self,
+        world: &IsoWorld,
+        item: &InventoryItem,
+        script: &Item,
+        of_object: Option<&Vec<(i16, Vec<u8>)>>,
+        position: [f32; 3],
+        square: (i32, i32, i32),
+        zoff: f32,
+        on_carpet: bool,
+    ) -> GroundItem {
+        let clothing = match script.get("clothingItem") {
+            Some(Value::Str(Some(name))) => {
+                let loader = &self.loader;
+                let known = self.clothing.entry(name.clone()).or_insert_with(|| {
+                    loader
+                        .load_clothing_item(name)
+                        .map_err(|e| log::warn!("ground item {name}: {e}"))
+                        .ok()
+                });
+                known.as_ref()
+            }
+            _ => None,
+        };
+        // item.getFluidContainer(), else the one the object on the ground took over
+        let fluid = item
+            .components
+            .iter()
+            .chain(of_object)
+            .find_map(|c| renderer::fluid_look(&world.scripts, &self.colors, c));
+        let model = renderer::choose(&world.scripts, item, script, clothing, fluid);
+        GroundItem {
+            position,
+            square,
+            zoff,
+            on_carpet,
+            model: model.map(|m| {
+                let key = ImageKey::Model {
+                    name: m.texture_name.clone(),
+                    world_static: m.world_static,
+                    tint: m.tint.map(f32::to_bits),
+                    blood: m.blood_level.to_bits(),
+                    fluid: (m.fluid.filter(|f| f.filled_ratio > 0.0))
+                        .map(|f| (f.filled_ratio.to_bits(), f.color.map(f32::to_bits))),
+                };
+                (m, key)
+            }),
+            icon: ImageKey::Icon(icon_name(item, script)),
+            icon_scale: match script.get("scaleWorldIcon") {
+                Some(Value::F32(s)) => *s,
+                _ => 1.0,
+            },
+            icon_tint: [item.col[0], item.col[1], item.col[2]],
+        }
     }
 
     /// Takes what the loading thread finished.
@@ -683,11 +710,25 @@ impl GroundItems {
         self.refresh(view.scene);
         let lights = view.cutaway.light_map();
         let frame = view.cutaway.frame();
+        // the item of the 3D placement cursor, drawn with the items on the ground
+        let cursor = view.cursor_item.as_ref().and_then(|c| {
+            let world = &view.scene.state.as_ref()?.world;
+            let script = world.scripts.item(&c.item.full_type)?;
+            let [x, y, z] = c.at;
+            let square = (x.floor() as i32, y.floor() as i32, z.floor() as i32);
+            let zoff = z - square.2 as f32;
+            Some(self.ground_item(world, &c.item, script, None, c.at, square, zoff, false))
+        });
         let mut instances = Vec::new();
         let mut missing = Vec::new();
         // (pipeline, mesh or None for the picture, image)
         let mut calls: Vec<(usize, Option<&GpuMesh>, &wgpu::BindGroup)> = Vec::new();
-        for item in self.chunks.values().flat_map(|(_, items)| items) {
+        for item in self
+            .chunks
+            .values()
+            .flat_map(|(_, items)| items)
+            .chain(&cursor)
+        {
             if frame.hidden.contains(&item.square) || !visible(item.position) {
                 continue;
             }
