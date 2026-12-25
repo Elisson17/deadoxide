@@ -37,6 +37,8 @@
 //! 237) from the Windows luaexpose measurement (statics and method order as measured), for getPerformance() of the
 //! options screen (MainOptions); zombie.input.GameKeyboard (238), for MainOptions:onKeyBindingBtnPress's
 //! GameKeyboard.setDoLuaKeyPressed; zombie.iso.worldgen.WorldGenParams (239), for MapSpawnSelect:saveGenParams.
+//! HAND-SPLICED (2026-12-25, branch feat/rest-survival): zombie.iso.objects.IsoFireManager from the Windows luaexpose
+//! measurement, for the Lua that starts and stops fires.
 //! HAND-SPLICED (2026-12-21, branch fix/playable): zombie.iso.weather.ClimateManager and its nested classes (java classes
 //! 261 on) from the Windows luaexpose measurement, for getClimateManager() on OnCreatePlayer (forageSystem);
 //! then zombie.core.properties.PropertyContainer and zombie.iso.sprite.IsoSprite (the loot window), zombie.globalObjects.CGlobalObjectSystem and
@@ -83,7 +85,7 @@ use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 487] = [
+pub static JAVA_CLASSES: [JavaClass; 488] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -573,10 +575,11 @@ pub static JAVA_CLASSES: [JavaClass; 487] = [
     JavaClass { name: "zombie.radio.devices.DevicePresets", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.radio.devices.PresetEntry", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.core.properties.IsoObjectChange", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.iso.objects.IsoFireManager", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 446] = [
+pub static CLASSES: [Exposed; 447] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -3699,6 +3702,13 @@ pub static CLASSES: [Exposed; 446] = [
         has_metatable: true,
         statics: &[("class", S::Class), ("values", S::Method(1)), ("valueOf", S::Method(2)), ("lookup", S::Method(2)), ("ENERGY", S::Enum(486, "ENERGY", 0)), ("LIGHT_RADIUS", S::Enum(486, "LIGHT_RADIUS", 1)), ("CONTAINERS", S::Enum(486, "CONTAINERS", 2)), ("CONTAINER", S::Enum(486, "CONTAINER", 3)), ("CONTAINER_CUSTOM_TEMPERATURE", S::Enum(486, "CONTAINER_CUSTOM_TEMPERATURE", 4)), ("NAME", S::Enum(486, "NAME", 5)), ("REPLACE_WITH", S::Enum(486, "REPLACE_WITH", 6)), ("USES_EXTERNAL_WATER_SOURCE", S::Enum(486, "USES_EXTERNAL_WATER_SOURCE", 7)), ("EMPTY_TRASH", S::Enum(486, "EMPTY_TRASH", 8)), ("SPRITE", S::Enum(486, "SPRITE", 9)), ("STATE", S::Enum(486, "STATE", 10)), ("WASHER_STATE", S::Enum(486, "WASHER_STATE", 11)), ("DRYER_STATE", S::Enum(486, "DRYER_STATE", 12)), ("MODE", S::Enum(486, "MODE", 13)), ("BECOME_SKELETON", S::Enum(486, "BECOME_SKELETON", 14)), ("ANIMAL_ROT_STAGE", S::Enum(486, "ANIMAL_ROT_STAGE", 15)), ("ZOMBIE_ROT_STAGE", S::Enum(486, "ZOMBIE_ROT_STAGE", 16)), ("OBJECT_ID", S::Enum(486, "OBJECT_ID", 17)), ("ADD_SHEET", S::Enum(486, "ADD_SHEET", 18)), ("REMOVE_SHEET", S::Enum(486, "REMOVE_SHEET", 19)), ("SET_CURTAIN_OPEN", S::Enum(486, "SET_CURTAIN_OPEN", 20)), ("ADD_ITEM", S::Enum(486, "ADD_ITEM", 21)), ("ADD_ITEM_OF_TYPE", S::Enum(486, "ADD_ITEM_OF_TYPE", 22)), ("ADD_RANDOM_DAMAGE_FROM_ZOMBIE", S::Enum(486, "ADD_RANDOM_DAMAGE_FROM_ZOMBIE", 23)), ("ADD_ZOMBIE_KILL", S::Enum(486, "ADD_ZOMBIE_KILL", 24)), ("REMOVE_ITEM", S::Enum(486, "REMOVE_ITEM", 25)), ("REMOVE_ITEM_ID", S::Enum(486, "REMOVE_ITEM_ID", 26)), ("REMOVE_ITEM_TYPE", S::Enum(486, "REMOVE_ITEM_TYPE", 27)), ("REMOVE_ONE_OF", S::Enum(486, "REMOVE_ONE_OF", 28)), ("REANIMATED_ID", S::Enum(486, "REANIMATED_ID", 29)), ("SHOVE", S::Enum(486, "SHOVE", 30)), ("WAKE_UP", S::Enum(486, "WAKE_UP", 31)), ("MECHANIC_ACTION_DONE", S::Enum(486, "MECHANIC_ACTION_DONE", 32)), ("EXIT_VEHICLE", S::Enum(486, "EXIT_VEHICLE", 33)), ("STOP_BURNING", S::Enum(486, "STOP_BURNING", 34)), ("VEHICLE_NO_KEY", S::Enum(486, "VEHICLE_NO_KEY", 35)), ("ROTATE", S::Enum(486, "ROTATE", 36)), ("LIGHT_SOURCE", S::Enum(486, "LIGHT_SOURCE", 37)), ("PAINTABLE", S::Enum(486, "PAINTABLE", 38)), ("SWAP_ITEM", S::Enum(486, "SWAP_ITEM", 39)), ("PLAY_GAIN_EXPERIENCE_LEVEL_SOUND", S::Enum(486, "PLAY_GAIN_EXPERIENCE_LEVEL_SOUND", 40)), ("SET_HALO_NOTE", S::Enum(486, "SET_HALO_NOTE", 41)), ("COUGH", S::Enum(486, "COUGH", 42)), ("VEHICLE_HIT_OBJECT", S::Enum(486, "VEHICLE_HIT_OBJECT", 43))],
         methods: &[("toString", 1), ("getName", 1), ("isProperty", 1), ("name", 1), ("equals", 1), ("hashCode", 1), ("compareTo", 2), ("describeConstable", 1), ("getDeclaringClass", 1), ("ordinal", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 487,
+        global: Some("IsoFireManager"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("Add", S::Method(1)), ("Remove", S::Method(1)), ("RemoveAllOn", S::Method(1)), ("Fire_LightCalc", S::Method(1)), ("LightTileWithFire", S::Method(1)), ("StartFire", S::Method(2)), ("stopSound", S::Method(1)), ("Update", S::Method(1)), ("StartSmoke", S::Method(1)), ("explode", S::Method(1)), ("updateSound", S::Method(1)), ("Reset", S::Method(1)), ("deleteCharacterOnFire", S::Method(1)), ("addCharacterOnFire", S::Method(1)), ("RemoveBurningCharacter", S::Method(1)), ("AddBurningCharacter", S::Method(1)), ("redOscilator", S::Number(0x0)), ("greenOscilator", S::Number(0x0)), ("blueOscilator", S::Number(0x0)), ("redOscilatorRate", S::Number(0x3fb99999a0000000)), ("greenOscilatorRate", S::Number(0x3fc0a3d700000000)), ("blueOscilatorRate", S::Number(0x3fb66cf420000000)), ("redOscilatorVal", S::Number(0x0)), ("greenOscilatorVal", S::Number(0x0)), ("blueOscilatorVal", S::Number(0x0)), ("oscilatorSpeedScalar", S::Number(0x402f333340000000)), ("oscilatorEffectScalar", S::Number(0x3f6ff2e480000000)), ("maxFireObjects", S::Object(124, "")), ("fireRecalcDelay", S::Object(124, "")), ("fireRecalc", S::Object(124, "")), ("lightCalcFromBurningCharacters", S::Bool(false)), ("fireAlpha", S::Object(126, "")), ("smokeAlpha", S::Object(126, "")), ("FIRE_ANIM_DELAY", S::Object(126, "")), ("smokeAnimDelay", S::Object(126, "")), ("FIRE_TINT_MOD", S::Object(29, "")), ("smokeTintMod", S::Object(29, "")), ("FireStack", S::Object(3, "")), ("CharactersOnFire_Stack", S::Object(3, "")), ("new", S::Method(1))],
+        methods: &[("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
     },
 ];
 
