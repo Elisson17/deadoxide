@@ -235,7 +235,10 @@ impl DesktopPlayer {
             } => {
                 let p = &self.controller.player.base;
                 if let Some(voice) = voice {
-                    let prefix = p.descriptor.as_ref().map_or("", |d| d.voice_prefix.as_str());
+                    let prefix = p
+                        .descriptor
+                        .as_ref()
+                        .map_or("", |d| d.voice_prefix.as_str());
                     crate::sound::with_player(|s, a| s.player_voice_sound(a, prefix, voice));
                 }
                 if let Some(sound) = sound {

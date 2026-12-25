@@ -264,7 +264,9 @@ impl IsoTree {
     pub fn init_tree(tree: Option<&str>) -> Result<IsoTree, String> {
         let size = match tree {
             Some(v) => crate::java::parse_int(v)
-                .ok_or_else(|| format!("java.lang.NumberFormatException: For input string: \"{v}\""))?
+                .ok_or_else(|| {
+                    format!("java.lang.NumberFormatException: For input string: \"{v}\"")
+                })?
                 .clamp(1, 8),
             None => 4,
         };

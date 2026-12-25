@@ -36,7 +36,9 @@ use crate::zombie::iso::chunk_save::{AttachedSave, ClassSave, LightSwitchSave, O
 use crate::zombie::iso::chunk_save_writer::native_object_record;
 use crate::zombie::iso::iso_directions::IsoDirections;
 use crate::zombie::iso::iso_grid_square::GetSquare;
-use crate::zombie::iso::iso_object::{IsoTree, IsoCurtain, IsoDoor, IsoObject, IsoWindow, ObjectKind};
+use crate::zombie::iso::iso_object::{
+    IsoCurtain, IsoDoor, IsoObject, IsoTree, IsoWindow, ObjectKind,
+};
 use crate::zombie::iso::sprite::iso_sprite::get_sprite_offset;
 use crate::zombie::iso::sprite::iso_sprite_manager::SpriteRef;
 use crate::zombie::iso::sprite_details::iso_flag_type::IsoFlagType as F;
@@ -460,7 +462,8 @@ fn construct(
         "IsoTree" => {
             let tree = with_sprites(s, |t| {
                 let r = sprite.ok_or_else(npe)?;
-                IsoTree::init_tree(t.sprites.sprite(r).properties.get(&t.alias, "tree")).map_err(err)
+                IsoTree::init_tree(t.sprites.sprite(r).properties.get(&t.alias, "tree"))
+                    .map_err(err)
             })?;
             simple(ObjectKind::IsoTree(tree))
         }

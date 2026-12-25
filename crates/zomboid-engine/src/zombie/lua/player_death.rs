@@ -1,6 +1,7 @@
 //! IsoPlayer.OnDeath on the session: what the player held falls, the music, and the event that puts the death screen
 //! (ISPostDeathUI) up in place of the HUD.
-//! NOT PORTED: the corpse (`becomeCorpse`), the zombie it may turn into, leaving a vehicle. The save the original
+//! The corpse is made when the new character starts (respawn.rs). NOT PORTED: the zombie it may turn into, leaving a
+//! vehicle. The save the original
 //! forces here is the one leaving the game writes.
 use std::rc::Rc;
 

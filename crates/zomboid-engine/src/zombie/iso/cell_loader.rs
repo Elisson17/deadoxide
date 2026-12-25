@@ -554,7 +554,8 @@ pub fn do_tile_object_creation<R: JavaRandom>(
                     }
                 }
                 // zombie.iso.objects.IsoTree.initTree
-                let tree = IsoTree::init_tree(ctx.sprites.sprite(spr).properties.get(alias, "tree"))?;
+                let tree =
+                    IsoTree::init_tree(ctx.sprites.sprite(spr).properties.get(alias, "tree"))?;
                 if let Some(i) = sq
                     .objects
                     .iter()
@@ -562,11 +563,7 @@ pub fn do_tile_object_creation<R: JavaRandom>(
                 {
                     sq.objects.remove(i);
                 }
-                obj = simple(
-                    ctx,
-                    sq,
-                    ObjectKind::IsoTree(tree),
-                );
+                obj = simple(ctx, sq, ObjectKind::IsoTree(tree));
             } else {
                 // Client only: a sprite without a texture is replaced by the "missing tile" image or dropped. Not ported;
                 // this follows the dedicated server, which keeps every object.

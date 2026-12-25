@@ -2219,6 +2219,19 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         }
         // ---- Core ----
         // ---- ColorInfo ----
+        // ColorInfo.equals(Object): the four floats of another ColorInfo (ISWorldMapSymbols.checkInventory)
+        ("zombie.core.textures.ColorInfo", "equals") => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let get = |i| match cf.get(i) {
+                Object::Userdata(u) => u
+                    .as_any()
+                    .downcast_ref::<ColorInfo>()
+                    .map(|c| [c.r.get(), c.g.get(), c.b.get(), c.a.get()]),
+                _ => None,
+            };
+            let me = get(0).ok_or_else(npe)?;
+            ret_bool(cf, get(1) == Some(me))
+        },
         ("zombie.core.textures.ColorInfo", "getR") => {
             |_, _, cf, _| with_this!(cf, ColorInfo, c, ret_float(cf, c.r.get()))
         }

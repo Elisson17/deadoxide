@@ -70,6 +70,30 @@ pub fn write_initial(
     )
     .map_err(|e| e.to_string())?;
 
+    let row = new_player_row(&dictionary, selected, position)?;
+    player_db::write_local_player(&save_dir.join("players.db"), &row)?;
+    Ok(())
+}
+
+/// The new character of the death screen: addPlayerToWorld gives it `sqlId = 1`, so its row takes the dead one's place.
+pub fn write_respawned_player(
+    save_dir: &Path,
+    selected: &SelectedCharacter,
+    position: (f32, f32, f32),
+) -> Result<(), String> {
+    let dictionary = DictionaryData::load_from_byte_buffer(
+        &std::fs::read(save_dir.join("WorldDictionary.bin")).map_err(|e| e.to_string())?,
+    )?;
+    let row = new_player_row(&dictionary, selected, position)?;
+    player_db::update_local_player(&save_dir.join("players.db"), &row)
+}
+
+/// players.db's row of a character fresh from the creation screens, before the scene gives it its inventory.
+fn new_player_row(
+    dictionary: &DictionaryData,
+    selected: &SelectedCharacter,
+    position: (f32, f32, f32),
+) -> Result<PlayerData, String> {
     let desc = selected.descriptor.clone();
     let color = |value: Option<zomboid_engine::zombie::core::immutable_color::ImmutableColor>| {
         value.map(|c| [c.r, c.g, c.b].map(|v| (v.clamp(0.0, 1.0) * 255.0) as i32))
@@ -100,24 +124,20 @@ pub fn write_initial(
     for trait_id in &selected.traits {
         player.character.traits.add(trait_id.clone());
     }
-    let data = player.save(&dictionary)?;
-    player_db::write_local_player(
-        &save_dir.join("players.db"),
-        &PlayerData {
-            sql_id: 1,
-            name: Some(format!(
-                "{} {}",
-                selected.descriptor.forename, selected.descriptor.surname
-            )),
-            x: position.0,
-            y: position.1,
-            z: position.2,
-            world_version: 253,
-            is_dead: false,
-            data,
-        },
-    )?;
-    Ok(())
+    let data = player.save(dictionary)?;
+    Ok(PlayerData {
+        sql_id: 1,
+        name: Some(format!(
+            "{} {}",
+            selected.descriptor.forename, selected.descriptor.surname
+        )),
+        x: position.0,
+        y: position.1,
+        z: position.2,
+        world_version: 253,
+        is_dead: false,
+        data,
+    })
 }
 
 /// Saves the port made up to 2026-12-20 list the new character's clothes among HumanVisual.bodyVisuals, by clothing

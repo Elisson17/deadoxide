@@ -240,6 +240,14 @@ fn spawn_world_streamer(
     )
 }
 
+/// The death screen's new character in players.db.
+pub(crate) fn write_respawned_player(
+    start: &zomboid_engine::zombie::lua::world_init_host::WorldStart,
+) -> Result<(), String> {
+    let character = start.character.as_ref().ok_or("no new character")?;
+    new_game_save::write_respawned_player(&start.save_dir, character, (start.x, start.y, start.z))
+}
+
 /// The first save of a new game (`new_game_save::write_initial`, once); nothing for a loaded one.
 fn write_new_game(
     start: &zomboid_engine::zombie::lua::world_init_host::WorldStart,
@@ -3520,6 +3528,49 @@ impl App {
                     log::error!("the player was not saved: {e}");
                     PLAYER_NOT_SAVED.set(true);
                 }
+            }
+        }
+    }
+
+    /// `WorldScene::close_for_respawn`: GameWindow.save's zombies, chunks and meta grid; the dead player's row is
+    /// replaced by the host.
+    fn leave_dead_player(
+        &mut self,
+        corpse: Option<(
+            (i32, i32, i32),
+            zomboid_engine::zombie::iso::objects::iso_dead_body::IsoDeadBody,
+        )>,
+    ) {
+        if let Some((at, mut body)) = corpse {
+            if let Some(p) = &self.real_player {
+                let f = p.controller.player.base.forward_direction;
+                body.angle = f.y.atan2(f.x);
+            }
+            let drop = zomboid_scene::scene::corpses::CorpseDrop {
+                at,
+                body,
+                garments: Vec::new(),
+                seed: 0,
+            };
+            let added = match &self.async_stream {
+                Some(worker) => worker.add_corpse(drop),
+                None => self.scene.add_corpse_unrebuilt(&drop),
+            };
+            if let Err(e) = added {
+                log::error!("the dead player's corpse: {e}");
+            }
+        }
+        if let Some(Err(e)) = self
+            .real_player
+            .as_mut()
+            .map(DesktopPlayer::save_population)
+        {
+            log::error!("the zombies were not saved: {e}");
+        }
+        self.save_chunks();
+        if let (Some(dir), Some(state)) = (self.save_dir.as_deref(), self.scene.state.as_ref()) {
+            if let Err(e) = new_game_save::save_meta_grid(dir, &state.world.meta_grid) {
+                log::error!("map_meta.bin was not saved: {e}");
             }
         }
     }

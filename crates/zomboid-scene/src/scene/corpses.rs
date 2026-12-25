@@ -127,7 +127,12 @@ impl Scene {
         let st = self.state.as_mut().ok_or("no scene for the corpse")?;
         let mut body = drop.body.clone();
         let stream = st.stream.as_ref();
-        if let Some((stream, sv)) = stream.and_then(|s| Some((s, s.save.as_ref()?))) {
+        // a player's corpse comes with its inventory: only a zombie's is made from garments
+        let zombie = body.was_zombie;
+        if let Some((stream, sv)) = stream
+            .and_then(|s| Some((s, s.save.as_ref()?)))
+            .filter(|_| zombie)
+        {
             let factory = InventoryItemFactory::new(
                 &sv.dictionary,
                 &sv.scripts,

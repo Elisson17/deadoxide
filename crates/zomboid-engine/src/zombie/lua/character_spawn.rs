@@ -50,6 +50,8 @@ pub(super) struct CharacterSpawn {
     pub(super) descriptor: Option<Rc<dyn Userdata>>,
     traits: Option<Rc<ArrayListObject>>,
     pub selected: Option<SelectedCharacter>,
+    /// `setPlayerMouse(nil)` was called: the host takes the new character (`MenuSession::take_respawn`)
+    pub respawn: bool,
 }
 
 impl CharacterSpawn {
@@ -420,6 +422,12 @@ pub(super) fn init_world(session: &mut MenuSession) -> Result<(), String> {
     if let Some(error) = session.boot_errors.get(before) {
         return Err(error.clone());
     }
+    select_character(session)
+}
+
+/// The character the creation screens chose (setLuaPos*, setLuaPlayerDesc, addLuaTrait), for a new world or for the new
+/// character of the death screen.
+pub(super) fn select_character(session: &mut MenuSession) -> Result<(), String> {
     let mut pending = session.lm.statics.state.character_spawn.borrow_mut();
     if pending.position.iter().any(Option::is_none) {
         return Err("OnInitWorld did not choose a complete spawn square".into());
