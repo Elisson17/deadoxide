@@ -1,9 +1,10 @@
 //! Local single-player detachable-magazine firearm action adapter. Inventory mutations are
 //! committed only by original animation contacts, with stable item identity.
 use super::DesktopPlayer;
+use std::{cell::RefCell, collections::HashMap};
 use zomboid_engine::zombie::{
     characters::{
-        player_ballistics::{BallisticHit, BallisticRay, BallisticsGeometry},
+        player_ballistics::{BallisticRay, BallisticsGeometry, BodyPart},
         player_controller::{
             FirearmActionContact, FirearmActionContactKind, FirearmActionKind,
             FirearmActionRequest, FirearmContact, FirearmContactKind, FirearmRequest,
@@ -11,6 +12,10 @@ use zomboid_engine::zombie::{
         },
         player_firearm::{self, JamContext},
         player_firearm_hit::{DetachableFirearmFamily, PistolShot},
+    },
+    core::physics::{
+        ballistics::{BallisticsController, BallisticsTarget, TargetPose},
+        ragdoll_builder::skeleton_bones,
     },
     inventory::runtime::item::{is_detachable_semiauto, LiveItem},
     iso::vector2::Vector2,
@@ -31,6 +36,11 @@ pub(super) enum ReloadIntent {
     InsertLoadedMagazine,
     Rack,
 }
+/// IsoGameCharacter.getBallisticsController of the player, getBallisticsTarget of the zombies
+struct Library {
+    controller: BallisticsController,
+    targets: HashMap<usize, BallisticsTarget>,
+}
 #[derive(Default)]
 pub(super) struct DesktopFirearm {
     intent: Option<ReloadIntent>,
@@ -41,6 +51,8 @@ pub(super) struct DesktopFirearm {
     loading_loose: bool,
     pub(super) reticle: Option<[f32; 3]>,
     geometry: Option<BallisticsGeometry>,
+    /// The game's own library, once it works; without it `geometry` answers
+    library: RefCell<Option<Library>>,
     aiming_delay: f32,
     recoil_delay: f32,
     aim_identity: Option<(usize, i32)>,
@@ -158,20 +170,34 @@ impl DesktopPlayer {
         Ok(())
     }
 
+    /// CombatManager.processBallisticsTargets: whom the shot meets and where.
+    /// NOT PORTED: a target on another floor (`lineClear` between floors, `filterTargetsByZ`), the priority rules of
+    /// RangeTargetComparator, `resolveHitReaction` of a target that is not under the reticle. `muzzle`: its place and direction;
+    /// without one, who stands under the reticle (the aim).
     fn firearm_ray_target(
         &self,
         scene: &Scene,
         zombies: &[Zombie],
-        ray: BallisticRay,
+        muzzle: Option<([f32; 3], [f32; 3])>,
         range: f32,
-        camera: bool,
-    ) -> Result<Option<(usize, BallisticHit)>, String> {
+    ) -> Result<Option<(usize, BodyPart, [f32; 3])>, String> {
         let Some(geometry) = self.firearm.geometry.as_ref() else {
             return Ok(None);
         };
         let pos = self.collision.position();
         let from = (pos.x.floor() as i32, pos.y.floor() as i32);
-        let mut closest: Option<(usize, BallisticHit)> = None;
+        let reticle = self.firearm.reticle.map(|r| [r[0], r[1]]);
+        let ray = match (muzzle, reticle) {
+            (Some((at, direction)), _) => {
+                BallisticRay::from_muzzle(at, direction, [pos.x, pos.y, pos.z], range)?
+            }
+            (None, Some([x, y])) => BallisticRay::from_camera_reticle_iso(x, y),
+            (None, None) => return Ok(None),
+        };
+        let mut library = self.library();
+        let bones = skeleton_bones(self.assets.skinning());
+        let mut candidates = Vec::new();
+        let mut closest: Option<(usize, BodyPart, [f32; 3], f64)> = None;
         for (id, actor) in self.live_zombie_actors() {
             let Some(z) = zombies.get(id) else {
                 continue;
@@ -194,12 +220,34 @@ impl DesktopPlayer {
             else {
                 continue;
             };
+            candidates.push(id);
+            // a target a blast left is kept by the zombie itself
+            if actor.sp.ballistics_target.is_some() {
+                if let Some(l) = library.as_mut() {
+                    l.targets.remove(&id);
+                }
+            } else if let Some(l) = library.as_mut() {
+                let physics = l.controller.physics();
+                let pose = TargetPose {
+                    position: [z.x, z.y, actor.character.moving.z],
+                    direction_angle: actor.direction_angle(),
+                    // getAngle, not getRenderedAngle
+                    anim_angle: actor.sp.anim_player.as_ref().map_or(0.0, |p| p.angle),
+                    bones: pose,
+                    skeleton: &bones,
+                };
+                let known = l.targets.entry(id);
+                let known =
+                    known.or_insert_with(|| BallisticsTarget::alloc(physics, id as i32 + 1));
+                known.add(&pose);
+                known.update(Some(&pose), false);
+            }
             let target = geometry.target(
                 pose,
-                [z.x, z.y, z.z as f32],
+                [z.x, z.y, actor.character.moving.z],
                 angle - std::f32::consts::FRAC_PI_2,
             )?;
-            let hit = if camera {
+            let hit = if muzzle.is_none() {
                 target.raycast_all(ray).into_iter().min_by(|a, b| {
                     a.part
                         .camera_priority()
@@ -212,13 +260,75 @@ impl DesktopPlayer {
             if let Some(hit) = hit {
                 if closest
                     .as_ref()
-                    .is_none_or(|(_, old)| hit.fraction < old.fraction)
+                    .is_none_or(|(_, _, _, old)| hit.fraction < *old)
                 {
-                    closest = Some((id, hit));
+                    closest = Some((id, hit.part, hit.iso_position(), hit.fraction));
                 }
             }
         }
-        Ok(closest)
+        let closest = closest.map(|(id, part, at, _)| (id, part, at));
+        let Some(l) = library.as_mut() else {
+            return Ok(closest);
+        };
+        l.targets.retain(|id, _| candidates.contains(id));
+        let c = &mut l.controller;
+        let here = [pos.x, pos.y, pos.z];
+        c.set_range(range);
+        if let Some((at, direction)) = muzzle {
+            // getMuzzlePositionAtCharacterPlane
+            let along = (0..3)
+                .map(|i| (at[i] - here[i]) * direction[i])
+                .sum::<f32>();
+            let length = direction.iter().map(|v| v * v).sum::<f32>();
+            let on_plane = [0, 1, 2].map(|i| at[i] - direction[i] * (along / length));
+            c.update(on_plane, direction, reticle.unwrap_or([pos.x, pos.y]));
+        } else if let Some(reticle) = reticle {
+            c.update_reticle(reticle);
+        }
+        c.get_camera_targets(range + 0.5, true);
+        let mut found = c.camera_targets.clone();
+        if muzzle.is_some() {
+            c.get_targets(range);
+            found.extend(&c.targets);
+            // the hit list is by distance, and a pistol's MaxHitCount is 1
+            // (HitInfo.distSq: to where the character stands, not to the place hit)
+            let far = |id: i32| {
+                let z = usize::try_from(id - 1).ok().and_then(|i| zombies.get(i));
+                z.map_or(f32::MAX, |z| (z.x - pos.x).hypot(z.y - pos.y))
+            };
+            found.sort_by(|a, b| far(a.id).total_cmp(&far(b.id)));
+        }
+        if !c.works() {
+            return Ok(closest);
+        }
+        let hit = found.iter().find_map(|h| {
+            let id = usize::try_from(h.id - 1).ok()?;
+            candidates.contains(&id).then_some((id, h))
+        });
+        Ok(hit.map(|(id, h)| {
+            let named = c
+                .targeted_body_part(h.id)
+                .and_then(|n| BodyPart::ALL.get(n as usize).copied());
+            let near = closest.filter(|c| c.0 == id).map(|c| c.1);
+            (id, named.or(near).unwrap_or(BodyPart::Spine), h.at)
+        }))
+    }
+
+    /// The library's side of the player's aim, made when the physics works.
+    fn library(&self) -> std::cell::RefMut<'_, Option<Library>> {
+        let mut library = self.firearm.library.borrow_mut();
+        match self.ragdolls().filter(|p| p.works()) {
+            None => *library = None,
+            Some(p) if library.is_none() => {
+                *library = Some(Library {
+                    // the zombies' ids begin at 1
+                    controller: BallisticsController::alloc(p, 0),
+                    targets: HashMap::new(),
+                });
+            }
+            Some(_) => {}
+        }
+        library
     }
 
     pub(super) fn adjust_firearm_aim(
@@ -281,15 +391,11 @@ impl DesktopPlayer {
         let mut target_pitch = 0.0;
         if aim.is_some() && !zombies.is_empty() {
             self.ensure_ballistics()?;
-            if let Some(reticle) = self.firearm.reticle {
-                if let Some((_, hit)) = self.firearm_ray_target(
-                    scene,
-                    zombies,
-                    BallisticRay::from_camera_reticle_iso(reticle[0], reticle[1]),
-                    shot.effective_range(aiming) + 0.5,
-                    true,
-                )? {
-                    let [x, y, z] = hit.iso_position();
+            if self.firearm.reticle.is_some() {
+                let range = shot.effective_range(aiming);
+                if let Some((_, _, [x, y, z])) =
+                    self.firearm_ray_target(scene, zombies, None, range)?
+                {
                     let pos = self.collision.position();
                     let mut dir = Vector2::new(x - pos.x, y - pos.y);
                     let horizontal = dir.get_length();
@@ -726,7 +832,7 @@ impl DesktopPlayer {
             let (_, item) = self.equipped_firearm().ok_or("firearm disappeared")?;
             let pos = self.collision.position();
             let xyz = [pos.x, pos.y, pos.z];
-            let ray = {
+            let muzzle = {
                 let mut loader = self.equipment_loader.borrow_mut();
                 if loader.is_none() {
                     *loader = Some(
@@ -736,17 +842,16 @@ impl DesktopPlayer {
                         )?,
                     );
                 }
-                let (muzzle, dir) = loader.as_ref().unwrap().live_muzzle(
+                loader.as_ref().unwrap().live_muzzle(
                     &scene.state.as_ref().unwrap().world.scripts,
                     item,
                     self.controller.pose().ok_or("missing firearm pose")?,
                     self.assets.skinning(),
                     xyz,
                     self.controller.rendered_angle(),
-                )?;
-                BallisticRay::from_muzzle(muzzle, dir, xyz, range)?
+                )?
             };
-            self.firearm_ray_target(scene, zombies, ray, range, false)?
+            self.firearm_ray_target(scene, zombies, Some(muzzle), range)?
         };
         let Some(Value::Double(noise)) = self
             .assets
@@ -783,12 +888,12 @@ impl DesktopPlayer {
                     .sounds
                     .add_player_sound(1, at, radius, volume, world.lore.hearing);
             }
-            let processed = if let Some((id, hit)) = target {
+            let processed = if let Some((id, part, _)) = target {
                 self.resolve_native_firearm_hit(
                     scene,
                     zombies,
                     id,
-                    hit.part as u8,
+                    part as u8,
                     shot,
                     script,
                     self.firearm.aiming_delay,
@@ -824,7 +929,12 @@ impl DesktopPlayer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::rc::Rc;
+    use zomboid_engine::native::bullet_bridge::BulletBridge;
+    use zomboid_engine::zombie::core::physics::ragdoll_builder::RagdollPhysics;
+    use zomboid_engine::zombie::iso::chunk_physics::update_physics_for_level;
     use zomboid_engine::zombie::iso::vector2::Vector2;
+    use zomboid_engine::zombie::zomboid_file_system::ZomboidFileSystem;
     use zomboid_scene::sim::{Player, Zombie};
 
     /// Actual installed item family fixtures. Only tests use these additional kits.
@@ -890,7 +1000,43 @@ mod tests {
     #[test]
     #[ignore = "requires installed Project Zomboid 42.21 (PZ_ROOT)"]
     fn real_desktop_pistol_hits_live_zombie() {
-        exercise_live_hit(FAMILIES[0]);
+        exercise_live_hit(FAMILIES[0], None);
+    }
+
+    /// A shot that kills, with the game's own physics library: the zombie falls as a ragdoll and ends as a corpse.
+    #[test]
+    #[ignore = "requires installed Project Zomboid (PZ_ROOT) and its natives"]
+    fn real_desktop_shot_zombie_falls_as_a_ragdoll() {
+        exercise_live_hit(FAMILIES[0], Some(0.01));
+    }
+
+    /// The library with the floors around the player, as the vehicles' host makes it
+    fn physics(
+        root: &std::path::Path,
+        scene: &Scene,
+        p: &DesktopPlayer,
+    ) -> std::io::Result<(Rc<RefCell<BulletBridge>>, Rc<RagdollPhysics>)> {
+        let fs = ZomboidFileSystem::init_again(root).map_err(std::io::Error::other)?;
+        let (scripts, reactions) = RagdollPhysics::read_scripts(&fs)?;
+        let mut b = BulletBridge::start(root)?;
+        scripts.to_bullet(&mut b, false)?;
+        b.init_world([32, 45, 33, 46], [32 * 256, 45 * 256])?;
+        b.activate_chunk_map(0, 1035 - 6, 1458 - 6, 13)?;
+        let st = scene.state.as_ref().unwrap();
+        for c in &st.chunks {
+            let (min, max) = (c.get_min_level(), c.get_max_level());
+            b.set_chunk_min_max_level(c.wx, c.wy, min, max)?;
+            for level in min..=max {
+                let (sprites, alias) = (&st.world.sprites, &st.world.alias);
+                let none = Default::default();
+                let shapes = update_physics_for_level(c, level, sprites, alias, &none, None);
+                b.level_changed(c.wx, c.wy, level, &shapes.0)?;
+            }
+        }
+        let bridge = Rc::new(RefCell::new(b));
+        let clips = &p.assets.clips;
+        let made = RagdollPhysics::initialize(bridge.clone(), &scripts, reactions, clips)?;
+        Ok((bridge, Rc::new(made)))
     }
 
     #[test]
@@ -898,11 +1044,12 @@ mod tests {
     fn real_desktop_additional_firearms_hit_live_zombie() {
         for family in FAMILIES.into_iter().skip(1) {
             eprintln!("live firearm hit {}", family.0);
-            exercise_live_hit(family);
+            exercise_live_hit(family, None);
         }
     }
 
-    fn exercise_live_hit(family: (&str, &str, &str, bool)) {
+    /// `health`: what the zombie has left, with the physics library around it
+    fn exercise_live_hit(family: (&str, &str, &str, bool), health: Option<f32>) {
         use zomboid_engine::zombie::characters::player_ballistics::{native_to_iso, BodyPart};
         let _ = env_logger::builder()
             .is_test(true)
@@ -971,8 +1118,23 @@ mod tests {
             .unwrap();
         p.combat.climate = None;
         p.ensure_ballistics().unwrap();
+        let library = health.map(|health| {
+            p.combat.actors[0].as_mut().unwrap().character.health = health;
+            let (bridge, ragdolls) = physics(&root, &scene, &p).unwrap();
+            p.set_ragdolls(Some(ragdolls.clone()), &[]);
+            (bridge, ragdolls)
+        });
+        let step = || {
+            if let Some((bridge, ragdolls)) = &library {
+                bridge.borrow_mut().step().unwrap();
+                ragdolls
+                    .bullet_frame_no
+                    .set(ragdolls.bullet_frame_no.get() + 1);
+            }
+        };
         let initial = p.combat.actors[0].as_ref().unwrap().character.health;
         for tick in 0..160 {
+            step();
             let actor = p.combat.actors[0].as_ref().unwrap();
             let (Some(pose), Some(angle)) = (actor.live_visual_pose(), actor.live_visual_angle())
             else {
@@ -1034,7 +1196,16 @@ mod tests {
                 assert!(zombies[0].combat_health.unwrap() < initial);
                 let reaction = actor.sp.hit_reaction.clone();
                 assert!(!reaction.is_empty(), "missing original shot reaction");
-                for _ in 0..45 {
+                let (mut fell, mut dead) = (0, false);
+                for _ in 0..if library.is_some() { 1200 } else { 45 } {
+                    step();
+                    if let Some(a) = p.combat.actors[0].as_ref() {
+                        fell += u32::from(a.is_ragdoll() && a.sp.ragdoll_fall);
+                        dead |= a.sp.died_body;
+                    }
+                    if dead {
+                        break;
+                    }
                     p.tick_with_combat(
                         &scene,
                         [false; 4],
@@ -1054,6 +1225,12 @@ mod tests {
                     !p.combat.suspended.contains(&0),
                     "shot reaction suspended actor: {reaction}"
                 );
+                if library.is_some() {
+                    let first = p.firearm.library.borrow();
+                    assert!(first.is_some(), "the library did not answer the shot");
+                    eprintln!("{fell} ticks as a ragdoll");
+                    assert!(fell > 10 && dead, "ragdoll for {fell} ticks, corpse {dead}");
+                }
                 return;
             }
         }
