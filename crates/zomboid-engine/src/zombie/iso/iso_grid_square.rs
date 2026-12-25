@@ -9,6 +9,38 @@ use crate::zombie::core::properties::iso_property_type as pt;
 use crate::zombie::core::properties::property_container::PropertyContainer;
 use crate::zombie::core::tile_property_alias_map::TilePropertyAliasMap;
 
+/// `cachedIsFree` and `cacheIsFree` of a square: 0 not cached, 1 not free, 2 free. An atomic, because `isFree` writes it
+/// and the squares are read from several threads; two squares are equal whatever they remember.
+#[derive(Debug, Default)]
+struct FreeCache(std::sync::atomic::AtomicU8);
+
+impl FreeCache {
+    fn get(&self) -> Option<bool> {
+        match self.0.load(std::sync::atomic::Ordering::Relaxed) {
+            0 => None,
+            v => Some(v == 2),
+        }
+    }
+    fn set(&self, v: Option<bool>) {
+        let v = v.map_or(0, |free| 1 + u8::from(free));
+        self.0.store(v, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+impl Clone for FreeCache {
+    fn clone(&self) -> Self {
+        let new = FreeCache::default();
+        new.set(self.get());
+        new
+    }
+}
+
+impl PartialEq for FreeCache {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
 /// zombie.iso.IsoGridSquare: one square of the world and the objects on it, bottom to top. So far the state the map
 /// loader fills. `specialObjects` of the original is the subset of `objects` flagged `special`, in list order.
 #[derive(Clone, Debug, PartialEq)]
@@ -26,6 +58,8 @@ pub struct IsoGridSquare {
     pub properties: PropertyContainer,
     /// zombie.iso.IsoGridSquare.hasTypes: bit per `IsoObjectType` present.
     pub has_types: u64,
+    /// `cachedIsFree`, `cacheIsFree`
+    cached_is_free: FreeCache,
     pub has_tree: bool,
     /// zombie.iso.IsoGridSquare.haveRoof
     pub have_roof: bool,
@@ -68,6 +102,7 @@ impl IsoGridSquare {
             roof_hide_building: None,
             properties: PropertyContainer::new(),
             has_types: 0,
+            cached_is_free: FreeCache::default(),
             has_tree: false,
             have_roof: false,
             collide_matrix: 134217727,
@@ -425,6 +460,7 @@ impl IsoGridSquare {
     pub fn recalc_properties(&mut self, sm: &IsoSpriteManager) {
         self.properties.clear();
         self.has_types = 0;
+        self.clear_cached_is_free();
         self.has_tree = false;
         self.hoppable_edges = 0;
         for obj in &self.objects {
@@ -627,12 +663,14 @@ impl IsoGridSquare {
     pub fn has_type(&self, t: IsoObjectType) -> bool {
         self.has_types & (1u64 << t.index()) != 0
     }
-    /// zombie.iso.IsoGridSquare.isFree: `movingObjects` is not kept here, so whether it is non-empty is an argument. The
-    /// original caches the answer in `cacheIsFree` until `RecalcProperties` clears it; with the properties
-    /// unchanged the cache returns what this computes.
+    /// zombie.iso.IsoGridSquare.isFree: `movingObjects` is not kept here, so whether it is non-empty is an argument.
+    /// The answer is kept (`cacheIsFree`) until `RecalcProperties` clears it; `isNotBlocked` shares it.
     pub fn is_free(&self, count_other_characters: bool, has_moving_objects: bool) -> bool {
         if count_other_characters && has_moving_objects {
             return false;
+        }
+        if let Some(free) = self.cached_is_free.get() {
+            return free;
         }
         let mut free = true;
         if self.has(F::solid) || self.has(F::solidtrans) || self.has_type(T::tree) {
@@ -656,7 +694,26 @@ impl IsoGridSquare {
         {
             free = true;
         }
+        self.cached_is_free.set(Some(free));
         free
+    }
+    /// zombie.iso.IsoGridSquare.setCachedIsFree(false)
+    pub fn clear_cached_is_free(&self) {
+        self.cached_is_free.set(None);
+    }
+    /// zombie.iso.IsoGridSquare.isNotBlocked: the first question about a blocked square is answered with true, as in the
+    /// original (it fills the cache and does not look at it).
+    pub fn is_not_blocked(&self, count_other_characters: bool, has_moving_objects: bool) -> bool {
+        match self.cached_is_free.get() {
+            None => {
+                let free = !self.has(F::solid) && !self.has(F::solidtrans);
+                self.cached_is_free
+                    .set(Some(free && self.has(F::solidfloor)));
+            }
+            Some(false) => return false,
+            Some(true) => {}
+        }
+        !count_other_characters || !has_moving_objects
     }
     /// zombie.iso.IsoGridSquare.hasFloorOverWater
     pub fn has_floor_over_water(&self) -> bool {
@@ -2511,5 +2568,28 @@ mod can_reach_to_tests {
             &sm,
             &g
         ));
+    }
+
+    /// The first `isNotBlocked` of a blocked square says true (it fills the cache only); `isFree` and `isNotBlocked` share
+    /// the cache until it is cleared.
+    #[test]
+    fn free_cache() {
+        let mut q = IsoGridSquare::new(0, 0, 0);
+        assert_eq!(
+            [
+                q.is_not_blocked(false, false),
+                q.is_not_blocked(false, false)
+            ],
+            [true, false]
+        );
+        q.properties.set(F::solidfloor);
+        assert!(!q.is_free(false, false));
+        q.clear_cached_is_free();
+        assert!(q.is_free(false, false) && !q.is_free(true, true));
+        assert!(q.is_not_blocked(false, true) && !q.is_not_blocked(true, true));
+        // a tree: `isFree` refuses it, and then `isNotBlocked` too
+        q.clear_cached_is_free();
+        q.has_types |= 1u64 << T::tree.index();
+        assert!(!q.is_free(false, false) && !q.is_not_blocked(false, false));
     }
 }
