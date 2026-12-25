@@ -20,7 +20,7 @@ local function objects(s)
   local out = {}
   for i = 0, s:getObjects():size() - 1 do
     local o = s:getObjects():get(i)
-    out[#out + 1] = tostring(o:getSprite() and o:getSprite():getName() or o:getObjectName())
+    out[#out + 1] = tostring(o:getSprite() and o:getSprite():getName() or "nil:" .. o:getObjectName())
   end
   return table.concat(out, ",")
 end
