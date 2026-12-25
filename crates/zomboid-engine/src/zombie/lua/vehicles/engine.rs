@@ -1,5 +1,4 @@
 //! zombie.vehicles.VehicleEngine, zombie.vehicles.VehicleAlarm and BaseVehicle's answers to their changes.
-//! NOT PORTED: the music intensity events.
 use std::cell::Cell;
 
 use super::vehicle::VehicleObject;
@@ -8,6 +7,7 @@ use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
 use crate::se::krka::kahlua::vm::object::Object;
 use crate::zombie::core::math::pz_math;
 use crate::zombie::lua::exposed_methods::npe;
+use crate::zombie::lua::exposed_player::IsoPlayerObject;
 use crate::zombie::lua::exposer::Fail;
 use crate::zombie::lua::item_uses::{current_uses_float, set_used_delta};
 use crate::zombie::vehicles::vehicle_part as saved;
@@ -303,6 +303,7 @@ impl VehicleObject {
                 let name = self.ignition_fail_sound();
                 self.stop_sound_by_name(cx, &name);
                 self.play_sound(cx, &name);
+                self.check_music_zombies_targeting(cx, "VehicleFailsToStartWithZombiesTargeting");
             }
             EngineState::StartingSuccess => {
                 self.stop_sound_by_name(cx, &self.ignition_fail_sound());
@@ -311,6 +312,7 @@ impl VehicleObject {
                     self.play_sound(cx, &start);
                 }
                 self.set_keys_in_ignition(cx, true)?;
+                self.check_music_zombies_targeting(cx, "VehicleStartsWithZombiesTargeting");
             }
             EngineState::StartingFailed => {
                 let name = match reason {
@@ -321,6 +323,7 @@ impl VehicleObject {
                 };
                 self.stop_sound_by_name(cx, &name);
                 self.play_sound(cx, &name);
+                self.check_music_zombies_targeting(cx, "VehicleFailsToStartWithZombiesTargeting");
             }
             EngineState::Running => self.need_parts_update.set(true),
             EngineState::Stalling => {
@@ -534,6 +537,28 @@ impl VehicleObject {
         });
         if matches!(near, Ok(true)) {
             cx.world().music.borrow_mut().push("AlarmNearby");
+        }
+    }
+    /// zombie.vehicles.BaseVehicle.checkVehicleFailsToStartWithZombiesTargeting and
+    /// checkVehicleStartsWithZombiesTargeting
+    fn check_music_zombies_targeting(&self, cx: &Cx, event: &'static str) {
+        for seat in 0..self.get_max_passengers() {
+            let Some(chr) = self.get_character(seat) else {
+                continue;
+            };
+            let Some(p) = chr.as_any().downcast_ref::<IsoPlayerObject>() else {
+                continue;
+            };
+            let Ok(player) = p.player.try_borrow() else {
+                continue;
+            };
+            let stats = &player.character.stats;
+            if stats.music_zombies_targeting_nearby_moving
+                + stats.music_zombies_targeting_nearby_not_moving
+                > 0
+            {
+                cx.world().music.borrow_mut().push(event);
+            }
         }
     }
     fn set_alarm_lights(&self, cx: &Cx, on: bool) {
