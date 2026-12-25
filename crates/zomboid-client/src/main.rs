@@ -5770,6 +5770,10 @@ impl ApplicationHandler for App {
                             profile.zombie_pending = z.pending_visuals();
                         }
                         let ui_start = std::time::Instant::now();
+                        // IsoWorld.setHydroPowerOn: the grid goes off while the game runs
+                        if let Some(on) = self.real_player.as_ref().and_then(|p| p.power_grid()) {
+                            l.sky.power_grid = on;
+                        }
                         l.sky
                             .light(&mut l.gfx, &mut self.cam, self.world.clock.as_ref());
                         if let Some(hud) = &mut l.live_hud {
@@ -5877,7 +5881,10 @@ impl ApplicationHandler for App {
                                 self.zoom.do_zoom_scroll(del);
                                 continue;
                             }
-                            if matches!(r, WorldRequest::Light { .. }) {
+                            if matches!(
+                                r,
+                                WorldRequest::Light { .. } | WorldRequest::GeneratorPower { .. }
+                            ) {
                                 l.gfx.cutaway.lights_changed();
                             }
                             let result = match &mut self.real_player {

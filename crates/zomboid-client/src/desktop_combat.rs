@@ -313,6 +313,11 @@ impl DesktopPlayer {
         }));
     }
 
+    /// `IsoWorld.isHydroPowerOn()` as the game runs; None before the world's own systems are up
+    pub fn power_grid(&self) -> Option<bool> {
+        self.combat.climate.as_ref().map(|_| self.combat.power_grid)
+    }
+
     /// CombatManager.calculateAttackVars: the original treats an aimed attack
     /// with bare hands, or an ordinary swing inside MinRange, as a shove.
     pub(super) fn attack_requests_shove(

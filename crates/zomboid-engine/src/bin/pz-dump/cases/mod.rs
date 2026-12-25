@@ -65,6 +65,7 @@ cases! {
     invcorpus,
     inventory,
     isoregion,
+    itemmodel,
     items,
     javachars,
     lightingcolor,

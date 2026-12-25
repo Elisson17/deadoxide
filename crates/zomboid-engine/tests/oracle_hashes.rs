@@ -1649,6 +1649,20 @@ fn sleepingevent_matches_original() {
     check("sleepingevent", &[]);
 }
 
+/// ItemModelRenderer.renderMain: the model, tint and transform of every item type on the ground.
+#[test]
+#[ignore = "no hash yet: run `sh tools/oracle.sh itemmodel`"]
+fn itemmodel_matches_original() {
+    check("itemmodel", &[]);
+}
+
+/// Food.update and updateAge: heat, cooking, burning, ageing, rotting, freezing and thawing.
+#[test]
+#[ignore = "no hash yet: run `sh tools/oracle.sh luafood`"]
+fn luafood_matches_original() {
+    check("luafood", &[]);
+}
+
 /// IsoWeatherFX.init and update: the clouds, the fog, the snow and the rain.
 #[test]
 #[ignore = "no hash yet: run `sh tools/oracle.sh weatherfx`"]

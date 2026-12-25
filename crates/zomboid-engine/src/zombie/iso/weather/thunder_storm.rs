@@ -1,9 +1,9 @@
 //! zombie.iso.weather.ThunderStorm: the thunder clouds of a storm, their movement and the thunder events they trigger,
 //! and the part of a save that stores the clouds.
 //!
-//! On a dedicated server (the only side modelled) a thunder event is handed to the network (`networkThunderEvent`
-//! and a climate packet); the lightning flash, the thunder sound and the per-player lightning state exist only for
-//! a client or a single-player game, whose players, FMOD and UI speed controls are not ported (UNKNOWN there).
+//! On a dedicated server a thunder event is handed to the network (`networkThunderEvent` and a climate packet). In a
+//! single-player game it stays in `local_thunder_events`: `PlayerLightning` makes the flash of it, `ambience.rs` of the
+//! client the sound.
 use super::climate_manager::{clamp01, lerp, ClimateEnv};
 use crate::java::JavaRandom;
 use crate::java_fdlibm;
@@ -318,7 +318,7 @@ impl ThunderStorm {
     /// elapsed share of its duration (from its percentage offset), counts down its suspend timer and, when that
     /// ends, draws the next wait, the strike radius and a thunder event (a strike with some lightning and rumble,
     /// or a rumble only) near the cloud; past its end it stops. The client/single-player part (lightning
-    /// application and sound) is not modelled.
+    /// and sound) is not here: see `PlayerLightning`.
     pub fn update<R: JavaRandom>(
         &mut self,
         current_time: f64,
@@ -384,7 +384,7 @@ impl ThunderStorm {
 
     /// zombie.iso.weather.ThunderStorm.triggerThunderEvent on a server: the event is stored as the network event
     /// (and sent to the clients in a climate packet, not modelled). Neither a client nor a server (single player)
-    /// leaves it in `local_thunder_events`: the sound follows from there, the lightning is not modelled.
+    /// leaves it in `local_thunder_events`: the sound and the flash follow from there.
     pub fn trigger_thunder_event(
         &mut self,
         x: i32,

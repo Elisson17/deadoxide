@@ -167,7 +167,7 @@ fn luaitems(
     }
     if matches!(
         case,
-        "luatreatment" | "luacraft" | "luabuild" | "luaitemfields" | "luabreak" | "luameal"
+        "luatreatment" | "luacraft" | "luabuild" | "luaitemfields" | "luabreak" | "luameal" | "luafood"
     ) {
         let f = Object::Function(Rc::new(Global("reseed", s.lm.statics.clone())));
         KahluaTableImpl::rawset(&s.lm.env, Object::str("reseed"), f);
@@ -221,6 +221,7 @@ pub fn route(a: &[String]) -> Option<Result<String, String>> {
                     | "luasprites"
                     | "luadoors"
                     | "luameal"
+                    | "luafood"
                     | "luamenu"
                     | "luabody"
                     | "luatreatment"

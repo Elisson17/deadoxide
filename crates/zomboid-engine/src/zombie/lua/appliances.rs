@@ -630,6 +630,10 @@ fn lit(s: &Js, o: &MapObjectObject) -> Result<Option<bool>, Fail> {
 
 /// zombie.inventory.ItemContainer.getTemperature
 pub(super) fn temperature(s: &Js, c: &Value) -> Result<f32, Fail> {
+    let custom = super::exposed_item_container::custom_temperature(c).map_or(0.0, Cell::get);
+    if custom != 0.0 {
+        return Ok(custom);
+    }
     let Some(parent) = parent_object(c) else {
         // no parent: not powered, and no stove, barbecue or fireplace
         return Ok(if is_warming(s, c)? {
@@ -1648,6 +1652,24 @@ pub(super) fn container_method(name: &str) -> Option<Imp> {
             let v = temperature(s, &container_receiver(cf)?)?;
             ret_float(cf, v)
         },
+        "getCustomTemperature" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let c = container_receiver(cf)?;
+            let v = super::exposed_item_container::custom_temperature(&c);
+            ret_float(cf, v.map_or(0.0, Cell::get))
+        },
+        "setCustomTemperature" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = float_arg(cf, 1)?;
+            super::exposed_item_container::custom_temperature(&container_receiver(cf)?)
+                .ok_or_else(|| {
+                    super::item_place::not_ported(
+                        "setCustomTemperature of a worn or carried container",
+                    )
+                })?
+                .set(v);
+            Ok(0)
+        },
         "isTemperatureChanging" => |s, _, cf, n| {
             want_args(n, true, 0)?;
             let v = is_temperature_changing(s, &container_receiver(cf)?)?;
@@ -1691,6 +1713,20 @@ pub(super) fn food_method(class: &str, name: &str) -> Option<Imp> {
         return None;
     }
     Some(match name {
+        // Food.update, and not `finishupdate`. Its `temperatureTimeAccum` lives in the process list, so it joins the list
+        // here, which the original does not do.
+        "update" => |s, t, cf, n| {
+            want_args(n, true, 0)?;
+            let item = item_arg(cf, 0)?;
+            add_to_process_items(s, &item)?;
+            let all = s.state.appliances.items.borrow().clone();
+            let p = all.iter().find(|p| Rc::ptr_eq(&p.item, &item)).cloned();
+            let p = p.ok_or_else(npe)?;
+            let mut multiplier = 0.0;
+            with_game_time(s, |g| multiplier = g.get_multiplier());
+            update_food(s, t, &p, multiplier, None)?;
+            Ok(0)
+        },
         "setHeat" => |_, _, cf, n| {
             want_args(n, true, 1)?;
             let v = float_arg(cf, 1)?;

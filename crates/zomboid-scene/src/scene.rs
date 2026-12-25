@@ -5861,13 +5861,12 @@ impl Scene {
             return self.switch_light(*at, *index, *active);
         }
         if let R::GeneratorPower { at, on, range } = r {
-            // the chunks it reaches keep its place; their lights follow
+            // the chunks it reaches keep its place. They need not be written for it: a load sets it again
+            // (IsoGenerator.chunkLoaded). Only the lights are drawn anew
             let st = self.state.as_mut().ok_or("player world unavailable")?;
             for key in range.chunks(*at) {
                 if let Some(c) = st.chunk(key.0 * 8, key.1 * 8) {
                     st.chunks[c].set_generator_pos(*at, *on);
-                    self.stream_touched.insert(key);
-                    self.interaction_dirty.insert(key);
                 }
             }
             return Ok(());
