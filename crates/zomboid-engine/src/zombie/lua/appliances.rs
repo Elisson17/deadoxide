@@ -1492,6 +1492,10 @@ impl MenuSession {
                 "MapObjects.newGridSquare",
                 super::generator::new_grid_squares(&s, t, c),
             );
+            note(
+                "MapObjects.loadGridSquare",
+                super::map_load::load_grid_squares(&s, t, c),
+            );
             note("IsoStove.addToWorld", add_to_world(&s, c));
         }
         let items = a.items.borrow().clone();

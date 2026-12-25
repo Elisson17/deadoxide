@@ -76,6 +76,7 @@ mod ingame_members;
 pub mod ingame_time;
 mod fire;
 mod laundry;
+mod map_load;
 mod instance_item;
 pub mod inventory_ui;
 pub mod item_fields;
