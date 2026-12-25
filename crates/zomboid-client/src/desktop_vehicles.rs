@@ -81,6 +81,8 @@ pub struct VehicleNews {
     pub hits: Vec<(usize, VehicleHit)>,
     /// The zombies a collapsing fence throws down
     pub falls: Vec<(usize, FenceFall)>,
+    /// IsoPlayer.triggerMusicIntensityEvent ids
+    pub music: Vec<&'static str>,
     /// WorldSoundManager.addSound: place, radius, volume
     pub sounds: Vec<([i32; 3], i32, i32)>,
     /// The vehicles as the frame draws them
@@ -237,6 +239,7 @@ impl DesktopVehicles {
             player_facing: world.player_facing.take(),
             hits: world.pedestrian_hits.take(),
             falls: world.fence_falls.take(),
+            music: world.music.take(),
             sounds: world
                 .world_sounds
                 .take()
@@ -397,6 +400,9 @@ impl WorldScene for crate::App {
         }
         p.vehicle_hits(&did.hits);
         p.fence_falls(&did.falls);
+        did.music
+            .into_iter()
+            .for_each(crate::desktop_player::ambience::music_event);
         for (at, radius, volume) in did.sounds {
             p.vehicle_noise(at, radius, volume);
         }

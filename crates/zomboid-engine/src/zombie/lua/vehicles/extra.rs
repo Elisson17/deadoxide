@@ -40,8 +40,8 @@ impl Userdata for PresetsObject {
     }
 }
 
-/// zombie.iso.IsoObject.getPipedFuelAmount of an object with a sprite. NOT PORTED: the "out of gas" sign beside an
-/// empty pump (its draws are taken); a generator's power (`haveElectricity`).
+/// zombie.iso.IsoObject.getPipedFuelAmount of an object with a sprite. An empty pump may get the "out of gas"
+/// sign beside it.
 pub fn piped_fuel_amount(cx: &mut Cx, o: &MapObjectObject) -> Result<i32, Fail> {
     let table = o.mod_data(cx.s)?;
     let key = Object::str(FUEL_AMOUNT);
@@ -55,7 +55,10 @@ pub fn piped_fuel_amount(cx: &mut Cx, o: &MapObjectObject) -> Result<i32, Fail> 
     if cx.sandbox_bool("FuelStationGasInfinite")? {
         return Ok(1000);
     }
-    if amount == -1.0 && grid_power(cx.s, o.at)? {
+    let generator = amount == -1.0
+        && crate::zombie::lua::generator::allow_exterior(cx.s)?
+        && crate::zombie::lua::object_power::have_electricity(cx.s, o.at)?;
+    if amount == -1.0 && (generator || grid_power(cx.s, o.at)?) {
         let mut min = cx.sandbox_double("FuelStationGasMin")? as f32;
         let max = cx.sandbox_double("FuelStationGasMax")? as f32;
         if min > max {

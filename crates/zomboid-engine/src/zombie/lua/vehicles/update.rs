@@ -503,6 +503,7 @@ impl VehicleObject {
                 from: [self.xyz().0, self.xyz().1],
                 speed: self.get_current_speed_km_hour(),
                 collision: true,
+                driver: self.get_driver_regardless_of_tow().is_some(),
             });
         } else if !o.square_collides {
             self.apply_impulse_from_hit_object(cx, at, (force * 10.0 / 200.0).abs());
@@ -558,6 +559,7 @@ impl VehicleObject {
                     from: [x, y],
                     speed: self.get_current_speed_km_hour(),
                     collision: false,
+                    driver: self.get_driver_regardless_of_tow().is_some(),
                 });
             }
         }

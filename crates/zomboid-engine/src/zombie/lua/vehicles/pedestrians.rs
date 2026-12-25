@@ -300,6 +300,10 @@ impl VehicleObject {
         if !p.prone && hit.first_impact {
             self.play_sound_hit_character(cx, p.id, p.at);
         }
+        // triggerMusicIntensityEventVehicleHitCharacter
+        if self.get_driver_regardless_of_tow().is_some() {
+            cx.world().music.borrow_mut().push("VehicleHitCharacter");
+        }
         self.contacts.borrow_mut().on_hit(*p);
         hit
     }

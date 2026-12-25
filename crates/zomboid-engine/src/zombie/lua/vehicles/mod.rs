@@ -405,6 +405,8 @@ pub struct VehicleWorld {
     pub pedestrian_hits: RefCell<Vec<(usize, VehicleHit)>>,
     /// The zombies a collapsing fence throws down (BentFences.collapse), for the host
     pub fence_falls: RefCell<Vec<(usize, fences_bent::FenceFall)>>,
+    /// IsoPlayer.triggerMusicIntensityEvent ids of the local player
+    pub music: RefCell<Vec<&'static str>>,
     /// The next id of a towing constraint
     pub next_constraint: Cell<i32>,
     /// `BaseVehicle.wheelParams`, a static

@@ -35,6 +35,8 @@ pub struct ObjectHit {
     pub speed: f32,
     /// IsoObject.Collision (driving into it) rather than IsoObject.Hit (damageObjects)
     pub collision: bool,
+    /// getDriverRegardlessOfTow is the player
+    pub driver: bool,
 }
 
 pub(super) type Held = Rc<dyn Userdata>;
@@ -156,6 +158,10 @@ fn hit(cx: &mut Cx, h: &ObjectHit) -> Result<(), Fail> {
         .borrow_mut()
         .insert(key.clone(), damage);
     sound(cx, "VehicleHitObject");
+    // IsoObject.HitByVehicle: triggerMusicIntensityEvent
+    if h.driver {
+        cx.world().music.borrow_mut().push("VehicleHitObject");
+    }
     cx.world().add_world_sound([at.0, at.1, at.2], 20, 20);
     let mut sprite = l.sprite.clone();
     let hit_by_car = l.properties.contains_key("HitByCar");
