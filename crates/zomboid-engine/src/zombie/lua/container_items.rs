@@ -909,6 +909,25 @@ pub(super) fn method(name: &str) -> Option<Imp> {
             write_container(&receiver(cf)?, |c| c.container_position = v)?;
             Ok(0)
         },
+        // ItemContainer.getFreezerPosition: set on a freezer from its sprite's `FreezerPosition`
+        // (createContainersFromSpriteProperties); no script calls the setter
+        "getFreezerPosition" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let Object::Userdata(u) = cf.get(0) else {
+                return Err(npe());
+            };
+            let freezer = write_container(&receiver(cf)?, |c| c.r#type == "freezer")?;
+            let v = match super::exposed_item_container::parent_object(&u).filter(|_| freezer) {
+                Some(o) => super::exposed_doors::on(s, &o, |_, o, _, t| {
+                    Ok(o.sprite.and_then(|r| {
+                        let p = &t.sprites.sprite(r).properties;
+                        p.get(&t.alias, "FreezerPosition").map(str::to_string)
+                    }))
+                })?,
+                None => None,
+            };
+            super::exposed_methods::ret_str(cf, v.as_deref())
+        },
         "DoRemoveItem" => |_, _, cf, n| {
             want_args(n, true, 1)?;
             let item = item_or_nil(cf, 1)?.ok_or_else(npe)?;
