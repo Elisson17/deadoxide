@@ -189,6 +189,17 @@ fn a_car_is_entered_started_and_driven() {
         assert!(parked.physics_enable.get() && !parked.is_static.get());
     }
 
+    // VehicleUtils.createPartInventoryItem: every part whose script names item types holds one
+    s.run_lua(
+        "local vs = getCell():getVehicles() local bare = {} \
+         for j = 0, vs:size() - 1 do local v = vs:get(j) \
+           for i = 0, v:getPartCount() - 1 do local part = v:getPartByIndex(i) local t = part:getItemType() \
+             if t and not t:isEmpty() and not part:getInventoryItem() then \
+               bare[#bare + 1] = v:getScriptName() .. ':' .. part:getId() end end end \
+         assert(#bare == 0, table.concat(bare, ' '))",
+    )
+    .expect("parts with their items");
+
     // the Lua's own view of it, then the seat and the engine
     s.run_lua(
         "local v = getCell():getVehicles():get(0) local p = getSpecificPlayer(0) \

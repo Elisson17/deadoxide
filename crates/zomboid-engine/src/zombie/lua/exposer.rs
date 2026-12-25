@@ -476,6 +476,21 @@ pub fn expose_all(statics: &Rc<JavaStatics>, thread: &mut KahluaThread) -> R<()>
             Object::Table(metatable),
         );
     }
+    // setExposed(HashMap.class) is not in the measured CLASSES: BaseVehicle.getChoosenParts needs its get and put
+    {
+        let class = class_named("java.util.HashMap");
+        let (metatable, index) = (platform.new_table(), platform.new_table());
+        for name in ["get", "put"] {
+            let f = Invoker::new(class, name, 1, true, statics);
+            KahluaTableImpl::rawset(&index, Object::str(name), Object::Function(Rc::new(f)));
+        }
+        KahluaTableImpl::rawset(&metatable, Object::str("__index"), Object::Table(index));
+        KahluaTableImpl::rawset(
+            &metatables,
+            platform.class_object(class),
+            Object::Table(metatable),
+        );
+    }
     for c in CLASSES.iter() {
         let class = &JAVA_CLASSES[usize::from(c.class)];
         let container = create_table_structure(&env, class.name)?;
