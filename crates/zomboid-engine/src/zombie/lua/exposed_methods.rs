@@ -104,8 +104,6 @@ pub struct State {
     pub corpses: RefCell<super::corpse_object::NearCorpses>,
     /// UIManager.PickedTile and the player's build button
     pub build: super::building::BuildState,
-    /// The chunks (wx, wy) with a vehicle row the World Streamer loaded (`IsoChunk.vehicles` is NOT PORTED)
-    pub vehicle_chunks: RefCell<Vec<(i32, i32)>>,
     /// The live vehicles (IsoCell.vehicles and what is around them)
     pub vehicles: super::vehicles::VehicleWorld,
     /// The systems of zombie.globalObjects, their objects and messages

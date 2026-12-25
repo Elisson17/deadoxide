@@ -1035,19 +1035,6 @@ fn square_method(name: &str) -> Option<Imp> {
             let (x, y, _) = square_xyz(cf)?;
             ret(cf, super::exposed_player::chunk_object(x, y))
         },
-        "isVehicleIntersecting" => |s, _, cf, n| {
-            want_args(n, true, 0)?;
-            let (x, y, _) = square_xyz(cf)?;
-            let (x, y) = (x as f32, y as f32);
-            let min = |v: f32| pz_math::fastfloor((v - 4.0) / 8.0);
-            let max = |v: f32| ((v + 4.0) / 8.0).ceil() as i32;
-            let all = s.state.vehicle_chunks.borrow();
-            // PLACEHOLDER: a vehicle in those chunks counts as on the square (its shape is the world scene's)
-            let near = all
-                .iter()
-                .any(|&(wx, wy)| (min(x)..max(x)).contains(&wx) && (min(y)..max(y)).contains(&wy));
-            ret_bool(cf, near)
-        },
         // PLACEHOLDER: `movingObjects` counts as empty, as in isFree
         "isFreeOrMidair" => |s, _, cf, n| {
             want_args(n, true, 1)?;

@@ -1535,7 +1535,10 @@ pub(super) fn grid_power(s: &JavaStatics, at: At) -> Result<bool, Fail> {
 }
 
 /// zombie.iso.IsoObject.getSpriteGridObjects(result, true)
-pub(super) fn sprite_grid_objects(s: &JavaStatics, m: &MapObjectObject) -> Result<Vec<(At, usize)>, Fail> {
+pub(super) fn sprite_grid_objects(
+    s: &JavaStatics,
+    m: &MapObjectObject,
+) -> Result<Vec<(At, usize)>, Fail> {
     on(s, m, |_, o, g, t| {
         let grid_of = |o: &IsoObject| o.sprite.and_then(|r| t.sprites.sprite(r).sprite_grid);
         let (Some(r), Some(own)) = (o.sprite, grid_of(o)) else {
@@ -2439,12 +2442,6 @@ fn container_method(name: &str) -> Option<Imp> {
             let outer = call(s, t, CLASS, "getOutermostContainer", &[cf.get(0)])?;
             let v = call(s, t, CLASS, "getSourceGrid", &[outer])?;
             ret(cf, v)
-        },
-        // ItemContainer.getVehicle: null, no container handed to Lua is a vehicle part's
-        "getVehicle" => |_, _, cf, n| {
-            want_args(n, true, 0)?;
-            container(cf)?;
-            ret(cf, Object::Nil)
         },
         // ItemContainer.getSoapList(result, includeLiquidSoap)
         "getSoapList" => |s, t, cf, n| {

@@ -1717,13 +1717,6 @@ impl Session<'_> {
         drop(h);
         drop(rand);
         self.load.logged.extend(exceptions);
-        // the chunks whose vehicles the streamer loaded (no BaseVehicle is made from them: the squares' Lua says so)
-        *self.s.lm.statics.state.vehicle_chunks.borrow_mut() = self
-            .load
-            .vehicles_loaded
-            .iter()
-            .map(|v| (v.1, v.2))
-            .collect();
         let power = self.alarm_settings()?.power_grid_exists;
         {
             let mut grid = self.load.grid.borrow_mut();
