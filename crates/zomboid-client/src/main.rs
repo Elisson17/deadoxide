@@ -3187,6 +3187,8 @@ struct LiveSky {
     lightning_serial: u64,
     /// `SandboxOptions.maxFogIntensity`, `maxRainFxIntensity`
     weather_limits: (i32, i32),
+    /// `SandboxOptions.generatorTileRange` and `generatorVerticalPowerRange`, `allowExteriorGenerator`
+    generators: (zomboid_engine::zombie::iso::iso_chunk::GeneratorRange, bool),
     /// the textures could not be read: said once
     weather_failed: bool,
     root: std::path::PathBuf,
@@ -3230,6 +3232,9 @@ impl LiveSky {
                 self.power_grid,
                 Some(&self.lightning),
             ));
+            if let Some(l) = gfx.light.as_mut() {
+                (l.power.generators, l.power.exterior_generators) = self.generators;
+            }
             // the ported light replaces the global colour proxy below
             if gfx.lit {
                 cam.light_rgb = [1.0; 3];
@@ -3563,6 +3568,7 @@ impl App {
         );
         // IsoWorld.isHydroPowerOn: decided once, when the world loads
         let weather_limits;
+        let generators;
         let power_grid = {
             let mut sb = zomboid_engine::zombie::sandbox_options::SandboxOptions::new();
             if let Some(bytes) = self
@@ -3572,6 +3578,18 @@ impl App {
             {
                 let _ = sb.load(&bytes);
             }
+            generators = (
+                zomboid_engine::zombie::iso::iso_chunk::GeneratorRange {
+                    radius: sb.get_int("GeneratorTileRange").unwrap_or(20),
+                    vertical: sb.get_int("GeneratorVerticalPowerRange").unwrap_or(3),
+                },
+                !matches!(
+                    sb.get("AllowExteriorGenerator"),
+                    Some(zomboid_engine::zombie::sandbox_options::Value::Boolean(
+                        false
+                    ))
+                ),
+            );
             weather_limits = (
                 sb.get_int("MaxFogIntensity").unwrap_or(1),
                 sb.get_int("MaxRainFxIntensity").unwrap_or(1),
@@ -3610,6 +3628,7 @@ impl App {
             lightning: Default::default(),
             lightning_serial: 0,
             weather_limits,
+            generators,
             weather_failed: false,
             root: self.root.clone(),
             rng,

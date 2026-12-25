@@ -35,6 +35,50 @@ pub struct IsoChunk {
     /// zombie.iso.IsoChunk.adjacentChunkLoadedCounter: how many neighbouring chunks have finished loading
     /// (`checkAdjacentChunks`); the cutaway data of the chunk is rebuilt when it changes.
     pub adjacent_chunk_loaded_counter: i32,
+    /// zombie.iso.IsoChunk.generatorsTouchingThisChunk of a chunk without `save` (one with it keeps them there)
+    generators: Vec<(i32, i32, i32)>,
+}
+
+/// IsoGenerator's static ranges, from the sandbox options.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GeneratorRange {
+    /// generatorRadius
+    pub radius: i32,
+    /// generatorVerticalPowerRange
+    pub vertical: i32,
+}
+
+impl GeneratorRange {
+    /// zombie.iso.objects.IsoGenerator.getMinAffectedLevel, getMaxAffectedLevel
+    pub fn levels(&self, z: i32) -> (i32, i32) {
+        ((-32).max(z - self.vertical), 31.min(z + self.vertical))
+    }
+    /// The distance half of isPoweringSquare
+    pub fn reaches(&self, at: (i32, i32, i32), (x, y, _): (i32, i32, i32)) -> bool {
+        let (dx, dy) = ((at.0 - x) as f32, (at.1 - y) as f32);
+        dx * dx + dy * dy <= (self.radius * self.radius) as f32
+    }
+    /// zombie.iso.objects.IsoGenerator.isPoweringSquare
+    pub fn powers(&self, at: (i32, i32, i32), square: (i32, i32, i32)) -> bool {
+        let (min_z, max_z) = self.levels(at.2);
+        square.2 >= min_z && square.2 <= max_z && self.reaches(at, square)
+    }
+    /// zombie.iso.objects.IsoGenerator.touchesChunk
+    pub fn touches_chunk(&self, at: (i32, i32, i32), (wx, wy): (i32, i32)) -> bool {
+        let (min_x, min_y) = (wx * 8, wy * 8);
+        at.0 - self.radius <= min_x + 7
+            && at.0 + self.radius >= min_x
+            && at.1 - self.radius <= min_y + 7
+            && at.1 + self.radius >= min_y
+    }
+    /// The chunks setSurroundingElectricity visits, in its order
+    pub fn chunks(self, at: (i32, i32, i32)) -> impl Iterator<Item = (i32, i32)> {
+        let (cx, cy) = (at.0.div_euclid(8), at.1.div_euclid(8));
+        let n = self.radius / 8 + 1;
+        (-n..=n)
+            .flat_map(move |dy| (-n..=n).map(move |dx| (cx + dx, cy + dy)))
+            .filter(move |c| self.touches_chunk(at, *c))
+    }
 }
 
 /// zombie.iso.IsoChunk.JobType
@@ -55,6 +99,41 @@ impl IsoChunk {
             load_id: -1,
             ..Default::default()
         }
+    }
+    /// zombie.iso.IsoChunk.addGeneratorPos, removeGeneratorPos
+    pub fn set_generator_pos(&mut self, at: (i32, i32, i32), on: bool) {
+        let all = match self.save.as_mut() {
+            Some(s) if on => s.generators_touching_this_chunk.get_or_insert_default(),
+            Some(s) => match s.generators_touching_this_chunk.as_mut() {
+                Some(all) => all,
+                None => return,
+            },
+            None => &mut self.generators,
+        };
+        if !on {
+            all.retain(|g| *g != at);
+        } else if !all.contains(&at) {
+            all.push(at);
+        }
+    }
+    /// zombie.iso.IsoChunk.generatorsTouchingThisChunk
+    pub fn generator_positions(&self) -> Vec<(i32, i32, i32)> {
+        match self.save.as_ref() {
+            Some(s) => s.generators_touching_this_chunk.clone().unwrap_or_default(),
+            None => self.generators.clone(),
+        }
+    }
+    /// zombie.iso.IsoChunk.isGeneratorPoweringSquare
+    pub fn is_generator_powering_square(
+        &self,
+        square: (i32, i32, i32),
+        range: GeneratorRange,
+    ) -> bool {
+        let all = match self.save.as_ref() {
+            Some(s) => s.generators_touching_this_chunk.as_deref().unwrap_or(&[]),
+            None => &self.generators,
+        };
+        all.iter().any(|g| range.powers(*g, square))
     }
     /// zombie.iso.IsoChunk.getMinLevel
     pub fn get_min_level(&self) -> i32 {

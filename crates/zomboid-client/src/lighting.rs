@@ -21,6 +21,7 @@
 use zomboid_engine::zombie::core::opengl::render_settings::{
     sky_light_level, update_render_settings, RenderSettingsInput,
 };
+use zomboid_engine::zombie::iso::iso_chunk::GeneratorRange;
 use zomboid_engine::zombie::iso::lighting_lights::LightPower;
 use zomboid_engine::zombie::iso::weather::climate_live::LiveClimate;
 use zomboid_engine::zombie::iso::weather::climate_manager::{
@@ -96,6 +97,12 @@ pub fn climate_light(
         power: LightPower {
             hydro: power_grid,
             night: f(FLOAT_NIGHT_STRENGTH),
+            // the options' defaults; the window sets the save's
+            generators: GeneratorRange {
+                radius: 20,
+                vertical: 3,
+            },
+            exterior_generators: true,
         },
     }
 }

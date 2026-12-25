@@ -1,4 +1,5 @@
 //! Package `zombie.Lua`: the game's Lua state, its loading of `media/lua`, events and the exposed Java API.
+mod appliances;
 pub mod building;
 pub mod container_follow;
 mod container_items;
@@ -63,6 +64,7 @@ pub mod exposed_xp;
 pub mod exposer;
 pub mod floor_items;
 pub mod fluid_container;
+pub mod generator;
 pub mod ingame_host;
 mod ingame_members;
 pub mod ingame_time;

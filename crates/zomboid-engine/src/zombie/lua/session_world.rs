@@ -255,6 +255,7 @@ impl MenuSession {
             place(map, w, x, y, c);
         }
         forget_squares(&self.lm.statics.state, (wx, wy));
+        super::appliances::chunk_loaded(&self.lm.statics.state, (wx, wy));
         Ok(())
     }
 }

@@ -3316,6 +3316,18 @@ pub mod save_dump {
                     fh(*last_update_time)
                 );
             }
+            (_, ClassSave::Generator(g)) => {
+                let _ = write!(
+                    x,
+                    "\t{}\t{}\t{}\t{}\t{}\t{}",
+                    b(g.connected),
+                    b(g.activated),
+                    fh(g.fuel),
+                    g.condition,
+                    g.last_hour,
+                    fh(g.total_power_using)
+                );
+            }
             (
                 _,
                 ClassSave::Stove {

@@ -216,6 +216,7 @@ fn write_object(
         ObjectKind::IsoDoor(_) => 17,
         ObjectKind::IsoThumpable(_) => 18,
         ObjectKind::IsoBrokenGlass => 20,
+        ObjectKind::IsoGenerator => 22,
         ObjectKind::IsoCompost => 23,
         ObjectKind::IsoMannequin => 24,
         ObjectKind::IsoWindow(_) => 26,
@@ -356,7 +357,16 @@ fn write_object(
         }
     }
     // IsoObject.save: nonempty base Kahlua table, independently of subclass data.
-    if let Some(table) = s.mod_data.as_ref().filter(|t| !t.entries.is_empty()) {
+    if let (ObjectKind::IsoGenerator, ClassSave::Generator(v)) = (&obj.kind, &s.class) {
+        // IsoGenerator.save: `getModData().rawset("totalPowerDraw", (double) totalPowerUsing)`
+        let mut table = s.mod_data.clone().unwrap_or_default();
+        crate::zombie::lua::generator::set_total_power_draw(
+            &mut table.entries,
+            v.total_power_using,
+        );
+        extra.add_flags(4);
+        table.save(w);
+    } else if let Some(table) = s.mod_data.as_ref().filter(|t| !t.entries.is_empty()) {
         extra.add_flags(4);
         table.save(w);
     }
@@ -745,7 +755,21 @@ fn write_object(
                     *first_turn_on,
                     *broken,
                 ),
-                ClassSave::None => (false, -1, 0.0, false, false),
+                // IsoStove.addToWorld: setActivated(false) gave it its first maximum temperature
+                ClassSave::None => {
+                    let ty = match s.containers.first() {
+                        Some(c) => Some(c.r#type.as_str()),
+                        None => obj.containers.first().map(|c| c.type_name.as_str()),
+                    };
+                    match ty {
+                        Some("microwave") => (false, -1, 100.0, false, false),
+                        Some("stove" | "toaster" | "coffeemaker") => {
+                            (false, -1, 200.0, false, false)
+                        }
+                        Some(_) => (false, -1, 0.0, false, false),
+                        None => (false, -1, 0.0, true, false),
+                    }
+                }
                 _ => return Err("stove saved class is incompatible".into()),
             };
             w.put(byte(on));
@@ -753,6 +777,19 @@ fn write_object(
             w.put_float(temp);
             w.put(byte(first));
             w.put(byte(broken));
+        }
+        // zombie.iso.objects.IsoGenerator.save
+        ObjectKind::IsoGenerator => {
+            let v = match &s.class {
+                ClassSave::Generator(v) => *v,
+                ClassSave::None => super::chunk_save::GeneratorSave::default(),
+                _ => return Err("generator saved class is incompatible".into()),
+            };
+            w.put(byte(v.connected));
+            w.put(byte(v.activated));
+            w.put_float(v.fuel);
+            w.put_int(v.condition);
+            w.put_int(v.last_hour);
         }
         // zombie.iso.objects.IsoCompost.save
         ObjectKind::IsoCompost => {

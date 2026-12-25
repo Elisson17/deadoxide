@@ -95,9 +95,21 @@ fn add_world_inventory_item(
     (mut xoff, mut yoff, zoff): (f32, f32, f32),
 ) -> Result<(), Fail> {
     let mut before = read_item(item, |i| Ok(i.clone()))?;
-    let what = if before.full_type.contains(".Generator") {
-        Some("a generator")
-    } else if ["Base.CorpseMale", "Base.CorpseFemale", "Base.CorpseAnimal"]
+    let generator = before.full_type.contains(".Generator")
+        || super::container_items::with_script_and_all(s, item, |_, i, _| {
+            use crate::zombie::inventory::item_picker_roll::{has_tag, script_str};
+            has_tag(i, "base:generator") && script_str(i, "worldObjectSprite").is_some()
+        })?;
+    if generator {
+        super::generator::new_generator(s, item, q)?;
+        let listed = item_of(item)?.listed.borrow().clone();
+        if let Some(c) = listed.and_then(|c| c.upgrade()) {
+            let c: Rc<dyn Userdata> = c;
+            do_remove_item(&c, item)?;
+        }
+        return Ok(());
+    }
+    let what = if ["Base.CorpseMale", "Base.CorpseFemale", "Base.CorpseAnimal"]
         .iter()
         .any(|c| before.full_type.eq_ignore_ascii_case(c))
     {
@@ -304,7 +316,7 @@ fn remove_floor_object(
 }
 
 /// IsoGridSquare.transmitRemoveItemFromSquare
-fn transmit_remove_from(
+pub(super) fn transmit_remove_from(
     s: &Rc<JavaStatics>,
     t: &mut KahluaThread,
     q: &GridSquareObject,

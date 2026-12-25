@@ -67,6 +67,25 @@ pub enum WorldRequest {
         index: usize,
         bytes: Vec<u8>,
     },
+    /// The fields of the class of the object at `objects[index]` (a stove's state), changed.
+    Class {
+        at: At,
+        index: usize,
+        class: Box<crate::zombie::iso::chunk_save::ClassSave>,
+    },
+    /// IsoGenerator.setSurroundingElectricity: the generator at `at` gives electricity to the chunks around it, or
+    /// no longer does.
+    GeneratorPower {
+        at: At,
+        on: bool,
+        range: crate::zombie::iso::iso_chunk::GeneratorRange,
+    },
+    /// IsoObject.setIsUnplugged of the object at `objects[index]`.
+    Unplugged {
+        at: At,
+        index: usize,
+        unplugged: bool,
+    },
     /// IsoObject.setOverlaySprite of the object at `objects[index]`.
     Overlay {
         at: At,
@@ -678,15 +697,22 @@ pub(super) fn toggle_curtain_silent(s: &JavaStatics, o: &MapObjectObject) -> Res
     Ok(open)
 }
 
-/// zombie.iso.objects.IsoLightSwitch.canSwitchLight with hasElectricityAround. NOT PORTED: generators, the zones
+/// zombie.iso.objects.IsoLightSwitch.canSwitchLight with hasElectricityAround. NOT PORTED: the zones
 /// without power, the fascia of a building next to the switch.
 pub(super) fn can_switch_light(s: &JavaStatics, o: &MapObjectObject) -> Result<bool, Fail> {
     let grid = s.state.world_grid.borrow().clone().ok_or_else(npe)?;
     let power = grid.borrow().power_grid_exists;
+    // IsoLightSwitch.hasElectricityAround: a square around it with a generator's electricity
+    let (x, y, z) = o.at;
+    let mut generated = false;
+    for i in 0..18 {
+        let at = (x + i % 3 - 1, y + i / 3 % 3 - 1, z - i / 9);
+        generated |= super::object_power::have_electricity(s, at)?;
+    }
     on(s, o, |q, o, g, _| {
         let Some(ClassSave::LightSwitch(l)) = o.save.as_ref().map(|v| &v.class) else {
             // made from the map: a bulb and no battery
-            return Ok(power);
+            return Ok(power || generated);
         };
         if l.bulb_item.is_none() {
             return Ok(false);
@@ -706,7 +732,7 @@ pub(super) fn can_switch_light(s: &JavaStatics, o: &MapObjectObject) -> Result<b
                 })
             })
         };
-        Ok(power && (l.street_light || near()))
+        Ok(generated || (power && (l.street_light || near())))
     })
 }
 
@@ -874,39 +900,6 @@ fn window_method(name: &str) -> Option<Imp> {
                 None => Object::Nil,
             };
             ret(cf, v)
-        },
-        _ => return None,
-    })
-}
-
-fn stove_method(name: &str) -> Option<Imp> {
-    Some(match name {
-        // IsoStove.Activated. NOT PORTED: Toggle, the timer, the temperature and the cooking
-        "Activated" => |s, _, cf, n| {
-            want_args(n, true, 0)?;
-            let u = receiver(cf)?;
-            let b = on(s, map_object(&u)?, |_, o, _, _| {
-                Ok(matches!(
-                    o.save.as_ref().map(|v| &v.class),
-                    Some(ClassSave::Stove {
-                        activated: true,
-                        ..
-                    })
-                ))
-            })?;
-            ret_bool(cf, b)
-        },
-        // IsoStove.isMicrowave: `getContainer() != null && getContainer().isMicrowave()`
-        "isMicrowave" => |s, _, cf, n| {
-            want_args(n, true, 0)?;
-            let u = receiver(cf)?;
-            let b = on(s, map_object(&u)?, |_, o, _, _| {
-                Ok(match &o.save {
-                    Some(v) => v.containers.first().map(|c| c.r#type.as_str()),
-                    None => o.containers.first().map(|c| c.type_name.as_str()),
-                } == Some("microwave"))
-            })?;
-            ret_bool(cf, b)
         },
         _ => return None,
     })
@@ -1702,11 +1695,13 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 Some("IsoWindow") => window_method(name),
                 Some("IsoCurtain") => curtain_method(name),
                 Some("IsoLightSwitch") => light_switch_method(name),
-                Some("IsoStove") => stove_method(name),
+                Some("IsoStove") => super::appliances::stove_method(name),
+                Some("IsoGenerator") => super::generator::generator_method(name),
                 None if class != "zombie.iso.IsoObject" => return None,
                 _ => None,
             };
-            own.or_else(|| super::world_click::object_method(class, name))
+            own.or_else(|| super::appliances::object_method(name))
+                .or_else(|| super::world_click::object_method(class, name))
                 .or_else(|| object_method(name))
         }
     }

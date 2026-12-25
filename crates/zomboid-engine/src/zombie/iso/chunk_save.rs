@@ -289,6 +289,7 @@ pub enum ClassSave {
         first_turn_on: bool,
         broken: bool,
     },
+    Generator(GeneratorSave),
     /// ClothingWasherLogic
     Washer {
         activated: bool,
@@ -308,6 +309,31 @@ pub enum ClassSave {
     WaveSignal(Option<DeviceData>),
     Mannequin(Box<MannequinSave>),
     WorldInventory(Box<WorldInventorySave>),
+}
+
+/// The saved fields of a zombie.iso.objects.IsoGenerator.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GeneratorSave {
+    pub connected: bool,
+    pub activated: bool,
+    pub fuel: f32,
+    pub condition: i32,
+    pub last_hour: i32,
+    /// `totalPowerUsing`, saved as `totalPowerDraw` in the mod data
+    pub total_power_using: f32,
+}
+
+impl Default for GeneratorSave {
+    fn default() -> Self {
+        GeneratorSave {
+            connected: false,
+            activated: false,
+            fuel: 0.0,
+            condition: 0,
+            last_hour: -1,
+            total_power_using: 0.0,
+        }
+    }
 }
 
 /// The part of zombie.iso.IsoObject that only saves set.
@@ -514,6 +540,7 @@ impl IsoObject {
             17 => ObjectKind::IsoDoor(IsoDoor::default()),
             18 => ObjectKind::IsoThumpable(Box::default()),
             20 => ObjectKind::IsoBrokenGlass,
+            22 => ObjectKind::IsoGenerator,
             23 => ObjectKind::IsoCompost,
             24 => ObjectKind::IsoMannequin,
             26 => ObjectKind::IsoWindow(IsoWindow::default()),
@@ -1040,6 +1067,19 @@ impl IsoObject {
                 first_turn_on: b.get()? != 0,
                 broken: b.get()? != 0,
             },
+            // zombie.iso.objects.IsoGenerator.load
+            ObjectKind::IsoGenerator => ClassSave::Generator(GeneratorSave {
+                total_power_using: s
+                    .mod_data
+                    .as_ref()
+                    .and_then(|t| crate::zombie::lua::generator::total_power_draw(&t.entries))
+                    .unwrap_or(0.0),
+                connected: b.get()? != 0,
+                activated: b.get()? != 0,
+                fuel: b.get_float()?.min(10.0),
+                condition: b.get_int()?,
+                last_hour: b.get_int()?,
+            }),
             // zombie.iso.objects.IsoClothingWasher.load -> ClothingWasherLogic.load
             ObjectKind::IsoClothingWasher => ClassSave::Washer {
                 activated: b.get()? != 0,

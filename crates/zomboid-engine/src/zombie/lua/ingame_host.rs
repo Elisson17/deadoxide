@@ -160,6 +160,7 @@ impl IngameHost for MenuSession {
                 // updateInternal: ClimateManager before updateWorld's characters; both draw from Rand
                 self.climate_update()?;
                 self.update_character_actions()?;
+                self.update_appliances();
                 // calculateStats ran in the simulated player's update
                 self.process_waking_up();
                 self.update_overhead_text();

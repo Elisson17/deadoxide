@@ -288,6 +288,8 @@ pub enum ObjectKind {
     IsoClothingDryer,
     IsoClothingWasher,
     IsoStove,
+    /// zombie.iso.objects.IsoGenerator
+    IsoGenerator,
     /// zombie.iso.objects.IsoCompost
     IsoCompost,
     /// zombie.iso.objects.IsoBarbecue
@@ -322,6 +324,7 @@ impl ObjectKind {
             ObjectKind::IsoClothingDryer => "IsoClothingDryer",
             ObjectKind::IsoClothingWasher => "IsoClothingWasher",
             ObjectKind::IsoStove => "IsoStove",
+            ObjectKind::IsoGenerator => "IsoGenerator",
             ObjectKind::IsoCompost => "IsoCompost",
             ObjectKind::IsoBarbecue { .. } => "IsoBarbecue",
             ObjectKind::IsoJukebox => "IsoJukebox",

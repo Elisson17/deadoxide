@@ -132,6 +132,17 @@ pub struct State {
     pub buildings: RefCell<HashMap<(usize, &'static str), Rc<super::world_object::BuildingObject>>>,
     /// What Lua changed in the world, until the host gives it to the world scene
     pub world_requests: RefCell<Vec<super::exposed_doors::WorldRequest>>,
+    /// The stoves and the foods that change with the clock
+    pub appliances: super::appliances::Appliances,
+    /// IsoGenerator.AllGenerators
+    pub generators: super::generator::Generators,
+    /// The `getModData` tables of items that Lua holds
+    pub item_mod_data: RefCell<
+        Vec<(
+            Rc<dyn crate::se::krka::kahlua::vm::object::Userdata>,
+            crate::se::krka::kahlua::vm::object::TableRef,
+        )>,
+    >,
     /// The items whose changes could not be written, each told once (`container_follow`)
     pub unsaved_items: RefCell<std::collections::BTreeSet<String>>,
     /// What the `OnLoadMapZones` handlers register into
@@ -1262,6 +1273,9 @@ pub(super) fn registry_id(cf: &FrameRef) -> Result<&'static str, Fail> {
 }
 
 fn static_method(class: &str, name: &str) -> Option<Imp> {
+    if class == super::generator::CLASS {
+        return super::generator::static_method(name);
+    }
     if let Some(f) = super::building::static_method(class, name) {
         return Some(f);
     }

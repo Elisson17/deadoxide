@@ -390,7 +390,8 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     if class != ITEM_CONTAINER {
         return None;
     }
-    if let Some(f) = super::container_items::method(name)
+    if let Some(f) = super::appliances::container_method(name)
+        .or_else(|| super::container_items::method(name))
         .or_else(|| super::container_search::method(name))
         .or_else(|| super::transfer::container_method(name))
     {
