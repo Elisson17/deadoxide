@@ -25,6 +25,8 @@ pub struct ContainerObject {
     pub c: RefCell<ItemContainer>,
     /// `items` as a Lua list: the Lua values of the items AddItem put here, in step with `c.items` (their copies)
     items: RefCell<Option<Rc<ArrayListObject>>>,
+    /// `customTemperature`; not saved
+    custom_temperature: std::cell::Cell<f32>,
     me: Weak<ContainerObject>,
 }
 
@@ -33,6 +35,7 @@ impl ContainerObject {
         Rc::new_cyclic(|me| ContainerObject {
             c: RefCell::new(c),
             items: RefCell::new(None),
+            custom_temperature: Default::default(),
             me: me.clone(),
         })
     }
@@ -131,7 +134,18 @@ pub struct MapContainerObject {
     pub parent: Weak<MapObjectObject>,
     /// something may have changed it since the world scene got it last (`container_follow`)
     pub changed: std::cell::Cell<bool>,
+    /// `customTemperature`; not saved
+    custom_temperature: std::cell::Cell<f32>,
     me: Weak<MapContainerObject>,
+}
+
+/// `customTemperature` of a container a campfire can heat: a map object's, or one made from Lua
+pub(super) fn custom_temperature(u: &Rc<dyn Userdata>) -> Option<&std::cell::Cell<f32>> {
+    let of_map = u.as_any().downcast_ref::<MapContainerObject>();
+    let of_lua = u.as_any().downcast_ref::<ContainerObject>();
+    of_map
+        .map(|c| &c.custom_temperature)
+        .or(of_lua.map(|c| &c.custom_temperature))
 }
 
 impl MapContainerObject {
@@ -141,6 +155,7 @@ impl MapContainerObject {
             lists: Default::default(),
             parent,
             changed: Default::default(),
+            custom_temperature: Default::default(),
             me: me.clone(),
         })
     }
@@ -390,7 +405,8 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     if class != ITEM_CONTAINER {
         return None;
     }
-    if let Some(f) = super::container_items::method(name)
+    if let Some(f) = super::appliances::container_method(name)
+        .or_else(|| super::container_items::method(name))
         .or_else(|| super::container_search::method(name))
         .or_else(|| super::transfer::container_method(name))
     {

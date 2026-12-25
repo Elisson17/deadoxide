@@ -3316,6 +3316,18 @@ pub mod save_dump {
                     fh(*last_update_time)
                 );
             }
+            (_, ClassSave::Generator(g)) => {
+                let _ = write!(
+                    x,
+                    "\t{}\t{}\t{}\t{}\t{}\t{}",
+                    b(g.connected),
+                    b(g.activated),
+                    fh(g.fuel),
+                    g.condition,
+                    g.last_hour,
+                    fh(g.total_power_using)
+                );
+            }
             (
                 _,
                 ClassSave::Stove {
@@ -5176,15 +5188,17 @@ pub fn body(root: &Path, cases: &Path) -> Result<String, String> {
     use zomboid_engine::se::krka::kahlua::vm::object::Object;
     use zomboid_engine::zombie::characters::body_damage::body_fields::{
         body_field, char_field, node_field, part_field, thermo_field, BODY_FIELDS, CHAR_FIELDS,
-        NODE_FIELDS, PART_FIELDS, THERMO_FIELDS,
+        EFFECT_FIELDS, NODE_FIELDS, PART_FIELDS, THERMO_FIELDS,
     };
     use zomboid_engine::zombie::characters::body_damage::body_sim::{BodyWorld, PlayerBody};
+    use zomboid_engine::zombie::characters::clothing_wetness::WornCloth;
     use zomboid_engine::zombie::characters::stats::{CharacterStat, ALL_STATS};
     use zomboid_engine::zombie::game_time::GameTime;
     use zomboid_engine::zombie::iso::weather::climate_manager::{
         FLOAT_HUMIDITY, FLOAT_PRECIPITATION_INTENSITY, FLOAT_TEMPERATURE,
     };
     use zomboid_engine::zombie::sandbox_options::SandboxOptions;
+    use zomboid_engine::zombie::scripting::item::Value as ScriptValue;
     use zomboid_engine::zombie::scripting::objects::resource_location::ResourceLocation;
 
     fn hx(v: f32) -> String {
@@ -5198,6 +5212,10 @@ pub fn body(root: &Path, cases: &Path) -> Result<String, String> {
     use zomboid_engine::zombie::scripting::objects::moodle_type::ALL_MOODLE_TYPES;
     let text = std::fs::read_to_string(cases).map_err(|e| format!("{}: {e}", cases.display()))?;
     let mut sb = String::new();
+    let scripts = text
+        .contains("wear=")
+        .then(|| zomboid_engine::zombie::scripting::script_manager::ScriptManager::load(root))
+        .transpose()?;
     let globals = zomboid_globals(root)?;
     for (name, bits) in globals.fields() {
         let _ = writeln!(sb, "GLOBALS {name} {bits}");
@@ -5274,8 +5292,9 @@ pub fn body(root: &Path, cases: &Path) -> Result<String, String> {
                 _ => {}
             }
         }
-        world.climate = climate;
+        world.climate = climate.into();
         let mut pl = PlayerBody::new(world);
+        let mut names: Vec<&str> = Vec::new();
         // the headless player the probe builds: outdoors on (8280, 11670, 0), no `square` field, nothing carried
         pl.ch.current_square = Some(SquareFacts {
             in_room: false,
@@ -5283,7 +5302,10 @@ pub fn body(root: &Path, cases: &Path) -> Result<String, String> {
             z: 0,
         });
         pl.ch.bed_type = "averageBed".to_string();
-        pl.ch.sleep_blocked = true;
+        let single_player = opt("sp", "0") == "1";
+        pl.world.server = !single_player;
+        pl.ch.is_local_instance = single_player;
+        pl.ch.sleep_blocked = !single_player;
         for (k, v) in &o {
             match k.as_str() {
                 _ if k.starts_with("stat.") => {
@@ -5313,6 +5335,7 @@ pub fn body(root: &Path, cases: &Path) -> Result<String, String> {
                 "delay" => pl.ch.delay_to_actually_sleep = parse_f(v)?,
                 "fitness" => pl.ch.perk_fitness = v.parse().map_err(|e| format!("fitness: {e}"))?,
                 "sleep" => pl.ch.sleep_blocked = v != "1",
+                "lastsq" => pl.ch.last_square_same = v == "1",
                 "sqfield" => pl.ch.square_field_set = v == "1",
                 "strength" => {
                     pl.ch.perk_strength = v.parse().map_err(|e| format!("strength: {e}"))?
@@ -5365,11 +5388,51 @@ pub fn body(root: &Path, cases: &Path) -> Result<String, String> {
                     node_field(n, name)?.assign(v)?;
                 }
                 "building" => pl.ch.in_building = v == "1",
+                // in the order worn
+                "wear" => {
+                    for (id, t) in (0i32..).zip(v.split('+')) {
+                        let script = scripts.as_ref().and_then(|s| s.item(t));
+                        let script = script.ok_or_else(|| format!("item {t}"))?;
+                        if let Some(ScriptValue::F32(d)) = script.get("discomfortModifier") {
+                            pl.ch.worn.discomfort += d;
+                        }
+                        pl.ch.worn.clothes.push(WornCloth {
+                            id,
+                            last_wetness_update: pl.world.game_time.get_world_age_hours() as f32
+                                - 0.5,
+                            ..WornCloth::of_script(script, true)
+                        });
+                    }
+                    names = v.split('+').collect();
+                }
+                _ if k.starts_with("wet.") || k.starts_with("cond.") || k.starts_with("hole.") => {
+                    let mut it = k.split('.').skip(1).map(str::parse::<usize>);
+                    let (at, part) = (it.next(), it.next());
+                    let w = at.and_then(Result::ok);
+                    let w = w.and_then(|i| pl.ch.worn.clothes.get_mut(i));
+                    let w = w.ok_or_else(|| format!("{k}: nothing worn"))?;
+                    match part {
+                        Some(Ok(part)) => w.holes[part] = true,
+                        _ if k.starts_with("wet.") => w.wetness = parse_f(v)?,
+                        _ => w.condition = v.parse().map_err(|e| format!("{k}: {e}"))?,
+                    }
+                }
+                "umbrella" => pl.ch.worn.umbrella = v == "1",
                 // the square the probe found for `room`: its facts, as FACTS prints them
                 "inroom" => {
                     if let Some(sq) = pl.ch.current_square.as_mut() {
                         sq.in_room = v == "1";
                     }
+                }
+                // HumanVisual.setBlood keeps a byte
+                "blood" => {
+                    pl.ch.total_blood = f32::from((parse_f(v)? * 255.0) as u8) / 255.0;
+                }
+                // the room of a loaded chunk has no squares in its list
+                "room" if v == "1" => pl.ch.room_size = 0,
+                "room" => {}
+                "roomsize" => {
+                    pl.ch.room_size = v.parse().map_err(|e| format!("roomsize: {e}"))?;
                 }
                 "roof" => {
                     if let Some(sq) = pl.ch.current_square.as_mut() {
@@ -5385,12 +5448,13 @@ pub fn body(root: &Path, cases: &Path) -> Result<String, String> {
                     || matches!(
                         k,
                         "mult"
+                            | "sp"
+                            | "clock"
                             | "mpd"
                             | "temp"
                             | "wind"
                             | "daylight"
                             | "night"
-                            | "room"
                             | "rain"
                             | "humidity"
                             | "tod"
@@ -5436,7 +5500,7 @@ pub fn body(root: &Path, cases: &Path) -> Result<String, String> {
         let sq = pl.ch.current_square;
         let _ = writeln!(
             sb,
-            "FACTS inroom={} z={} hydro={} capw={} maxw={} lastsq={} vehicle={} building={} toxic={} sleepblock={} allasleep={} instance={} heatsources=0 airtemp={} airwind={} windchill={} fitnessperk={} strperk={} hours={:x} corpses={} cdm={} mwbase={} mwdelta={} roof={} health={} allowsprint={} movespeed={} rain={} humidity={}",
+            "FACTS inroom={} z={} hydro={} capw={} maxw={} lastsq={} vehicle={} building={} toxic={} sleepblock={} allasleep={} instance={} heatsources=0 airtemp={} airwind={} windchill={} fitnessperk={} strperk={} hours={:x} corpses={} cdm={} mwbase={} mwdelta={} roof={} health={} allowsprint={} movespeed={} rain={} humidity={} rsize={}",
             u8::from(sq.is_some_and(|s| s.in_room)),
             sq.map_or(0, |s| s.z),
             u8::from(pl.world.hydro_power_on),
@@ -5456,7 +5520,7 @@ pub fn body(root: &Path, cases: &Path) -> Result<String, String> {
             pl.ch.perk_strength,
             pl.ch.hours_survived.to_bits(),
             pl.ch.corpse_count,
-            hx(pl.ch.clothing_discomfort_modifier),
+            hx(pl.ch.worn.discomfort),
             pl.ch.max_weight_base,
             hx(pl.ch.max_weight_delta),
             u8::from(sq.is_some_and(|s| s.have_roof)),
@@ -5464,11 +5528,34 @@ pub fn body(root: &Path, cases: &Path) -> Result<String, String> {
             u8::from(pl.ch.allow_sprint),
             hx(pl.ch.move_speed),
             hx(pl.world.climate.get_rain_intensity()),
-            hx(pl.world.climate.get_humidity())
+            hx(pl.world.climate.get_humidity()),
+            pl.ch.room_size
         );
+        let clock = opt("clock", "0") == "1";
         for n in 1..=ticks {
+            if clock {
+                let gt = &mut pl.world.game_time;
+                let hours = gt.get_game_world_seconds_since_last_update() / 3600.0;
+                gt.last_time_of_day = gt.time_of_day;
+                gt.time_of_day += hours;
+                if gt.time_of_day >= 24.0 {
+                    gt.time_of_day -= 24.0;
+                    gt.nights_survived += 1;
+                }
+                pl.ch.hours_survived += f64::from(hours);
+            }
             for r in &run {
                 match *r {
+                    "update" => {
+                        pl.update_until_drinking()?;
+                        pl.finish_update();
+                        // BloodClothingType.addDirt on bare skin: one draw for each patch that goes through every layer
+                        for (count, all_layers) in std::mem::take(&mut pl.ch.dirt) {
+                            for _ in 0..if all_layers { count } else { 0 } {
+                                pl.world.rand.next_bool(95);
+                            }
+                        }
+                    }
                     "nutrition" => pl.update_nutrition(),
                     "calc" => pl.calculate_stats()?,
                     "moodles" => pl.update_moodles()?,
@@ -5560,6 +5647,13 @@ pub fn body(root: &Path, cases: &Path) -> Result<String, String> {
                                 }
                             }
                         }
+                        "worn" => {
+                            sb.push_str(" worn");
+                            for (name, w) in names.iter().zip(&pl.ch.worn.clothes) {
+                                let (wet, last) = (hx(w.wetness), hx(w.last_wetness_update));
+                                let _ = write!(sb, " | {name} {wet} {last} {}", w.condition);
+                            }
+                        }
                         "bodyst" => {
                             sb.push_str(" bodyst");
                             for name in BODY_FIELDS {
@@ -5567,6 +5661,12 @@ pub fn body(root: &Path, cases: &Path) -> Result<String, String> {
                             }
                             sb.push_str(" |");
                             for name in CHAR_FIELDS {
+                                let _ = write!(sb, " {}", char_field(&mut pl.ch, name)?.show());
+                            }
+                        }
+                        "effects" => {
+                            sb.push_str(" effects");
+                            for name in EFFECT_FIELDS {
                                 let _ = write!(sb, " {}", char_field(&mut pl.ch, name)?.show());
                             }
                         }

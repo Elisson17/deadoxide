@@ -12,6 +12,7 @@
 use super::chunk_save::{ClassSave, LightSwitchSave};
 use super::iso_chunk::IsoChunk;
 use super::iso_grid_square::{GetSquare, IsoGridSquare};
+use super::iso_chunk::GeneratorRange;
 use super::iso_meta_grid::IsoMetaGrid;
 use super::iso_object::{IsoObject, ObjectKind};
 use super::lighting_colour::{GlobalLight, RoomLight};
@@ -28,6 +29,25 @@ pub struct LightPower {
     pub hydro: bool,
     /// `GameTime.getNight()`
     pub night: f32,
+    /// IsoGenerator's ranges, and SandboxOptions.allowExteriorGenerator
+    pub generators: GeneratorRange,
+    pub exterior_generators: bool,
+}
+
+impl LightPower {
+    /// zombie.iso.IsoGridSquare.haveElectricity
+    fn generated(&self, chunks: &[&IsoChunk], sq: &IsoGridSquare) -> bool {
+        self.generated_at(chunks, (sq.x, sq.y, sq.z))
+            && (self.exterior_generators
+                || !sq.has(super::sprite_details::iso_flag_type::IsoFlagType::exterior))
+    }
+    fn generated_at(&self, chunks: &[&IsoChunk], (x, y, z): (i32, i32, i32)) -> bool {
+        let (wx, wy) = (x.div_euclid(8), y.div_euclid(8));
+        chunks
+            .iter()
+            .find(|c| (c.wx, c.wy) == (wx, wy))
+            .is_some_and(|c| c.is_generator_powering_square((x, y, z), self.generators))
+    }
 }
 
 /// The lights of one frame, in the order `checkLights` would hand them to the library.
@@ -142,6 +162,22 @@ pub fn check_lights(
     let mut lamps: Vec<Lamp> = Vec::new();
     // rooms that have a light switch: IsoRoom.hasLightSwitches (a loaded switch of the room, or a MetaObject of type 7)
     let mut with_switch: Vec<usize> = Vec::new();
+    // the rooms with a switch a generator gives electricity to, asked without grid power
+    let mut generated_rooms: Vec<usize> = Vec::new();
+    if !power.hydro {
+        for c in &chunks {
+            for z in c.get_min_level()..=c.get_max_level() {
+                for sq in c.get_squares_for_level(z).iter().flatten() {
+                    let is = |o: &IsoObject| matches!(o.kind, ObjectKind::IsoLightSwitch);
+                    if let Some(r) = sq.room.filter(|_| sq.objects.iter().any(is)) {
+                        if power.generated(&chunks, sq) {
+                            generated_rooms.push(r);
+                        }
+                    }
+                }
+            }
+        }
+    }
     let mut seen_rooms: Vec<usize> = Vec::new();
     for c in &chunks {
         let mut chunk_rooms: Vec<usize> = Vec::new();
@@ -163,6 +199,7 @@ pub fn check_lights(
                             alias,
                             get,
                             power,
+                            &chunks,
                             &rooms_active,
                             &mut lamps,
                             &mut with_switch,
@@ -194,8 +231,8 @@ pub fn check_lights(
                         width: rect.w,
                         height: rect.h,
                         // checkLights: `roomLight.active = roomLight.room.def.lightsActive`, then without grid power
-                        // only a switch with a generator keeps it (generators are not modelled: PLACEHOLDER)
-                        active: def.lights_active && power.hydro,
+                        // only a switch with a generator's electricity keeps it
+                        active: def.lights_active && (power.hydro || generated_rooms.contains(&r)),
                     });
                 }
             }
@@ -241,6 +278,7 @@ fn collect_object(
     alias: &TilePropertyAliasMap,
     get: &dyn GetSquare,
     power: LightPower,
+    chunks: &[&IsoChunk],
     rooms_active: &dyn Fn(usize) -> bool,
     lamps: &mut Vec<Lamp>,
     with_switch: &mut Vec<usize>,
@@ -298,7 +336,12 @@ fn collect_object(
                     })
             } else {
                 false
-            };
+            } || (-1..=0).any(|dz| {
+                (0..9).any(|i| {
+                    get.get_grid_square(sq.x + i % 3 - 1, sq.y + i / 3 - 1, sq.z + dz)
+                        .is_some_and(|q| power.generated(chunks, q))
+                })
+            });
             let mut has_power = s.has_bulb
                 && ((!s.use_battery && electricity_around)
                     || (s.can_be_modified && s.use_battery && s.has_battery && s.power > 0.0));
@@ -325,7 +368,7 @@ fn collect_object(
             let active = if street {
                 power.night >= 0.5 && power.hydro
             } else {
-                power.hydro && is_building_square(Some(sq))
+                (power.hydro && is_building_square(Some(sq))) || power.generated(chunks, sq)
             };
             lamps.push(Lamp {
                 x: sq.x,

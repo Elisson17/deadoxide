@@ -3184,10 +3184,10 @@ The original's route was not measured for comparison (UNKNOWN: same square for t
 ### Room lights and placed lamps in the client (feat/room-lights, 2026-12-12, Windows)
 
 - Code: `zombie/iso/lighting_lights.rs` (`LightingJNI.checkLights`, ported from the Java text: ONLY the library half it feeds is proven, by `lightingcolor`), `cutaway_view::set_light_power`, `lighting::ClimateLight.power` / `power_grid_exists` (`IsoWorld.isHydroPowerOn`: world age in days since begin <= ElecShutModifier, TimeSinceApo and ElecShut read from the save's `map_sand.bin`).
-- Room lights: a room gets `IsoRoomLight`s (one per rect, `IsoRoom.createLights`) when a loaded square of it has a light switch (`hasLightSwitches`: a loaded `IsoLightSwitch` that lights the room, or a `MetaObject` of type 7); active = `RoomDef.lightsActive` (from `map_meta.bin`) and the grid power. Without the grid every room light is off here (generators are not modelled).
+- Room lights: a room gets `IsoRoomLight`s (one per rect, `IsoRoom.createLights`) when a loaded square of it has a light switch (`hasLightSwitches`: a loaded `IsoLightSwitch` that lights the room, or a `MetaObject` of type 7); active = `RoomDef.lightsActive` (from `map_meta.bin`) and the grid power. Without the grid a room needs a switch with a generator's electricity (2026-12-24, NOT RUN).
 - Lamps: `IsoLightSwitch` objects with a `lightR` sprite (radius 8 from a save, 10 from the map loader, `LightRadius` overrides; `canSwitchLight`, the `streetlight` night rule) and plain objects with `lightR/G/B` (active when the grid exists and the square is in a building, or street light at night: approximation of `isObjectPowered`). Converted as `checkLights` does (`min(radius, 20)`, `clamp(rgb * 2)`).
 - MEASURED against the original at night (`screenshots/cutaway/game_save_original.png`, save `2026-11-28_18-31-51`, copy of the save, player 8036.52 11561.73 z0, 1280x720, `--real-player --time-of-day 23`, `DEADOXIDE_GPU_PAGE_MIB=4096`): the kitchen is lit by its room light as in the original (`screenshots/lighting/rooms_t23.png`). Region 330 60 850 500: mean luma original 70.48 (70.40 earlier measure), previous night shot 28.42, now 61.21; `zomboid-ctl imgdiff` mean|luma diff| 14.89 at shift 0,0 (day `--time-of-day 12`, `rooms_t12.png`: luma 67.42, diff 11.46). The outdoors at 23:00 is darker than the original's (grass mean rgb 41/33/23 against 63/56/31): the original's clock was not recorded, so the gap is not attributed.
-- PLACEHOLDER / UNKNOWN: torches (`0x180007c40`, player flashlights, vehicle lights), `addTempLight`, generators (`haveElectricity`), `isFascia`, fire/fireplace/television/thumpable light sources, the order of the cell's room-light and lamppost lists (decides ties only), no oracle for the world feed itself (the original needs a live cell), the red/blue order of `sky_bytes` still UNVERIFIED (the outdoor shots give R > B in both images, which a grass tile cannot separate).
+- PLACEHOLDER / UNKNOWN: torches (`0x180007c40`, player flashlights, vehicle lights), `addTempLight`, `isFascia`, fire/fireplace/television/thumpable light sources, the order of the cell's room-light and lamppost lists (decides ties only), no oracle for the world feed itself (the original needs a live cell), the red/blue order of `sky_bytes` still UNVERIFIED (the outdoor shots give R > B in both images, which a grass tile cannot separate).
 
 ## Drawing the ported light in the desktop client (feat/lighting-shader, 2026-12-12, Windows)
 
@@ -3814,7 +3814,7 @@ the sha256 is kept, so the case needs the same save (`PZ_DOORS_SAVE`) and skips 
   comes back to the scripts' world (`MenuSession::follow_doors`).
 - PLACEHOLDER: walking. The original asks `PolygonalMap2`; here the world scene walks its own square path, at most 12 squares away,
   and takes a locked door for a wall, where the original walks up to it and stops.
-- NOT PORTED: opening a door of several squares (double, garage: found, not moved), vehicles in the session's own answer, generators and zones
+- NOT PORTED: opening a door of several squares (double, garage: found, not moved), vehicles in the session's own answer, zones
   without power, switching a light, a door's own curtain, opening a window, the shake and the note of a blocked door, the doors of
   IsoThumpable, the states `isDoingActionThatCanBeCancelled` asks. The game's right-click menu of the world is not ported either:
   the port still opens doors with its own menu and the E key, so these actions are reached only from scripts.
@@ -3874,7 +3874,7 @@ The Info, Skills, Health, Protection and Temperature tabs run the game's own Lua
   the camera's zoom (`Core.doZoomScroll`). Test: `inventory_windows_draw_and_the_pause_menu_dims_the_world`.
 - `AddWorldInventoryItem`, `transmitRemoveItemFromSquare` and `removeWorldObject` move an item between the inventory and
   the ground through the game's own `ISTransferAction`; the world scene draws and saves the same change. NOT PORTED:
-  generators, corpses, animals, radios and items with entity components (fluid containers); such an item goes back to the
+  corpses, animals, radios and items with entity components (fluid containers); such an item goes back to the
   player's inventory, with an error. An item whose class has no writer yet (food, weapons, ...) keeps the bytes it was
   loaded from, and is written only while its class's own state is unchanged (`InventoryItem::save_changed`).
 - `IsoWorld.getGameMode` and `Core.getGameMode` answer the GameMode object, so Lua's comparisons with `GameMode.X` hold.
@@ -4453,7 +4453,7 @@ Still printed, or a gap without a line of its own:
   the first corpse (4 s in a slow build, on the worker's thread). By test: `loot_a_corpse`, `a_looted_corpse_is_saved`,
   `a_continued_game_gives_a_corpse_its_loot`. Not seen in the window: a zombie killed in play and then looted. NOT PORTED: grabbing and dragging a
   corpse, `OnCreate` of its items (the ID card has no name on it).
-- Items on the ground are in the world, the loot window and the save, but are NOT DRAWN (`IsoWorldInventoryObject` has no picture in the scene).
+- Items on the ground were in the world, the loot window and the save but not drawn; since `feat/player-body` they are (see "Survival with the clock").
 - A continued game changed its chunks in memory only; since `feat/chunk-save` they are written (see "The chunks of a continued game").
 
 Checks of the three merged branches and of this one: the 224 oracle cases ran on `b5f5c8e8`, 218 identical (`metasounds` did not run then, and 3 compare nothing; corrected later); `fdlibm` (a HotSpot
@@ -4596,7 +4596,7 @@ looted, dropped, moved, opened or killed there is in the save. The menu starts a
   `getWeight`/`setWeight`, `getLootType`, the origin (`getOrigin*`), `setCondition(int, true)` of clothing, the drop sound of an animal's
   body, `Radio.getPlayer`, `addPage` out of order. Map: what the layers draw (the map still draws image pyramids only), symbols, markers and
   streets, `worldOriginX/Y`, `setBoundsFromWorld`/`FromData`, `getDataFileByIndex`, the renderer's options as objects.
-- PLACEHOLDER: `getExtraItems` and `getModData` give Lua a copy; the break sound and the description stay on the Lua value and are not saved.
+- PLACEHOLDER: `getExtraItems` gives Lua a copy (`getModData` did too; see "Survival with the clock"); the break sound and the description stay on the Lua value and are not saved.
 - Not looked at: `ItemVisual.getInventoryItem` (most calls of that name are on vehicle parts), `KeyRing` (the game never makes one),
   `ClimateFloat` (administrator and debug panels) and `DeviceData` (radios and televisions).
 - `node tools/measure_lua_api.mjs`, before and after (functions the Lua calls, 4649): answered in some class 2113 -> 2292, in all 1394 -> 1490;
@@ -4617,3 +4617,60 @@ copies of saves: a crate built and taken apart from the menu; an axe that breaks
 and continuing (a save of version 253) brings back the player, the items, the broken axe and the hour. What was on the ground is lost, as said
 above. A save of version 249 (42.21) can be played but is not written on leaving: `new_game_save.rs` refuses it, with a line in the log only.
 `SFarmingSystem` now stops at `IsoObject.transmitModData` (not ported), one step after the point recorded before.
+
+## Survival with the clock: the body, sleep, weather, items on the ground, appliances (feat/player-body, 2026-12-24, 42.23, Windows)
+
+Two kinds of claims here. RUN: an oracle compared the port with the original on the commit named. NOT RUN: written from the Java, reread against it and
+compiled (`cargo check --workspace --all-targets`), never executed. By the user's decision of 2026-12-24 the tests of the later parts wait for
+one battery; until then nothing marked NOT RUN is known to behave as the original.
+
+### RUN
+
+- The body (`8e5c6def`, `40e54075`, `787fc020`): needs, moodles, `BodyDamage.Update`, nutrition, wet clothes, sweat, colds, sneezes, eating, drinking and
+  medicine. `playerday`: 24 scenes of a character with and without the traits that change the needs, over hours of game time,
+  369 lines identical on `787fc020`. On `40e54075`: `body` 738, `moodlesui` 7862, `playerneeds` 95, `luabody` 903, `luatreatment` 3757,
+  `luaitems` 8459, `gamesave` 2992, `luameal` 3787, `playerendurance` 98, `playerconsumption` 294, `playerdrink` 331, `zombieai` 37093, `zombieattack` 24608,
+  all identical. They have not run again on the commits after those.
+
+### NOT RUN
+
+| Part | Code | What will check it |
+|---|---|---|
+| sleep and rest from the game's menu: `SleepingEvent`, the bed types, time while asleep, nightmares, waking | `ai/sadistic_ai_director/sleeping_event.rs`, `lua/` | `sleepingevent`, `playersleep`; `menu_session the_player_sleeps_and_wakes_up` |
+| the needs survive leaving and continuing | | `player_resave` |
+| clouds, fog, snow, rain (`IsoWeatherFX`), `ImprovedFog`, splashes, the lightning's flash | `iso/weather/fx/`, client `weather_renderer.rs` | `weatherfx`; unit tests |
+| items on the ground drawn with their models (`ItemModelRenderer`) or icon | `core/skinnedmodel/model/item_model_renderer.rs`, client `ground_items.rs` | `itemmodel`; unit tests |
+| ageing, rotting, freezing, thawing, heating, cooking and burning of food (`Food.update`, `updateAge`) | `lua/appliances.rs` | `luafood` |
+| fridges, freezers, stoves, microwaves (`IsoStove`, the containers' temperature), plugs, the power cut while playing | `lua/appliances.rs`, `lua/object_power.rs` | `menu_session a_stove_heats_and_a_fridge_cools` (skips if the save has no kitchen near the player); no oracle |
+| generators (`IsoGenerator`): fuel, wear, what they power, their electricity for lights, switches and containers, saved with the chunk | `lua/generator.rs`, `iso/iso_chunk.rs` | `menu_session a_generator_powers_its_square_and_burns_fuel`; unit tests |
+
+```sh
+sh tools/oracle.sh sleepingevent; sh tools/oracle.sh playersleep; sh tools/oracle.sh weatherfx
+sh tools/oracle.sh itemmodel; sh tools/oracle.sh luafood; sh tools/oracle.sh newgamesave
+cargo test --release -p zomboid-engine --test menu_session --test player_resave
+cargo test --release -p zomboid-engine --lib && cargo test --release -p zomboid-scene && cargo test --release -p zomboid-client
+```
+
+The five new cases have no golden hash; their tests in `oracle_hashes.rs` are `#[ignore]` until the original has run.
+A chunk of a continued game with a generator or a switched stove is written by the same writer as before (`chunk_save_writer.rs`, class 22 is new): `chunkresave` must run again.
+
+### Left out, or not as the original
+
+- The body: `updateLOS` (darkness of the head's square, the jump scare, the return to speed 1); puddles and mud are always none; the toxic air of a
+  building; stress from sounds; the size of a room is its area; the own weight of a partly eaten food; the cough of a smoker; drying of clothes
+  nobody wears; `removeOnBroken` garments that get wet; filters of gas masks and air tanks; the words and animation of a sneeze; dirt; the wet
+  weight of clothes; beds of shelters; vehicles.
+- Sleep: zombies that break in, music, the noise of waking, sitting on furniture, alarm clocks, `building.forceAwake`, `save(false)`; zombies and sounds keep
+  their pace. The place of `SleepingEvent` and `IsoGenerator` in the exposed Lua table was added by hand: UNKNOWN whether the original's order is the same.
+- Weather: snow on the tiles, puddles (`IsoPuddles`), the sky box, moving water, flares; the flash does not brighten the daylight's strength. Fog rectangles, splashes and
+  the flash have no oracle.
+- Items on the ground: UNKNOWN: which side of a triangle is drawn, the depth of an icon. All are drawn in one pass before the player. No
+  `HighResDepthMultiplier`, weapon parts, highlight, ghost of the item being placed, `WorldItemAtlas`. The random look of a garment not seen yet is its first. An item that
+  rots where it lies changes its picture only when its chunk does. `itemmodel` leaves out clothing and fluid containers.
+- Food: burnt food and metal in a microwave start no fire (a line in the log says so); no hatching eggs, compost, fluids' heat, cooking sounds or `isTainted`; food
+  that no script has looked at since the load is not processed; the list is walked every frame, not every ten ticks for `finishupdate`.
+- Appliances: the light of a lit stove, fires, barbecues and fireplaces that burn (read as they were saved), washers and dryers, plumbing
+  (`ISPlumbItem`), car battery chargers, fuel pumps. Taps and the water cut were ported before this branch and did not change.
+- Generators: one that the map or its loot places does not appear (`MapObjects.OnNewWithSprite` is not called); no noise for zombies, no toxic air indoors, no fire of
+  a worn one; the order of `getItemsPowered` is the port's.
+- `InventoryItem.getModData` now gives Lua the same table as long as it holds it, and what Lua writes is saved with the item.

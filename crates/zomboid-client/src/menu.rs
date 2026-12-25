@@ -345,6 +345,16 @@ impl App {
             vsync: self.session.core_option_bool("optionVsync"),
             lock_fps,
             uncapped,
+            weather: crate::weather_renderer::WeatherOptions {
+                fog_quality: self.session.core_option_int("optionFogQuality"),
+                render_precipitation: self.session.core_option_int("optionRenderPrecipitation"),
+                precipitation_speed: self
+                    .session
+                    .core_option_text("optionPrecipitationSpeedMultiplier")
+                    .parse()
+                    .unwrap_or(1.0),
+                lock_fps,
+            },
         });
         if let Some((zoom, camera)) = crate::view_options::take_view() {
             self.session.follow_view(zoom, camera);
@@ -1299,6 +1309,12 @@ impl ApplicationHandler for Flow<'_, '_> {
                 }
             }
             w.window_event(el, id, ev);
+            // GameWindow.save(true) from Lua or the waking up: the scene has taken this frame's changes
+            if menu.session.lm.statics.state.save_requested.replace(false) {
+                crate::SAVE_IN_GAME.set(true);
+                w.exiting(el);
+                save_session(&mut menu.session);
+            }
             // GameWindow.closeRequested (the pause menu's quit): the scene saves and leaves the loop as for the window's
             // close button; when it keeps the session (a rejected save) the request is dropped
             if menu.session.lm.statics.state.close_requested.replace(false) {

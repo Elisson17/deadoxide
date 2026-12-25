@@ -442,6 +442,16 @@ impl GameTime {
         0.016666668 * self.get_unmodded_multiplier()
     }
 
+    /// zombie.GameTime.getCalender().getTimeInMillis(): `updateCalendar` sets the year to the minute, the seconds stay
+    /// the ones of the first `new GregorianCalendar()`, here 0. PLACEHOLDER: in UTC, the original in the computer's zone
+    /// (Fitness.exeTimer keeps the value in the save: one written by the original is off by the zone's hours).
+    pub fn calendar_millis(&self) -> i64 {
+        let t = self.time_of_day;
+        let (hour, minute) = (t as i32, ((t - (t as i32) as f32) * 60.0) as i32);
+        let (year, month, day) = (self.year, self.month, self.day);
+        crate::java_calendar::compute_time(year, month, day, hour, minute, 0, 0, false)
+    }
+
     /// zombie.GameTime.daysInMonth: the Gregorian month length (leap years by GregorianCalendar.isLeapYear).
     pub fn days_in_month(&self, year: i32, month: i32) -> i32 {
         let mut days = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];

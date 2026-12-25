@@ -7,7 +7,7 @@ use crate::common::{body};
 
 pub fn route(a: &[String]) -> Option<Result<String, String>> {
     Some(match a.get(1).map(String::as_str) {
-        Some("body") if a.len() == 4 => body(Path::new(&a[2]), Path::new(&a[3])),
+        Some("body" | "playerday" | "playersleep") if a.len() == 4 => body(Path::new(&a[2]), Path::new(&a[3])),
         _ => return None,
     })
 }

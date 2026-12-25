@@ -1423,7 +1423,8 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     if class != INVENTORY_ITEM && !class.starts_with("zombie.inventory.types.") {
         return None;
     }
-    let new = super::item_uses::method(name)
+    let new = super::appliances::food_method(class, name)
+        .or_else(|| super::item_uses::method(name))
         .or_else(|| super::item_wear::item_method(name))
         .or_else(|| super::item_state::method(class, name))
         .or_else(|| super::item_tooltip::method(name))
@@ -1487,15 +1488,26 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             })?;
             ret_bool(cf, b)
         },
-        // InventoryItem.getModData. PLACEHOLDER: a copy of the saved table, so what the Lua writes in it is lost
-        "getModData" => |_, _, cf, n| {
+        // InventoryItem.getModData: the same table while Lua holds it; `flush_mod_data` saves what it wrote
+        "getModData" => |s, _, cf, n| {
             want_args(n, true, 0)?;
+            flush_mod_data(s)?;
+            let u = item_arg(cf, 0)?;
+            let live = s.state.item_mod_data.borrow();
+            let held = live.iter().find(|(i, _)| Rc::ptr_eq(i, &u));
+            if let Some((_, t)) = held {
+                let t = t.clone();
+                drop(live);
+                return ret(cf, Object::Table(t));
+            }
+            drop(live);
             let t = with_item(cf, |i, _| {
                 Ok(i.table.as_ref().map_or_else(
                     crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl::new_ref,
                     |t| t.to_live(),
                 ))
             })?;
+            s.state.item_mod_data.borrow_mut().push((u, t.clone()));
             ret(cf, Object::Table(t))
         },
         // Literature.getSkillTrained / getMaxLevelTrained (`lvlSkillTrained + numLevelsTrained - 1`), the script's
@@ -1586,10 +1598,8 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             with_item(cf, |_, _| Ok(()))?;
             ret_bool(cf, false)
         },
-        // InventoryItem.updateAge: nothing. PLACEHOLDER: nothing for a Food either (Food.updateAge ages it), nor for the
-        // foods in a bag (InventoryContainer.updateAge)
         // Clothing.updateWetness. PLACEHOLDER: nothing (the world scene's own inventory dries the clothes)
-        "updateAge" | "updateWetness" => |_, _, cf, n| {
+        "updateWetness" => |_, _, cf, n| {
             want_args(n, true, 0)?;
             with_item(cf, |_, _| Ok(()))?;
             Ok(0)
@@ -1865,6 +1875,32 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         },
         _ => return None,
     })
+}
+
+/// What Lua wrote in the `getModData` tables of items, into the items. A table Lua let go of leaves the list.
+pub(super) fn flush_mod_data(s: &Rc<JavaStatics>) -> Result<(), Fail> {
+    let live = s.state.item_mod_data.borrow().clone();
+    for (u, t) in &live {
+        let now = super::exposed_global_objects::saved_table(t, None);
+        let same = super::item_place::read_item(u, |i| {
+            Ok(match &i.table {
+                Some(old) => *old == now,
+                None => now.entries.is_empty(),
+            })
+        });
+        // an item that is gone (its container went with its chunk) keeps nothing
+        if same.is_ok_and(|same| !same) {
+            write_item(&super::item_place::item_of(u)?.place(), |i| {
+                i.table = Some(now);
+            })?;
+        }
+    }
+    drop(live);
+    s.state
+        .item_mod_data
+        .borrow_mut()
+        .retain(|(_, t)| Rc::strong_count(t) > 1);
+    Ok(())
 }
 
 #[cfg(test)]

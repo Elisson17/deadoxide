@@ -54,6 +54,7 @@ pub mod metal_barricade;
 mod native_export;
 mod native_transaction;
 mod object_picker;
+mod player_square;
 pub mod population;
 pub mod population_geometry;
 mod vehicle_obstruction;
@@ -5886,8 +5887,21 @@ impl Scene {
         if let R::Light { at, index, active } = r {
             return self.switch_light(*at, *index, *active);
         }
+        if let R::GeneratorPower { at, on, range } = r {
+            // the chunks it reaches keep its place. They need not be written for it: a load sets it again
+            // (IsoGenerator.chunkLoaded). Only the lights are drawn anew
+            let st = self.state.as_mut().ok_or("player world unavailable")?;
+            for key in range.chunks(*at) {
+                if let Some(c) = st.chunk(key.0 * 8, key.1 * 8) {
+                    st.chunks[c].set_generator_pos(*at, *on);
+                }
+            }
+            return Ok(());
+        }
         if let R::Container { at, index, .. }
         | R::Overlay { at, index, .. }
+        | R::Class { at, index, .. }
+        | R::Unplugged { at, index, .. }
         | R::Fluid { at, index, .. } = r
         {
             return self.change_container(*at, *index, r);
@@ -5974,8 +5988,13 @@ impl Scene {
             .get_grid_square_mut(x.rem_euclid(8), y.rem_euclid(8), z)
             .ok_or("square not resident")?;
         let obj = sq.objects.get_mut(index).ok_or("object removed")?;
-        let save = obj.save.as_mut().ok_or("object without containers")?;
+        let save = match r {
+            R::Class { .. } | R::Unplugged { .. } => obj.save.get_or_insert_default(),
+            _ => obj.save.as_mut().ok_or("object without containers")?,
+        };
         match r {
+            R::Class { class, .. } => save.class = (**class).clone(),
+            R::Unplugged { unplugged, .. } => save.unplugged = *unplugged,
             R::Container {
                 number, container, ..
             } => {

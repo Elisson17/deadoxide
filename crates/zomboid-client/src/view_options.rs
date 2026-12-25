@@ -23,6 +23,7 @@ pub struct ViewOptions {
     /// `PerformanceSettings.getLockFPS`, `isFramerateUncapped`
     pub lock_fps: i32,
     pub uncapped: bool,
+    pub weather: crate::weather_renderer::WeatherOptions,
 }
 
 static NOW: Mutex<Option<ViewOptions>> = Mutex::new(None);
@@ -129,6 +130,7 @@ mod tests {
             vsync,
             lock_fps,
             uncapped,
+            weather: Default::default(),
         }
     }
 

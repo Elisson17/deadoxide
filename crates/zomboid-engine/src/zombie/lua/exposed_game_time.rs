@@ -467,6 +467,12 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             with_this!(cf, GameTimeObject, g, g.0.borrow_mut().day = v);
             Ok(0)
         },
+        (GAME_TIME, "setNightsSurvived") => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = super::exposed_methods::int_arg(cf, 1)?;
+            with_this!(cf, GameTimeObject, g, g.0.borrow_mut().nights_survived = v);
+            Ok(0)
+        },
         (GAME_TIME, "setTimeOfDay") => |_, _, cf, n| {
             want_args(n, true, 1)?;
             let v = super::exposed_methods::float_arg(cf, 1)?;

@@ -10,25 +10,30 @@
 //! update. NOT PORTED: a Lua write to any other of these fields is replaced by the simulated player's value at the next frame; the inventory stays two models (the session's ItemContainer from the save, the
 //! simulated player's PlayerInventory).
 use super::client_boot::MenuSession;
+use super::crafting::item_ops::set_condition;
 use super::exposed_doors::{BehaviorResult, WorldRequest};
+use super::exposed_inventory_item::write_item;
 use super::exposed_player::IsoPlayerObject;
+use super::exposer::Fail;
+use super::item_place::{hand as hand_item, item_of, read_item};
+use super::item_uses::{current_uses, set_current_uses, use_item};
+use super::item_wear::worn_values;
 use crate::zombie::characters::body_damage::body_damage::BodyDamage;
 use crate::zombie::characters::body_damage::body_part::BodyPart;
-use crate::zombie::characters::body_damage::body_part_type;
 use crate::zombie::characters::body_damage::nutrition::Nutrition;
-use crate::zombie::characters::body_damage::thermoregulator::ClothingLayer;
+use crate::zombie::characters::clothing_wetness::{Worn, WornCloth};
 use crate::zombie::characters::iso_game_character::Xp;
+use crate::zombie::characters::live_body::{MedicineEffects, SleepState};
 use crate::zombie::characters::moodles::moodles::Moodles;
 use crate::zombie::characters::player_runtime::LocalPlayer;
 use crate::zombie::characters::stats::{Stats, ALL_STATS};
 use crate::zombie::characters::traits::character_traits::CharacterTraits;
 use crate::zombie::inventory::inventory_item::{InventoryItem, ItemKind};
-use crate::zombie::inventory::item_picker_roll::{script_complex, script_float, script_str};
-use crate::zombie::inventory::runtime::clothing::{covered_parts, parse_blood_location};
+use crate::zombie::inventory::item_picker_roll::{has_tag, script_bool, script_float, script_str};
 use crate::zombie::iso::iso_object::ObjectKind;
 use crate::zombie::iso::iso_object_picker::ClickObjects;
 use crate::zombie::scripting::item::Item;
-use std::collections::BTreeMap;
+use crate::zombie::scripting::objects::resource_location::ResourceLocation;
 use std::rc::Rc;
 
 /// The simulated player's fields the session's IsoPlayer takes over, as of one frame.
@@ -40,6 +45,10 @@ pub struct SimulatedPlayerState {
     pub health: f32,
     pub nutrition: Nutrition,
     pub action_calories_modifier: Option<f32>,
+    pub effects: MedicineEffects,
+    pub worn: Worn,
+    /// `LocalPlayer.tissues_used`
+    pub tissues_used: u32,
     pub traits: CharacterTraits,
     pub xp: Xp,
     pub moodles: Moodles,
@@ -49,6 +58,7 @@ pub struct SimulatedPlayerState {
     /// IsoGameCharacter.forwardDirection
     pub forward: (f32, f32),
     pub asleep: bool,
+    pub sleep: SleepState,
     /// IsoGameCharacter.maxWeight
     pub max_weight: i32,
     pub sneaking: bool,
@@ -72,6 +82,9 @@ impl SimulatedPlayerState {
             health: p.base.health,
             nutrition: p.nutrition,
             action_calories_modifier: p.action_calories_modifier,
+            effects: p.effects,
+            worn: p.worn.clone(),
+            tissues_used: p.tissues_used,
             traits: p.traits.clone(),
             xp: p.xp.clone(),
             moodles: p.moodles.clone(),
@@ -79,6 +92,7 @@ impl SimulatedPlayerState {
             dir: m.dir,
             forward: (p.base.forward_direction.x, p.base.forward_direction.y),
             asleep: p.asleep,
+            sleep: p.sleep.clone(),
             max_weight: p.max_weight,
             sneaking: p.sneaking,
             player_moving: p.player_moving,
@@ -105,17 +119,18 @@ pub struct PlayerChanges {
     pub action_calories_modifier: Option<f32>,
     /// the Thermoregulator's metabolicTarget when the session raised it
     pub metabolic_target: Option<f32>,
-    /// what each thermal node wears, when it is not what the simulated player's nodes have
-    pub clothing: Option<WornLayers>,
+    /// what the player wears and holds, when it is not what the simulated player has
+    pub worn: Option<Worn>,
     /// the body parts that changed, by index: as they were and as they are
     pub parts: Vec<(usize, BodyPart, BodyPart)>,
     /// the experience and the skill levels, as they were and as they are
     pub xp: Option<(Xp, Xp)>,
     pub traits: Option<CharacterTraits>,
+    /// the medicines, as they were and as they are
+    pub effects: Option<(MedicineEffects, MedicineEffects)>,
+    /// `asleep` and the rest of the sleep, when the session changed any of it
+    pub sleep: Option<(bool, SleepState)>,
 }
-
-/// By node (body part index), in the order worn.
-pub type WornLayers = BTreeMap<usize, Vec<ClothingLayer>>;
 
 fn nutrients(n: &Nutrition) -> [f32; 4] {
     [n.calories, n.carbohydrates, n.proteins, n.lipids]
@@ -145,8 +160,15 @@ impl PlayerChanges {
         if let Some((before, now)) = &self.xp {
             p.xp.take_changes(before, now);
         }
+        if let Some((before, now)) = &self.effects {
+            p.effects.take_changes(before, now);
+        }
         if let Some(traits) = &self.traits {
             p.traits.clone_from(traits);
+        }
+        if let Some((asleep, sleep)) = &self.sleep {
+            p.asleep = *asleep;
+            p.sleep.clone_from(sleep);
         }
         let b = &mut p.body_damage;
         for (i, before, now) in &self.parts {
@@ -161,74 +183,47 @@ impl PlayerChanges {
         if let (Some(target), Some(t)) = (self.metabolic_target, &mut b.thermoregulator) {
             t.set_metabolic_target(target);
         }
-        if let (Some(worn), Some(t)) = (&self.clothing, &mut b.thermoregulator) {
-            for (part, node) in &mut t.nodes {
-                node.clothing = worn.get(part).cloned().unwrap_or_default();
-            }
+        if let Some(worn) = &self.worn {
+            p.worn.clone_from(worn);
         }
     }
 }
 
-/// The nodes' `clothing` lists as they are.
-fn layers(b: &BodyDamage) -> WornLayers {
-    let nodes = b.thermoregulator.iter().flat_map(|t| &t.nodes);
-    nodes
-        .filter(|(_, n)| !n.clothing.is_empty())
-        .map(|(part, n)| (*part, n.clothing.clone()))
-        .collect()
-}
-
-/// zombie.characters.BodyDamage.Thermoregulator.updateClothing for one worn item: `out` is the nodes' lists. An item
-/// without a script, or that does not cover the nodes the way the original can read, adds nothing.
-fn add_layers(out: &mut WornLayers, nodes: usize, item: &InventoryItem, script: &Item) {
-    let (insulation, windresistance) = (
-        script_float(script, "insulation"),
-        script_float(script, "windresist"),
-    );
-    // `getVisual()` is null without a ClothingItem
-    if !matches!(item.kind, ItemKind::Clothing(..))
-        || script_str(script, "clothingItem").is_none()
-        || !(insulation > 0.0 || windresistance > 0.0)
-    {
-        return;
-    }
-    let ItemKind::Clothing(saved, _) = &item.kind else {
-        return;
-    };
-    let holes = item.visual.as_ref().and_then(|v| v.holes);
-    let layer = |part: usize| ClothingLayer {
-        insulation,
-        windresistance,
-        wetness: saved.wetness,
-        condition: item.condition as f32 / item.condition_max as f32 * 100.0,
-        has_hole: holes.is_some_and(|h| h[part] != 0),
-    };
-    let covered = script_complex(script, "bloodlocation")
-        .and_then(|v| covered_parts(&parse_blood_location(v)).ok())
-        .unwrap_or_default();
-    let mut added = false;
-    for part in covered.into_iter().filter(|p| *p < nodes) {
-        added = true;
-        out.entry(part).or_default().push(layer(part));
-    }
-    let at = script_complex(script, "bodylocation").map(|v| crate::java::trim(v).to_lowercase());
-    if !added && matches!(at.as_deref(), Some("base:hat" | "base:mask")) {
-        let head = body_part_type::HEAD;
-        out.entry(head).or_default().push(layer(head));
-    }
+/// A tissue, toilet paper or something with the tag `MUFFLE_SNEEZE`
+fn muffles_sneeze(item: &InventoryItem, script: &Item) -> bool {
+    let name = item.full_type.rsplit('.').next().unwrap_or_default();
+    name == "Tissue" || name == "ToiletPaper" || has_tag(script, "base:mufflesneeze")
 }
 
 impl MenuSession {
-    /// What `players[0]` wears, by thermal node.
-    fn worn_layers(&self, p: &Rc<IsoPlayerObject>, nodes: usize) -> WornLayers {
-        let mut out = WornLayers::new();
-        let client = self.lm.statics.state.client.borrow().clone();
+    /// What `players[0]` wears and holds. NOT PORTED: what a gas mask's filter or an air tank keeps out.
+    fn worn(&self, p: &Rc<IsoPlayerObject>) -> Worn {
+        let mut out = Worn::default();
+        let statics = &self.lm.statics;
+        let client = statics.state.client.borrow().clone();
         let Some(shared) = client.as_ref().and_then(|c| c.shared.get()) else {
             return out;
         };
         let mut add = |item: &InventoryItem| {
-            if let Some(script) = shared.scripts.item(&item.full_type) {
-                add_layers(&mut out, nodes, item, script);
+            let Some(script) = shared.scripts.item(&item.full_type) else {
+                return;
+            };
+            match item.kind {
+                ItemKind::Clothing(..) => {
+                    out.discomfort += super::item_tooltip::discomfort_modifier(statics, script);
+                    let defense = script_float(script, "corpseSicknessDefense");
+                    if defense > out.corpse_sickness_defense {
+                        out.corpse_sickness_defense = defense;
+                    }
+                }
+                ItemKind::Container(_) => {
+                    out.discomfort += script_float(script, "discomfortModifier");
+                }
+                _ => {}
+            }
+            // `getVisual()` is null without a ClothingItem
+            if script_str(script, "clothingItem").is_some() {
+                out.clothes.push(WornCloth::of_item(item, script));
             }
         };
         let ip = p.player.borrow();
@@ -237,15 +232,91 @@ impl MenuSession {
                 add(item);
             }
         }
+        // IsoGameCharacter.updateDiscomfortModifiers
+        let desensitized =
+            ResourceLocation::of("Desensitized").is_ok_and(|t| ip.character.traits.get(&t));
         drop(ip);
         for (_, item) in &p.away.borrow().worn {
             // an item that left every container is worn no more
-            let _ = super::item_place::read_item(item, |i| {
+            let _ = read_item(item, |i| {
                 add(i);
                 Ok(())
             });
         }
+        out.discomfort = if desensitized {
+            0.0
+        } else {
+            crate::java::math_max_f32(out.discomfort, 0.0)
+        };
+        for hand in [true, false] {
+            let Ok(Some(held)) = hand_item(p, hand) else {
+                continue;
+            };
+            let _ = read_item(&held, |i| {
+                if let Some(script) = shared.scripts.item(&i.full_type) {
+                    out.umbrella |= script_bool(script, "protectFromRainWhenEquipped");
+                    out.tissue_in_hand |= muffles_sneeze(i, script) && current_uses(i) > 0;
+                }
+                Ok(())
+            });
+        }
         out
+    }
+
+    /// The rain, the sweat and the sun on the clothes, by the simulated player's body (ClothingWetness, Clothing's
+    /// `wetness` and `lastWetnessUpdate`); a garment that broke of it breaks here (`setCondition(0)`).
+    fn follow_clothes(&mut self, p: &Rc<IsoPlayerObject>, live: &Worn) -> Result<(), String> {
+        for (_, u) in worn_values(p).map_err(|e| format!("{e:?}"))? {
+            let broke = item_of(&u).and_then(|o| {
+                write_item(&o.place(), |i| {
+                    let w = live.clothes.iter().find(|w| w.id == i.id)?;
+                    let ItemKind::Clothing(c, _) = &mut i.kind else {
+                        return None;
+                    };
+                    c.wetness = w.wetness;
+                    c.last_wetness_update = Some(w.last_wetness_update);
+                    (w.break_when_wet && w.condition == 0 && i.condition > 0).then_some(())
+                })
+            });
+            if matches!(broke, Ok(Some(()))) {
+                let statics = self.lm.statics.clone();
+                set_condition(&statics, &mut self.lm.thread, &u, 0, true)
+                    .map_err(|e| format!("a garment that broke: {e:?}"))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The part of BodyDamage.TriggerSneezeCough that uses up the tissue: the first hand's, or else the second's.
+    fn use_tissue(&mut self, p: &Rc<IsoPlayerObject>) -> Result<(), Fail> {
+        let statics = self.lm.statics.clone();
+        let client = statics.state.client.borrow().clone();
+        let Some(shared) = client.as_ref().and_then(|c| c.shared.get()) else {
+            return Ok(());
+        };
+        for hand in [true, false] {
+            let Some(held) = hand_item(p, hand)? else {
+                continue;
+            };
+            let (muffles, uses) = read_item(&held, |i| {
+                let script = shared.scripts.item(&i.full_type);
+                Ok((
+                    script.is_some_and(|s| muffles_sneeze(i, s)),
+                    current_uses(i),
+                ))
+            })?;
+            if !muffles {
+                continue;
+            }
+            if uses > 0 {
+                set_current_uses(&statics, &held, uses - 1)?;
+                if uses - 1 <= 0 {
+                    use_item(&statics, &mut self.lm.thread, &held)?;
+                }
+            }
+            return Ok(());
+        }
+        Ok(())
     }
 
     /// The world scene's list of what is under the cursor, with those of its squares the player has seen.
@@ -289,12 +360,15 @@ impl MenuSession {
         let c = &ip.character;
         let (n, n0) = (nutrients(&ip.nutrition), nutrients(&taken.nutrition));
         let (b, b0) = (meal_body(&c.body_damage), meal_body(&taken.body_damage));
-        let nodes = taken.body_damage.thermoregulator.as_ref();
-        let clothing = nodes.map(|t| self.worn_layers(p, t.nodes.len()));
+        let worn = self.worn(p);
         let before = &taken.body_damage.body_parts;
         let parts = (before.iter().zip(&c.body_damage.body_parts).enumerate())
             .filter(|(_, (before, now))| before != now)
             .map(|(i, (before, now))| (i, before.clone(), now.clone()));
+        let effects = MedicineEffects {
+            sleeping_pills: ip.sleeping_pills,
+            ..MedicineEffects::of(c)
+        };
         let changes = PlayerChanges {
             stats: std::array::from_fn(|i| by(c.stats.values[i], taken.stats.values[i])),
             nutrition: std::array::from_fn(|i| by(n[i], n0[i])),
@@ -302,16 +376,24 @@ impl MenuSession {
             action_calories_modifier: super::timed_action::calories_modifier(p),
             metabolic_target: target(&c.body_damage)
                 .filter(|now| target(&taken.body_damage).is_none_or(|before| *now > before)),
-            clothing: clothing.filter(|worn| *worn != layers(&taken.body_damage)),
+            worn: (worn != taken.worn).then_some(worn),
             parts: parts.collect(),
             xp: (c.xp != taken.xp).then(|| (taken.xp.clone(), c.xp.clone())),
             traits: (c.traits != taken.traits).then(|| c.traits.clone()),
+            effects: (effects != taken.effects).then_some((taken.effects, effects)),
+            sleep: {
+                let sleep = p.sleep.state.borrow();
+                (c.asleep != taken.asleep || *sleep != taken.sleep)
+                    .then(|| (c.asleep, sleep.clone()))
+            },
         };
         if changes.metabolic_target.is_some()
-            || changes.clothing.is_some()
+            || changes.worn.is_some()
             || !changes.parts.is_empty()
             || changes.xp.is_some()
             || changes.traits.is_some()
+            || changes.effects.is_some()
+            || changes.sleep.is_some()
             || changes.action_calories_modifier != taken.action_calories_modifier
         {
             return Some(changes);
@@ -332,6 +414,13 @@ impl MenuSession {
             return Ok(());
         };
         let new_wounds;
+        let died = live.health <= 0.0 || live.body_damage.overall_body_health <= 0.0;
+        if died && !live.asleep && p.player.borrow().character.asleep {
+            // IsoPlayer.OnDeath of someone asleep: FadeIn(index, 0.5), whose seconds are cut to an int
+            let fps = self.frame_rate().0;
+            let mut ui = super::exposed_ui::ui_manager(&self.lm.statics).borrow_mut();
+            ui.fades.player_fade_info[0].fade(0, false, fps);
+        }
         {
             let mut ip = p.player.borrow_mut();
             let c = &mut ip.character;
@@ -348,7 +437,15 @@ impl MenuSession {
             c.moving.dir = live.dir;
             c.asleep = live.asleep;
             c.sneaking = live.sneaking;
+            live.effects.give(c);
             ip.nutrition = live.nutrition;
+            ip.sleeping_pills = live.effects.sleeping_pills;
+        }
+        p.sleep.state.replace(live.sleep.clone());
+        self.follow_clothes(&p, &live.worn)?;
+        for _ in p.tissues_used.replace(live.tissues_used)..live.tissues_used {
+            self.use_tissue(&p)
+                .map_err(|e| format!("the tissue: {e:?}"))?;
         }
         p.walk.forward.set(Some(live.forward));
         p.walk.pressed_movement.set(live.pressed_movement);

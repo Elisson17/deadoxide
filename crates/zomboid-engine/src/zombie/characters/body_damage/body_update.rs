@@ -11,10 +11,12 @@
     clippy::if_same_then_else
 )]
 use super::body_part_type;
-use super::body_sim::PlayerBody;
+use super::body_sim::{PlayerBody, Sneeze};
 use super::metabolics::Metabolics;
 use super::thermoregulator::ThermoInputs;
 use crate::java;
+use crate::zombie::characters::clothing_wetness::{self, clothing_marked, WetnessFacts};
+use crate::zombie::characters::moodles::moodle_stat::MoodleStat;
 use crate::zombie::characters::stats::CharacterStat;
 use crate::zombie::core::math::pz_math;
 use crate::zombie::scripting::objects::moodle_type::MoodleType;
@@ -25,14 +27,15 @@ fn not_ported(what: &str) -> String {
     format!("not ported: {what}")
 }
 
-impl PlayerBody {
-    fn wound_stage(&mut self) -> WoundTick<'_, Box<dyn crate::java::JavaRandom>> {
+impl<G: java::JavaRandom> PlayerBody<G> {
+    fn wound_stage(&mut self) -> WoundTick<'_, G> {
         // The headless body oracle uses a dedicated server; the zombie-attack
         // oracle uses single-player with the original 60 FPS lock.
+        let clothes = &self.ch.worn.clothes;
         let facts = LiveWoundFacts {
             multiplier: self.mult_f(),
             thirty_fps_multiplier: self.thirty_fps(),
-            lock_fps: 60.0,
+            lock_fps: self.world.lock_fps,
             hours_survived: self.ch.hours_survived,
             mortality: self.world.sandbox_int("ZombieLore.Mortality"),
             injury_severity: self.injury_severity(),
@@ -43,6 +46,8 @@ impl PlayerBody {
             reduce_infection_power: self.ch.reduce_infection_power,
             pain_effect: self.ch.pain_effect,
             ongoing_stiffness: self.ch.ongoing_stiffness,
+            dirty_clothing: std::array::from_fn(|i| clothing_marked(clothes, i, |c| &c.dirty)),
+            bloody_clothing: std::array::from_fn(|i| clothing_marked(clothes, i, |c| &c.bloody)),
             ..Default::default()
         };
         WoundTick {
@@ -53,7 +58,6 @@ impl PlayerBody {
             rand: &mut self.world.rand,
             facts,
             server: self.world.server,
-            clothing_known: !self.ch.has_worn_clothing,
             god_mode: self.ch.god_mode,
             character_health: self.ch.health,
             force_wake_up: self.ch.force_wake_up,
@@ -260,7 +264,7 @@ impl PlayerBody {
             if month_survived > 5 {
                 month_survived = 5;
             }
-            delta += self.body.panic_reduction_value * month_survived as f32;
+            delta += self.body.panic_reduction_value * month_survived as f32 * self.thirty_fps();
             if self.ch.asleep {
                 delta *= 2.0;
             }
@@ -324,7 +328,10 @@ impl PlayerBody {
         if self.world.sandbox_int("DecayingCorpseHealthImpact") != 1 {
             let mut rate = self.get_sickness_from_corpses_rate(self.ch.corpse_count);
             if rate > 0.0 {
-                // getCorpseSicknessDefense of a character wearing nothing: 0
+                let defense = self.ch.worn.corpse_sickness_defense;
+                if defense > 0.0 {
+                    rate *= java::math_max_f32(0.0, 1.0 - defense / 100.0);
+                }
                 if self.ch.has_trait("Resilient") {
                     rate *= 0.75;
                 } else if self.ch.has_trait("ProneToIllness") {
@@ -368,7 +375,7 @@ impl PlayerBody {
     /// zombie.characters.BodyDamage.BodyDamage.UpdateDiscomfort
     fn update_discomfort(&mut self) {
         let dragging_mod = if self.ch.dragging_corpse { 0.3f32 } else { 0.0 };
-        let clothing_mod = self.ch.clothing_discomfort_modifier;
+        let clothing_mod = self.ch.worn.discomfort;
         let mut bed_mod = 0.0f32;
         if self.ch.asleep {
             match self.ch.bed_type.as_str() {
@@ -394,6 +401,16 @@ impl PlayerBody {
         discomfort_mod += wet_mod;
         discomfort_mod += vehicle_mod;
         discomfort_mod *= drunk_mod;
+        if let (Some(panic), Some(discomfort)) = (
+            MoodleStat::get(MoodleType::Panic),
+            MoodleStat::get(MoodleType::Uncomfortable),
+        ) {
+            if self.stats.get(CharacterStat::Panic) >= panic.moderate {
+                // panickedDiscomfortCap
+                let cap = (discomfort.lowest - 1.0) / 100.0;
+                discomfort_mod = java::math_min_f32(cap, discomfort_mod);
+            }
+        }
         let discomfort_target = pz_math::clamp(discomfort_mod, 0.0, 1.0) * 100.0;
         let mut step = 0.005f32 * self.mult_f();
         if discomfort_target > self.stats.get(CharacterStat::Discomfort) {
@@ -434,7 +451,7 @@ impl PlayerBody {
         if self.ch.asleep {
             return Ok(());
         }
-        let g = |s: &PlayerBody, n: &str| s.world.globals.field(n);
+        let g = |s: &Self, n: &str| s.world.globals.field(n);
         let mult = f64::from(self.mult_f());
         let in_room = self.ch.current_square.is_some_and(|s| s.in_room);
         if !in_room && !(self.ch.idle_square_time >= 1800.0) {
@@ -510,7 +527,7 @@ impl PlayerBody {
     }
 
     /// zombie.characters.BodyDamage.BodyDamage.UpdateCold
-    fn update_cold(&mut self) -> R {
+    fn update_cold(&mut self) {
         if self.body.has_a_cold {
             let mut recovering = true;
             let in_room = self.ch.current_square.is_some_and(|s| s.in_room);
@@ -573,7 +590,7 @@ impl PlayerBody {
             {
                 self.body.time_to_sneeze_or_cough -= 1.0;
                 if self.body.time_to_sneeze_or_cough <= 0.0 {
-                    return Err(not_ported("BodyDamage.TriggerSneezeCough (a sound)"));
+                    self.trigger_sneeze_cough();
                 }
             }
         } else if self.ch.has_trait("Smoker") {
@@ -591,7 +608,7 @@ impl PlayerBody {
                         .get_game_world_seconds_since_last_update();
                     self.body.time_to_sneeze_or_cough -= g;
                     if self.body.time_to_sneeze_or_cough <= 0.0 {
-                        return Err(not_ported("BodyDamage.TriggerSneezeCough (a sound)"));
+                        self.trigger_sneeze_cough();
                     }
                 }
             } else {
@@ -600,7 +617,53 @@ impl PlayerBody {
                     43200.0 + self.world.rand.next(129600 - 43200) as f32;
             }
         }
-        Ok(())
+    }
+
+    /// zombie.characters.BodyDamage.BodyDamage.TriggerSneezeCough: the tissue used and the noise are the owner's
+    /// (`CharCtx.sneeze`)
+    fn trigger_sneeze_cough(&mut self) {
+        if self.body.sneeze_cough_active > 0 {
+            return;
+        }
+        let cold = self.lvl(MoodleType::HasACold);
+        let smoker = cold < 1 && self.ch.has_trait("Smoker");
+        self.body.sneeze_cough_active = if self.world.rand.next(100) > 50 && !smoker {
+            1
+        } else {
+            2
+        };
+        if cold == 2 {
+            self.body.sneeze_cough_active = 1;
+        }
+        // sneezeCoughDelay
+        self.body.sneeze_cough_time = 25;
+        let timer = match cold {
+            4 => Some((200, 300)),
+            3 => Some((300, 600)),
+            2 => Some((600, 800)),
+            _ if smoker => Some((43200, 129600)),
+            _ => None,
+        };
+        if let Some((min, max)) = timer {
+            self.body.time_to_sneeze_or_cough = (min + self.world.rand.next(max - min)) as f32;
+        }
+        let (radius, volume) = if self.body.sneeze_cough_active == 1 {
+            (20, 25)
+        } else {
+            (35, 40)
+        };
+        let muffled = self.ch.worn.tissue_in_hand;
+        if muffled {
+            self.body.sneeze_cough_active += 2;
+        }
+        self.ch.sneeze = Some(Sneeze {
+            muffled,
+            radius,
+            volume,
+        });
+        if self.world.server && matches!(self.body.sneeze_cough_active, 1 | 3) {
+            self.world.rand.next(2);
+        }
     }
 
     /// zombie.characters.BodyDamage.BodyDamage.UpdateWetness
@@ -637,7 +700,7 @@ impl PlayerBody {
             }
             wetness_decrease = val;
         }
-        self.clothing_wetness_update(wetness_increase, wetness_decrease)?;
+        self.clothing_wetness_update(wetness_increase, wetness_decrease);
         let current_wetness = self.stats.get(CharacterStat::Wetness);
         let mut average = 0.0f32;
         if !self.body.body_parts.is_empty() {
@@ -684,65 +747,31 @@ impl PlayerBody {
         Ok(())
     }
 
-    /// zombie.characters.ClothingWetness.updateWetness of a character wearing nothing and holding no umbrella: the
-    /// body parts are wetted or dried, perspiring from the thermal nodes of the previous tick.
-    fn clothing_wetness_update(&mut self, outer_inc: f32, outer_dec: f32) -> R {
-        if self.ch.has_worn_clothing {
-            return Err(not_ported(
-                "ClothingWetness.updateWetness with worn clothing",
-            ));
-        }
+    /// `getClothingWetness().updateWetness(outerInc, outerDec)`
+    fn clothing_wetness_update(&mut self, outer_inc: f32, outer_dec: f32) {
         let m = self.mult_f();
-        let base_increase = (self.world.globals.field("wetnessIncrease") as f32) * m;
-        let base_decrease = (self.world.globals.field("wetnessDecrease") as f32) * m;
-        let mut perspiring = [0i32; body_part_type::MAX];
         let Some(thermo) = self.body.thermoregulator.as_ref() else {
-            return Ok(());
+            return;
         };
-        for ix in 0..body_part_type::MAX {
-            let node = &thermo.nodes[&ix];
-            let mut base_delta = 0.0f32;
-            let mut perspiration = pz_math::clamp(node.secondary_delta, 0.0, 1.0);
-            perspiration *= perspiration;
-            perspiration *= 0.2 + 0.8 * (1.0 - body_part_type::get_dist_to_core(ix));
-            if perspiration > 0.1 {
-                base_delta += perspiration;
-            } else {
-                let mut body_heat = (node.skin_celcius - 20.0) / 22.0;
-                body_heat *= body_heat;
-                body_heat -= outer_inc;
-                body_heat = java::math_max_f32(0.0, body_heat);
-                base_delta -= body_heat;
-                if outer_inc > 0.0 {
-                    base_delta = 0.0;
-                }
-            }
-            perspiring[ix] = i32::from(base_delta > 0.0);
-            if base_delta != 0.0 {
-                if base_delta > 0.0 {
-                    base_delta *= base_increase;
-                } else {
-                    base_delta *= base_decrease;
-                }
-                let part = &mut self.body.body_parts[ix];
-                part.set_wetness(part.wetness + base_delta);
-            }
+        let square = self.ch.current_square;
+        let climate = &self.world.climate;
+        let in_tent = self.ch.bed_is_tent && (self.ch.asleep || self.ch.resting);
+        let exposed = square.is_some_and(|s| !s.in_room && !s.have_roof) && !in_tent;
+        let facts = WetnessFacts {
+            outer_inc,
+            outer_dec,
+            umbrella: self.ch.worn.umbrella,
+            base_increase: (self.world.globals.field("wetnessIncrease") as f32) * m,
+            base_decrease: (self.world.globals.field("wetnessDecrease") as f32) * m,
+            world_age_hours: self.world.game_time.get_world_age_hours() as f32,
+            on_square: square.is_some(),
+            rain: (exposed && climate.is_raining()).then(|| climate.get_rain_intensity()),
+        };
+        let mut wetness = std::array::from_fn(|i| self.body.body_parts[i].wetness);
+        clothing_wetness::update_wetness(&mut self.ch.worn.clothes, &mut wetness, thermo, &facts);
+        for (part, wetness) in self.body.body_parts.iter_mut().zip(wetness) {
+            part.set_wetness(wetness);
         }
-        for ix in 0..body_part_type::MAX {
-            // no umbrella: maxWetness 100
-            let max_wetness = 100.0f32;
-            let mut base_delta = 0.0f32;
-            if outer_inc > 0.0 {
-                base_delta = outer_inc * base_increase;
-            } else {
-                base_delta -= outer_dec * base_decrease;
-            }
-            let part = &mut self.body.body_parts[ix];
-            if (base_delta < 0.0 && perspiring[ix] == 0) || part.wetness <= max_wetness {
-                part.set_wetness(part.wetness + base_delta);
-            }
-        }
-        Ok(())
     }
 
     /// zombie.characters.BodyDamage.Thermoregulator.update with the player's state
@@ -780,16 +809,10 @@ impl PlayerBody {
                 running,
                 sneaking: self.ch.sneaking,
                 current_speed: self.ch.current_speed,
-                attacking: if self.ch.attacking {
-                    return Err(
-                        "not ported: Thermoregulator.updateMetabolicRate while attacking (no weapon here)"
-                            .into(),
-                    );
-                } else {
-                    None
-                },
+                attacking: self.ch.attacking.then_some(self.ch.attack_weapon),
                 fitness_exercise: self.ch.fitness_exercise,
             };
+            clothing_wetness::clothe_nodes(&mut t, &self.ch.worn.clothes);
             t.update(&mut i)
         };
         self.body.thermoregulator = Some(t);
@@ -823,7 +846,7 @@ impl PlayerBody {
         self.update_thermoregulator()?;
         self.update_dragging_corpse();
         self.update_wetness()?;
-        self.update_cold()?;
+        self.update_cold();
         self.update_boredom()?;
         self.update_strength();
         self.update_panic_state()?;
@@ -1025,7 +1048,6 @@ struct WoundTick<'a, Rng: crate::java::JavaRandom> {
     rand: &'a mut crate::zombie::core::random::rand_abstract::RandAbstract<Rng>,
     facts: LiveWoundFacts,
     server: bool,
-    clothing_known: bool,
     god_mode: bool,
     character_health: f32,
     force_wake_up: bool,
@@ -1234,10 +1256,6 @@ impl<Rng: crate::java::JavaRandom> WoundTick<'_, Rng> {
                 if p!().need_burn_wash {
                     base_chance -= 7000;
                 }
-            }
-            // hasDirtyClothing / hasBloodyClothing: nothing worn
-            if !self.clothing_known {
-                return Err(not_ported("BodyPart.DamageUpdate with worn clothing"));
             }
             if self.facts.dirty_clothing[idx] {
                 base_chance -= 20000;
@@ -1699,7 +1717,6 @@ impl super::body_damage::BodyDamage {
             rand,
             facts,
             server: false,
-            clothing_known: true,
             god_mode: false,
             character_health: 1.0,
             force_wake_up: false,

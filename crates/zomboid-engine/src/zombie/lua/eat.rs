@@ -1,23 +1,20 @@
 //! zombie.characters.IsoGameCharacter.Eat and zombie.characters.BodyDamage.JustAteFood over the session's player and
 //! items.
 //!
-//! NOT PORTED: a food that leaves an item behind (`replaceOnUse`, a bowl or an empty can) is refused before anything
-//! changes when it would be finished (creating an item from its type is not written for the session); the `weight`
-//! field a partly eaten food of custom weight gets is not kept.
+//! NOT PORTED: the `weight` field a partly eaten food of custom weight gets is not kept.
 use std::rc::Rc;
 
 use super::container_items::{function_object, with_script_and_all};
+use super::drink::alcohol_as_medicine;
 use super::exposed_inventory_item::{item_arg, item_name, write_item};
 use super::exposed_methods::{float_arg, npe, want_args};
 use super::exposed_player::{has_trait, IsoPlayerObject};
 use super::exposer::{Fail, Imp, JavaStatics};
-use super::item_place::{
-    container_of, do_remove_item, item_of, not_ported, read_item, remove_from_hands,
-};
+use super::item_place::{item_of, read_item};
 use super::item_state::{
     boredom_change, endurance_change, hunger_change, stress_change, thirst_change, unhappy_change,
 };
-use super::item_uses::{current_uses, set_current_uses};
+use super::item_uses::use_item;
 use super::timed_action::character_arg;
 use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
 use crate::se::krka::kahlua::vm::object::{Object, Userdata};
@@ -43,11 +40,7 @@ struct Meal {
     egg: bool,
     reduce_infection_power: f32,
     on_eat: Option<String>,
-    replace_on_use: Option<String>,
-    disappear_on_use: bool,
     bleach: bool,
-    /// getInverseCoughProbability, getInverseCoughProbabilitySmoker
-    cough: [i32; 2],
 }
 
 /// InventoryItem.getReduceInfectionPower, of a Food
@@ -86,13 +79,7 @@ fn meal(s: &Rc<JavaStatics>, item: &Rc<dyn Userdata>) -> Result<Option<Meal>, Fa
                 script_float(script, "reduceInfectionPower"),
             ),
             on_eat: script_str(script, "onEat").map(str::to_string),
-            replace_on_use: script_str(script, "replaceOnUse").map(str::to_string),
-            disappear_on_use: script_bool(script, "disappearOnUse"),
             bleach: i.full_type.ends_with(".Bleach"),
-            cough: [
-                script_int(script, "inverseCoughProbability"),
-                script_int(script, "inverseCoughProbabilitySmoker"),
-            ],
             food: (**f).clone(),
         }))
     })?
@@ -120,15 +107,6 @@ pub(super) fn eat(
     }
     if f.hung_change == 0.0 && m.thirst < 0.0 && m.thirst * (1.0 - percentage) > -0.01 {
         percentage = 1.0;
-    }
-    let mut rest = f.clone();
-    if percentage != 1.0 {
-        rest.multiply_food_values(1.0 - percentage);
-    }
-    let finished =
-        percentage == 1.0 || f.hung_change == 0.0 && m.thirst < 0.0 && thirst_change(&rest) > -0.01;
-    if finished && m.disappear_on_use && m.replace_on_use.is_some() {
-        return Err(not_ported("Eat: the item a finished food leaves behind"));
     }
 
     let (iron_gut, weak_stomach) = (
@@ -215,45 +193,84 @@ pub(super) fn eat(
             f.hung_change = 0.0;
         }
     })?;
-    if finished && m.disappear_on_use {
-        use_food(s, thread, p, item)?;
+    if finished {
+        use_item(s, thread, item)?;
     }
     Ok(true)
 }
 
-/// zombie.scripting.logic.RecipeCodeOnEat, the functions of a Food. NOT PORTED: those of a drainable, and a cough's
-/// voice, words and the noise it makes in the world (IsoGameCharacter.triggerCough).
+/// InventoryItem.getFoodSicknessChange, of a Food or as Item.InstanceItem sets it
+fn food_sickness_change(s: &Rc<JavaStatics>, item: &Rc<dyn Userdata>) -> Result<i32, Fail> {
+    with_script_and_all(s, item, |i, script, _| match &i.kind {
+        ItemKind::Food(f) => f.get_food_sickness_change(),
+        _ => script_int(script, "foodSicknessChange"),
+    })
+}
+
+/// zombie.scripting.logic.RecipeCodeOnEat. NOT PORTED: a cough's voice, words and the noise it makes in the world (IsoGameCharacter.triggerCough).
 pub(super) fn on_eat_method(name: &str) -> Option<Imp> {
     Some(match name {
         "consumeNicotine" => |s, _, cf, n| {
-            want_args(n, false, 3)?;
+            if n != 2 {
+                want_args(n, false, 3)?;
+            }
             let (item, p) = (item_arg(cf, 0)?, character_arg(cf, 1)?);
-            let percent = float_arg(cf, 2)?;
-            let m = meal(s, &item)?.ok_or_else(|| not_ported("consumeNicotine of a drainable"))?;
+            let percent = if n > 2 { float_arg(cf, 2)? } else { 1.0 };
+            let sickness = food_sickness_change(s, &item)?;
+            let (stress, cough) = with_script_and_all(s, &item, |i, script, _| {
+                let stress = match &i.kind {
+                    ItemKind::Food(_) => stress_change(i)?,
+                    _ => script_float(script, "stressChange") / 100.0f32,
+                };
+                let cough = [
+                    script_int(script, "inverseCoughProbability"),
+                    script_int(script, "inverseCoughProbabilitySmoker"),
+                ];
+                Ok::<_, Fail>((stress, cough))
+            })??;
             let smoker = has_trait(&p, &["base:smoker"]);
             {
                 let mut player = p.player.borrow_mut();
                 let c = &mut player.character;
                 if smoker {
-                    c.stats.add(CharacterStat::Unhappiness, m.stress * percent);
-                    c.stats.add(CharacterStat::Stress, m.stress * percent);
+                    c.stats.add(CharacterStat::Unhappiness, stress * percent);
+                    c.stats.add(CharacterStat::Stress, stress * percent);
                     let most = CharacterStat::NicotineWithdrawal.maximum();
                     c.stats
                         .remove(CharacterStat::NicotineWithdrawal, most * percent);
                     let left = c.stats.get(CharacterStat::NicotineWithdrawal) / most;
                     c.time_since_last_smoke = left.clamp(0.0, 10.0);
                 } else {
-                    let sickness = m.food.get_food_sickness_change();
                     c.stats
                         .add(CharacterStat::FoodSickness, sickness as f32 * percent);
                 }
                 c.stats.add(CharacterStat::Hunger, -0.03f32);
             }
-            let cough = m.cough[usize::from(smoker)];
+            let cough = cough[usize::from(smoker)];
             let client = s.state.client.borrow().clone().ok_or_else(npe)?;
             if cough > 0 && client.rand_standard.borrow_mut().next_bool(cough) {
                 p.actions.set_string("Ext", "Cough");
             }
+            Ok(0)
+        },
+        "consumeCorrectionFluid" => |s, _, cf, n| {
+            want_args(n, false, 2)?;
+            let (item, p) = (item_arg(cf, 0)?, character_arg(cf, 1)?);
+            let sickness = food_sickness_change(s, &item)?;
+            let stats = &mut p.player.borrow_mut().character.stats;
+            stats.remove(CharacterStat::Unhappiness, 5.0);
+            stats.remove(CharacterStat::Boredom, 5.0);
+            stats.add(CharacterStat::FoodSickness, sickness as f32);
+            Ok(0)
+        },
+        "consumeRatPoison" => |s, _, cf, n| {
+            want_args(n, false, 2)?;
+            let (item, p) = (item_arg(cf, 0)?, character_arg(cf, 1)?);
+            let sickness = food_sickness_change(s, &item)?;
+            let stats = &mut p.player.borrow_mut().character.stats;
+            stats.set(CharacterStat::Poison, CharacterStat::Poison.maximum());
+            stats.set(CharacterStat::Thirst, CharacterStat::Thirst.maximum());
+            stats.add(CharacterStat::FoodSickness, sickness as f32);
             Ok(0)
         },
         "consumeWildFoodGeneric" => |s, _, cf, n| {
@@ -270,28 +287,6 @@ pub(super) fn on_eat_method(name: &str) -> Option<Imp> {
         },
         _ => return None,
     })
-}
-
-/// zombie.inventory.InventoryItem.Use(false, false, false) of a Food that disappears on use and leaves nothing.
-fn use_food(
-    s: &Rc<JavaStatics>,
-    thread: &mut KahluaThread,
-    p: &Rc<IsoPlayerObject>,
-    item: &Rc<dyn Userdata>,
-) -> Result<(), Fail> {
-    let uses = read_item(item, |i| Ok(current_uses(i)))?;
-    set_current_uses(s, item, uses - 1)?;
-    if read_item(item, |i| Ok(current_uses(i)))? <= 0 {
-        if let Some(c) = container_of(item_of(item)?)? {
-            if c.as_any()
-                .is::<super::exposed_player::PlayerInventoryObject>()
-            {
-                remove_from_hands(s, thread, p, item)?;
-            }
-            do_remove_item(&c, item)?;
-        }
-    }
-    Ok(())
 }
 
 /// zombie.characters.BodyDamage.JustAteFood(Food, float, boolean). A Food of a save is never tainted (`isTainted` is
@@ -364,20 +359,11 @@ fn just_ate_food(
             CharacterStat::Intoxication,
             c.body_damage.drunk_increase_value * del,
         );
-        // IsoGameCharacter.SleepingTablet, BetaAntiDepress, BetaBlockers and PainMeds
-        c.sleeping_tablet_effect = 6600.0;
-        c.sleeping_tablet_delta += 0.02f32 * percentage;
-        if c.depress_effect == 0.0 {
-            c.depress_first_take_time = 10000.0;
-        }
-        c.depress_effect = 6600.0;
-        let depress = &p.actions.depress_delta;
-        depress.set(depress.get() + 0.4f32 * percentage);
-        c.beta_effect = 6600.0;
-        c.beta_delta += 0.2f32 * percentage;
-        c.pain_effect = 5400.0;
-        c.pain_delta += 0.2f32 * percentage;
+        drop(player);
+        alcohol_as_medicine(p, percentage);
+        player = p.player.borrow_mut();
     }
+    let c = &mut player.character;
     if c.stats.is_at_minimum(CharacterStat::Hunger) {
         let hunger_change = m.hunger.abs() * percentage;
         // getHealthFromFoodTimeByHunger() is 13000; a cooked food counts twice

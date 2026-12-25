@@ -1430,15 +1430,197 @@ fn escape_opens_and_closes_the_pause_menu() {
     let _ = std::fs::remove_dir_all(&cache);
 }
 
-/// The thermal nodes of `live` take `worn`, as `PlayerChanges::apply` puts it on the simulated player.
-fn dress(
-    live: &mut zomboid_engine::zombie::lua::session_player::SimulatedPlayerState,
-    worn: &zomboid_engine::zombie::lua::session_player::WornLayers,
-) {
-    let thermo = live.body_damage.thermoregulator.as_mut();
-    for (part, node) in &mut thermo.expect("a player's body").nodes {
-        node.clothing = worn.get(part).cloned().unwrap_or_default();
+/// One more frame of a session in the world, with these keys down.
+type Step = Box<dyn FnMut(&mut MenuSession, &[usize])>;
+
+/// A session continued from a copy of a save of the real game, past the click to start; None without the game or a save.
+fn in_the_real_save(name: &str) -> Option<(MenuSession, std::path::PathBuf, Step)> {
+    let root = std::env::var_os("PZ_ROOT").map_or_else(
+        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."),
+        std::path::PathBuf::from,
+    );
+    let Some(real) = real_save(&root).filter(|_| root.join("media/lua").is_dir()) else {
+        eprintln!("skipped: no game install or no save of the real game in profile/Saves/Sandbox");
+        return None;
+    };
+    let cache = std::env::temp_dir().join(format!("pz-{name}-save-{}", std::process::id()));
+    copy_real_save(&real, &cache);
+    let _ = std::fs::remove_file(cache.join("Saves/Sandbox/R/recorded_media.bin"));
+    let mut s = MenuSession::boot(&root, &cache.to_string_lossy(), 0, true).expect("boot");
+    {
+        let mut game = s.lm.statics.state.game.borrow_mut();
+        game.game_mode = "Sandbox".into();
+        game.game_save_world = "R".into();
     }
+    s.start_loading();
+    for _ in 0..2104 {
+        s.frame(false).expect("loading");
+    }
+    s.mouse(
+        0,
+        0,
+        [true, false, false, false, false, false, false, false],
+        100,
+    );
+    s.frame(false).expect("click to start");
+    let mut t = 200;
+    let mut step: Step = Box::new(move |s, keys| {
+        t += 33;
+        s.make_speed_controls();
+        s.mouse(1, 1, [false; 8], t);
+        s.keyboard(keys);
+        s.frame(false).expect("in game");
+    });
+    for keys in [&[1usize][..], &[]] {
+        for _ in 0..6 {
+            step(&mut s, keys);
+        }
+    }
+    Some((s, cache, step))
+}
+
+/// The stove and the fridge nearest to the player: a stove that is on heats its container and what lies in it, and cools
+/// when it is off; a fridge is cold while there is power, and warm once unplugged.
+#[test]
+fn a_stove_heats_and_a_fridge_cools() {
+    let Some((mut s, cache, mut step)) = in_the_real_save("stove") else {
+        return;
+    };
+    s.run_lua(
+        "local p = getSpecificPlayer(0) \
+         for y = -20, 20 do for x = -20, 20 do for z = 0, 1 do \
+           local sq = getCell():getGridSquare(p:getX() + x, p:getY() + y, z) \
+           for i = 0, sq and sq:getObjects():size() - 1 or -1 do \
+             local o = sq:getObjects():get(i) \
+             if instanceof(o, 'IsoStove') and not o:isMicrowave() then STOVE = STOVE or o end \
+             for c = 0, o:getContainerCount() - 1 do \
+               if o:getContainerByIndex(c):getType() == 'fridge' then \
+                 FRIDGE = FRIDGE or o COLD = COLD or o:getContainerByIndex(c) \
+               end \
+             end \
+           end \
+         end end end \
+         POWERED = STOVE ~= nil and FRIDGE ~= nil and STOVE:getContainer():isPowered()",
+    )
+    .expect("the kitchen");
+    if s.run_lua("assert(POWERED)").is_err() {
+        eprintln!("skipped: no stove and fridge with power near the player of this save");
+        let _ = std::fs::remove_dir_all(&cache);
+        return;
+    }
+    s.run_lua(
+        "STEAK = STOVE:getContainer():AddItem('Base.Steak') STEAK:setHeat(1) \
+         STOVE:Toggle() assert(STOVE:Activated(), 'on') \
+         assert(COLD:getTemperature() < 0.21, 'cold') \
+         FRIDGE:setIsUnplugged(true) \
+         assert(COLD:getTemperature() > 0.21, 'unplugged') \
+         FRIDGE:setIsUnplugged(false)",
+    )
+    .expect("on");
+    for _ in 0..300 {
+        step(&mut s, &[]);
+    }
+    s.run_lua(
+        "HOT = STOVE:getContainer():getTemperature() \
+         assert(HOT > 1, 'the stove') assert(STEAK:getHeat() > 1, 'the steak') \
+         STOVE:Toggle()",
+    )
+    .expect("hot");
+    for _ in 0..60 {
+        step(&mut s, &[]);
+    }
+    s.run_lua(
+        "assert(not STOVE:Activated()) assert(STOVE:getContainer():getTemperature() < HOT, 'cools')",
+    )
+    .expect("off");
+    let _ = std::fs::remove_dir_all(&cache);
+}
+
+/// The generator of the game's own item: on the ground, connected and on, it powers its square, burns fuel with the clock
+/// and stops when it is turned off.
+#[test]
+fn a_generator_powers_its_square_and_burns_fuel() {
+    let Some((mut s, cache, mut step)) = in_the_real_save("generator") else {
+        return;
+    };
+    s.run_lua(
+        "local sq = getSpecificPlayer(0):getCurrentSquare() \
+         G = IsoGenerator.new(instanceItem('Base.Generator'), getCell(), sq) \
+         assert(sq:getGenerator() == G, 'on its square') \
+         assert(not sq:haveElectricity(), 'off') \
+         G:setCondition(100) G:setFuel(5) G:setConnected(true) G:setActivated(true)",
+    )
+    .expect("a generator");
+    for _ in 0..5 {
+        step(&mut s, &[]);
+    }
+    s.run_lua(
+        "assert(G:isActivated() and G:getFuel() == 5, 'on') \
+         assert(getSpecificPlayer(0):getCurrentSquare():haveElectricity(), 'powered') \
+         getGameTime():setNightsSurvived(getGameTime():getNightsSurvived() + 1)",
+    )
+    .expect("it runs");
+    for _ in 0..5 {
+        step(&mut s, &[]);
+    }
+    s.run_lua(
+        "assert(G:getFuel() < 5, 'a day of fuel') G:setCondition(100) \
+         G:setActivated(false)",
+    )
+    .expect("it burnt fuel");
+    for _ in 0..5 {
+        step(&mut s, &[]);
+    }
+    s.run_lua("assert(not getSpecificPlayer(0):getCurrentSquare():haveElectricity(), 'off')")
+        .expect("no power");
+    let _ = std::fs::remove_dir_all(&cache);
+}
+
+/// The bed's menu puts the player to sleep, the clock runs on, and at the hour the player gets up and the game asks for a
+/// save.
+#[test]
+fn the_player_sleeps_and_wakes_up() {
+    use zomboid_engine::zombie::characters::stats::CharacterStat;
+    let Some((mut s, cache, mut step)) = in_the_real_save("sleep") else {
+        return;
+    };
+    let mut live = simulated(&s);
+    live.player_moving = false;
+    live.running = false;
+    live.stats.set(CharacterStat::Fatigue, 0.7);
+    live.stats.set(CharacterStat::Panic, 0.0);
+    s.sync_player(&live).expect("sync");
+    s.run_lua(
+        "local p = getSpecificPlayer(0) p:setVariable('ExerciseEnded', true) \
+         ISWorldObjectContextMenu.onSleepWalkToComplete(0, nil) \
+         assert(p:isAsleep() and IsoPlayer.allPlayersAsleep(), 'asleep') \
+         assert(p:getBedType() == 'floor', p:getBedType()) \
+         p:setForceWakeUpTime((getGameTime():getTimeOfDay() + 1) % 24)",
+    )
+    .expect("to sleep on the ground");
+    assert!(s.lm.statics.state.save_requested.replace(false));
+    let changes = s
+        .player_changes(&live)
+        .expect("the simulated player sleeps");
+    let (asleep, sleep) = changes.sleep.expect("the sleep");
+    assert!(asleep && sleep.bed_type == "floor");
+    assert!(sleep.delay_to_actually_sleep >= sleep.time_of_sleep);
+    let before = s.world_time().expect("clock").hours_survived;
+    let mut frames = 0;
+    while s.world_time().expect("clock").asleep {
+        step(&mut s, &[]);
+        frames += 1;
+        assert!(frames < 20_000, "never woke up");
+    }
+    let slept = s.world_time().expect("clock").hours_survived - before;
+    assert!((0.0..1.2).contains(&slept), "{slept} hours");
+    assert!(
+        s.lm.statics.state.save_requested.get(),
+        "GameWindow.save(true)"
+    );
+    s.run_lua("assert(getSpecificPlayer(0):getForceWakeUpTime() == -1)")
+        .expect("awake");
+    let _ = std::fs::remove_dir_all(&cache);
 }
 
 /// A corpse the world scene tells of is in the game's own loot window, asks for its loot once, and what is taken from it
@@ -1685,6 +1867,10 @@ fn simulated(s: &MenuSession) -> zomboid_engine::zombie::lua::session_player::Si
     let c = &ip.character;
     SimulatedPlayerState {
         action_calories_modifier: None,
+        effects: Default::default(),
+        sleep: Default::default(),
+        worn: Default::default(),
+        tissues_used: 0,
         stats: c.stats.clone(),
         body_damage: c.body_damage.clone(),
         health: 1.0,
@@ -2128,16 +2314,16 @@ fn inventory_windows_draw_and_the_pause_menu_dims_the_world() {
     s.sync_player(&live).expect("sync");
     let worn = s
         .player_changes(&live)
-        .and_then(|c| c.clothing)
+        .and_then(|c| c.worn)
         .expect("the saved clothes");
-    println!("thermal layers: {worn:?}");
-    assert!(
-        worn[&zomboid_engine::zombie::characters::body_damage::body_part_type::TORSO_UPPER][0]
-            .insulation
-            > 0.0
-    );
-    dress(&mut live, &worn);
+    println!("worn: {worn:?}");
+    assert!(worn.clothes.iter().any(|w| w.insulation > 0.0));
+    // the rain the simulated body stood in wets the session's garment
+    live.worn = worn;
+    live.worn.clothes[0].wetness = 42.0;
     s.sync_player(&live).expect("sync");
+    s.run_lua("assert(getPlayer():getWornItems():getItemByIndex(0):getWetness() == 42)")
+        .expect("the wet garment");
     s.run_lua(
         "setGameSpeed(1) local p = getPlayer() Worn = p:getWornItems():getItemByIndex(0) assert(Worn) \
          ISTimedActionQueue.add(ISUnequipAction:new(p, Worn, 20)) assert(not p:getCharacterActions():isEmpty())",
@@ -2152,7 +2338,7 @@ fn inventory_windows_draw_and_the_pause_menu_dims_the_world() {
     .expect("the action ended");
     // taking clothes off changes the layers, if the piece had any, and nothing else
     if let Some(changes) = s.player_changes(&live) {
-        dress(&mut live, &changes.clothing.expect("only the clothes"));
+        live.worn = changes.worn.expect("only the clothes");
     }
     s.sync_player(&live).expect("sync");
     assert_eq!(s.player_changes(&live), None);

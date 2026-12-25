@@ -199,7 +199,7 @@ pub(super) fn is_invincible(
 }
 
 /// zombie.iso.objects.IsoLightSwitch.toggle: setActive(!activated), with canSwitchLight and switchLight (the room's
-/// other switches follow). NOT PORTED: the objects of the same sprite grid; generators.
+/// other switches follow). NOT PORTED: the objects of the same sprite grid.
 fn toggle_light(s: &JavaStatics, o: &MapObjectObject) -> Result<bool, Fail> {
     let (l, room) = on(s, o, |q, o, _, _| match o.save.as_ref().map(|v| &v.class) {
         Some(ClassSave::LightSwitch(l)) => Ok((l.clone(), room_index(q))),
@@ -238,6 +238,7 @@ fn toggle_light(s: &JavaStatics, o: &MapObjectObject) -> Result<bool, Fail> {
             }
         })?;
     }
+    super::generator::update_generator(s, o.at)?;
     request(
         s,
         WorldRequest::Light {
@@ -549,8 +550,8 @@ pub(super) fn player_method(name: &str) -> Option<Imp> {
                 || p.player.borrow().character.body_damage.overall_body_health <= 0.0;
             ret_bool(cf, !dead)
         },
-        // IsoGameCharacter.isSitting: on the ground or on furniture. PLACEHOLDER: sitting is not ported
-        "isSitting" | "isSittingOnFurniture" => |_, _, cf, n| {
+        // PLACEHOLDER: sitting on furniture is not ported
+        "isSittingOnFurniture" => |_, _, cf, n| {
             want_args(n, true, 0)?;
             ret_bool(cf, false)
         },

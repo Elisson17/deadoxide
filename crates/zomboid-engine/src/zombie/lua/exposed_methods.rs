@@ -53,6 +53,8 @@ pub struct State {
     pub world_map_images: RefCell<crate::zombie::world_map::world_map_images::WorldMapImagesCache>,
     /// zombie.GameWindow.closeRequested, set by Core.quitToDesktop.
     pub close_requested: std::cell::Cell<bool>,
+    /// Lua or the waking up called GameWindow.save(true): the window saves after the frame
+    pub save_requested: std::cell::Cell<bool>,
     /// zombie.core.Core.exiting, set by Core.quit in a game and by Core.exitToMenu.
     pub exiting: std::cell::Cell<bool>,
     /// The sound of a client with sound (None: `Core.soundDisabled`, the Dummy classes)
@@ -130,6 +132,17 @@ pub struct State {
     pub buildings: RefCell<HashMap<(usize, &'static str), Rc<super::world_object::BuildingObject>>>,
     /// What Lua changed in the world, until the host gives it to the world scene
     pub world_requests: RefCell<Vec<super::exposed_doors::WorldRequest>>,
+    /// The stoves and the foods that change with the clock
+    pub appliances: super::appliances::Appliances,
+    /// IsoGenerator.AllGenerators
+    pub generators: super::generator::Generators,
+    /// The `getModData` tables of items that Lua holds
+    pub item_mod_data: RefCell<
+        Vec<(
+            Rc<dyn crate::se::krka::kahlua::vm::object::Userdata>,
+            crate::se::krka::kahlua::vm::object::TableRef,
+        )>,
+    >,
     /// The items whose changes could not be written, each told once (`container_follow`)
     pub unsaved_items: RefCell<std::collections::BTreeSet<String>>,
     /// What the `OnLoadMapZones` handlers register into
@@ -882,6 +895,9 @@ pub fn global(name: &str) -> Option<Imp> {
     if let Some(f) = super::timed_action::global(name) {
         return Some(f);
     }
+    if let Some(f) = super::sleep::global(name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_role::global(name) {
         return Some(f);
     }
@@ -1257,6 +1273,9 @@ pub(super) fn registry_id(cf: &FrameRef) -> Result<&'static str, Fail> {
 }
 
 fn static_method(class: &str, name: &str) -> Option<Imp> {
+    if class == super::generator::CLASS {
+        return super::generator::static_method(name);
+    }
     if let Some(f) = super::building::static_method(class, name) {
         return Some(f);
     }
@@ -1312,6 +1331,9 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
         return Some(f);
     }
     if let Some(f) = super::exercise::static_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::sleep::static_method(class, name) {
         return Some(f);
     }
     if let Some(f) = super::floor_items::static_method(class, name) {
@@ -1531,6 +1553,9 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         return Some(f);
     }
     if let Some(f) = super::timed_action::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::sleep::instance_method(class, name) {
         return Some(f);
     }
     if let Some(f) = super::fluid_container::instance_method(class, name) {

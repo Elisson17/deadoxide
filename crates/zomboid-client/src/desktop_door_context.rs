@@ -173,6 +173,8 @@ impl DesktopPlayer {
             | WorldRequest::Curtain { .. }
             | WorldRequest::Container { .. }
             | WorldRequest::Overlay { .. }
+            | WorldRequest::Class { .. }
+            | WorldRequest::Unplugged { .. }
             | WorldRequest::Fluid { .. }
             | WorldRequest::Corpse { .. }
             | WorldRequest::FillCorpse { .. }
@@ -186,7 +188,7 @@ impl DesktopPlayer {
                 None => scene.set_object(r).map(|()| true),
             },
             // the lights are computed from this scene's rooms, the switch is saved by the worker's
-            WorldRequest::Light { .. } => {
+            WorldRequest::Light { .. } | WorldRequest::GeneratorPower { .. } => {
                 if let Some(w) = worker {
                     w.set_object(r.clone())?;
                 }

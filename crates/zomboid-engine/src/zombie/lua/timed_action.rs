@@ -799,6 +799,11 @@ impl MenuSession {
             stop_all(thread, &p, Interrupt::Aiming)
                 .map_err(|e| format!("StopAllActionQueueAiming: {e:?}"))?;
         }
+        // the update of the medicines' effects of someone asleep
+        if p.player.borrow().character.asleep {
+            stop_all(thread, &p, Interrupt::Always)
+                .map_err(|e| format!("StopAllActionQueue: {e:?}"))?;
+        }
         let (moving, running, sprinting) = p.motion.get();
         let r = if moving && (running || sprinting) {
             stop_all(thread, &p, Interrupt::Running)
@@ -1282,6 +1287,19 @@ macro_rules! stop_queue {
 
 /// The IsoPlayer methods the timed actions call.
 pub(super) fn player_method(name: &str) -> Option<Imp> {
+    macro_rules! effect {
+        (|$p:ident| $v:expr) => {
+            |_, _, cf, n| {
+                want_args(n, true, 0)?;
+                let v = {
+                    let u = player(cf)?;
+                    let $p = u.player.borrow();
+                    $v
+                };
+                ret_float(cf, v)
+            }
+        };
+    }
     Some(match name {
         // IsoGameCharacter.StartAction: the queue is this action, started when it is valid and does not wait
         "StartAction" => |_, thread, cf, n| {
@@ -1503,6 +1521,42 @@ pub(super) fn player_method(name: &str) -> Option<Imp> {
             let v = super::eat::eat(s, thread, &p, &item_arg(cf, 1)?, percentage, utensil)?;
             ret_bool(cf, v)
         },
+        // IsoGameCharacter.DrinkFluid(InventoryItem or FluidContainer[, percentage[, useUtensil]]); without a
+        // percentage only an item
+        "DrinkFluid" => |s, _, cf, n| {
+            if n != 2 && n != 3 {
+                want_args(n, true, 3)?;
+            }
+            let p = player(cf)?;
+            let percentage = if n > 2 { float_arg(cf, 2)? } else { 1.0 };
+            if n > 3 {
+                bool_arg(cf, 3)?;
+            }
+            let Object::Userdata(of) = cf.get(1) else {
+                return Err(npe());
+            };
+            let of = super::fluid_container::item_of_container(&of).unwrap_or(of);
+            let v = super::drink::drink_fluid(s, &p, &of, percentage)?;
+            ret_bool(cf, v)
+        },
+        "getBetaEffect" => effect!(|p| p.character.beta_effect),
+        "getBetaDelta" => effect!(|p| p.character.beta_delta),
+        "getDepressEffect" => effect!(|p| p.character.depress_effect),
+        "getPainEffect" => effect!(|p| p.character.pain_effect),
+        "getPainDelta" => effect!(|p| p.character.pain_delta),
+        "getSleepingTabletDelta" => effect!(|p| p.character.sleeping_tablet_delta),
+        "getReduceInfectionPower" => effect!(|p| p.character.reduce_infection_power),
+        "getTimeSinceLastSmoke" => effect!(|p| p.character.time_since_last_smoke),
+        "getDepressDelta" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = player(cf)?.actions.depress_delta.get();
+            ret_float(cf, v)
+        },
+        "getSleepingPillsTaken" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = player(cf)?.player.borrow().sleeping_pills.taken;
+            ret_int(cf, v)
+        },
         "reportEvent" => |_, _, cf, n| {
             want_args(n, true, 1)?;
             let p = player(cf)?;
@@ -1527,8 +1581,9 @@ pub(super) fn player_method(name: &str) -> Option<Imp> {
             p.actions.reported.borrow_mut().push("EventEmote".into());
             Ok(0)
         },
-        // IsoGameCharacter.sitOnGround: the simulated player's state gives it to the variable `sitonground`
-        "isSitOnGround" => |_, _, cf, n| {
+        // IsoGameCharacter.sitOnGround: the simulated player's state gives it to the variable `sitonground`. isSitting is
+        // that or sitting on furniture, which is NOT PORTED
+        "isSitOnGround" | "isSitting" => |_, _, cf, n| {
             want_args(n, true, 0)?;
             let v = variable(&*player(cf)?, "sitonground", |v| v.get_value_bool());
             ret_bool(cf, v.unwrap_or(false))

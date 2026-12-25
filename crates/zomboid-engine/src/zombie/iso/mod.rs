@@ -44,6 +44,7 @@ pub mod meta_object;
 pub mod meta_tracker;
 pub mod objects;
 pub mod player_camera;
+pub mod rain_splash;
 pub mod register_zones;
 pub mod room_def;
 pub mod room_id;

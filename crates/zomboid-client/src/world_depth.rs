@@ -752,6 +752,10 @@ impl WorldDepth {
         self.fbo = None;
         Ok(())
     }
+    /// The directory of the texture packs, when the pages are drawn from them.
+    pub fn texture_packs(&self) -> Option<std::sync::Arc<zomboid_content::atlas::PackPageCatalog>> {
+        self.gpu_pages.as_ref().map(|p| p.catalog().clone())
+    }
     pub fn uses_gpu_pages(&self) -> bool {
         self.gpu_pages.is_some()
     }

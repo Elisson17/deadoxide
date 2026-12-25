@@ -131,7 +131,7 @@ fn sorted_names(
     Ok(idx.into_iter().map(|i| names[i].clone()).collect())
 }
 
-fn string_list(v: Vec<String>) -> Object {
+pub(super) fn string_list(v: Vec<String>) -> Object {
     ud(Rc::new(ArrayListObject(RefCell::new(
         v.into_iter().map(|n| Object::str(&n)).collect(),
     ))))

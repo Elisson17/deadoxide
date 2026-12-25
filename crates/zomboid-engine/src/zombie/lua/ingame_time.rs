@@ -27,6 +27,10 @@ pub struct WorldTime {
     pub game_speed: i32,
     /// IsoPlayer.players[0].getHoursSurvived
     pub hours_survived: f64,
+    /// ... isAsleep, getForceWakeUpTime and getLastHourSleeped
+    pub asleep: bool,
+    pub force_wake_up_time: f32,
+    pub last_hour_sleeped: i32,
 }
 
 /// zombie.characters.IsoGameCharacter.isDead
@@ -85,12 +89,13 @@ impl GameTimeHost for Clock<'_> {
     fn helicopter_pick_random_target(&mut self) {
         self.s.not_ported("iso.Helicopter.pickRandomTarget");
     }
-    /// NOT PORTED: asleepTime and SleepingEvent.update (the port's player cannot fall asleep yet)
     fn players_step(&mut self, time: f32) {
-        if let Some(p) = &self.s.world_load.player0 {
-            if !is_dead(p) {
-                p.player.borrow_mut().hours_survived += f64::from(time);
-            }
+        let Some(p) = &self.s.world_load.player0 else {
+            return;
+        };
+        if !is_dead(p) {
+            p.player.borrow_mut().hours_survived += f64::from(time);
+            self.s.sleep_step(time);
         }
     }
     fn dirty_recalc_grid_stack(&mut self) {
@@ -309,12 +314,16 @@ impl MenuSession {
             .borrow()
             .speed
             .current_speed;
-        let player = self.world_load.player0.as_ref();
+        let player = self.world_load.player0.as_ref().map(|p| p.player.borrow());
+        let sleeper = player.as_ref().map(|p| &p.character);
         Some(WorldTime {
             game_time: self.game_time(),
             climate,
             game_speed,
-            hours_survived: player.map_or(0.0, |p| p.player.borrow().hours_survived),
+            hours_survived: player.as_ref().map_or(0.0, |p| p.hours_survived),
+            asleep: sleeper.is_some_and(|c| c.asleep),
+            force_wake_up_time: sleeper.map_or(-1.0, |c| c.force_wake_up_time),
+            last_hour_sleeped: sleeper.map_or(0, |c| c.last_hour_sleeped),
         })
     }
 

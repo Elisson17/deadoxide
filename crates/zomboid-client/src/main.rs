@@ -43,6 +43,7 @@ mod frame_profile;
 mod gpu_instance;
 mod gpu_pages;
 mod gpu_profile;
+mod ground_items;
 mod hud_bridge;
 mod resource_profile;
 mod sound;
@@ -53,6 +54,7 @@ mod tile_depth;
 mod view_options;
 mod vision_shadow;
 mod visual_interpolation;
+mod weather_renderer;
 mod world_depth;
 use scene::*;
 use sim::{Player, World, TICK_HZ};
@@ -323,6 +325,8 @@ struct PreparingWorld {
 thread_local! {
     /// The player of a continued game was not saved: the session's files would be of a later day than the player.
     pub(crate) static PLAYER_NOT_SAVED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The next `exiting` is a save of the game that goes on
+    pub(crate) static SAVE_IN_GAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Set by the menu's flow while it asks the world scene to save and leave for the main menu; the scene clears it
     /// once it has saved.
     pub(crate) static TO_MENU: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -1121,6 +1125,10 @@ struct Gfx {
     cutaway: zomboid_scene::cutaway_view::CutawayView,
     /// the view-cone shadow of VisibilityPolygon2 (created at the first lit frame)
     vision_shadow: Option<vision_shadow::VisionShadowRenderer>,
+    ground_items: Option<ground_items::GroundItems>,
+    ground_items_failed: bool,
+    /// the rain, snow, clouds and fog (made with the live climate)
+    weather: Option<weather_renderer::Weather>,
     /// `PerformanceSettings.viewConeOpacity` (0..5, the options screen's slider)
     view_cone_opacity: i32,
     cutaway_clock: std::time::Instant,
@@ -1637,6 +1645,9 @@ impl Gfx {
             clear: [0.0; 3],
             cutaway: zomboid_scene::cutaway_view::CutawayView::new(),
             vision_shadow: None,
+            ground_items: None,
+            ground_items_failed: false,
+            weather: None,
             view_cone_opacity: vision_shadow::DEFAULT_VIEW_CONE_OPACITY,
             cutaway_clock: std::time::Instant::now(),
             day_light_strength: None,
@@ -1975,6 +1986,17 @@ impl Gfx {
         if let Some(gpu) = &self.gpu_profiler {
             gpu.mark(&mut enc, 0);
         }
+        if self.ground_items.is_none() && !self.ground_items_failed {
+            let packs = self.world_depth.as_ref().and_then(|d| d.texture_packs());
+            let root = player.equipment_root();
+            match ground_items::GroundItems::new(&self.device, self.format, root, packs) {
+                Ok(items) => self.ground_items = Some(items),
+                Err(e) => {
+                    log::warn!("items on the ground are not drawn: {e}");
+                    self.ground_items_failed = true;
+                }
+            }
+        }
         let depth = self
             .world_depth
             .as_mut()
@@ -1992,6 +2014,26 @@ impl Gfx {
             )?;
         if let Some(gpu) = &self.gpu_profiler {
             gpu.mark(&mut enc, 1);
+        }
+        // FBORenderCell.renderItemsInWorld, and the items of the chunk textures
+        if let Some(items) = &mut self.ground_items {
+            items.draw(
+                &self.device,
+                &self.queue,
+                &mut enc,
+                target,
+                depth,
+                &ground_items::GroundView {
+                    size,
+                    camera: cam.center,
+                    zoom: cam.zoom,
+                    ambient: cam.ambient,
+                    center,
+                    scene,
+                    cutaway: &self.cutaway,
+                },
+                |at| model_in_view(at, scene, max_z, cam, size),
+            )?;
         }
         if z <= max_z {
             player.sync_equipment_visuals(
@@ -2126,6 +2168,31 @@ impl Gfx {
                 self.view_cone_opacity,
             );
         }
+        // FBORenderCell.renderFog, then IsoWorld.renderWeatherFX
+        if let (Some(weather), Some(world_depth)) = (
+            self.weather.as_mut(),
+            self.world_depth
+                .as_ref()
+                .and_then(world_depth::WorldDepth::depth_view),
+        ) {
+            let lights = self.cutaway.light_map();
+            weather.draw(
+                &self.device,
+                &self.queue,
+                &mut enc,
+                target,
+                world_depth,
+                &weather_renderer::WeatherView {
+                    size,
+                    center: cam.center,
+                    zoom: cam.zoom,
+                    player: [p.x, p.y, p.z],
+                    scene,
+                    lights: lights.as_deref(),
+                    desaturation: self.light.filter(|_| lit).map(|l| l.desaturation),
+                },
+            );
+        }
         // Debug/placeholder markers are UI-like overlays, not physical character models.
         if !markers.is_empty() {
             if self
@@ -2229,7 +2296,7 @@ fn screenshot(
         }
         let night_darkness = sb.get_int("NightDarkness").unwrap_or(3);
         let grid = clock.is_none_or(|c| lighting::power_grid_exists(c, &sb));
-        gfx.light = Some(lighting::climate_light(c, night_darkness, grid));
+        gfx.light = Some(lighting::climate_light(c, night_darkness, grid, None));
     }
     let extent = wgpu::Extent3d {
         width: size.0,
@@ -3115,6 +3182,16 @@ struct LiveSky {
     climate: Option<zomboid_engine::zombie::iso::weather::climate_live::LiveClimate>,
     /// `IsoWorld.isHydroPowerOn()` of the loaded world
     power_grid: bool,
+    /// the flash of the last strike (`ThunderStorm.lightningInfos[0]`) and the session's frame it is up to
+    lightning: zomboid_engine::zombie::iso::weather::thunder_storm::PlayerLightning,
+    lightning_serial: u64,
+    /// `SandboxOptions.maxFogIntensity`, `maxRainFxIntensity`
+    weather_limits: (i32, i32),
+    /// `SandboxOptions.generatorTileRange` and `generatorVerticalPowerRange`, `allowExteriorGenerator`
+    generators: (zomboid_engine::zombie::iso::iso_chunk::GeneratorRange, bool),
+    /// the textures could not be read: said once
+    weather_failed: bool,
+    root: std::path::PathBuf,
     rng: zomboid_engine::zombie::core::random::rand_abstract::RandAbstract<
         zomboid_engine::java::Random,
     >,
@@ -3132,7 +3209,32 @@ impl LiveSky {
             let _ = desktop_climate::tick_desktop_climate(cl, clk, &mut self.rng);
             gfx.day_light_strength = Some(cl.sight().daylight);
             // NightDarkness 3 is the sandbox default (PLACEHOLDER: the save's sandbox is not read here)
-            gfx.light = Some(lighting::climate_light(cl, 3, self.power_grid));
+            // ClimateManager.update: what the frames of the session did to the flash, and how fast its clock runs
+            let session = session_ui::world_time();
+            let multiplier = match &session {
+                Some((_, t)) if t.game_speed == 0 => None,
+                Some((_, t)) => Some(t.game_time.get_multiplier()),
+                None => Some(clk.effective_multiplier),
+            };
+            if let Some((serial, t)) = &session {
+                if self.lightning_serial != *serial && t.game_speed != 0 {
+                    self.lightning.update(&t.game_time);
+                    let (x, y) = gfx.weather.as_ref().map_or((0, 0), |w| w.player_square());
+                    for e in &t.climate.thunder_storm.local_thunder_events {
+                        self.lightning.thunder_event(e, (x, y));
+                    }
+                }
+                self.lightning_serial = *serial;
+            }
+            gfx.light = Some(lighting::climate_light(
+                cl,
+                3,
+                self.power_grid,
+                Some(&self.lightning),
+            ));
+            if let Some(l) = gfx.light.as_mut() {
+                (l.power.generators, l.power.exterior_generators) = self.generators;
+            }
             // the ported light replaces the global colour proxy below
             if gfx.lit {
                 cam.light_rgb = [1.0; 3];
@@ -3149,6 +3251,33 @@ impl LiveSky {
                     zomboid_engine::zombie::iso::weather::climate_manager::FLOAT_FOG_INTENSITY,
                 )
                 .get_final_value();
+            if gfx.weather.is_none() {
+                let packs = gfx.world_depth.as_ref().and_then(|d| d.texture_packs());
+                if let Some(packs) = packs.filter(|_| !self.weather_failed) {
+                    match weather_renderer::Weather::new(
+                        &gfx.device,
+                        &gfx.queue,
+                        gfx.format,
+                        &self.root,
+                        &packs,
+                        self.weather_limits,
+                    ) {
+                        Ok(w) => gfx.weather = Some(w),
+                        Err(e) => {
+                            log::error!("weather: {e}");
+                            self.weather_failed = true;
+                        }
+                    }
+                }
+            }
+            if let Some(weather) = gfx.weather.as_mut() {
+                // the ported fog replaces the grey over everything
+                cam.fog = 0.0;
+                if let Some(o) = view_options::get() {
+                    weather.options = o.weather;
+                }
+                weather.update(&cl.manager, multiplier, 1.0 / cam.zoom);
+            }
         }
     }
 }
@@ -3338,6 +3467,41 @@ impl App {
         }
     }
 
+    /// zombie.GameWindow.save(true) while the game goes on: the player, the zombies and the chunks. The session's files
+    /// are its own to write next, unless `PLAYER_NOT_SAVED`.
+    fn save_in_game(&mut self) {
+        if let Err(e) = self.persist_new_game() {
+            log::error!("new-game save rejected: {e}");
+            PLAYER_NOT_SAVED.set(true);
+            return;
+        }
+        self.persist_continued_game();
+        if let Some(Err(e)) = self
+            .real_player
+            .as_mut()
+            .map(DesktopPlayer::save_population)
+        {
+            log::error!("the zombies were not saved: {e}");
+        }
+        self.save_chunks();
+    }
+
+    fn save_chunks(&mut self) {
+        // the worker owns the chunks when there is one
+        let saved = match &mut self.async_stream {
+            Some(worker) => worker.save_changed_chunks(),
+            None => self
+                .scene
+                .save_changed_chunks(true)
+                .map_err(|e| format!("{e:#}")),
+        };
+        match saved {
+            Ok(0) => {}
+            Ok(n) => log::info!("saved {n} changed chunks"),
+            Err(e) => log::error!("saving the changed chunks: {e}"),
+        }
+    }
+
     /// The first part of `resumed` after the world renderer: its scene options and the character and UI renderers.
     fn live_parts(
         &mut self,
@@ -3403,6 +3567,8 @@ impl App {
             zomboid_engine::java::Random::new(12345),
         );
         // IsoWorld.isHydroPowerOn: decided once, when the world loads
+        let weather_limits;
+        let generators;
         let power_grid = {
             let mut sb = zomboid_engine::zombie::sandbox_options::SandboxOptions::new();
             if let Some(bytes) = self
@@ -3412,6 +3578,22 @@ impl App {
             {
                 let _ = sb.load(&bytes);
             }
+            generators = (
+                zomboid_engine::zombie::iso::iso_chunk::GeneratorRange {
+                    radius: sb.get_int("GeneratorTileRange").unwrap_or(20),
+                    vertical: sb.get_int("GeneratorVerticalPowerRange").unwrap_or(3),
+                },
+                !matches!(
+                    sb.get("AllowExteriorGenerator"),
+                    Some(zomboid_engine::zombie::sandbox_options::Value::Boolean(
+                        false
+                    ))
+                ),
+            );
+            weather_limits = (
+                sb.get_int("MaxFogIntensity").unwrap_or(1),
+                sb.get_int("MaxRainFxIntensity").unwrap_or(1),
+            );
             self.world
                 .clock
                 .as_ref()
@@ -3443,6 +3625,12 @@ impl App {
         LiveSky {
             climate,
             power_grid,
+            lightning: Default::default(),
+            lightning_serial: 0,
+            weather_limits,
+            generators,
+            weather_failed: false,
+            root: self.root.clone(),
             rng,
         }
     }
@@ -3642,18 +3830,10 @@ impl App {
 impl ApplicationHandler for App {
     /// IngameState.exit saves the world's chunks: with `--persist-worldgen`, the ones the player changed.
     fn exiting(&mut self, _el: &ActiveEventLoop) {
-        // the worker owns the chunks when there is one
-        let saved = match &mut self.async_stream {
-            Some(worker) => worker.save_changed_chunks(),
-            None => self
-                .scene
-                .save_changed_chunks(true)
-                .map_err(|e| format!("{e:#}")),
-        };
-        match saved {
-            Ok(0) => {}
-            Ok(n) => log::info!("saved {n} changed chunks"),
-            Err(e) => log::error!("saving the changed chunks: {e}"),
+        if SAVE_IN_GAME.take() {
+            self.save_in_game();
+        } else {
+            self.save_chunks();
         }
     }
 
@@ -5504,6 +5684,9 @@ impl ApplicationHandler for App {
                         c[0] + camera.right_click_x,
                         c[1] - elevation * LEVEL_PX as f32 - CAM_OVER_FEET + camera.right_click_y,
                     ];
+                    if let Some(w) = l.gfx.weather.as_mut() {
+                        w.right_click = [camera.right_click_x, camera.right_click_y];
+                    }
                     view_options::set_view(self.zoom.clone(), camera.clone());
                 }
                 let mut markers: Vec<Instance> = self
@@ -5587,6 +5770,10 @@ impl ApplicationHandler for App {
                             profile.zombie_pending = z.pending_visuals();
                         }
                         let ui_start = std::time::Instant::now();
+                        // IsoWorld.setHydroPowerOn: the grid goes off while the game runs
+                        if let Some(on) = self.real_player.as_ref().and_then(|p| p.power_grid()) {
+                            l.sky.power_grid = on;
+                        }
                         l.sky
                             .light(&mut l.gfx, &mut self.cam, self.world.clock.as_ref());
                         if let Some(hud) = &mut l.live_hud {
@@ -5694,7 +5881,10 @@ impl ApplicationHandler for App {
                                 self.zoom.do_zoom_scroll(del);
                                 continue;
                             }
-                            if matches!(r, WorldRequest::Light { .. }) {
+                            if matches!(
+                                r,
+                                WorldRequest::Light { .. } | WorldRequest::GeneratorPower { .. }
+                            ) {
                                 l.gfx.cutaway.lights_changed();
                             }
                             let result = match &mut self.real_player {

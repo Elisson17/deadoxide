@@ -113,7 +113,7 @@ fn enum_name(o: &Object, class: &str) -> Result<Option<&'static str>, Fail> {
 }
 
 /// Translator.getText
-fn text(s: &Js, key: &str, args: &[&str]) -> Result<String, Fail> {
+pub(super) fn text(s: &Js, key: &str, args: &[&str]) -> Result<String, Fail> {
     let client = s.state.client.borrow().clone().ok_or_else(npe)?;
     let of = args.iter().map(|a| FormatArg::Str(a.to_string()));
     let of: Vec<FormatArg> = of.collect();
@@ -122,7 +122,7 @@ fn text(s: &Js, key: &str, args: &[&str]) -> Result<String, Fail> {
 }
 
 /// ScriptManager.instance
-fn scripts(s: &Js) -> Result<Arc<ScriptManager>, Fail> {
+pub(super) fn scripts(s: &Js) -> Result<Arc<ScriptManager>, Fail> {
     let client = s.state.client.borrow().clone().ok_or_else(npe)?;
     let shared = client.shared.get().ok_or_else(npe)?;
     Ok(shared.scripts.clone())

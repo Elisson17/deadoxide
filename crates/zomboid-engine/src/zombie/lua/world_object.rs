@@ -99,7 +99,7 @@ fn call(
 }
 
 /// zombie.core.Translator.getMoveableDisplayName
-fn moveable_display_name(s: &Rc<JavaStatics>, name: &str) -> Result<String, Fail> {
+pub(super) fn moveable_display_name(s: &Rc<JavaStatics>, name: &str) -> Result<String, Fail> {
     let client = s.state.client.borrow().clone().ok_or_else(npe)?;
     let t = client.translator.borrow();
     Ok(t.get_moveable_display_name(name))
@@ -1038,6 +1038,16 @@ pub(super) fn object_method(class: &str, name: &str) -> Option<Imp> {
             *list.0.borrow_mut() = all;
             ret(cf, result)
         },
+        // IsoObject.hasSpriteGrid: `getSpriteGrid() != null`
+        (_, "hasSpriteGrid") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let b = on(s, map_object(&receiver(cf)?)?, |_, o, _, t| {
+                Ok(o.sprite
+                    .and_then(|r| t.sprites.sprite(r).sprite_grid)
+                    .is_some())
+            })?;
+            ret_bool(cf, b)
+        },
         // IsoObject.getItemContainer: `container`
         (_, "getItemContainer") => |s, _, cf, n| {
             want_args(n, true, 0)?;
@@ -1512,7 +1522,7 @@ pub(super) fn object_method(class: &str, name: &str) -> Option<Imp> {
 }
 
 /// zombie.iso.IsoGridSquare.hasGridPower: `!isNoPower() && doesPowerGridExist()`
-fn grid_power(s: &JavaStatics, at: At) -> Result<bool, Fail> {
+pub(super) fn grid_power(s: &JavaStatics, at: At) -> Result<bool, Fail> {
     let grid = s.state.world_grid.borrow().clone().ok_or_else(npe)?;
     if !grid.borrow().power_grid_exists {
         return Ok(false);
@@ -1524,7 +1534,7 @@ fn grid_power(s: &JavaStatics, at: At) -> Result<bool, Fail> {
 }
 
 /// zombie.iso.IsoObject.getSpriteGridObjects(result, true)
-fn sprite_grid_objects(s: &JavaStatics, m: &MapObjectObject) -> Result<Vec<(At, usize)>, Fail> {
+pub(super) fn sprite_grid_objects(s: &JavaStatics, m: &MapObjectObject) -> Result<Vec<(At, usize)>, Fail> {
     on(s, m, |_, o, g, t| {
         let grid_of = |o: &IsoObject| o.sprite.and_then(|r| t.sprites.sprite(r).sprite_grid);
         let (Some(r), Some(own)) = (o.sprite, grid_of(o)) else {
@@ -1891,9 +1901,25 @@ pub(super) fn square_method(name: &str) -> Option<Imp> {
             let is = |o: &IsoObject| matches!(o.kind, ObjectKind::IsoDoor(_));
             q.objects.iter().any(is)
         }),
-        // IsoGridSquare.haveElectricity: a generator's. NOT PORTED: generators
         // IsoGridSquare.haveFire: an IsoFire. NOT PORTED: fires in the session's squares
-        "haveElectricity" | "haveFire" => square_is!(|_, _| false),
+        "haveFire" => square_is!(|_, _| false),
+        "haveElectricity" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let b = super::object_power::have_electricity(s, square_xyz(cf)?)?;
+            ret_bool(cf, b)
+        },
+        // IsoGridSquare.getGenerator: the first among its special objects
+        "getGenerator" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let at = square_xyz(cf)?;
+            let found = with_tables(s, |g, _| {
+                let q = g.get_grid_square(at.0, at.1, at.2).ok_or_else(npe)?;
+                let is = |o: &IsoObject| matches!(o.kind, ObjectKind::IsoGenerator);
+                Ok(q.objects.iter().position(is))
+            })?;
+            let v = super::exposed_doors::object_at(s, at, found)?;
+            ret(cf, v)
+        },
         "hasGridPower" => |s, _, cf, n| {
             // NOT PORTED: hasGridPower(offset)
             want_args(n, true, 0)?;

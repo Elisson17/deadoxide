@@ -8,6 +8,7 @@ use super::body_damage::fitness::Fitness;
 use super::body_damage::nutrition::Nutrition;
 use super::iso_game_character::IsoGameCharacter;
 use super::iso_game_character::Xp;
+use super::live_body::SleepingPills;
 use super::player_cheats::PlayerCheats;
 use super::player_craft_history::PlayerCraftHistory;
 use super::stats::Stats;
@@ -44,6 +45,8 @@ pub struct IsoPlayer {
     pub worn_items: Vec<(ResourceLocation, usize)>,
     pub survivor_kills: i32,
     pub nutrition: Nutrition,
+    /// `sleepingPillsTaken` and `lastPillsTaken`, which no save holds
+    pub sleeping_pills: SleepingPills,
     pub all_chat_muted: bool,
     pub tag_prefix: String,
     pub tag_color: [f32; 3],
@@ -128,6 +131,7 @@ impl IsoPlayer {
             worn_items: Vec::new(),
             survivor_kills: 0,
             nutrition: Nutrition::new(),
+            sleeping_pills: SleepingPills::default(),
             all_chat_muted: false,
             tag_prefix: String::new(),
             tag_color: [1.0; 3],
@@ -358,6 +362,7 @@ impl IsoPlayer {
             worn_items,
             survivor_kills,
             nutrition,
+            sleeping_pills: SleepingPills::default(),
             all_chat_muted,
             tag_prefix,
             tag_color,

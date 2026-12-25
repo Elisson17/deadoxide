@@ -160,6 +160,9 @@ impl IngameHost for MenuSession {
                 // updateInternal: ClimateManager before updateWorld's characters; both draw from Rand
                 self.climate_update()?;
                 self.update_character_actions()?;
+                self.update_appliances();
+                // calculateStats ran in the simulated player's update
+                self.process_waking_up();
                 self.update_overhead_text();
                 self.ingame_sound(name, &args);
                 return Ok(());
@@ -420,6 +423,10 @@ impl IngameHost for MenuSession {
             "GameTime.getMultiplier" => self.game_multiplier(),
             "GameTime.getTimeOfDay" => self.game_time().time_of_day,
             "GameTime.getLastTimeOfDay" => self.game_time().last_time_of_day,
+            "ui.UIManager.getFadeAlpha" => {
+                let ui = super::exposed_ui::ui_manager(&self.lm.statics).borrow();
+                ui.fades.fade_alpha
+            }
             _ => {
                 self.not_ported(&format!("float {member}"));
                 0.0

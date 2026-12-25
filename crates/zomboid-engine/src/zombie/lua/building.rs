@@ -260,7 +260,7 @@ fn new_object(
 }
 
 /// zombie.iso.IsoGridSquare.AddSpecialObject / AddTileObject
-fn add_object(
+pub(super) fn add_object(
     s: &Rc<JavaStatics>,
     q: &GridSquareObject,
     u: &Rc<dyn Userdata>,

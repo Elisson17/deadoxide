@@ -275,6 +275,13 @@ fn body_damage_method(name: &str) -> Option<Imp> {
             }
             ret(cf, part_object(&p, BODY_PART, i))
         },
+        "JustTookPill" => |s, thread, cf, n| {
+            want_args(n, true, 1)?;
+            let p = owner(cf, BODY_DAMAGE)?;
+            let pill = super::exposed_inventory_item::item_arg(cf, 1)?;
+            super::drink::just_took_pill(s, thread, &p, &pill)?;
+            Ok(0)
+        },
         // BodyDamage.getBodyParts: the `bodyParts` ArrayList. PLACEHOLDER in identity: a new list of the same
         // BodyPart objects on each call (the original returns its one field)
         "getBodyParts" => |_, _, cf, n| {

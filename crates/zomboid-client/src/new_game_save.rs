@@ -170,9 +170,13 @@ fn copy_live_state(player: &mut IsoPlayer, live: &DesktopPlayer) {
     player.character.traits = live.controller.player.traits.clone();
     player.character.xp = live.controller.player.xp.clone();
     player.nutrition = live.controller.player.nutrition;
+    live.controller.player.effects.give(&mut player.character);
     player.fitness = live.controller.player.fitness.clone();
     if let Some((_, t)) = crate::session_ui::world_time() {
         player.hours_survived = t.hours_survived;
+        player.character.asleep = t.asleep;
+        player.character.force_wake_up_time = t.force_wake_up_time;
+        player.character.last_hour_sleeped = t.last_hour_sleeped;
     }
 }
 

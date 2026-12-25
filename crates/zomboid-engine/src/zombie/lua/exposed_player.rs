@@ -42,6 +42,8 @@ pub struct IsoPlayerObject {
     pub(super) walk: super::exposed_doors::WalkFields,
     /// the fields of the timed actions
     pub(super) actions: super::timed_action::ActionFields,
+    /// the fields of sleeping and resting
+    pub(super) sleep: super::sleep::SleepFields,
     /// IsoGameCharacter.inventory as a Lua value (one object, as the field is one ItemContainer)
     pub inventory: Rc<PlayerInventoryObject>,
     /// IsoGameCharacter.stats as a Lua value (one object, as the field is one Stats)
@@ -63,6 +65,8 @@ pub struct IsoPlayerObject {
     /// IsoGameCharacter.maxWeight: the field's 8 until the simulated player's BodyDamage.Update sets it
     /// (`session_player`)
     pub max_weight: std::cell::Cell<i32>,
+    /// `LocalPlayer.tissues_used` as of the last frame
+    pub tissues_used: std::cell::Cell<u32>,
     /// IsoGameCharacter.wornItems as a Lua value (one object), made by the first getWornItems
     pub worn: RefCell<Option<Rc<super::exposed_inventory_item::WornItemsObject>>>,
     /// The objects the character's fields hold (CharacterTraits, BodyDamage, XP, ...) as Lua values, one per field
@@ -249,7 +253,7 @@ impl MapObjectObject {
         self.me.clone()
     }
     /// Runs `f` on the loaded object.
-    fn with<R>(
+    pub(super) fn with<R>(
         &self,
         s: &JavaStatics,
         f: impl FnOnce(&IsoObject, &ChunkTables) -> Result<R, Fail>,
@@ -493,6 +497,7 @@ impl IsoPlayerObject {
             away: Default::default(),
             walk: Default::default(),
             actions: Default::default(),
+            sleep: Default::default(),
             inventory: Rc::new(PlayerInventoryObject {
                 owner: me.clone(),
                 lists: RefCell::new(std::collections::HashMap::new()),
@@ -504,6 +509,7 @@ impl IsoPlayerObject {
             motion: std::cell::Cell::new((false, false, false)),
             inv_page_dirty: std::cell::Cell::new(false),
             max_weight: std::cell::Cell::new(8),
+            tissues_used: Default::default(),
             worn: RefCell::new(None),
             parts: RefCell::new(std::collections::HashMap::new()),
             mod_data: RefCell::new(None),

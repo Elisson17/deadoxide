@@ -1,6 +1,6 @@
 //! Whether an object of the map has electricity, as Lua asks it (zombie.inventory.ItemContainer.isPowered,
 //! zombie.iso.IsoObject.checkObjectPowered). The answer is worked out at each call; the original keeps one per tick.
-//! NOT PORTED: generators (`haveElectricity` is false), the NoPower zones (the vanilla maps have none), street lights
+//! NOT PORTED: the NoPower zones (the vanilla maps have none), street lights
 //! and fuel pumps.
 use super::exposed_doors::{on, room_index, with_room};
 use super::exposed_methods::npe;
@@ -9,6 +9,7 @@ use super::exposer::{Fail, JavaStatics};
 use super::item_place::not_ported;
 use crate::zombie::iso::iso_grid_square::GetSquare;
 use crate::zombie::iso::iso_object::IsoObject;
+use crate::zombie::iso::sprite_details::iso_flag_type::IsoFlagType;
 
 type At = (i32, i32, i32);
 
@@ -19,12 +20,16 @@ pub(super) fn check_object_powered(s: &JavaStatics, m: &MapObjectObject) -> Resu
     })? {
         return Ok(false);
     }
-    is_object_powered(s, m)
+    is_object_powered(s, m, true)
 }
 
 /// zombie.inventory.ItemContainer.isObjectPowered: the object's square, or any square with another object of its
 /// sprite grid
-fn is_object_powered(s: &JavaStatics, m: &MapObjectObject) -> Result<bool, Fail> {
+pub(super) fn is_object_powered(
+    s: &JavaStatics,
+    m: &MapObjectObject,
+    include_generators: bool,
+) -> Result<bool, Fail> {
     let squares = on(s, m, |_, o, g, t| {
         let sprite = |o: &IsoObject| o.sprite.map(|r| (r, t.sprites.sprite(r)));
         let special = |o: &IsoObject| {
@@ -70,11 +75,28 @@ fn is_object_powered(s: &JavaStatics, m: &MapObjectObject) -> Result<bool, Fail>
         Ok(found)
     })?;
     for at in squares {
-        if is_square_powered(s, at)? {
+        if is_square_powered(s, at)? || (include_generators && have_electricity(s, at)?) {
             return Ok(true);
         }
     }
     Ok(false)
+}
+
+/// zombie.iso.IsoGridSquare.haveElectricity: a generator's
+pub(super) fn have_electricity(s: &JavaStatics, at: At) -> Result<bool, Fail> {
+    let grid = s.state.world_grid.borrow().clone().ok_or_else(npe)?;
+    let range = super::generator::range(s)?;
+    let powered = grid
+        .borrow_mut()
+        .chunk_mut(at.0, at.1)
+        .is_some_and(|c| c.is_generator_powering_square(at, range));
+    if !powered || super::generator::allow_exterior(s)? {
+        return Ok(powered);
+    }
+    with_tables(s, |g, _| {
+        let q = g.get_grid_square(at.0, at.1, at.2);
+        Ok(!q.is_some_and(|q| q.has(IsoFlagType::exterior)))
+    })
 }
 
 /// zombie.inventory.ItemContainer.isSquarePowered: grid power, in a room or next to one

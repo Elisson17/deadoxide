@@ -19,14 +19,14 @@ use zomboid_engine::{
     org::uncommons::maths::random::cellular_automaton_rng::CellularAutomatonRng,
     zombie::{
         characters::{
+            live_body::MedicineEffects,
             player_collision::CharacterContact,
             player_combat::{
                 self, ShoveDamageInput, ShoveForceInput, ShoveOwner, ShoveTarget, ShoveWeapon,
             },
             player_context::{intact_window_context, ContextAction, ContextKey},
             player_controller::{
-                PlayerAir, PlayerController, PlayerFrameTime, PlayerLocomotionAssets,
-                ShoveInitiationFacts,
+                PlayerController, PlayerFrameTime, PlayerLocomotionAssets, ShoveInitiationFacts,
             },
             player_rope::RopeExit,
             player_runtime::{
@@ -66,6 +66,8 @@ use zomboid_engine::{
 };
 #[path = "ambience.rs"]
 pub(crate) mod ambience;
+#[path = "desktop_body.rs"]
+mod body;
 #[path = "desktop_metal_context.rs"]
 mod metal_context;
 #[path = "player_sound.rs"]
@@ -164,6 +166,7 @@ pub struct DesktopPlayer {
     pub collision: PlayerCollision,
     rng: RandAbstract<Random>,
     combat: DesktopCombat,
+    body: body::DesktopBody,
     firearm: DesktopFirearm,
     shove_weapon: ShoveWeapon,
     shove_damage_bounds: (f32, f32),
@@ -459,6 +462,8 @@ impl DesktopPlayer {
             player.xp = saved.character.xp.clone();
             player.fitness = saved.fitness.clone();
             player.nutrition = saved.nutrition;
+            player.effects = MedicineEffects::of(&saved.character);
+            player.asleep = saved.character.asleep;
         } else if let Some(character) = character {
             // IsoWorld.init: the new player's `setDir(IsoDirections.SE)`
             player.base.set_forward_iso_direction(IsoDirections::SE)?;
@@ -626,6 +631,7 @@ impl DesktopPlayer {
             collision,
             rng,
             combat: DesktopCombat::default(),
+            body: Default::default(),
             firearm: DesktopFirearm::default(),
             shove_weapon: ShoveWeapon::from_bare_hands_item(scripts.item(index))?,
             shove_damage_bounds: ShoveWeapon::bare_hands_damage_bounds(scripts.item(index))?,
@@ -679,6 +685,11 @@ impl DesktopPlayer {
             rgba,
             (*w, *h),
         )
+    }
+
+    /// The game's folder, for the files of the models.
+    pub fn equipment_root(&self) -> &Path {
+        &self.equipment_root
     }
 
     /// Original ordinary static held-weapon branch and clean maskless worn models.
@@ -1915,7 +1926,11 @@ impl DesktopPlayer {
             ..Default::default()
         };
         self.previous_run = run;
-        self.prepare_live_wounds(time);
+        if !self.controller.player.is_dead() {
+            self.sneeze();
+            let facts = self.body_facts(scene, clock, time, zombies);
+            self.controller.set_body_facts(facts);
+        }
         let inventory_ui = &self.inventory_ui;
         let sandbox = self.assets.inventory_sandbox();
         let multiplier = self.assets.equipped_encumbrance_multiplier();
@@ -1986,7 +2001,6 @@ impl DesktopPlayer {
         )?;
         self.combat.sim_profile.player_controller_ms += elapsed(controller_start);
         let collision_start = timer();
-        self.finish_live_wounds();
         self.apply_native_separation(scene, zombies);
         if !bumps.is_empty() {
             self.last_bump_tick = Some(self.collision_tick);
@@ -2036,19 +2050,6 @@ impl DesktopPlayer {
             .and_then(|sq| scene.player_terrain(sq))
             .ok_or("player's resolved square has no terrain")?
             .in_room;
-        let z = self.collision.position().z.floor() as i32;
-        let air = self.combat.climate.as_ref().map(|c| {
-            let at = |wind| {
-                let m = &c.manager;
-                m.get_air_temperature_for_square(in_room, z, self.combat.power_grid, None, wind)
-            };
-            PlayerAir {
-                temperature: at(false),
-                with_wind: at(true),
-                humidity: c.manager.get_humidity(),
-            }
-        });
-        self.controller.set_air(air);
         self.controller.finish_tick(time, in_room, &mut self.rng)?;
         self.combat.sim_profile.player_controller_ms += elapsed(finishing_start);
         let attacks_start = timer();

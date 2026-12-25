@@ -134,6 +134,15 @@ pub fn get_dist_to_core(index: usize) -> f32 {
     BODY_PART_SIM[index.min(MAX)].2
 }
 
+/// zombie.characters.BodyDamage.BodyPartType.GetUmbrellaMod
+pub fn get_umbrella_mod(index: usize) -> f32 {
+    const MODS: [f32; 18] = [
+        0.35, 0.35, 0.3, 0.3, 0.25, 0.25, 0.2, 0.25, 0.05, 0.1, 0.3, 0.55, 0.55, 0.75, 0.75, 1.0,
+        1.0, 1.0,
+    ];
+    MODS[index.min(MAX)]
+}
+
 /// `BodyPartType.ToIndex` of the named part (`Neck`, `Torso_Upper`, ...).
 pub const NECK: usize = 9;
 pub const TORSO_UPPER: usize = 6;

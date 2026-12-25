@@ -1,6 +1,6 @@
 //! zombie.entity.components.fluids over the items of the session: the FluidContainer component (the bytes of the item's
 //! component 2, read and written back by each call), Fluid, FluidFilter, SealedFluidProperties and PoisonEffect.
-//! NOT PORTED: FluidConsume, FluidSample, Transfer, the DoTooltip of its own, a colour mixed by `mixColor`, and the
+//! NOT PORTED: FluidConsume as an object (DrinkFluid reads one), FluidSample, Transfer, the DoTooltip of its own, a colour mixed by `mixColor`, and the
 //! container of a world object. `getColor` and `getProperties` return a new object on each call.
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -275,20 +275,20 @@ impl FluidFilter {
 /// zombie.entity.components.fluids.SealedFluidProperties
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FluidProperties {
-    fatigue_change: f32,
-    hunger_change: f32,
-    stress_change: f32,
-    thirst_change: f32,
-    unhappy_change: f32,
-    calories: f32,
-    carbohydrates: f32,
-    lipids: f32,
-    proteins: f32,
-    alcohol: f32,
+    pub(super) fatigue_change: f32,
+    pub(super) hunger_change: f32,
+    pub(super) stress_change: f32,
+    pub(super) thirst_change: f32,
+    pub(super) unhappy_change: f32,
+    pub(super) calories: f32,
+    pub(super) carbohydrates: f32,
+    pub(super) lipids: f32,
+    pub(super) proteins: f32,
+    pub(super) alcohol: f32,
     pub(super) poison: f32,
-    flu_reduction: f32,
-    pain_reduction: f32,
-    endurance_change: f32,
+    pub(super) flu_reduction: f32,
+    pub(super) pain_reduction: f32,
+    pub(super) endurance_change: f32,
     food_sickness_change: i32,
 }
 
@@ -358,14 +358,19 @@ pub struct LoadedFluid {
 
 /// zombie.entity.components.fluids.FluidContainer.load of the item's saved component; None without one (or unreadable).
 pub fn fluid_of(item: &InventoryItem) -> Option<LoadedFluid> {
+    fluid_of_components(item.components.as_ref()?)
+}
+
+/// The same of any entity's saved components.
+pub fn fluid_of_components(components: &[(i16, Vec<u8>)]) -> Option<LoadedFluid> {
     let of = |(id, _): &&(i16, Vec<u8>)| *id == COMPONENT_ID;
-    let (_, bytes) = item.components.as_ref()?.iter().find(of)?;
+    let (_, bytes) = components.iter().find(of)?;
     LoadedFluid::load(&mut ByteBuffer::wrap(bytes)).ok()
 }
 
 impl LoadedFluid {
     /// FluidContainer.getFilledRatio of the saved amounts
-    pub(super) fn filled_ratio(&self) -> f32 {
+    pub fn filled_ratio(&self) -> f32 {
         let amount: f32 = self.fluids.iter().map(|f| f.1).sum();
         if amount == 0.0 || self.capacity == 0.0 {
             0.0
@@ -587,7 +592,7 @@ impl Live {
         self.c.fluids.iter().rev().fold(0.0f32, |sum, f| sum + f.1)
     }
 
-    fn properties(&self) -> FluidProperties {
+    pub(super) fn properties(&self) -> FluidProperties {
         let sum = self.sum();
         let mut p = FluidProperties::default();
         if sum > 0.0 {
@@ -626,7 +631,7 @@ impl Live {
         self.c.fluids.iter().position(|(n, _)| n == fluid)
     }
 
-    fn contains(&self, fluid: &str) -> bool {
+    pub(super) fn contains(&self, fluid: &str) -> bool {
         self.index(fluid).is_some()
     }
 
@@ -711,18 +716,23 @@ impl Live {
         self.recalculate();
     }
 
-    /// FluidContainer.removeFluid(float, false)
-    fn remove(&mut self, remove: f32) {
+    /// FluidContainer.removeFluid(float, true): what the FluidConsume holds (without its poison effect)
+    pub(super) fn remove(&mut self, remove: f32) -> FluidProperties {
+        let mut consume = FluidProperties::default();
         let remove = java::math_max_f32(0.0, remove);
         if remove <= 0.0 || self.is_empty() {
-            return;
+            return consume;
         }
         let remove = java::math_min_f32(remove, self.amount);
         for i in (0..self.c.fluids.len()).rev() {
             let less = remove * self.percentage[i];
+            if let Some(of) = &self.defs[i].properties {
+                consume.add_from_multiplied(of, less);
+            }
             self.set_amount(i, self.c.fluids[i].1 - less);
         }
         self.recalculate();
+        consume
     }
 
     /// FluidContainer.Empty
@@ -952,7 +962,7 @@ fn saved_fluid(s: &Rc<JavaStatics>, of: &Rc<dyn Userdata>) -> Result<Option<Load
     bytes.map(load).transpose().map_err(|e| not_ported(&e))
 }
 
-fn store(s: &Rc<JavaStatics>, live: &Live, item: &Rc<dyn Userdata>) -> Result<(), Fail> {
+pub(super) fn store(s: &Rc<JavaStatics>, live: &Live, item: &Rc<dyn Userdata>) -> Result<(), Fail> {
     let bytes = live.c.save().map_err(|e| not_ported(&e))?;
     if let Some(o) = item.as_any().downcast_ref::<MapObjectObject>() {
         return o.set_fluid_bytes(s, bytes);
@@ -1001,6 +1011,12 @@ pub(super) fn can_transfer(
         equal += usize::from(b.contains(name));
     }
     Ok(a.c.fluids.len() + b.c.fluids.len() - equal <= MAX_FLUIDS)
+}
+
+/// The item (or object of the world) a FluidContainer belongs to; None for anything else
+pub(super) fn item_of_container(u: &Rc<dyn Userdata>) -> Option<Rc<dyn Userdata>> {
+    let c = u.as_any().downcast_ref::<FluidContainerObject>()?;
+    Some(c.item.clone())
 }
 
 /// The FluidContainer of an item; None without one

@@ -348,10 +348,14 @@ pub fn take_meta_sounds() -> (Vec<MetaSoundRequest>, Vec<ThunderEvent>) {
 
 /// How fast the scene goes: GameTime.getTrueMultiplier, 0 while the game is paused. PLACEHOLDER: the scene makes that
 /// many more steps of 1/30 s (at most a quarter of a second's worth a frame), where the original makes one longer step.
+/// While the player sleeps the scene goes at its normal pace and only the clock and the body, which follows it, run on:
+/// NOT PORTED are the zombies' and the sounds' share of the original's multiplier of 200.
 pub fn time_scale() -> Option<f32> {
     let (_, t) = world_time()?;
     Some(if t.game_speed == 0 {
         0.0
+    } else if t.asleep {
+        1.0
     } else {
         t.game_time.get_true_multiplier()
     })
