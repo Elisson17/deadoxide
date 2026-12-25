@@ -58,6 +58,7 @@ mod iso_trap;
 mod foraging;
 mod game_save;
 pub mod live_zones;
+pub mod trap_hits;
 mod traps;
 #[rustfmt::skip] // generated, one entry per line
 pub mod exposed_table;

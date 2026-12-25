@@ -19,6 +19,7 @@ use zomboid_engine::zombie::iso::lighting_lights::{LightItem, MovingLights};
 use zomboid_engine::zombie::iso::objects::iso_dead_body::IsoDeadBody;
 use zomboid_engine::zombie::iso::vector2::Vector2;
 use zomboid_engine::zombie::lua::client_boot::MenuSession;
+use zomboid_engine::zombie::lua::trap_hits::Blast;
 use zomboid_engine::zombie::lua::vehicles::car_controller::DrivingKeys;
 use zomboid_engine::zombie::lua::vehicles::draw::VehicleDraw;
 use zomboid_engine::zombie::lua::vehicles::fences_bent::FenceFall;
@@ -91,6 +92,8 @@ pub struct VehicleNews {
     pub player_facing: Option<[f32; 2]>,
     /// The zombies the vehicles touched
     pub hits: Vec<(usize, VehicleHit)>,
+    /// The squares the blasts of the devices reached
+    pub blasts: Vec<Blast>,
     /// The physics world of the ragdolls, and the ragdolls that lie near a vehicle
     pub ragdolls: Option<Rc<RagdollPhysics>>,
     pub ragdoll_contacts: Vec<(usize, RagdollContact)>,
@@ -255,6 +258,7 @@ impl DesktopVehicles {
             player_at: world.player_moved.take(),
             player_facing: world.player_facing.take(),
             hits: world.pedestrian_hits.take(),
+            blasts: statics.state.traps.blasts.take(),
             ragdolls: self.host.as_ref().and_then(VehicleHost::ragdolls),
             ragdoll_contacts: world.ragdoll_contacts.take(),
             falls: world.fence_falls.take(),
@@ -442,6 +446,7 @@ impl WorldScene for crate::App {
         p.vehicle_hits(&did.hits);
         p.set_ragdolls(did.ragdolls, &did.ragdoll_contacts);
         p.fence_falls(&did.falls);
+        p.blasts(&self.scene, &mut self.world.zombies, &did.blasts);
         p.death_items(did.death_items);
         did.music
             .into_iter()

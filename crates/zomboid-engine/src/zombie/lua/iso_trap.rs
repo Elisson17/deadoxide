@@ -1,12 +1,11 @@
 //! zombie.iso.objects.IsoTrap in the menu session: the devices put on the ground (noise makers, smoke bombs, pipe bombs)
 //! with their timer, their sensor, their remote control and their noise.
 //!
-//! NOT PORTED: the hits of an explosion on the characters around it, and the zombies that lose their target in the smoke.
-//! The sensor knows only the player: zombies and animals are not the session's.
+//! Whom a blast hits: `trap_hits`. NOT PORTED: animals, for the sensor and for the blast.
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use super::appliances::{told, world_age_hours};
+use super::appliances::world_age_hours;
 use super::exposed_doors::{change_at, map_object, on, receiver, request, WorldRequest};
 use super::exposed_methods::{
     bool_arg, float_arg, int_arg, npe, ret, ret_bool, ret_float, ret_int, ret_str, want_args,
@@ -16,9 +15,11 @@ use super::exposed_player::{
 };
 use super::exposer::{Fail, Imp, JavaStatics};
 use super::item_place::{loose_item, read_item};
+use super::trap_hits::{explosion, Blast, BlastKind, BlastWeapon};
 use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
 use crate::se::krka::kahlua::vm::object::{Object, Userdata};
 use crate::zombie::audio::audio_system::EmitterOwner;
+use crate::zombie::characters::iso_zombie_hit::HitWeapon;
 use crate::zombie::core::math::pz_math::fastfloor;
 use crate::zombie::inventory::inventory_item::{InventoryItem, ItemKind};
 use crate::zombie::inventory::item_picker_roll::{
@@ -44,6 +45,8 @@ struct Trap {
     /// `beep`: GameTimer.start
     beep: Cell<f64>,
     last_world_sound_time: Cell<f32>,
+    /// weapon.getAttackTargetSquare: the square of a new trap, none for one read from the save
+    target_square: Cell<Option<At>>,
     /// it is in IsoCell.processIsoObject
     running: Cell<bool>,
     emitter: EmitterOwner,
@@ -53,6 +56,8 @@ struct Trap {
 #[derive(Default)]
 pub struct Traps {
     all: RefCell<Vec<Rc<Trap>>>,
+    /// What the blasts do to the scene's zombies, for the scene to take
+    pub blasts: RefCell<Vec<Blast>>,
     current_millis: Cell<i64>,
     prev_millis: Cell<i64>,
     milli_fraction: Cell<f32>,
@@ -114,6 +119,7 @@ fn trap_of(s: &Js, o: &MapObjectObject) -> Result<Rc<Trap>, Fail> {
         weapon: RefCell::default(),
         beep: Cell::new(world_age_hours(s)),
         last_world_sound_time: Cell::new(0.0),
+        target_square: Cell::new(None),
         running: Cell::new(false),
         emitter: Default::default(),
     });
@@ -388,7 +394,8 @@ fn trigger_explosion(s: &Js, t: &mut KahluaThread, trap: &Rc<Trap>) -> Result<()
         noise(s, t, at, 50)?;
     }
     if v.explosion_range > 0 {
-        circle_explosion(s, t, at, &v, v.explosion_range, Mode::Explosion)?;
+        let weapon = blast_weapon(s, trap)?;
+        circle_explosion(s, t, at, &v, v.explosion_range, Mode::Explosion(&weapon))?;
     }
     if v.fire_range > 0 {
         circle_explosion(s, t, at, &v, v.fire_range, Mode::Fire)?;
@@ -416,9 +423,9 @@ fn trigger_explosion(s: &Js, t: &mut KahluaThread, trap: &Rc<Trap>) -> Result<()
 }
 
 /// zombie.iso.objects.IsoTrap.ExplosionMode
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Mode {
-    Explosion,
+#[derive(Clone, Copy)]
+enum Mode<'a> {
+    Explosion(&'a BlastWeapon),
     Fire,
     Smoke,
 }
@@ -440,8 +447,22 @@ fn reached(s: &Js, (x, y, z): At, to: At, radius: i32) -> Result<bool, Fail> {
     ))
 }
 
-/// zombie.iso.objects.IsoTrap.drawCircleExplosion. Outside multiplayer there is no NonPvpZone. NOT PORTED: the hits
-/// (`moving.Hit`, CombatManager.processInstantExplosion) and the zombies that lose their target in the smoke.
+/// `getHandWeapon` as a blast's hits read it
+fn blast_weapon(s: &Js, trap: &Trap) -> Result<BlastWeapon, Fail> {
+    let weapon = weapon_of(s, trap)?.ok_or_else(npe)?;
+    let (hit, damage) = super::container_items::with_script_and_all(s, &weapon, |_, i, _| {
+        let damage = (script_float(i, "minDamage"), script_float(i, "maxDamage"));
+        (HitWeapon::from_explosive(i), damage)
+    })?;
+    let at = trap.target_square.get();
+    Ok(BlastWeapon {
+        weapon: Rc::new(hit.map_err(|e| super::item_place::not_ported(&e))?),
+        damage,
+        from: at.map(|(x, y, z)| [x as f32, y as f32, z as f32]),
+    })
+}
+
+/// zombie.iso.objects.IsoTrap.drawCircleExplosion. Outside multiplayer there is no NonPvpZone.
 fn circle_explosion(
     s: &Js,
     t: &mut KahluaThread,
@@ -464,16 +485,18 @@ fn circle_explosion(
                     if start_fire {
                         super::fire::start_smoke(s, to, true, power, 0)?;
                     }
+                    let mut blasts = s.state.traps.blasts.borrow_mut();
+                    blasts.push(Blast {
+                        at: to,
+                        kind: BlastKind::Smoke,
+                    });
                 }
-                Mode::Explosion => {
+                Mode::Explosion(weapon) => {
                     let burn_square = super::fire::next(s, 100) < chance;
                     if v.explosion_power > 0 && burn_square {
                         super::fire::burn(s, t, to)?;
                     }
-                    told(s, "IsoTrap.explosion (the hits of a device)");
-                    if chance > 0 {
-                        burn_player_on(s, t, to, chance)?;
-                    }
+                    explosion(s, t, &s.state.traps, to, v, weapon)?;
                     if start_fire {
                         super::fire::start_fire(s, t, to, true, power, 0)?;
                     }
@@ -489,8 +512,12 @@ fn circle_explosion(
     Ok(())
 }
 
-/// zombie.iso.objects.IsoTrap.explosion: the burns of the player who stands on the square
-fn burn_player_on(s: &Js, t: &mut KahluaThread, at: At, chance: i32) -> Result<(), Fail> {
+/// `f` of the player, if they stand on the square
+pub(super) fn with_player_on(
+    s: &Js,
+    at: At,
+    f: impl FnOnce(&IsoPlayerObject) -> Result<(), Fail>,
+) -> Result<(), Fail> {
     let player = s.state.iso_players.borrow().first().cloned().flatten();
     let Some(Object::Userdata(u)) = player else {
         return Ok(());
@@ -504,7 +531,7 @@ fn burn_player_on(s: &Js, t: &mut KahluaThread, at: At, chance: i32) -> Result<(
         (fastfloor(m.x), fastfloor(m.y), fastfloor(m.z)) == at
     };
     if on {
-        super::fire::burn_parts(s, t, p, chance)?;
+        return f(p);
     }
     Ok(())
 }
@@ -612,6 +639,10 @@ fn update(
                         && reached(s, o.at, to, radius)?
                     {
                         super::fire::refresh_smoke(s, to)?;
+                        s.state.traps.blasts.borrow_mut().push(Blast {
+                            at: to,
+                            kind: BlastKind::Smoke,
+                        });
                     }
                 }
             }
@@ -626,7 +657,7 @@ fn update(
     update_sounds(s, t, trap, v, now, scale)
 }
 
-/// zombie.iso.objects.IsoTrap.updateVictimsInSensorRange, of the player
+/// zombie.iso.objects.IsoTrap.updateVictimsInSensorRange, of the player and the scene's zombies
 fn sensed(s: &Js, o: &MapObjectObject, v: &TrapSave) -> Result<bool, Fail> {
     let player = s.state.iso_players.borrow().first().cloned().flatten();
     let Some(Object::Userdata(u)) = player else {
@@ -636,10 +667,26 @@ fn sensed(s: &Js, o: &MapObjectObject, v: &TrapSave) -> Result<bool, Fail> {
         .as_any()
         .downcast_ref::<IsoPlayerObject>()
         .ok_or_else(npe)?;
-    let (x, y, z) = {
+    let here = {
         let m = &p.player.borrow().character.moving;
-        (m.x, m.y, m.z)
+        [m.x, m.y, m.z]
     };
+    let mut near = vec![here];
+    near.extend(s.state.vehicles.pedestrians.borrow().iter().map(|z| z.at));
+    for at in near {
+        if in_sensor_range(s, o, v, at)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn in_sensor_range(
+    s: &Js,
+    o: &MapObjectObject,
+    v: &TrapSave,
+    [x, y, z]: [f32; 3],
+) -> Result<bool, Fail> {
     let (dx, dy) = (x - (o.at.0 as f32 + 0.5), y - (o.at.1 as f32 + 0.5));
     if fastfloor(z) != o.at.2 || dx * dx + dy * dy > (v.sensor_range * v.sensor_range) as f32 {
         return Ok(false);
@@ -721,6 +768,7 @@ pub(super) fn static_method(name: &str) -> Option<Imp> {
             let o = new_trap(s, &weapon, q.ok_or_else(npe)?)?;
             let trap = trap_of(s, &o)?;
             *trap.weapon.borrow_mut() = Some(weapon);
+            trap.target_square.set(Some(o.at));
             ret(cf, Object::Userdata(o))
         },
         // IsoTrap.triggerRemote(player, id, range)

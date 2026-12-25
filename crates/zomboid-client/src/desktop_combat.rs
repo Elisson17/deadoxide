@@ -43,6 +43,7 @@ use zomboid_engine::{
             },
             translator::Translator,
         },
+        lua::trap_hits::{Blast, BlastKind},
         lua::vehicles::pedestrians::Pedestrian,
         sandbox_options::Value,
         scripting::objects::moodle_type::MoodleType,
@@ -654,6 +655,68 @@ impl DesktopPlayer {
         for (id, hit) in hits {
             if let Some(Some(a)) = self.combat.actors.get_mut(*id) {
                 a.sp.vehicle_hit = Some(*hit);
+            }
+        }
+    }
+
+    /// zombie.iso.objects.IsoTrap.explosion and smoke: the zombies on the squares of the devices' blasts
+    pub(crate) fn blasts(&mut self, scene: &Scene, zombies: &mut [Zombie], blasts: &[Blast]) {
+        if blasts.is_empty() {
+            return;
+        }
+        self.sync_combat_world(scene, false);
+        let (Some(st), Some(world)) = (scene.state.as_ref(), self.combat.world.as_mut()) else {
+            return;
+        };
+        let p = &self.controller.player;
+        let f = p.base.forward_direction;
+        let wielder = HitWielder {
+            shoving_mod: player_combat::strength_modifier(p.perk_level("Strength")),
+            endurance: p.stats.get(CharacterStat::Endurance),
+            forward: (f.x, f.y),
+            ..Default::default()
+        };
+        for blast in blasts {
+            for (id, slot) in self.combat.actors.iter_mut().enumerate() {
+                let Some(actor) = slot.as_mut() else { continue };
+                if actor.sp.died_body
+                    || actor.sp.current != Some(blast.at)
+                    || self.combat.suspended.contains(&id)
+                {
+                    continue;
+                }
+                if let Some(sp) = world.sp.as_mut() {
+                    sp.zombie_object_id = (id + 1) as i32;
+                }
+                let done = match &blast.kind {
+                    BlastKind::Smoke => actor.smoke_sp(world, st),
+                    BlastKind::Hit {
+                        weapon,
+                        power,
+                        extra_damage,
+                        from,
+                    } => {
+                        let part = self.rng.next(11) as usize;
+                        let modifiers = HitModifiers {
+                            wielder,
+                            attack_target: *from,
+                            ..Default::default()
+                        };
+                        let hit = (*power, *extra_damage);
+                        let damage = actor.explode_sp(world, st, weapon, hit, part, modifiers);
+                        if let Some(marker) = zombies.get_mut(id) {
+                            marker.combat_health = Some(actor.character.health);
+                            marker.combat_prone = actor.is_prone();
+                            marker.combat_dead = actor.is_dead();
+                            marker.combat_reacting = true;
+                            marker.pending_move = Some([0.0, 0.0]);
+                        }
+                        damage.map(|_| ())
+                    }
+                };
+                if let Err(e) = done {
+                    log::error!("blast on zombie {id}: {e}");
+                }
             }
         }
     }
