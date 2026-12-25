@@ -2,10 +2,8 @@
 //! the map objects, the members of IsoObject and IsoThumpable they set, the Moveable and Radio items, DeviceData and
 //! the TextDrawObject of the info window.
 //!
-//! PLACEHOLDER: a lamp placed here gives no light until its chunk is read again, the sounds of smashing and switching
-//! are silent, and a window does not reroute the collision of the scene's wall.
-//! NOT PORTED: IsoBrokenGlass.new (its square is set later), the generator and feeding trough constructors, the
-//! transfer of entity components.
+//! NOT PORTED: IsoBrokenGlass.new (its square is set later), the feeding trough constructor, the transfer of entity
+//! components. The generator's constructor is generator.rs's.
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -38,7 +36,7 @@ use crate::zombie::iso::chunk_save::{AttachedSave, ClassSave, LightSwitchSave, O
 use crate::zombie::iso::chunk_save_writer::native_object_record;
 use crate::zombie::iso::iso_directions::IsoDirections;
 use crate::zombie::iso::iso_grid_square::GetSquare;
-use crate::zombie::iso::iso_object::{IsoCurtain, IsoDoor, IsoObject, IsoWindow, ObjectKind};
+use crate::zombie::iso::iso_object::{IsoTree, IsoCurtain, IsoDoor, IsoObject, IsoWindow, ObjectKind};
 use crate::zombie::iso::sprite::iso_sprite::get_sprite_offset;
 use crate::zombie::iso::sprite::iso_sprite_manager::SpriteRef;
 use crate::zombie::iso::sprite_details::iso_flag_type::IsoFlagType as F;
@@ -356,7 +354,7 @@ fn construct(
     let square = square_arg(cf, first)?;
     let at = xyz(&square)?;
     let arg = cf.get(first + 1);
-    if by_square && (class != "IsoObject" || n != 3) {
+    if by_square && class != "IsoTree" && (class != "IsoObject" || n != 3) {
         return Err(not_ported("IsoObject(IsoGridSquare, String)"));
     }
     let tile = match &arg {
@@ -458,6 +456,14 @@ fn construct(
             o
         }
         "IsoWindowFrame" => simple(ObjectKind::IsoWindowFrame { north }),
+        // zombie.iso.objects.IsoTree(IsoGridSquare, IsoSprite): initTree
+        "IsoTree" => {
+            let tree = with_sprites(s, |t| {
+                let r = sprite.ok_or_else(npe)?;
+                IsoTree::init_tree(t.sprites.sprite(r).properties.get(&t.alias, "tree")).map_err(err)
+            })?;
+            simple(ObjectKind::IsoTree(tree))
+        }
         "IsoWindow" => new_window(s, t, sprite.ok_or_else(npe)?, north)?,
         "IsoDoor" => {
             let gid = tile.clone();
@@ -547,7 +553,7 @@ pub(super) fn static_method(class: &str, name: &str) -> Option<Imp> {
         return new!("IsoLightSwitch" "IsoStove" "IsoFireplace" "IsoBarbecue" "IsoClothingDryer"
             "IsoClothingWasher" "IsoCombinationWasherDryer" "IsoCompost" "IsoJukebox" "IsoRadio"
             "IsoTelevision" "IsoMannequin" "IsoDoor" "IsoWindow" "IsoWindowFrame" "IsoCurtain"
-            "IsoBrokenGlass");
+            "IsoBrokenGlass" "IsoTree");
     }
     Some(match (class, name) {
         // IsoGenerator.updateGenerator: the session has no generators
@@ -1268,19 +1274,28 @@ fn object_method(class: &str, name: &str) -> Option<Imp> {
                 w.locked = v;
             }
         }),
-        // IsoWindow.smashWindow(). PLACEHOLDER: no sound or alarm, the blood and glass attachments stay
+        // IsoWindow.smashWindow(). PLACEHOLDER: no alarm or zombie noise, the blood and glass attachments stay
         ("IsoWindow", "smashWindow") => |s, _, cf, n| {
             want_args(n, true, 0)?;
             let u = receiver(cf)?;
-            change(s, map_object(&u)?, |o| {
+            let o = map_object(&u)?;
+            let mut broke = false;
+            change(s, o, |o| {
                 if let ObjectKind::IsoWindow(w) = &mut o.kind {
                     if !w.smashed {
                         w.smashed = true;
                         o.sprite = w.smashed_sprite;
+                        broke = true;
                     }
                 }
                 Ok(())
             })?;
+            // SoundManager.instance.PlayWorldSound("SmashWindow", square, 0.2F, 70.0F, 1.0F, true)
+            if let Some(host) = s.state.audio.borrow().as_ref().filter(|_| broke) {
+                host.system
+                    .borrow_mut()
+                    .play_world_sound("SmashWindow", o.at);
+            }
             Ok(0)
         },
 

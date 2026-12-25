@@ -5965,7 +5965,12 @@ impl ApplicationHandler for App {
                             }
                             if matches!(
                                 r,
-                                WorldRequest::Light { .. } | WorldRequest::GeneratorPower { .. }
+                                WorldRequest::Light { .. }
+                                    | WorldRequest::GeneratorPower { .. }
+                                    // a placed or taken lamp gives or stops giving its light at once
+                                    | WorldRequest::AddObject { .. }
+                                    | WorldRequest::SetObject { .. }
+                                    | WorldRequest::RemoveObject { .. }
                             ) {
                                 l.gfx.cutaway.lights_changed();
                             }
