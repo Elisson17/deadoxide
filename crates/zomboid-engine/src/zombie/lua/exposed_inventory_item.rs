@@ -1420,6 +1420,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         .or_else(|| super::item_tooltip::method(name))
         .or_else(|| super::transfer::item_method(name))
         .or_else(|| super::floor_items::item_method(name))
+        .or_else(|| super::moveables::item_method(name))
         .or_else(|| super::crafting::item_method(name))
         .or_else(|| super::item_fields::item_method(class, name));
     if new.is_some() {

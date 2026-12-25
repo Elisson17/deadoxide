@@ -1512,7 +1512,7 @@ pub(super) fn object_method(class: &str, name: &str) -> Option<Imp> {
 }
 
 /// zombie.iso.IsoGridSquare.hasGridPower: `!isNoPower() && doesPowerGridExist()`
-fn grid_power(s: &JavaStatics, at: At) -> Result<bool, Fail> {
+pub(super) fn grid_power(s: &JavaStatics, at: At) -> Result<bool, Fail> {
     let grid = s.state.world_grid.borrow().clone().ok_or_else(npe)?;
     if !grid.borrow().power_grid_exists {
         return Ok(false);

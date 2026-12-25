@@ -2183,7 +2183,7 @@ fn is_generic_crafting_surface(o: &IsoObject, t: &ChunkTables) -> bool {
 }
 
 /// The square of the character, in the loaded world
-fn square_of(p: &IsoPlayerObject) -> (i32, i32, i32) {
+pub(super) fn square_of(p: &IsoPlayerObject) -> (i32, i32, i32) {
     let player = p.player.borrow();
     let m = &player.character.moving;
     (m.x.floor() as i32, m.y.floor() as i32, m.z.floor() as i32)

@@ -888,6 +888,9 @@ pub fn global(name: &str) -> Option<Imp> {
     if let Some(f) = super::building::global_method(name) {
         return Some(f);
     }
+    if let Some(f) = super::moveables::global_method(name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_boot::global(name) {
         return Some(f);
     }
@@ -1290,6 +1293,9 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::building::static_method(class, name) {
         return Some(f);
     }
+    if let Some(f) = super::moveables::static_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::crafting::static_method(class, name) {
         return Some(f);
     }
@@ -1541,6 +1547,9 @@ fn location_arg(cf: &FrameRef, i: i32) -> Object {
 
 fn instance_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::building::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::moveables::instance_method(class, name) {
         return Some(f);
     }
     if let Some(f) = super::corpse_object::instance_method(class, name) {
