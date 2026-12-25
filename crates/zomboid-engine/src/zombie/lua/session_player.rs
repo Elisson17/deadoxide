@@ -69,6 +69,8 @@ pub struct SimulatedPlayerState {
     pub running: bool,
     pub sprinting: bool,
     pub aiming: bool,
+    /// CharacterInputComponent.isAnyAimKeyDown: the host sets it
+    pub aim_key: bool,
     /// IsoPlayer.pressedMovement, and the end of the walk Lua asked for last, by its number: the host sets both
     pub pressed_movement: bool,
     pub walk: Option<(u32, BehaviorResult)>,
@@ -102,6 +104,7 @@ impl SimulatedPlayerState {
             running: p.is_running(),
             sprinting: p.is_sprinting(),
             aiming: p.aiming,
+            aim_key: p.force_aim,
             pressed_movement: false,
             walk: None,
         }
@@ -469,6 +472,7 @@ impl MenuSession {
         p.motion
             .set((live.player_moving, live.running, live.sprinting));
         p.is_aiming.set(live.aiming);
+        p.aim_key.set(live.aim_key);
         let (x, y, z) = live.position;
         let current = {
             let g = self.world_load.grid.borrow();

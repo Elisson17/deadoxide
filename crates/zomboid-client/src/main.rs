@@ -6097,6 +6097,9 @@ impl ApplicationHandler for App {
                                 pressed_movement,
                                 walk: p.lua_walk,
                                 aiming_delay: p.aiming_delay(),
+                                aim_key: self
+                                    .input
+                                    .is_any_aim_key_down(self.held.contains_key("Aim")),
                                 ..zomboid_engine::zombie::lua::session_player::SimulatedPlayerState::of(
                                     &p.controller.player,
                                 )

@@ -119,6 +119,11 @@ impl CharacterInput {
         self.force_sprint = false;
     }
 
+    /// zombie.characters.component.CharacterInputComponent.isAnyAimKeyDown, of the keyboard
+    pub fn is_any_aim_key_down(&self, aim_key: bool) -> bool {
+        self.force_aim || aim_key
+    }
+
     /// zombie.characters.component.CharacterInputComponent.updateToggleToAim
     fn update_toggle_to_aim(&mut self, now: i64, k: &InputKeys) {
         let (down, mouse) = (k.toggle_to_aim && k.aim, k.toggle_to_aim && k.aim_is_mouse);

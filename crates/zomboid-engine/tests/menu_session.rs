@@ -1889,6 +1889,7 @@ fn simulated(s: &MenuSession) -> zomboid_engine::zombie::lua::session_player::Si
         running: true,
         sprinting: false,
         aiming: false,
+        aim_key: false,
         pressed_movement: false,
         walk: None,
     }
