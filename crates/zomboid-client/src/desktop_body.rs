@@ -1,6 +1,7 @@
 //! What the player's body (`live_body`) reads of the world around it, each step, on the game's clock.
 use super::DesktopPlayer;
 use std::rc::Rc;
+use zomboid_engine::zombie::characters::iso_zombie::ZombieState;
 use zomboid_engine::zombie::characters::live_body::BodyFacts;
 use zomboid_engine::zombie::characters::player_controller::PlayerFrameTime;
 use zomboid_engine::zombie::characters::stats::CharacterStat;
@@ -142,6 +143,8 @@ impl DesktopPlayer {
         let vis = crate::session_ui::square_vis();
         let own_room = scene.room_at(at);
         let (mut visible, mut very_close, mut spotted) = (0, 0, Vec::new());
+        // musicZombiesTargetingNearbyNotMoving and ...Moving
+        let mut targeting = [0, 0];
         for (id, z) in zombies.iter().enumerate() {
             if z.population_inactive || z.combat_dead {
                 continue;
@@ -160,12 +163,24 @@ impl DesktopPlayer {
                 very_close += 1;
             }
             spotted.push(id);
+            let actor = self.combat.actors.get(id).and_then(Option::as_ref);
+            if let Some(a) = actor.filter(|a| a.sp.target && dist < 10.0) {
+                let moving = matches!(
+                    a.current_state,
+                    Some(ZombieState::WalkToward | ZombieState::Lunge | ZombieState::PathFind)
+                );
+                targeting[usize::from(moving)] += 1;
+            }
             let max_dist = if visible > 4 { 7.0 } else { 4.0 };
             if dist < max_dist && z.z == at.2 && !self.body.last_spotted.contains(&id) {
                 visible += 2;
             }
         }
         p.stats.num_visible_zombies = visible;
+        [
+            p.stats.music_zombies_targeting_nearby_not_moving,
+            p.stats.music_zombies_targeting_nearby_moving,
+        ] = targeting;
         p.stats.last_very_close_zombies = very_close;
         // IsoZombie.postUpdateInternal: those after this player
         let actors = self.combat.actors.iter().flatten();

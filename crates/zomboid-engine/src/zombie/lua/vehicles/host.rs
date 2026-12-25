@@ -95,6 +95,9 @@ pub struct VehicleHost {
     taken: HashSet<i32>,
     read: HashSet<(i32, i32)>,
     stored: HashMap<(i32, i32), Vec<Stored>>,
+    /// zombie.vehicles.VirtualVehicleManager.vehicles: those of unloaded chunks whose engine, alarm or siren still go.
+    /// The `VehicleObject` itself stands for the `VirtualVehicle`.
+    meta: Vec<Rc<VehicleObject>>,
     ready: bool,
     player: PlayerVehicleUse,
     /// The model scripts drawn
@@ -135,6 +138,7 @@ impl VehicleHost {
             taken: HashSet::new(),
             read: HashSet::new(),
             stored: HashMap::new(),
+            meta: Vec::new(),
             ready: false,
             player: PlayerVehicleUse::default(),
             models: HashMap::new(),
@@ -228,6 +232,7 @@ impl VehicleHost {
             }
         }
         super::update::update_vehicles(cx, seconds);
+        self.update_meta(cx);
     }
 
     /// The vehicles for the renderer.
@@ -395,10 +400,21 @@ impl VehicleHost {
                 }
                 Err(e) => log(cx, format!("VehiclesDB2.unloadChunk: {e:?}")),
             }
+            let goes_on = v.should_update_in_meta(cx);
             if let Err(e) = v.remove_from_world(cx) {
                 log(cx, format!("BaseVehicle.removeFromWorld: {e:?}"));
             }
             v.chunk.set(None);
+            // VirtualVehicleManager.addToMeta; a virtual vehicle stands still
+            match goes_on {
+                Ok(true) => {
+                    v.jni_speed.set(0.0);
+                    v.jni_linear_velocity.set(Default::default());
+                    self.meta.push(v);
+                }
+                Ok(false) => {}
+                Err(e) => log(cx, format!("BaseVehicle.shouldUpdateInMeta: {e:?}")),
+            }
         }
     }
 
@@ -432,6 +448,18 @@ impl VehicleHost {
                 }
             }
         }
+        // VirtualVehicleManager.removeFromMeta: what ran away from the player goes back with the vehicle
+        let back: Vec<_> = {
+            let (back, stay) = std::mem::take(&mut self.meta).into_iter().partition(|v| {
+                let (x, y, _) = v.xyz();
+                chunk_of(x, y) == at
+            });
+            self.meta = stay;
+            back
+        };
+        for v in back {
+            self.keep_meta(cx, &v);
+        }
         for (id, data) in self.stored.remove(&at).unwrap_or_default() {
             let made = VehicleObject::from_saved(cx, &data, true).and_then(|v| {
                 v.sql_id.set(id);
@@ -440,6 +468,43 @@ impl VehicleHost {
             });
             if let Err(e) = made {
                 log(cx, format!("vehicle {id}: {e:?}"));
+            }
+        }
+    }
+
+    /// The state of a virtual vehicle over the row it left when its chunk went
+    fn keep_meta(&mut self, cx: &mut Cx, v: &VehicleObject) {
+        match v.to_saved() {
+            Ok(data) => {
+                let (x, y, _) = v.xyz();
+                let rows = self.stored.entry(chunk_of(x, y)).or_default();
+                rows.retain(|(id, _)| *id != v.sql_id.get());
+                rows.push((v.sql_id.get(), Box::new(data)));
+            }
+            Err(e) => log(cx, format!("VirtualVehicle.save: {e:?}")),
+        }
+    }
+
+    /// zombie.vehicles.VirtualVehicleManager.update and VirtualVehicle.update. NOT PORTED: the sounds of a virtual
+    /// vehicle (VehicleSounds.update), its wheel on the world map, and the rows marked `inMeta` when a game is loaded.
+    fn update_meta(&mut self, cx: &mut Cx) {
+        for v in std::mem::take(&mut self.meta) {
+            let ran = v
+                .update_parts(cx)
+                .and_then(|()| v.update_engine(cx))
+                .and_then(|()| v.update_alarm(cx))
+                .and_then(|()| v.update_world_sounds(cx))
+                .and_then(|()| v.should_update_in_meta(cx));
+            match ran {
+                Ok(true) => self.meta.push(v),
+                // stopUpdatingInMeta
+                Ok(false) => {
+                    if let Err(e) = self.store.update(cx, &v) {
+                        log(cx, format!("VirtualVehicle.save: {e:?}"));
+                    }
+                    self.keep_meta(cx, &v);
+                }
+                Err(e) => log(cx, format!("VirtualVehicle.update: {e:?}")),
             }
         }
     }
@@ -457,6 +522,7 @@ impl VehicleHost {
         }
         let mut all = cx.world().vehicles.borrow().clone();
         all.extend(cx.world().add_vehicles.borrow().iter().cloned());
+        all.extend(self.meta.iter().cloned());
         let mut errors = Vec::new();
         for v in all {
             if let Err(e) = self.store.update(cx, &v) {

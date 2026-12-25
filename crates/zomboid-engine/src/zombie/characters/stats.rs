@@ -45,6 +45,9 @@ pub struct Stats {
     pub last_num_chasing_zombies: i32,
     /// `numVisibleZombies`
     pub num_visible_zombies: i32,
+    /// `musicZombiesTargetingNearbyNotMoving` and `...Moving`
+    pub music_zombies_targeting_nearby_not_moving: i32,
+    pub music_zombies_targeting_nearby_moving: i32,
 }
 
 impl Stats {
@@ -187,6 +190,8 @@ impl Default for Stats {
             last_very_close_zombies: 0,
             last_num_chasing_zombies: 0,
             num_visible_zombies: 0,
+            music_zombies_targeting_nearby_not_moving: 0,
+            music_zombies_targeting_nearby_moving: 0,
         }
     }
 }
