@@ -1349,6 +1349,9 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::exposed_global_objects::static_method(class, name) {
         return Some(f);
     }
+    if let Some(f) = super::exposed_forecaster::static_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_animals::static_method(class, name) {
         return Some(f);
     }
@@ -1748,6 +1751,9 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         return Some(f);
     }
     if let Some(f) = super::exposed_radio::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_forecaster::instance_method(class, name) {
         return Some(f);
     }
     if let Some(f) = super::exposed_climate::instance_method(class, name) {

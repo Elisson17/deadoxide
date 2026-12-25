@@ -17,6 +17,7 @@ pub mod exposed_calendar;
 pub mod exposed_character;
 pub mod exposed_client;
 pub mod exposed_climate;
+pub mod exposed_forecaster;
 pub mod exposed_colors;
 pub mod exposed_core;
 pub mod exposed_core_accessors;
