@@ -14,7 +14,7 @@ use crate::zombie::iso::vector2::Vector2;
 use crate::zombie::lua::exposer::Fail;
 
 /// A zombie of the scene as the vehicles meet it.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Pedestrian {
     /// The host's id of it
     pub id: usize,
@@ -25,6 +25,8 @@ pub struct Pedestrian {
     pub angle: f32,
     pub prone: bool,
     pub alive: bool,
+    /// getOutfitName
+    pub outfit: Option<String>,
 }
 
 /// IsoDeadBody of the scene: its place and `getAngle`
@@ -52,7 +54,8 @@ impl Contacts {
     /// zombie.vehicles.VehiclePedestrianContactTracking.onCharacterHit
     fn on_hit(&mut self, who: Pedestrian) {
         if !self.this_frame.iter().any(|(k, _)| k.id == who.id) {
-            self.this_frame.push((who, !who.prone));
+            let standing = !who.prone;
+            self.this_frame.push((who, standing));
         }
     }
     /// zombie.vehicles.VehiclePedestrianContactTracking.postUpdate: gives the hits that cause damage
@@ -61,7 +64,7 @@ impl Contacts {
         let mut damaging = Vec::new();
         for (who, hurts) in &self.this_frame {
             if *hurts && !self.is_persistent(who.id) {
-                damaging.push(*who);
+                damaging.push(who.clone());
             }
         }
         let now = self.time_now;
@@ -304,7 +307,7 @@ impl VehicleObject {
         if self.get_driver_regardless_of_tow().is_some() {
             cx.world().music.borrow_mut().push("VehicleHitCharacter");
         }
-        self.contacts.borrow_mut().on_hit(*p);
+        self.contacts.borrow_mut().on_hit(p.clone());
         hit
     }
 
@@ -405,6 +408,7 @@ mod tests {
             angle: 0.0,
             prone,
             alive: true,
+            outfit: None,
         };
         let mut c = Contacts::default();
         c.on_hit(zombie(true));

@@ -37,6 +37,7 @@ use super::exposed_methods::{hash, npe, sandbox_options_instance};
 use super::exposer::{Fail, JavaStatics};
 use super::item_place::{loose_item, not_ported};
 use super::new_game_player::{client, shared};
+use crate::zombie::inventory::inventory_item::InventoryItem;
 use crate::org::uncommons::maths::random::cellular_automaton_rng::CellularAutomatonRng;
 use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
 use crate::se::krka::kahlua::vm::object::Object;
@@ -403,6 +404,8 @@ pub struct VehicleWorld {
     pub corpses: RefCell<Vec<pedestrians::CorpseAt>>,
     /// The zombies the vehicles touched, for the host
     pub pedestrian_hits: RefCell<Vec<(usize, VehicleHit)>>,
+    /// IsoZombie.addItemToSpawnAtDeath, for the host's zombies: the car keys
+    pub death_items: RefCell<Vec<(usize, InventoryItem)>>,
     /// The zombies a collapsing fence throws down (BentFences.collapse), for the host
     pub fence_falls: RefCell<Vec<(usize, fences_bent::FenceFall)>>,
     /// IsoPlayer.triggerMusicIntensityEvent ids of the local player

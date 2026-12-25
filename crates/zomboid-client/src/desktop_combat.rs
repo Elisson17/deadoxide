@@ -4,6 +4,7 @@
 use super::DesktopPlayer;
 use std::{collections::HashMap, path::Path, rc::Rc};
 use zomboid_engine::zombie::characters::iso_zombie_thump::LiveThumpBatch;
+use zomboid_engine::zombie::inventory::inventory_item::InventoryItem;
 use zomboid_engine::zombie::lua::vehicles::fences_bent::FenceFall;
 use zomboid_engine::{
     java::Random,
@@ -637,6 +638,7 @@ impl DesktopPlayer {
                     angle: a.anim_angle_radians(),
                     prone: a.is_prone(),
                     alive: !a.is_dead(),
+                    outfit: a.sp.live_outfit.as_ref().map(|o| o.name.clone()),
                 }
             })
             .collect()
@@ -647,6 +649,15 @@ impl DesktopPlayer {
         for (id, hit) in hits {
             if let Some(Some(a)) = self.combat.actors.get_mut(*id) {
                 a.sp.vehicle_hit = Some(*hit);
+            }
+        }
+    }
+
+    /// IsoZombie.addItemToSpawnAtDeath
+    pub(crate) fn death_items(&mut self, items: Vec<(usize, InventoryItem)>) {
+        for (id, item) in items {
+            if let Some(Some(a)) = self.combat.actors.get_mut(id) {
+                a.sp.items_to_spawn_at_death.push(item);
             }
         }
     }
