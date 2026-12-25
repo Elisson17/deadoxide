@@ -361,9 +361,15 @@ fn square_method(name: &str) -> Option<Imp> {
             ret_bool(cf, v)
         },
         // NOT PORTED: `erosionModData.doNothing` lives in the world scene, which is not told
-        "disableErosion" => |_, _, cf, n| {
+        // IsoGridSquare.disableErosion: `getErosionData().doNothing = true`
+        "disableErosion" => |s, _, cf, n| {
             want_args(n, true, 0)?;
-            square_xyz(cf)?;
+            let at = square_xyz(cf)?;
+            let grid = s.state.world_grid.borrow().clone().ok_or_else(npe)?;
+            if let Some(sq) = grid.borrow_mut().square_mut(at) {
+                sq.erosion.get_or_insert_with(Default::default).do_nothing = true;
+            }
+            request(s, WorldRequest::DisableErosion { at });
             Ok(0)
         },
         _ => return None,

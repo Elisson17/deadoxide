@@ -5878,6 +5878,17 @@ impl Scene {
             }
             return Ok(());
         }
+        if let R::DisableErosion { at } = r {
+            let st = self.state.as_mut().ok_or("player world unavailable")?;
+            if let Some(c) = st.chunk(at.0, at.1) {
+                let (x, y) = (at.0.rem_euclid(8), at.1.rem_euclid(8));
+                if let Some(sq) = st.chunks[c].get_grid_square_mut(x, y, at.2) {
+                    sq.erosion.get_or_insert_with(Default::default).do_nothing = true;
+                }
+            }
+            self.touch_window_square(*at);
+            return Ok(());
+        }
         if let R::Corpse { at, body } = r {
             return self.set_corpse(*at, body);
         }

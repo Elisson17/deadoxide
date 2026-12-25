@@ -111,6 +111,8 @@ pub enum WorldRequest {
         index: usize,
         object: Box<super::building::PlacedObject>,
     },
+    /// IsoGridSquare.disableErosion of the square.
+    DisableErosion { at: At },
     /// Zone.setHaveConstruction(true) of the square's zone.
     HaveConstruction { at: At },
     /// The object at `objects[index]` is gone from the square.
