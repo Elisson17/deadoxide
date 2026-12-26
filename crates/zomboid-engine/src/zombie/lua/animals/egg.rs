@@ -77,6 +77,17 @@ pub fn fertilize(s: &Rc<JavaStatics>, u: &Item, hatch: &FertileEgg) -> Result<()
     })?
 }
 
+/// zombie.inventory.types.Food.setFertilizedTime; an egg nobody fertilized keeps none
+pub fn set_fertilized_time(u: &Item, time: i32) -> Result<(), Fail> {
+    write(u, |i| {
+        if let ItemKind::Food(f) = &mut i.kind {
+            if let Some(egg) = &mut f.egg {
+                egg.fertilized_time = time;
+            }
+        }
+    })
+}
+
 /// The hours of zombie.inventory.types.Food.checkEggHatch: what hatches when they are over
 pub fn check(s: &Rc<JavaStatics>, u: &Item) -> Result<Option<EggHatch>, Fail> {
     let id = id_of(u)?;

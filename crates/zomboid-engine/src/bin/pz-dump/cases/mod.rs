@@ -154,6 +154,7 @@ cases! {
     sounds,
     specialcollide,
     stairs,
+    storylayout,
     storyselect,
     texturepacks,
     tiledefs,

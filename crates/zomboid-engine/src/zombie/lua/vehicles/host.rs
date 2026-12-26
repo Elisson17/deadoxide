@@ -13,6 +13,7 @@ use super::pedestrians::{CorpseAt, Pedestrian};
 use super::player::PlayerVehicleUse;
 use super::stats::LootRequest;
 use super::store::{put_in_vehicle, VehicleStore};
+use super::story_host::SessionStoryHost;
 use super::vehicle::{Chr, VehicleObject};
 use super::world_simulation::WorldSimulation;
 use super::Cx;
@@ -28,6 +29,8 @@ use crate::zombie::lua::exposer::Fail;
 use crate::zombie::lua::floor_items::with_factory;
 use crate::zombie::lua::new_game_player::{client, shared};
 use crate::zombie::pathfind::collide_with_obstacles::CollidingVehicle;
+use crate::zombie::randomized_world::vehicle_story::ReadyStory;
+use crate::zombie::randomized_world::vehicle_story_bodies::randomize_vehicle_story;
 use crate::zombie::scripting::model_script::ModelScript;
 use crate::zombie::vehicles::base_vehicle as saved;
 use crate::zombie::vehicles::spawned_vehicle::SpawnedVehicle;
@@ -52,6 +55,8 @@ pub struct VehicleFrame {
     pub loaded: Vec<(i32, i32)>,
     /// The vehicles the making of a chunk decided, once per chunk
     pub spawned: Vec<((i32, i32), Vec<SpawnedVehicle>)>,
+    /// The vehicle stories the chunks keep ready
+    pub stories: Vec<ReadyStory>,
     pub unloaded: Vec<(i32, i32)>,
     pub shapes: Vec<ChunkShape>,
     /// The chunk map: its lowest chunk and its width
@@ -107,6 +112,10 @@ pub struct VehicleHost {
     player: PlayerVehicleUse,
     /// The model scripts drawn
     models: HashMap<String, Option<Arc<ModelScript>>>,
+    /// The vehicle stories that wait for their chunks to be here
+    stories: Vec<ReadyStory>,
+    /// The stories whose `rvsVehicleKeyAddedToZombie` is set: the original never resets it
+    keyed_stories: HashSet<String>,
 }
 
 fn chunk_of(x: f32, y: f32) -> (i32, i32) {
@@ -151,6 +160,8 @@ impl VehicleHost {
             ready: false,
             player: PlayerVehicleUse::default(),
             models: HashMap::new(),
+            stories: Vec::new(),
+            keyed_stories: HashSet::new(),
         }
     }
     /// Whether the physics library answers
@@ -218,6 +229,8 @@ impl VehicleHost {
                 }
             }
         }
+        self.stories.extend(f.stories);
+        self.run_stories(cx);
         for id in cx.world().deleted.take() {
             self.store.remove(id);
         }
@@ -249,6 +262,34 @@ impl VehicleHost {
         }
         super::update::update_vehicles(cx, seconds);
         self.update_meta(cx);
+    }
+
+    /// The rest of zombie.iso.IsoChunk.updateVehicleStory: `randomizeVehicleStory` of the stories whose squares are here.
+    fn run_stories(&mut self, cx: &mut Cx) {
+        let here = cx.world().chunks.borrow().clone();
+        // the story goes with its chunk
+        self.stories
+            .retain(|s| here.contains(&(s.chunk.wx, s.chunk.wy)));
+        let (ready, waiting) = std::mem::take(&mut self.stories)
+            .into_iter()
+            .partition(|s: &ReadyStory| s.chunks().all(|c| here.contains(&c)));
+        self.stories = waiting;
+        for mut s in ready {
+            let class = s.story.class_name().to_string();
+            s.story.base.rvs_vehicle_key_added_to_zombie = self.keyed_stories.contains(&class);
+            let zombies_option = cx.sandbox_int("Zombies").unwrap_or(4);
+            let mut host = SessionStoryHost {
+                zombies_option,
+                cx: &mut *cx,
+                store: &mut self.store,
+            };
+            if let Err(e) = randomize_vehicle_story(&mut s.story, &mut host, &s.zone, s.chunk) {
+                log(cx, format!("{class}: {e:?}"));
+            }
+            if s.story.base.rvs_vehicle_key_added_to_zombie {
+                self.keyed_stories.insert(class);
+            }
+        }
     }
 
     /// The vehicles for the renderer.

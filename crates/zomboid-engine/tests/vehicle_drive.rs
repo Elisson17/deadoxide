@@ -21,6 +21,8 @@ impl Ground for Street {
     fn square(&self, _: i32, _: i32, z: i32) -> Option<GroundSquare> {
         (z == 0).then(|| GroundSquare {
             has_floor: true,
+            outside: true,
+            free: true,
             ..Default::default()
         })
     }

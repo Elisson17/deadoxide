@@ -154,6 +154,7 @@ impl NewChunkLoot {
                 break;
             }
             world.set_vehicles(*at, std::mem::take(&mut self.stories.spawned_vehicles));
+            world.set_stories(*at, std::mem::take(&mut self.stories.ready_stories));
             let levels = world_levels(&world, *at);
             let mut notes = Vec::new();
             LoadGridsquare {

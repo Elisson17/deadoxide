@@ -3,8 +3,8 @@
 //! (`initAllRVSMapChance`, every story's `isValid`, `getRandomStory`) and where it will spawn (`initSpawnDataForChunk`:
 //! the spawn point on the street and VehicleStorySpawner.getAABB).
 //!
-//! What a story spawns (`randomizeVehicleStory`, `initVehicleStorySpawner`, `spawnElement`: vehicles, corpses, zombies,
-//! items) is NOT PORTED: the chunk only keeps the spawn data, as the original's `setRandomVehicleStoryToSpawnLater`.
+//! What a story spawns is in `vehicle_story_bodies`; the chunk only keeps the spawn data, as the original's
+//! `setRandomVehicleStoryToSpawnLater`.
 // The if / else-if chains are the Java's, branch for branch (several return the same value).
 #![allow(clippy::if_same_then_else)]
 use super::registry::{get_random_story, put, RandomizedWorldRegistry, RVS_BASE_CHANCE};
@@ -68,6 +68,26 @@ pub struct VehicleStorySpawnData {
     pub y1: i32,
     pub x2: i32,
     pub y2: i32,
+}
+
+/// A story whose `VehicleStorySpawnData.isValid` said yes: `randomizeVehicleStory(zone, chunk)` is to be run where the
+/// vehicles live.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReadyStory {
+    pub story: RandomizedStory,
+    pub zone: Zone,
+    pub chunk: StoryChunk,
+    /// The box that has to be loaded: x1, y1, x2, y2
+    pub area: [i32; 4],
+}
+
+impl ReadyStory {
+    /// The chunks isFullyStreamedIn asks for
+    pub fn chunks(&self) -> impl Iterator<Item = (i32, i32)> {
+        let [x1, y1, x2, y2] = self.area;
+        let xs = x1 / 8..=(x2 - 1) / 8;
+        (y1 / 8..=(y2 - 1) / 8).flat_map(move |wy| xs.clone().map(move |wx| (wx, wy)))
+    }
 }
 
 /// RandomizedVehicleStoryBase's static rvsMap / totalChance.

@@ -7,7 +7,7 @@ use crate::zombie_outfit_visual::{ZombieOutfitVisual, ZombieOutfitVisualLoader};
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
 use std::{collections::HashMap, path::Path, rc::Rc};
 use zomboid_engine::zombie::core::skinnedmodel::{
-    population::zombie_outfits::ZombieOutfits,
+    population::zombie_outfits::{DressedZombie, ZombieOutfits},
     visual::{human_visual::HumanVisual, item_visual::ItemVisual},
 };
 use zomboid_engine::zombie::iso::iso_directions::IsoDirections;
@@ -91,13 +91,70 @@ pub fn dress_live_actor(
         &mut world.rand,
         &mut world.outfit_rng,
     )?;
+    wear(actor, outfit);
+    Ok(())
+}
+
+/// zombie.characters.IsoZombie.setFemaleEtc
+fn set_female_etc(actor: &mut IsoZombie, female: bool) {
+    actor.character.set_female(female);
+    // The descriptor constructor selected a voice for its original sex.
+    // Do not keep a male voice on a native female outfit (or vice versa).
+    let voice = if female { "FemaleZombie" } else { "MaleZombie" };
+    if let Some(d) = actor.character.descriptor.as_mut() {
+        d.voice_prefix = voice.into();
+    }
+    actor.hurt_sound = format!("{voice}Hurt");
+    actor.sprite_name = if female { "KateZ" } else { "BobZ" }.into();
+}
+
+/// What a world story does to its new zombie: setFemaleEtc, then dressInPersistentOutfit(outfit) or
+/// dressInRandomOutfit. An outfit this sex does not have leaves the zombie as it was dressed; the original leaves it naked.
+#[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
+pub(crate) fn dress_story_actor(
+    actor: &mut IsoZombie,
+    world: &mut ZombieWorld,
+    st: &SceneState,
+    outfits: &mut ZombieOutfits,
+    no_black: bool,
+    days: i32,
+    female: Option<bool>,
+    outfit: Option<&str>,
+) -> Result<(), String> {
+    if let Some(female) = female {
+        set_female_etc(actor, female);
+        actor.character.human_visual.skin_texture_name = None;
+        initialize_body_skin(actor, world, days);
+    }
+    let Some(name) = outfit else {
+        return dress_live_actor(actor, world, st, outfits, no_black);
+    };
+    let female = actor.character.female;
+    match outfits.dress_named(
+        name,
+        female,
+        no_black,
+        &mut world.rand,
+        &mut world.outfit_rng,
+    ) {
+        Ok(outfit) => {
+            wear(actor, outfit);
+            Ok(())
+        }
+        Err(e) => {
+            log::warn!("the outfit {name} of a story: {e}");
+            dress_live_actor(actor, world, st, outfits, no_black)
+        }
+    }
+}
+
+fn wear(actor: &mut IsoZombie, outfit: DressedZombie) {
     let visual = &mut actor.character.human_visual;
     visual.hair_color = Some(outfit.hair_color);
     visual.beard_color = Some(outfit.hair_color);
     visual.hair_model = Some(outfit.hair_model.clone());
     visual.beard_model = outfit.beard_model.clone();
     actor.sp.live_outfit = Some(outfit);
-    Ok(())
 }
 
 /// VirtualZombieManager.createZombieOutsideWorld: the caller already drew
@@ -135,15 +192,7 @@ pub(crate) fn construct_population_actor(
     let mut actor = IsoZombie::new(world)?;
     if descriptor_id != 0 {
         let female = descriptor_id & zomboid_engine::zombie::persistent_outfits::FEMALE_BIT != 0;
-        actor.character.set_female(female);
-        // The descriptor constructor selected a voice for its original sex.
-        // Do not keep a male voice on a native female outfit (or vice versa).
-        let voice = if female { "FemaleZombie" } else { "MaleZombie" };
-        if let Some(d) = actor.character.descriptor.as_mut() {
-            d.voice_prefix = voice.into();
-        }
-        actor.hurt_sound = format!("{voice}Hurt");
-        actor.sprite_name = if female { "KateZ" } else { "BobZ" }.into();
+        set_female_etc(&mut actor, female);
         if actor.palette != 1 {
             actor.sprite_name.push_str(&actor.palette.to_string());
         }
@@ -177,12 +226,7 @@ pub(crate) fn construct_population_actor(
         if outfit.female != actor.character.female {
             return Err("native outfit sex mismatch".into());
         }
-        let visual = &mut actor.character.human_visual;
-        visual.hair_color = Some(outfit.hair_color);
-        visual.beard_color = Some(outfit.hair_color);
-        visual.hair_model = Some(outfit.hair_model.clone());
-        visual.beard_model = outfit.beard_model.clone();
-        actor.sp.live_outfit = Some(outfit);
+        wear(&mut actor, outfit);
     }
     actor.enable_live_player_attack_contacts();
     actor.enable_live_pathfinding();

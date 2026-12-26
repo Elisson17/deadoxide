@@ -23,6 +23,7 @@ pub mod script_object;
 pub mod sounds;
 pub mod stats;
 mod store;
+pub mod story_host;
 pub mod towing;
 pub mod update;
 pub mod vehicle;
@@ -69,6 +70,11 @@ pub struct GroundSquare {
     pub solid: bool,
     pub solid_trans: bool,
     pub tree: bool,
+    /// isWaterSquare
+    pub water: bool,
+    pub outside: bool,
+    /// `isFree(true)`
+    pub free: bool,
 }
 
 /// `getNearestBuilding` of a point: its key and how many squares `getFreeSquareInRoom` picks from.
@@ -410,6 +416,10 @@ pub struct VehicleWorld {
     pub ragdoll_contacts: RefCell<Vec<(usize, RagdollContact)>>,
     /// IsoZombie.addItemToSpawnAtDeath, for the host's zombies: the car keys
     pub death_items: RefCell<Vec<(usize, InventoryItem)>>,
+    /// The zombies and the corpses of the vehicle stories, for the host
+    pub story_people: RefCell<story_host::StoryPeople>,
+    /// The bags of the stories whose loot the host's tables have to roll
+    pub bags: RefCell<Vec<story_host::BagRequest>>,
     /// The zombies a collapsing fence throws down (BentFences.collapse), for the host
     pub fence_falls: RefCell<Vec<(usize, fences_bent::FenceFall)>>,
     /// IsoPlayer.triggerMusicIntensityEvent ids of the local player
@@ -468,6 +478,10 @@ impl VehicleWorld {
     pub fn type_named(&self, name: &str) -> Option<VehicleType> {
         let types = self.types.borrow();
         types.as_ref()?.get_type_from_name(name).cloned()
+    }
+    /// zombie.vehicles.VehicleType.getRandomVehicleType
+    fn types(&self) -> Option<Rc<VehicleTypes>> {
+        self.types.borrow().clone()
     }
     pub fn set_types(&self, types: VehicleTypes) {
         *self.types.borrow_mut() = Some(Rc::new(types));

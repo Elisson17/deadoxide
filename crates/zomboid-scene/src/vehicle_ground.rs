@@ -77,6 +77,15 @@ impl Ground for SceneGround {
             solid: sq.has(F::solid),
             solid_trans: sq.has(F::solidtrans),
             tree: sq.has_type(T::tree),
+            water: floor
+                .and_then(|o| {
+                    sprite_of(st, o)?
+                        .properties
+                        .get(&st.world.alias, "FloorMaterial")
+                })
+                .is_some_and(|m| m == "Water"),
+            outside: sq.has(F::exterior),
+            free: sq.is_free(false, false),
         })
     }
     /// The type of `IsoGridSquare.zone` (IsoMetaChunk.getZoneAt: the last zone, a preferred one first)

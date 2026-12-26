@@ -20,7 +20,7 @@ use crate::zombie::iso::zones::zone::Zone;
 
 /// zombie.iso.IsoChunk.AddVehicles, the tail: with vehicles enabled and a car spawn rate other than "none", every zone
 /// of the chunk's IsoMetaChunk gets `addRandomCarCrash`. Returns the chunk's vehicleStorySpawnData afterwards (each
-/// call that rolls a story replaces it). `car_spawn_rate` is `SandboxOptions.instance.carSpawnRate.getValue()`,
+/// call that rolls a story replaces it), with the zone's place in `zones`. `car_spawn_rate` is `SandboxOptions.instance.carSpawnRate.getValue()`,
 /// `enable_vehicles` `enableVehicles.getValue()`, `client` `GameClient.client`.
 #[allow(clippy::too_many_arguments)]
 pub fn add_vehicles_random_car_crashes<R: JavaRandom>(
@@ -33,12 +33,12 @@ pub fn add_vehicles_random_car_crashes<R: JavaRandom>(
     car_spawn_rate: i32,
     enable_vehicles: bool,
     client: bool,
-) -> Option<VehicleStorySpawnData> {
+) -> Option<(usize, VehicleStorySpawnData)> {
     let mut spawn = None;
     if car_spawn_rate != 1 && !client && enable_vehicles {
-        for zone in zones {
+        for (i, zone) in zones.iter().enumerate() {
             if let Some(d) = add_random_car_crash(reg, rvs, world, rand, zone, chunk) {
-                spawn = Some(d);
+                spawn = Some((i, d));
             }
         }
     }

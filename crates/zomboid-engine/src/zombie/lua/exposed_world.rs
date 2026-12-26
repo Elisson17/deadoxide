@@ -236,12 +236,19 @@ fn rotate_direction(s: &Rc<JavaStatics>, cf: &FrameRef, n: i32, left: bool) -> R
 
 /// The receiver, an IsoDirections.
 fn direction_arg(cf: &FrameRef) -> Result<crate::zombie::iso::iso_directions::IsoDirections, Fail> {
-    enum_arg(cf, 0, "zombie.iso.IsoDirections", "IsoDirections")?
-        .and_then(|value| {
-            let value = value.as_any().downcast_ref::<JavaEnum>()?;
-            crate::zombie::iso::iso_directions::IsoDirections::from_string(value.name)
-        })
-        .ok_or_else(npe)
+    direction_or_null(cf, 0)?.ok_or_else(npe)
+}
+
+/// An IsoDirections, or null
+pub(super) fn direction_or_null(
+    cf: &FrameRef,
+    i: i32,
+) -> Result<Option<crate::zombie::iso::iso_directions::IsoDirections>, Fail> {
+    let value = enum_arg(cf, i, "zombie.iso.IsoDirections", "IsoDirections")?;
+    Ok(value.and_then(|value| {
+        let value = value.as_any().downcast_ref::<JavaEnum>()?;
+        crate::zombie::iso::iso_directions::IsoDirections::from_string(value.name)
+    }))
 }
 
 /// An argument that is a Java object; null is the original's NullPointerException.

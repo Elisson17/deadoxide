@@ -1,14 +1,21 @@
 //! Native single-player combat bridge. Live actors share the same health,
 //! movement and hit-reaction state as melee targets. Diagnostic traces
 //! retain lazy construction; the live population is still provisional.
+#[path = "desktop_story_people.rs"]
+mod story_people;
+
 use super::DesktopPlayer;
 use std::{collections::HashMap, path::Path, rc::Rc};
+use zomboid_engine::zombie::characters::iso_zombie_kill::Corpse;
 use zomboid_engine::zombie::characters::iso_zombie_ragdoll::RagdollContact;
 use zomboid_engine::zombie::characters::iso_zombie_thump::LiveThumpBatch;
 use zomboid_engine::zombie::core::physics::ragdoll_builder::RagdollPhysics;
 use zomboid_engine::zombie::core::random::pz_seed_generator::seed;
+use zomboid_engine::zombie::core::skinnedmodel::population::zombie_outfits::DressedZombie;
 use zomboid_engine::zombie::inventory::inventory_item::InventoryItem;
+use zomboid_engine::zombie::iso::objects::iso_dead_body::IsoDeadBody;
 use zomboid_engine::zombie::lua::vehicles::fences_bent::FenceFall;
+use zomboid_engine::zombie::lua::vehicles::story_host::StoryPeople;
 use zomboid_engine::{
     java::Random,
     zombie::{
@@ -50,6 +57,7 @@ use zomboid_engine::{
         zomboid_file_system::ZomboidFileSystem,
     },
 };
+use zomboid_scene::scene::corpses::CorpseDrop;
 use zomboid_scene::{
     scene::{Mover, Scene},
     sim::Zombie,
@@ -150,6 +158,33 @@ pub(super) struct DesktopCombat {
     thump_waiting: bool,
     /// Zombies that became corpses this tick, for the scene that owns the chunks
     pub(super) corpses: Vec<zomboid_scene::scene::corpses::CorpseDrop>,
+    /// The zombies and corpses of the vehicle stories that are not made yet
+    story_people: StoryPeople,
+}
+
+/// A corpse with what the engine's actor does not know: the outfit and the time.
+fn corpse_drop(
+    corpse: &Corpse,
+    outfit: Option<&DressedZombie>,
+    death_time: f32,
+    seed: i64,
+) -> CorpseDrop {
+    let mut body = corpse.body.clone();
+    body.death_time = death_time;
+    // the original gives a corpse without an ID (-1, of the type DeadBody) one when it loads it
+    body.object_id = (-1, 4);
+    body.persistent_outfit_id = outfit.map_or(0, |o| o.persistent_id);
+    body.outfit = outfit.map(|o| o.name.clone());
+    let m = &body.moving;
+    let at = corpse
+        .square
+        .unwrap_or((m.x.floor() as i32, m.y.floor() as i32, m.z.floor() as i32));
+    CorpseDrop {
+        at,
+        body,
+        garments: outfit.map_or_else(Vec::new, |o| o.garments.clone()),
+        seed,
+    }
 }
 
 impl DesktopPlayer {
@@ -1232,28 +1267,12 @@ impl DesktopPlayer {
             return;
         };
         for corpse in made.iter() {
-            let mut body = corpse.body.clone();
-            let id = body.desc.as_ref().map(|d| d.id);
+            let id = corpse.body.desc.as_ref().map(|d| d.id);
             let outfit = (self.combat.actors.iter().flatten())
                 .find(|a| a.sp.died_body && a.character.descriptor.as_ref().map(|d| d.id) == id)
                 .and_then(|a| a.sp.live_outfit.as_ref());
-            body.death_time = death_time;
-            // the original gives a corpse without an ID (-1, of the type DeadBody) one when it loads it
-            body.object_id = (-1, 4);
-            body.persistent_outfit_id = outfit.map_or(0, |o| o.persistent_id);
-            body.outfit = outfit.map(|o| o.name.clone());
-            let m = &body.moving;
-            let at = corpse.square.unwrap_or((
-                m.x.floor() as i32,
-                m.y.floor() as i32,
-                m.z.floor() as i32,
-            ));
-            let drop = zomboid_scene::scene::corpses::CorpseDrop {
-                at,
-                body,
-                garments: outfit.map_or_else(Vec::new, |o| o.garments.clone()),
-                seed: i64::from(world.rand.next(i32::MAX)),
-            };
+            let seed = i64::from(world.rand.next(i32::MAX));
+            let drop = corpse_drop(corpse, outfit, death_time, seed);
             self.combat.corpses.push(drop);
         }
     }

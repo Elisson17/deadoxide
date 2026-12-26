@@ -339,10 +339,11 @@ pub fn init_spawner<R: JavaRandom>(
         "RVSAmbulanceCrash" | "RVSCarCrash" => {
             let d = turned(N, RAND_ANGLE, rand);
             s.add("vehicle1", 0.0, 1.0, d, 2.0, 5.0);
-            s.east = rand.next_bool(2);
-            let d = turned(if s.east { E } else { W }, RAND_ANGLE, rand);
+            let east = rand.next_bool(2);
+            let d = turned(if east { E } else { W }, RAND_ANGLE, rand);
             s.add("vehicle2", 0.0, -2.5, d, 2.0, 5.0);
             if class == "RVSCarCrash" {
+                s.east = east;
                 s.smashed = rand.next_bool(3);
             }
         }
@@ -353,8 +354,8 @@ pub fn init_spawner<R: JavaRandom>(
         "RVSBanditRoad" => {
             let d = turned(N, RAND_ANGLE, rand);
             s.add("vehicle1", 0.0, 2.0, d, 2.0, 5.0);
-            s.east = rand.next_bool(2);
-            let d = turned(if s.east { E } else { W }, RAND_ANGLE, rand);
+            let east = rand.next_bool(2);
+            let d = turned(if east { E } else { W }, RAND_ANGLE, rand);
             s.add("vehicle2", 0.0, -1.5, d, 2.0, 5.0);
             for _ in 0..rand.next_range(3, 6) {
                 let x = rand.next_float(-3.0, 3.0);

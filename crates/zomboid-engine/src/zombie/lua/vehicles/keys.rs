@@ -189,7 +189,7 @@ pub fn do_key_sandbox_settings(value: i32) -> f32 {
     }
 }
 
-fn on_item(item: &Item, f: impl FnOnce(&mut InventoryItem)) -> Result<(), Fail> {
+pub(super) fn on_item(item: &Item, f: impl FnOnce(&mut InventoryItem)) -> Result<(), Fail> {
     write_item(&item_of(item)?.place(), f)
 }
 

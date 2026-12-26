@@ -3,6 +3,7 @@
 use std::rc::Rc;
 
 use super::device::DeviceObject;
+use super::story_host::add_vehicle_debug;
 use super::Cx;
 use crate::java_formatter::FormatArg;
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
@@ -12,9 +13,10 @@ use crate::zombie::iso::iso_directions::IsoDirections;
 use crate::zombie::iso::iso_grid_square::GetSquare;
 use crate::zombie::lua::exposed_character::{owner, part_object, BODY_DAMAGE, BODY_PART};
 use crate::zombie::lua::exposed_methods::{
-    npe, ret, ret_opt, ret_str, string_arg_nn, this, want_args,
+    npe, ret, ret_opt, ret_str, string_arg, string_arg_nn, this, want_args,
 };
-use crate::zombie::lua::exposed_player::{has_trait, square_xyz, MapObjectObject};
+use crate::zombie::lua::exposed_player::{has_trait, square_arg, square_xyz, xyz, MapObjectObject};
+use crate::zombie::lua::exposed_world::direction_or_null;
 use crate::zombie::lua::exposer::{class_named, Fail, Imp};
 use crate::zombie::lua::item_place::not_ported;
 use crate::zombie::lua::new_game_player::{client, shared};
@@ -236,6 +238,18 @@ pub fn global(name: &str) -> Option<Imp> {
                 .get_text("IGUI_ItemNameMechanicalType", &args)
                 .map_err(fail)?;
             ret_str(cf, Some(&text))
+        },
+        "addVehicleDebug" => |s, t, cf, n| {
+            want_args(n, false, 4)?;
+            let script = string_arg(cf, 0)?;
+            let dir = direction_or_null(cf, 1)?;
+            let skin = match cf.get(2) {
+                Object::Number(d) => Some(d as i32),
+                _ => None,
+            };
+            let at = xyz(&square_arg(cf, 3)?)?;
+            let v = add_vehicle_debug(&mut Cx { s, t }, script.as_deref(), dir, skin, at)?;
+            ret(cf, v.object())
         },
         // GameServer.PlayWorldSound: only a server plays it
         "playServerSound" => |_, _, _, n| want_args(n, false, 2).map(|()| 0),

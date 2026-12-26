@@ -109,7 +109,11 @@ fn change(
 }
 
 /// zombie.vehicles.BaseVehicle.recalcAnimalSize
-fn total_size(s: &Rc<JavaStatics>, t: &mut KahluaThread, v: &VehicleObject) -> Result<f32, Fail> {
+pub(super) fn total_size(
+    s: &Rc<JavaStatics>,
+    t: &mut KahluaThread,
+    v: &VehicleObject,
+) -> Result<f32, Fail> {
     let mut total = 0.0f32;
     for key in animals(s, t, v)? {
         total += on_animal(s, key, |a| a.animal.get_animal_trailer_size())?;
@@ -118,7 +122,12 @@ fn total_size(s: &Rc<JavaStatics>, t: &mut KahluaThread, v: &VehicleObject) -> R
 }
 
 /// zombie.vehicles.BaseVehicle.addAnimalInTrailer(IsoAnimal)
-fn add(s: &Rc<JavaStatics>, t: &mut KahluaThread, v: &VehicleObject, key: Key) -> Result<(), Fail> {
+pub(super) fn add(
+    s: &Rc<JavaStatics>,
+    t: &mut KahluaThread,
+    v: &VehicleObject,
+    key: Key,
+) -> Result<(), Fail> {
     let (x, y) = {
         let m = v.moving.borrow();
         (m.x, m.y)

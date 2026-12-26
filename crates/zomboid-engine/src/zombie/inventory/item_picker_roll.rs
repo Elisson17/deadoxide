@@ -2023,6 +2023,31 @@ impl<'a, R: JavaRandom> LootRoller<'a, R> {
         Ok(())
     }
 
+    /// ItemPickerJava.rollContainerItem, `times` in a row, for a bag of the full type `item_type` that lies on `square`:
+    /// what is in it then.
+    pub fn roll_container_item(
+        &mut self,
+        item_type: &str,
+        square: LootSquare,
+        times: i32,
+    ) -> Result<LootContainer, String> {
+        let mut root = LootContainer::new("floor", i32::MAX, Some(square));
+        let bag = self.create_item(item_type)?;
+        let bag = bag.ok_or_else(|| format!("no item {item_type}"))?;
+        let dist = self.picker.containers.get(&bag.type_name);
+        root.items.push(bag);
+        for _ in 0..times {
+            self.roll_container_item_internal(&mut root, &[0], dist, false)?;
+            if let Some(junk) = dist.and_then(|d| d.junk.as_deref()) {
+                self.roll_container_item_internal(&mut root, &[0], Some(junk), true)?;
+            }
+        }
+        let inner = root.items.pop().and_then(|i| i.inner);
+        inner
+            .map(|c| *c)
+            .ok_or_else(|| format!("{item_type} is not a bag"))
+    }
+
     /// ItemPickerJava.rollContainerItemInternal(pickInfo, bag, character = null, containerDist, isJunk): the loot of
     /// a bag (the item at `bag` in `root`), rolled into its own container. The two `randomizeUses` branches are the
     /// original's, so identical bodies stay.

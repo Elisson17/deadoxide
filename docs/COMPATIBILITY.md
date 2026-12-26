@@ -3402,7 +3402,15 @@ NOT PORTED, and what blocks it (Rust state of each dependency at 2026-12-19):
 - UPDATE 2026-12-20: the selection now has a caller for the chunks of a new game (`iso/do_load_gridsquare.rs`, next
   section). `chunk_hooks.rs` has the three tails of doLoadGridsquare: randomizeBuildingsEtc → ChunkLoaded,
   AddZombieZoneStory → isValidForStory, AddVehicles' gate → addRandomCarCrash.
-  `IsoChunk.setRandomVehicleStoryToSpawnLater` is absent.
+- UPDATE 2026-12-26: the vehicle stories run in a new map chunk. `IsoChunk.updateVehicleStory` is
+  `ChunkStories.update_vehicle_stories` (asked when a chunk comes, not at every update of it); `randomizeVehicleStory` with the
+  bodies of all 23 stories is `vehicle_story_bodies.rs`, run by `lua/vehicles/story_host.rs` in the session, with
+  `lua/animals/story.rs` and, for the zombies and corpses, `zomboid-client/src/desktop_story_people.rs`. Proof: oracle
+  `storylayout` (the layout of every story, 40 seeds each) and `tests/vehicle_stories.rs` (every story in a session, on a flat
+  street). What the bodies then do with each element follows the Java text and has no oracle. NOT PORTED: blood on the
+  ground and on corpses, giblets, the bandages of a zombie, the texture of a skeleton, a corpse that plays dead getting up, the
+  sandbox option RemoveStoryLoot, `trySpawnBuildingKey`. An outfit a zombie's sex does not have gives a random one (naked
+  in the original). The notes below are from before, and still hold for the building, survivor and zone stories.
 - What every story does (`randomizeBuilding`, `randomizeDeadSurvivor`, `randomizeZoneStory`, `randomizeVehicleStory` and the
   RandomizedWorldBase helpers): zombies (`VirtualZombieManager.createRealZombieAlways`, only a note at
   `population_spawn.rs:231`), corpses (`createCorpse` / `IsoDeadBody` from a zombie: only the saved fields exist,

@@ -309,12 +309,22 @@ impl ZombieOutfits {
                 }
             })
             .ok_or("no original outfit for sex")?;
+        self.dress_named(&name, female, no_black_clothes, rand, outfit_rng)
+    }
+    /// zombie.characters.IsoGameCharacter.dressInPersistentOutfit
+    pub fn dress_named<R: JavaRandom>(
+        &mut self,
+        name: &str,
+        female: bool,
+        no_black_clothes: bool,
+        rand: &mut RandAbstract<R>,
+        outfit_rng: &mut OutfitRng,
+    ) -> Result<DressedZombie, String> {
+        let pick = |n: i32| rand.next(n);
         let id = if female {
-            self.persistent
-                .pick_outfit_female(&name, &mut |n| rand.next(n))
+            self.persistent.pick_outfit_female(name, &mut { pick })
         } else {
-            self.persistent
-                .pick_outfit_male(&name, &mut |n| rand.next(n))
+            self.persistent.pick_outfit_male(name, &mut { pick })
         };
         self.dress_persistent(id, no_black_clothes, rand, outfit_rng)
     }

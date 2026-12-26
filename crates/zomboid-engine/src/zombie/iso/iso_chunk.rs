@@ -39,6 +39,8 @@ pub struct IsoChunk {
     generators: Vec<(i32, i32, i32)>,
     /// zombie.iso.IsoChunk.vehicles as AddVehicles made them (the live ones are the main thread's)
     pub vehicles: Vec<crate::zombie::vehicles::spawned_vehicle::SpawnedVehicle>,
+    /// The vehicle stories that became ready while this chunk joined (of this chunk or one near it), for the main thread
+    pub ready_stories: Vec<crate::zombie::randomized_world::vehicle_story::ReadyStory>,
 }
 
 /// IsoGenerator's static ranges, from the sandbox options.

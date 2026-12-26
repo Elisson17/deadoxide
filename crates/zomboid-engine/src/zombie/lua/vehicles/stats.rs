@@ -30,6 +30,8 @@ pub struct LootRequest {
     pub skin: i32,
     /// `getSpecialLootChance() > 0 ? it : 8`
     pub special_loot_chance: i32,
+    /// `specificDistributionId`
+    pub specific: Option<String>,
     /// The parts whose container is not explored
     pub parts: Vec<Rc<VehiclePartObject>>,
 }
@@ -231,7 +233,11 @@ impl VehicleObject {
         }
         let w = cx.world();
         w.wheel_params.set(data);
-        w.call(BulletCall::SetParams(self.vehicle_id.get(), data));
+        let id = self.vehicle_id.get();
+        // a vehicle not added yet is -1: the library only warns that there is none
+        if id != -1 {
+            w.call(BulletCall::SetParams(id, data));
+        }
         Ok(())
     }
 
@@ -254,6 +260,7 @@ impl VehicleObject {
             script_type,
             skin: self.skin_index.get(),
             special_loot_chance: if chance > 0 { chance } else { 8 },
+            specific: self.specific_distribution.borrow().clone(),
             parts,
         };
         cx.world().loot.borrow_mut().push(request);

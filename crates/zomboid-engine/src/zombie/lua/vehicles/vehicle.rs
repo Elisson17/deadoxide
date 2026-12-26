@@ -118,6 +118,8 @@ pub struct VehicleObject {
     pub do_damage_overlay: Cell<bool>,
     /// `type`: the VehicleType's name
     pub vehicle_type: RefCell<String>,
+    /// `specificDistributionId`
+    pub specific_distribution: RefCell<Option<String>>,
     /// `respawnZone`
     pub zone: RefCell<String>,
     pub jni_transform: Cell<Transform>,
@@ -267,6 +269,7 @@ impl VehicleObject {
             is_good_car: Cell::new(false),
             do_damage_overlay: Cell::new(v.do_damage_overlay),
             vehicle_type: RefCell::default(),
+            specific_distribution: RefCell::default(),
             zone: RefCell::default(),
             jni_transform: Cell::new(transform),
             jni_speed: Cell::new(0.0),

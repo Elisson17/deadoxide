@@ -8,6 +8,10 @@ pub struct VehicleLoot {
     pub script_type: String,
     pub skin: i32,
     pub special_loot_chance: i32,
+    /// `specificDistributionId`
+    pub specific: Option<String>,
+    /// Not a vehicle but a bag, the one of `containers`, to be rolled so many times
+    pub bag: Option<i32>,
     pub at: (i32, i32, i32),
     /// The containers that are not explored: the part's place in the vehicle, the container's type and capacity
     pub containers: Vec<(usize, String, i32)>,
@@ -17,7 +21,7 @@ pub struct VehicleLoot {
 pub type FilledContainers = Vec<(usize, Vec<u8>)>;
 
 impl NewChunkLoot {
-    /// zombie.vehicles.BaseVehicle.randomizeContainers. NOT PORTED: `specificDistributionId`.
+    /// zombie.vehicles.BaseVehicle.randomizeContainers; for a bag, ItemPickerJava.rollContainerItem.
     pub(crate) fn fill_vehicle(
         &mut self,
         v: &VehicleLoot,
@@ -25,21 +29,41 @@ impl NewChunkLoot {
         clock: &GameTime,
         rand: &mut RandAbstract<java::Random>,
     ) -> Result<FilledContainers> {
-        let all = &self.tables.picker.vehicle_distributions;
+        let picker = &self.tables.picker;
+        let all = &picker.vehicle_distributions;
         let of_skin = all.get(&format!("{}{}", v.script_type, v.skin));
         let do_specific = of_skin.is_none();
-        let Some(distribution) = of_skin.or_else(|| all.get(&v.script_type)) else {
-            return Ok(Vec::new());
+        let distribution = of_skin.or_else(|| all.get(&v.script_type));
+        let known = match v.bag {
+            // `ItemPickerJava.containers` has the items' short types
+            Some(_) => v.containers.iter().all(|(_, t, _)| {
+                let short = t.split_once('.').map_or(t.as_str(), |(_, t)| t);
+                picker.containers.contains_key(short)
+            }),
+            None => distribution.is_some(),
         };
+        if !known {
+            return Ok(Vec::new());
+        }
         let mut draws = std::mem::replace(rand, RandAbstract::new(java::Random::new(0)));
-        let specific = &distribution.specific;
-        let room =
-            if do_specific && draws.next(100) <= v.special_loot_chance && !specific.is_empty() {
+        let room = distribution.and_then(|distribution| {
+            let specific = &distribution.specific;
+            let room = if do_specific
+                && draws.next(100) <= v.special_loot_chance
+                && !specific.is_empty()
+            {
                 // PZArrayUtil.pickRandom
                 specific.get(draws.next(specific.len() as i32) as usize)
             } else {
                 distribution.normal.as_ref()
             };
+            let own = v.specific.as_deref().filter(|id| !id.trim().is_empty());
+            own.and_then(|id| {
+                let mut all = specific.iter();
+                all.find(|r| r.specific_id.as_deref() == Some(id))
+            })
+            .or(room)
+        });
         let mut roller = LootRoller::new(
             &self.tables.startup,
             &self.tables.picker,
@@ -61,7 +85,12 @@ impl NewChunkLoot {
                 room: None,
             };
             let mut c = LootContainer::new(r#type, *capacity, Some(square));
-            if roller.rand.next(100) <= 100 {
+            if let Some(times) = v.bag {
+                match roller.roll_container_item(r#type, square, times) {
+                    Ok(inner) => c = inner,
+                    Err(e) => result = Err(e),
+                }
+            } else if roller.rand.next(100) <= 100 {
                 result = roller.fill_container_type(room, &mut c, "");
             }
             rolled.push((*part, c));

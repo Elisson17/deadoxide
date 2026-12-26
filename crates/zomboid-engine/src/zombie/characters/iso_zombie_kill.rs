@@ -237,6 +237,15 @@ impl IsoZombie {
         Ok(())
     }
 
+    /// `new IsoDeadBody(zombie, ...)` of a zombie that is nothing else any more: the corpse is the caller's, not the
+    /// world's.
+    pub fn into_dead_body(mut self, world: &mut ZombieWorld) -> Result<Corpse, String> {
+        self.become_corpse(world)?;
+        let sp = world.sp.as_mut();
+        sp.and_then(|sp| std::rc::Rc::make_mut(&mut sp.corpses).pop())
+            .ok_or_else(|| "IsoDeadBody: no corpse was made".into())
+    }
+
     /// zombie.iso.objects.IsoDeadBody(died, wasCorpseAlready false, bAddToSquareAndWorld true) for a zombie: what it
     /// copies off the dead character. Nothing in it draws a random number (`pathToLocationF` of nearby zombies is for
     /// a corpse that was not a zombie).

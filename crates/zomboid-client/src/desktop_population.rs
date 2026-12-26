@@ -394,6 +394,17 @@ impl DesktopPopulation {
             }
             self.ids.insert(slot, pid);
         }
+        for slot in player.spawn_story_people(scene, zombies, clock)? {
+            let record = player.export_population_actor(slot, 0)?;
+            let pid = self
+                .bridge
+                .register_zombie(&record)
+                .map_err(|e| e.to_string())?;
+            if pid == 0 || self.ids.values().any(|&id| id == pid) {
+                return Err(format!("invalid native story population ID {pid}"));
+            }
+            self.ids.insert(slot, pid);
+        }
         for [x, y, radius, volume] in player.combat.sounds.take_population_events() {
             self.bridge
                 .world_sound(x, y, radius, volume)

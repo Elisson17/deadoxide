@@ -16,6 +16,7 @@ pub mod inventory;
 pub mod objects;
 pub mod player;
 pub mod ranch;
+pub mod story;
 pub mod tracks;
 pub mod trailer;
 pub mod zones;

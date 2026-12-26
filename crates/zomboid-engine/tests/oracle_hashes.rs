@@ -323,6 +323,12 @@ fn storyselect_matches_original() {
     );
 }
 
+/// Where the vehicle stories put their things (tools/oracle.d/7690-storylayout.sh).
+#[test]
+fn storylayout_matches_original() {
+    check("storylayout", &[]);
+}
+
 #[test]
 fn newgamedress_matches_original() {
     // the port reads the worn visuals the original probe wrote into its scratch folder

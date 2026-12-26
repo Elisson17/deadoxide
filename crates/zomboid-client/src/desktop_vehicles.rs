@@ -27,6 +27,7 @@ use zomboid_engine::zombie::lua::vehicles::fences_bent::FenceFall;
 use zomboid_engine::zombie::lua::vehicles::host::{ChunkShape, VehicleFrame, VehicleHost};
 use zomboid_engine::zombie::lua::vehicles::pedestrians::CorpseAt;
 use zomboid_engine::zombie::lua::vehicles::stats::LootRequest;
+use zomboid_engine::zombie::lua::vehicles::story_host::{BagRequest, StoryPeople};
 use zomboid_engine::zombie::lua::vehicles::{Cx, Ground};
 use zomboid_engine::zombie::pathfind::collide_with_obstacles::CollidingVehicle;
 use zomboid_scene::new_chunk_loot::vehicles::{FilledContainers, VehicleLoot};
@@ -63,6 +64,8 @@ pub struct SeenChunks {
     revisions: HashMap<(i32, i32), u64>,
     /// The chunks whose new vehicles were handed over: a parked chunk comes back with the same list
     spawned: HashSet<(i32, i32)>,
+    /// The chunks whose vehicle story was handed over, the same
+    stories: HashSet<(i32, i32)>,
     /// Bullet.physicsShapeNameToIndex, once the library has its meshes
     meshes: HashMap<String, i32>,
     /// The levels' commands were made without them: make them all again
@@ -105,6 +108,8 @@ pub struct VehicleNews {
     pub falls: Vec<(usize, FenceFall)>,
     /// IsoZombie.addItemToSpawnAtDeath: the car keys
     pub death_items: Vec<(usize, InventoryItem)>,
+    /// The zombies and the corpses of the vehicle stories
+    pub story_people: StoryPeople,
     /// IsoPlayer.triggerMusicIntensityEvent ids
     pub music: Vec<&'static str>,
     /// WorldSoundManager.addSound: place, radius, volume
@@ -131,6 +136,8 @@ pub struct DesktopVehicles {
     writes: bool,
     /// The new vehicles whose loot is being drawn
     waiting: Vec<(LootRequest, Option<Receiver<FilledContainers>>)>,
+    /// The bags of the stories, the same
+    bags: Vec<(BagRequest, Option<Receiver<FilledContainers>>)>,
     /// The host's lines already printed
     printed: usize,
     animal_corpses: AnimalCorpses,
@@ -211,6 +218,22 @@ impl DesktopVehicles {
             }
             filled.is_none()
         });
+        let s = Rc::clone(&session.lm.statics);
+        let cx = &mut Cx {
+            s: &s,
+            t: &mut session.lm.thread,
+        };
+        self.bags.retain(|(bag, answer)| {
+            let Some(filled) = ready(answer) else {
+                return true;
+            };
+            let loot = filled.first().map(|(_, raw)| raw.as_slice());
+            if let Err(e) = bag.put_down(cx, loot) {
+                let line = format!("the bag {} of a story: {e:?}", bag.item_type);
+                world.log.borrow_mut().push(line);
+            }
+            false
+        });
         let log = std::mem::take(&mut *world.log.borrow_mut());
         for line in log {
             self.printed += 1;
@@ -271,6 +294,7 @@ impl DesktopVehicles {
             ragdoll_contacts: world.ragdoll_contacts.take(),
             falls: world.fence_falls.take(),
             death_items: world.death_items.take(),
+            story_people: world.story_people.take(),
             music: world.music.take(),
             sounds: world
                 .world_sounds
@@ -293,10 +317,21 @@ impl DesktopVehicles {
                 script_type: request.script_type.clone(),
                 skin: request.skin,
                 special_loot_chance: request.special_loot_chance,
+                specific: request.specific.clone(),
+                bag: None,
                 at: request.vehicle.square_at(),
                 containers: request.containers(),
             });
             self.waiting.push((request, answer));
+        }
+        for bag in world.bags.take() {
+            let answer = w.vehicle_loot(VehicleLoot {
+                at: bag.at,
+                bag: Some(bag.times),
+                containers: vec![(0, bag.item_type.clone(), 0)],
+                ..Default::default()
+            });
+            self.bags.push((bag, answer));
         }
         if self.seen.meshes.is_empty() {
             if let Some(names) = self.host.as_ref().and_then(|h| h.mesh_names.as_ref()) {
@@ -385,6 +420,11 @@ impl WorldScene for crate::App {
                     f.spawned.push((at, new));
                 }
             }
+            if !c.ready_stories.is_empty() {
+                let new = std::mem::take(&mut c.ready_stories).into_iter();
+                f.stories
+                    .extend(new.filter(|s| seen.stories.insert((s.chunk.wx, s.chunk.wy))));
+            }
             let revision = self.scene.fbo_chunk_revision(at.0, at.1);
             let before = seen.revisions.insert(at, revision);
             if before.is_none() {
@@ -471,6 +511,7 @@ impl WorldScene for crate::App {
         p.fence_falls(&did.falls);
         p.blasts(&self.scene, &mut self.world.zombies, &did.blasts);
         p.death_items(did.death_items);
+        p.queue_story_people(did.story_people);
         did.music
             .into_iter()
             .for_each(crate::desktop_player::ambience::music_event);

@@ -11,7 +11,7 @@ use super::building_def::BuildingDef;
 use super::iso_chunk::IsoChunk;
 use super::iso_chunk_add_vehicles::VehicleSpawner;
 use super::iso_grid_square::IsoGridSquare;
-use super::iso_meta_grid::{BuildingRef, IsoMetaGrid};
+use super::iso_meta_grid::{BuildingRef, IsoMetaGrid, ZoneRef};
 use super::sprite::iso_sprite_manager::IsoSpriteManager;
 use super::zones::zone::Zone;
 use crate::java::JavaRandom;
@@ -24,14 +24,15 @@ use crate::zombie::randomized_world::chunk_hooks::{
     add_vehicles_random_car_crashes, add_zombie_zone_story, randomize_buildings_stories,
 };
 use crate::zombie::randomized_world::vehicle_story::{
-    RvsMap, StoryChunk, StorySquare, VehicleStorySpawnData, VehicleStoryWorld,
+    is_valid, zone_has_water_square, ReadyStory, RvsMap, StoryChunk, StorySquare,
+    VehicleStorySpawnData, VehicleStoryWorld,
 };
 use crate::zombie::randomized_world::zone_story::ZoneStoryWorld;
 use crate::zombie::randomized_world::{RandomizedStory, RandomizedWorldRegistry};
 use crate::zombie::sandbox_options::{SandboxOptions, Value};
 use crate::zombie::scripting::objects::vehicle_script::VehicleScript;
 use crate::zombie::vehicles::spawned_vehicle::SpawnedVehicle;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// `IsoCell.getChunk` beside `IsoCell.getGridSquare`.
 pub trait LoadedChunks: LoadedSquares {
@@ -60,6 +61,11 @@ impl<'a> ChunkList<'a> {
     pub fn set_vehicles(&mut self, at: (i32, i32), vehicles: Vec<SpawnedVehicle>) {
         if let Some(i) = self.index.get(&at) {
             self.chunks[*i].vehicles = vehicles;
+        }
+    }
+    pub fn set_stories(&mut self, at: (i32, i32), stories: Vec<ReadyStory>) {
+        if let Some(i) = self.index.get(&at) {
+            self.chunks[*i].ready_stories = stories;
         }
     }
 }
@@ -93,8 +99,10 @@ pub struct ChunkStories {
     pub player_building: Option<BuildingRef>,
     /// The room names `RoomDef.isShop` is true for (`ItemPickerJava.rooms`).
     pub shops: HashSet<String>,
-    /// `IsoChunk.setRandomVehicleStoryToSpawnLater` by chunk: nothing spawns them yet.
-    pub vehicle_stories: HashMap<(i32, i32), VehicleStorySpawnData>,
+    /// `IsoChunk.setRandomVehicleStoryToSpawnLater` by chunk, with the zone.
+    pub vehicle_stories: BTreeMap<(i32, i32), (ZoneRef, VehicleStorySpawnData)>,
+    /// The vehicle stories `chunk_joined` found ready to run.
+    pub ready_stories: Vec<ReadyStory>,
     /// AddVehicles, once its types are known (`VehicleTypes.init` over the server Lua); None: no vehicle spawns.
     pub vehicle_spawner: Option<VehicleSpawner>,
     /// The vehicles `chunk_joined` made for its chunk (`IsoChunk.vehicles`), for the caller to put there.
@@ -114,8 +122,8 @@ struct StoryView<'a, W> {
     spawn_buildings: &'a HashSet<BuildingRef>,
     player_building: Option<BuildingRef>,
     shops: &'a HashSet<String>,
-    /// The zones of the squares that can be asked for, in `getZonesAt` order: the corners of the buildings, or the
-    /// meta chunk's own list (a vehicle story looks at its "Nav" zone and around it).
+    /// The zones of the squares that can be asked for, in `getZonesAt` order: the corners of the buildings, or those
+    /// around the chunk (a vehicle story looks 150 squares around its "Nav" zone).
     zones: &'a [Zone],
     not_run: Vec<String>,
 }
@@ -146,7 +154,11 @@ impl<W: LoadedChunks> StoryView<'_, W> {
     /// zombie.iso.IsoMetaGrid.getZonesAt(x, y, z)
     fn zones_at(&self, x: i32, y: i32, z: i32) -> Vec<&Zone> {
         let zones = self.zones.iter();
-        zones.filter(|o| Zone::clone(o).contains(x, y, z)).collect()
+        let near = |o: &&Zone| x >= o.x && x < o.x + o.w && y >= o.y && y < o.y + o.h;
+        zones
+            .filter(near)
+            .filter(|o| Zone::clone(o).contains(x, y, z))
+            .collect()
     }
 
     /// The name of the first zone of a type on the ground floor (getSquareRegion, getSquareZombiesType).
@@ -313,6 +325,7 @@ impl ChunkStories {
         rand: &mut RandAbstract<R>,
     ) -> Result<(), String> {
         self.spawned_vehicles.clear();
+        self.ready_stories.clear();
         let Some(chunk) = world.chunk(at.0, at.1) else {
             return Ok(());
         };
@@ -331,7 +344,11 @@ impl ChunkStories {
             .iter()
             .map(|r| meta.zones[r.0 as usize].clone())
             .collect();
-        let around = zones.clone();
+        let around = if chunk.population_new {
+            zones_around(meta, at)
+        } else {
+            zones.clone()
+        };
         let mut view = StoryView {
             world,
             sprites,
@@ -363,8 +380,8 @@ impl ChunkStories {
                 sandbox.get("EnableVehicles") != Some(&Value::Boolean(false)),
                 false,
             );
-            if let Some(s) = spawn {
-                self.vehicle_stories.insert(at, s);
+            if let Some((i, s)) = spawn {
+                self.vehicle_stories.insert(at, (refs[i], s));
             }
         }
         add_zombie_zone_story(
@@ -398,8 +415,87 @@ impl ChunkStories {
         };
         randomize_buildings_stories(&mut self.registry, &mut ctx, &buildings)?;
         self.not_run.append(&mut view.not_run);
+        self.update_vehicle_stories(world, sprites, alias, meta, sandbox, days);
         Ok(())
     }
+
+    /// zombie.iso.IsoChunk.updateVehicleStory of the chunks that keep a story, with VehicleStorySpawnData.isValid. The
+    /// original asks at every update of the chunk; the answer changes when a chunk comes, which is when this runs. A
+    /// chunk counts as loaded once it is in the map: `IsoChunk.loaded` is the server's here.
+    fn update_vehicle_stories<W: LoadedChunks>(
+        &mut self,
+        world: &W,
+        sprites: &IsoSpriteManager,
+        alias: &TilePropertyAliasMap,
+        meta: &mut IsoMetaGrid,
+        sandbox: &SandboxOptions,
+        days: f64,
+    ) {
+        for (at, (zone_ref, spawn)) in std::mem::take(&mut self.vehicle_stories) {
+            // the story goes with its chunk
+            let Some(chunk) = world.chunk(at.0, at.1) else {
+                continue;
+            };
+            let listed = meta.get_chunk_data(at.0, at.1);
+            if !listed.is_some_and(|c| c.zones().contains(&zone_ref)) {
+                continue;
+            }
+            let zone = meta.zones[zone_ref.0 as usize].clone();
+            let mut ready = ReadyStory {
+                story: self.registry.randomized_vehicle_story_list[spawn.story].clone(),
+                zone,
+                chunk: StoryChunk {
+                    wx: at.0,
+                    wy: at.1,
+                    has_vehicles: !chunk.vehicles.is_empty(),
+                    has_water_square: false,
+                },
+                area: [spawn.x1, spawn.y1, spawn.x2, spawn.y2],
+            };
+            if !ready.chunks().all(|(x, y)| world.chunk(x, y).is_some()) {
+                self.vehicle_stories.insert(at, (zone_ref, spawn));
+                continue;
+            }
+            let around = zones_around(meta, at);
+            let view = StoryView {
+                world,
+                sprites,
+                alias,
+                sandbox,
+                days,
+                stash: &self.stash,
+                spawn_buildings: &self.spawn_buildings,
+                player_building: self.player_building,
+                shops: &self.shops,
+                zones: &around,
+                not_run: Vec::new(),
+            };
+            ready.chunk.has_water_square = view.has_water_square(chunk);
+            if !zone_has_water_square(&view, &ready.zone)
+                && is_valid(&mut ready.story, &view, &ready.zone, ready.chunk, false)
+            {
+                let seen = &mut meta.zones[zone_ref.0 as usize].hour_last_seen;
+                *seen = seen.wrapping_add(1);
+                self.ready_stories.push(ready);
+            }
+        }
+    }
+}
+
+/// The zones of the squares the vehicle stories look at from a chunk (`getZonesAt`): the chunk's own first.
+fn zones_around(meta: &IsoMetaGrid, at: (i32, i32)) -> Vec<Zone> {
+    // 150 squares from the middle of the chunk's part of the zone
+    const REACH: i32 = 20;
+    let mut refs: Vec<ZoneRef> = Vec::new();
+    let mut seen = HashSet::new();
+    let own = std::iter::once(at);
+    let others = (-REACH..=REACH).flat_map(|y| (-REACH..=REACH).map(move |x| (at.0 + x, at.1 + y)));
+    for (x, y) in own.chain(others) {
+        let zones = meta.get_chunk_data(x, y).map_or(&[][..], |c| c.zones());
+        refs.extend(zones.iter().filter(|z| seen.insert(z.0)));
+    }
+    let zones = refs.iter().map(|r| meta.zones[r.0 as usize].clone());
+    zones.collect()
 }
 
 /// The buildings doLoadGridsquare gives to randomizeBuildingsEtc, as indices into `IsoMetaGrid::iso_buildings`: those
