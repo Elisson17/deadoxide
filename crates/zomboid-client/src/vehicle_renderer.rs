@@ -198,10 +198,7 @@ fn lights(v: &VehicleDraw, view: &VehicleView) -> ([f32; 4], [[f32; 4]; 5], [[f3
     let c = interpolate_light(&verts, x - sx, y - sy);
     // the fifth light's colour is not in what the library gives
     if v.force_seen || l.vis & 1 != 0 {
-        for (i, r) in l.lights[..usize::from(l.lights_count).min(4)]
-            .iter()
-            .enumerate()
-        {
+        for (i, r) in l.lights.iter().enumerate() {
             let [lx, ly, lz] = v.local_pos(r.x as f32, r.y as f32);
             let (r1, g1, b1, rad) = (r.r, r.g, r.b, r.radius as f32);
             let (d, c) = set_light(lx, ly, lz, r1, g1, b1, rad, f32::NAN, [0.0; 3]);

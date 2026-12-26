@@ -26,7 +26,7 @@ mod world_fbo;
 #[path = "world_fbo_seams.rs"]
 mod world_fbo_seams;
 pub use world_fbo::FboCacheStats;
-use world_fbo::{CutMask, FboCache, FboInput, ParentDepth, SeamDraw, SourceBindings};
+use world_fbo::{CutMask, FboCache, FboInput, ParentDepth, SeamDraw, SourceBindings, TreeRole};
 use world_fbo_seams::{seam_quad, SeamAssets, STATIC_LAYERS};
 use zomboid_scene::cutaway_view::{CutawayFrame, CutawayView};
 
@@ -64,9 +64,39 @@ struct Uniform {
     light: [f32; 4],
     origin: [f32; 2],
     pad: [f32; 2],
-    /// the middle of the player's transparency mask, in world pixels
-    mask: [f32; 2],
-    pad2: [f32; 2],
+    /// the centres of the two stencil masks, in world pixels: the player's (xy) and the aiming cursor's (zw)
+    stencil: [f32; 4],
+}
+
+/// What the fading of the trees over the player reads this frame (`FBORenderCell.isTranslucentTree`, `IsoTree.render`).
+#[derive(Clone, Copy, Debug)]
+pub struct TreeFade {
+    /// the player's square
+    pub player: [i32; 2],
+    /// `isAnyAimKeyDown() || getVehicle() != null`: also the trees behind the player
+    pub everywhere: bool,
+    /// the step of `fadeAlpha` and `cutawayAlpha` this frame
+    pub step: f32,
+    /// what cuts the giant trees (`JUMBOXL`, `JUMBOXXL`)
+    pub cut: TreeCut,
+    /// centres of the areas of `IsoCell.drawStencilMask`, in world pixels: the player's, and the cursor's while aiming
+    pub mask: [f32; 2],
+    pub cursor: Option<[f32; 2]>,
+}
+
+/// What `IsoTree.render` asks about the player to cut a giant tree down to its trunk.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TreeCut {
+    /// `IsoCamera.frameState.camCharacterX/Y`
+    pub at: [f32; 2],
+    /// `isAnyAimKeyDown()`
+    pub aiming: bool,
+    /// `numNearbyBuildingsRooms != 0 && !isInARoom()`
+    pub near_room: bool,
+    /// `IsoRoom.getRectsBounds()` of the player's room: x, y, width, height
+    pub room: Option<[i32; 4]>,
+    /// in a vehicle: the player's forward direction, turned round when the vehicle goes backwards
+    pub driving: Option<[f32; 2]>,
 }
 
 struct Band {
@@ -182,18 +212,19 @@ pub struct WorldDepth {
     cut_masks: wgpu::Texture,
     cut_enabled: bool,
     cut_refresh: bool,
+    /// the next `refresh_cutaway` leaves none of `cut_dirty` for later
+    cut_all: bool,
     /// The scene accepted a snapshot these buffers do not show yet (`warm_scene`, then `sync_prepared`)
     scene_pending: bool,
     cut_frame: CutawayFrame,
     cut_dirty: HashSet<ChunkKey>,
+    tree_fade: Option<TreeFade>,
     /// the per-square light of the chunks' sprites (lighting.rs); `None` draws every sprite unlit
     light: Option<std::sync::Arc<zomboid_scene::cutaway_view::LightMap>>,
     /// `RenderSettings.getAmbientForPlayer`: a chunk takes it when it is rebuilt, as the original's chunk textures do
     ambient: f32,
     /// `DesaturationVal` of the screen shader, `Some` when the screen pass of `screen.frag` is applied to the chunk composite
     screen_desaturation: Option<f32>,
-    /// `IsoCamera.getRightClickOffX/Y`: the player's transparency mask does not follow it
-    pub pan: [f32; 2],
     static_flags: StaticRenderFlags,
     render_info_cache: StaticRenderInfoCache,
     chunk_usage: HashMap<(i32, i32), ChunkUsage>,
@@ -228,6 +259,8 @@ struct PlacementSync {
     reused: usize,
 }
 type ChunkKey = (i32, i32);
+/// The chunks a frame rebuilds for a changed light or cutaway: the light of a whole window can change at once.
+const CUT_PER_FRAME: usize = 32;
 struct PageSpriteBinding {
     handle: PageHandle,
     uv: [f32; 4],
@@ -235,8 +268,33 @@ struct PageSpriteBinding {
     assigned: bool,
     sprite: Sprite,
     own_slot: Option<(u32, u32)>,
+    /// the cut trunk and the treetop of a giant tree's sprite (`IsoTreeJumbo.Jumbos`)
+    cut_tree: Option<Box<[CutTreeSprite; 2]>>,
     name: std::sync::Arc<str>,
     kind: SpriteDepthKind,
+}
+/// One of the two sprites that stand for a giant tree's whole one while it is cut.
+struct CutTreeSprite {
+    handle: PageHandle,
+    uv: [f32; 4],
+    sprite: Sprite,
+}
+/// The names of the trunk and the treetop `IsoTree.render` draws for a giant tree.
+fn cut_tree_names(name: &str) -> Option<[&'static str; 2]> {
+    let d = zomboid_engine::zombie::iso::iso_tree_jumbo::JUMBOS.get(name)?;
+    Some([&d.trunk, &d.treetop])
+}
+/// Where `part` goes when `rect` is the place of `whole`, a sprite of the same tree: both hang from the tile's centre line
+/// and its floor.
+fn cut_tree_rect(rect: [f32; 4], whole: &Sprite, part: &Sprite) -> [f32; 4] {
+    let x = |s: &Sprite| (s.off_x - s.orig_w / 2) as f32;
+    let y = |s: &Sprite| (s.off_y - s.orig_h) as f32;
+    [
+        rect[0] - x(whole) + x(part),
+        rect[1] - y(whole) + y(part),
+        part.w as f32,
+        part.h as f32,
+    ]
 }
 type PainterOrder = (i32, i32, i32, usize);
 
@@ -450,9 +508,6 @@ fn fade(frame: &CutawayFrame, info: &mut StaticRenderInfo, m: (i32, i32, i32, i3
         MinusFloorSE | TranslucentSE => TranslucentSE,
         _ => return true,
     };
-    if frame.trees.contains_key(&(m.0, m.1, m.2, info.object)) {
-        info.layer = layer;
-    }
     if let Some(&alpha) = frame.alphas.get(&(m.0, m.1, m.2, info.object)) {
         info.layer = layer;
         info.alpha = alpha;
@@ -653,13 +708,14 @@ impl WorldDepth {
             }),
             cut_enabled: false,
             cut_refresh: false,
+            cut_all: false,
             scene_pending: false,
             cut_frame: CutawayFrame::default(),
             cut_dirty: HashSet::new(),
+            tree_fade: None,
             light: None,
             ambient: 1.0,
             screen_desaturation: None,
-            pan: [0.0; 2],
             static_flags: StaticRenderFlags::load(root)?,
             render_info_cache: StaticRenderInfoCache::default(),
             chunk_usage: HashMap::new(),
@@ -800,6 +856,10 @@ impl WorldDepth {
     pub fn lighting_supported(&self) -> bool {
         self.fbo_enabled
     }
+    /// The trees that hide the player, for the next `draw`; `None` draws every tree whole.
+    pub fn set_tree_fade(&mut self, fade: Option<TreeFade>) {
+        self.tree_fade = fade.filter(|_| self.cutaway_enabled());
+    }
     pub fn cutaway_enabled(&self) -> bool {
         self.cut_enabled && self.fbo_enabled
     }
@@ -831,13 +891,16 @@ impl WorldDepth {
         self.screen_desaturation = screen_desaturation;
         if was_lit != self.light.is_some() {
             self.cut_dirty.extend(self.chunk_usage.keys().copied());
+            self.cut_all = true;
         }
         self.cut_dirty.extend(changed.iter().copied());
     }
     /// Rebuild the chunk tiles of walls that were cut or restored. Page mode rebuilds only those chunks; the atlas mode
-    /// publishes the whole scene again (its FBO cache keeps the rasters of unchanged chunks).
+    /// publishes the whole scene again (its FBO cache keeps the rasters of unchanged chunks). Page mode takes the
+    /// `CUT_PER_FRAME` chunks nearest to `player`'s; the others wait for the next frames.
     pub fn refresh_cutaway(
         &mut self,
+        player: ChunkKey,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         color: &wgpu::Texture,
@@ -847,7 +910,17 @@ impl WorldDepth {
         if self.cut_dirty.is_empty() || self.scene_pending {
             return Ok(());
         }
+        let mut later = HashSet::new();
+        let all = std::mem::take(&mut self.cut_all);
         let done = if self.uses_gpu_pages() {
+            if !all && self.cut_dirty.len() > CUT_PER_FRAME {
+                let mut near: Vec<ChunkKey> = self.cut_dirty.drain().collect();
+                near.sort_unstable_by_key(|k| {
+                    ((k.0 - player.0).abs().max((k.1 - player.1).abs()), *k)
+                });
+                later.extend(near.drain(CUT_PER_FRAME..));
+                self.cut_dirty.extend(near);
+            }
             self.cut_refresh = true;
             let r = self.sync_page_scene(device, queue, scene);
             self.cut_refresh = false;
@@ -855,7 +928,7 @@ impl WorldDepth {
         } else {
             self.sync_prepared(device, queue, color, scene)
         };
-        self.cut_dirty.clear();
+        self.cut_dirty = later;
         done
     }
     pub(crate) fn depth_cache_stats(&self) -> [crate::byte_cache::CacheStats; 6] {
@@ -938,6 +1011,15 @@ impl WorldDepth {
             let sprite = pages
                 .sprite(name)
                 .ok_or_else(|| format!("missing original source page for {name}"))?;
+            // shortcut: every giant tree on the map keeps its cut sprites on the video card, as the original does with whole
+            // packs; ask for them at a tree's first cut if a weak card runs out
+            if *kind == SpriteDepthKind::Tree {
+                for cut in cut_tree_names(name).into_iter().flatten() {
+                    if let Some(s) = pages.sprite(cut) {
+                        requests.entry(s.page.clone()).or_default();
+                    }
+                }
+            }
             let depth = requests.entry(sprite.page.clone()).or_default();
             if let Some(preset) = preset(*kind) {
                 depth.push(PageDepthRequest {
@@ -1224,6 +1306,10 @@ impl WorldDepth {
                     && old.kind == kind
                     && old.sprite == sprite
                     && active_generations.contains(&old.handle.generation)
+                    && old.cut_tree.as_ref().is_none_or(|cut| {
+                        cut.iter()
+                            .all(|c| active_generations.contains(&c.handle.generation))
+                    })
             }) {
                 if old.own_slot != own_slot {
                     changed_placements.insert(key);
@@ -1245,6 +1331,22 @@ impl WorldDepth {
             };
             let uv = s.uv(views.width, views.height)?;
             let assigned = views.has_assigned_depth(&name);
+            let cut_tree = if kind == SpriteDepthKind::Tree {
+                let part = |name: &str| -> Option<CutTreeSprite> {
+                    let s = pages.sprite(name)?;
+                    let handle = pages.handle(&s.page)?;
+                    let views = pages.views(&handle)?;
+                    Some(CutTreeSprite {
+                        uv: s.uv(views.width, views.height).ok()?,
+                        sprite: s.sprite(),
+                        handle,
+                    })
+                };
+                cut_tree_names(&name)
+                    .and_then(|[trunk, top]| Some(Box::new([part(trunk)?, part(top)?])))
+            } else {
+                None
+            };
             self.page_remap.insert(
                 key,
                 PageSpriteBinding {
@@ -1254,6 +1356,7 @@ impl WorldDepth {
                     assigned,
                     sprite,
                     own_slot,
+                    cut_tree,
                     name,
                     kind,
                 },
@@ -1322,7 +1425,9 @@ impl WorldDepth {
         }
         log::trace!("FBO classification squares: {hits} cached, {misses} classified");
         // chunks whose cut walls changed since their tiles were built (cutaway_view.rs): the same sprites
-        dirty.extend(self.cut_dirty.iter().copied());
+        if self.cut_refresh {
+            dirty.extend(self.cut_dirty.iter().copied());
+        }
         let classify_ms = timing.elapsed().as_secs_f64() * 1000.;
         // a cutaway or light refresh of an unchanged scene keeps every placement
         let sync = if self.cut_refresh && !scene_changed && self.placements_synced {
@@ -1367,6 +1472,10 @@ impl WorldDepth {
             if !rebuild && !dependency_chunks.contains(&chunk.key) {
                 continue;
             }
+            // the giant tree whose sprites are being placed: its square, object and role, and its cut treetops, which come after
+            // both trunks
+            let mut giant: Option<((i32, i32, i32), u32, TreeRole)> = None;
+            let mut treetops: Vec<FboInput> = Vec::new();
             for source in chunk.sprites.iter() {
                 if !rebuild && !dependencies.contains(&source.identity) {
                     continue;
@@ -1374,10 +1483,16 @@ impl WorldDepth {
                 if rebuild {
                     rebuilt += 1;
                 }
-                // a sprite the cutaway hides or cuts away whole makes no tile, so it is indexed where its tile is pushed
-                let index = tiles.len();
                 let v = &source.instance;
                 let m = source.square;
+                if giant.is_some_and(|(square, object, _)| {
+                    (square, object) != ((m.0, m.1, m.2), source.info.object)
+                }) {
+                    giant = None;
+                    tiles.append(&mut treetops);
+                }
+                // a sprite the cutaway hides or cuts away whole makes no tile, so it is indexed where its tile is pushed
+                let index = tiles.len();
                 if hides(&self.cut_frame, &source.info, m) {
                     continue;
                 }
@@ -1393,6 +1508,8 @@ impl WorldDepth {
                     assigned: own_assigned,
                     sprite,
                     own_slot,
+                    cut_tree,
+                    name,
                     ..
                 } = remap
                     .get(&instance_key(v, atlas.width, atlas.height))
@@ -1402,12 +1519,6 @@ impl WorldDepth {
                     SpriteDepthKind::WorldItem => 3,
                     _ if *has => 0,
                     _ => 1,
-                };
-                // the leaves' quad is nearer: the outline of what is under it fails the depth test
-                let mode = match self.cut_frame.trees.get(&(m.0, m.1, m.2, info.object)) {
-                    Some(true) if info.sprite_index == 0 => mode | 4096 | 8192,
-                    Some(_) => mode | 4096,
-                    None => mode,
                 };
                 let parent = if !own_assigned || info.parent_depth_first {
                     info.parent_depth
@@ -1498,6 +1609,7 @@ impl WorldDepth {
                             cut: Some(c.mask),
                             col,
                             halves: None,
+                            tree: TreeRole::Plain,
                         });
                     }
                     if tiles.len() > index && dependencies.contains(&source.identity) {
@@ -1511,6 +1623,35 @@ impl WorldDepth {
                 if rebuild && !source.roof_joins.is_empty() {
                     links.push((index, &source.roof_joins));
                 }
+                if *kind == SpriteDepthKind::Tree && info.sprite_index == 0 && name.contains("XL") {
+                    let role = if cut_tree.is_some() {
+                        TreeRole::Whole
+                    } else {
+                        TreeRole::Giant
+                    };
+                    giant = Some(((m.0, m.1, m.2), info.object, role));
+                }
+                let role = giant.map_or(TreeRole::Plain, |(_, _, role)| role);
+                let mut parts = Vec::new();
+                if let (TreeRole::Whole, Some(cut)) = (role, cut_tree) {
+                    for (part, role) in cut.iter().zip([TreeRole::Trunk, TreeRole::Treetop]) {
+                        parts.push(FboInput {
+                            tile: Tile {
+                                rect: cut_tree_rect(tile.rect, sprite, &part.sprite),
+                                uv: part.uv,
+                                ..tile
+                            },
+                            info: info.clone(),
+                            page: Some(part.handle.clone()),
+                            parent: None,
+                            seams: Vec::new(),
+                            cut: None,
+                            col,
+                            halves: None,
+                            tree: role,
+                        });
+                    }
+                }
                 tiles.push(FboInput {
                     tile,
                     info,
@@ -1520,8 +1661,12 @@ impl WorldDepth {
                     cut: None,
                     col,
                     halves,
+                    tree: role,
                 });
+                treetops.extend(parts.pop());
+                tiles.extend(parts);
             }
+            tiles.append(&mut treetops);
         }
         for (index, refs) in links {
             tiles[index]
@@ -1918,6 +2063,7 @@ impl WorldDepth {
                                     cut: Some(c.mask),
                                     col,
                                     halves: None,
+                                    tree: TreeRole::Plain,
                                 })
                             })
                             .collect();
@@ -1931,6 +2077,7 @@ impl WorldDepth {
                         cut: None,
                         col,
                         halves,
+                        tree: TreeRole::Plain,
                     }]
                 });
             fbo.sync(
@@ -2100,16 +2247,22 @@ impl WorldDepth {
                 if cam.zoom >= 4.0 { 1.0 } else { 0.0 },
                 self.screen_desaturation.map_or(0.0, |d| 1.0 + d),
             ],
-            mask: [
-                cam.center[0] - self.pan[0].floor(),
-                cam.center[1] - self.pan[1].floor(),
-            ],
-            pad2: [0.0; 2],
+            stencil: {
+                // no mask: a centre far from every pixel
+                let [x, y] = self.tree_fade.map_or([1e9; 2], |t| t.mask);
+                let [cx, cy] = self.tree_fade.and_then(|t| t.cursor).unwrap_or([1e9; 2]);
+                [x, y, cx, cy]
+            },
         };
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&u));
         let viewport = Bounds::viewport(cam, size);
         if self.fbo_enabled {
             let fbo = self.fbo.as_mut().ok_or("chunk FBO not synchronized")?;
+            let light = self.light.as_deref();
+            // JNILighting.bCanSee
+            let can_see =
+                |x, y, z| light.is_some_and(|l| l.get(&(x, y, z)).is_some_and(|l| l.vis & 2 != 0));
+            fbo.fade_trees(queue, self.tree_fade.as_ref(), &can_see, viewport, max_z);
             let bindings = SourceBindings {
                 atlas: self.bind.as_ref(),
                 pages: &self.page_binds,

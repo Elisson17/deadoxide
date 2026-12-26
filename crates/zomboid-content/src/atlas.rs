@@ -1,5 +1,5 @@
 //! Builds one RGBA atlas from the sub-textures a scene needs (shelf packing). Prefers 2x packs.
-use crate::pack::{parse_pack, SubTexture};
+use crate::pack::{PackFile, SubTexture};
 use std::collections::BTreeMap;
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};
@@ -310,7 +310,7 @@ pub fn build_atlas(
         .collect();
     files.sort_by_key(|p| pack_order(&p.file_name().unwrap().to_string_lossy()));
     let mut packs = files.into_iter().map(|p| {
-        std::fs::read(&p)
+        PackFile::open(&p)
             .map(|b| (p.display().to_string(), b))
             .map_err(|e| e.to_string())
     });
@@ -479,21 +479,25 @@ impl PackPageCatalog {
             shared,
         };
         for path in files {
-            let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            out.index_pack(&path, &bytes)?;
+            let mut file = PackFile::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            out.index_pack(&path, &mut file)?;
         }
         Ok(out)
     }
 
-    fn index_pack(&mut self, path: &Path, bytes: &[u8]) -> Result<(), String> {
+    fn index_pack(&mut self, path: &Path, file: &mut PackFile) -> Result<(), String> {
         let pack: Arc<Path> = path.into();
-        for page in parse_pack(bytes).map_err(|e| format!("{}: {e:?}", path.display()))? {
+        let failed = |e| format!("{}: {e:?}", path.display());
+        for page in file.pages().map_err(failed)? {
             let id = PageId {
                 pack: pack.clone(),
                 start: page.png.start,
                 end: page.png.end,
             };
-            let png = &bytes[page.png.clone()];
+            let start = page.png.start;
+            let png = file
+                .read(start..page.png.end.min(start + 33))
+                .map_err(failed)?;
             // PNG IHDR: dimensions are available without decoding any image.
             if png.len() < 33 || &png[12..16] != b"IHDR" {
                 return Err(format!("invalid PNG IHDR: {}", page.name));
@@ -570,9 +574,9 @@ impl PackPageCatalog {
     }
 }
 
-/// `build_atlas` over packs supplied by the caller as (name, bytes), already in search order.
+/// `build_atlas` over packs supplied by the caller as (name, pack), already in search order.
 pub fn build_atlas_from(
-    packs: &mut dyn Iterator<Item = Result<(String, Vec<u8>), String>>,
+    packs: &mut dyn Iterator<Item = Result<(String, PackFile), String>>,
     wanted: &HashSet<String>,
     atlas_width: u32,
     max_height: u32,
@@ -584,7 +588,7 @@ pub fn build_atlas_from(
 /// Streaming then looks up subtexture PNG offsets without scanning packs again
 /// on the first requested chunk.
 pub fn build_atlas_and_catalog_from(
-    packs: &mut dyn Iterator<Item = Result<(String, Vec<u8>), String>>,
+    packs: &mut dyn Iterator<Item = Result<(String, PackFile), String>>,
     wanted: &HashSet<String>,
     atlas_width: u32,
     max_height: u32,
@@ -594,7 +598,7 @@ pub fn build_atlas_and_catalog_from(
 }
 
 pub fn build_atlas_and_catalog_from_shared(
-    packs: &mut dyn Iterator<Item = Result<(String, Vec<u8>), String>>,
+    packs: &mut dyn Iterator<Item = Result<(String, PackFile), String>>,
     wanted: &HashSet<String>,
     atlas_width: u32,
     max_height: u32,
@@ -616,7 +620,7 @@ pub fn build_atlas_and_catalog_from_shared(
 }
 
 fn build_atlas_indexed(
-    packs: &mut dyn Iterator<Item = Result<(String, Vec<u8>), String>>,
+    packs: &mut dyn Iterator<Item = Result<(String, PackFile), String>>,
     wanted: &HashSet<String>,
     atlas_width: u32,
     max_height: u32,
@@ -626,13 +630,15 @@ fn build_atlas_indexed(
     let mut catalogue = HashMap::new();
     let mut found = HashSet::new();
     let mut cache = PageCache::new(DEFAULT_PAGE_CACHE_BUDGET);
-    // Keep only the selected rectangles and bounded cache, not every
-    // decoded source page until the final tallest-first shelf pass.
-    let mut sel: Vec<(String, Vec<u8>, SubTexture)> = vec![];
+    // the pages with wanted sprites, decoded only once every sprite has its place
+    let mut sources: Vec<(usize, std::ops::Range<usize>)> = vec![];
+    let mut files: Vec<(String, Option<Arc<Path>>, PackFile)> = vec![];
+    let mut sel: Vec<(Option<usize>, SubTexture)> = vec![];
     for pack in packs {
-        let (name, b) = pack?;
+        let (name, mut file) = pack?;
+        let before = sources.len();
         let path: Option<Arc<Path>> = pack_dir.map(|dir| dir.join(&name).into());
-        for pg in parse_pack(&b).map_err(|e| format!("{name}: {e:?}"))? {
+        for pg in file.pages().map_err(|e| format!("{name}: {e:?}"))? {
             if let Some(path) = &path {
                 for entry in &pg.entries {
                     catalogue
@@ -653,26 +659,16 @@ fn build_atlas_indexed(
             if hits.is_empty() {
                 continue;
             }
-            let page = if let (Some(cache), Some(path)) = (&shared, &path) {
-                cache.get_or_decode_with(&(path.clone(), pg.png.start, pg.png.end), || {
-                    DecodedPage::decode(&b[pg.png.clone()])
-                })?
-            } else {
-                Arc::new(DecodedPage::decode(&b[pg.png.clone()])?)
-            };
-            for e in hits {
-                let pixels = page.crop(&e)?;
-                sel.push((e.name.to_string(), pixels, e));
-            }
-            if let Some(path) = path.as_ref().filter(|_| shared.is_none()) {
-                cache.insert((path.clone(), pg.png.start, pg.png.end), page);
-            }
+            sel.extend(hits.into_iter().map(|e| (Some(sources.len()), e)));
+            sources.push((files.len(), pg.png));
+        }
+        if sources.len() > before {
+            files.push((name, path, file));
         }
     }
     // reserved solid-colour block used for the player marker (not from the game)
     sel.push((
-        "__player".to_string(),
-        [255u8, 40, 40, 255].repeat(8 * 8),
+        None,
         SubTexture {
             name: "__player".into(),
             x: 0,
@@ -686,8 +682,7 @@ fn build_atlas_indexed(
         },
     ));
     sel.push((
-        "__zombie".to_string(),
-        [40u8, 200, 60, 255].repeat(8 * 8),
+        None,
         SubTexture {
             name: "__zombie".into(),
             x: 0,
@@ -701,11 +696,11 @@ fn build_atlas_indexed(
         },
     ));
     // shelf pack, tallest first
-    sel.sort_by_key(|s| std::cmp::Reverse(s.2.h));
+    sel.sort_by_key(|s| std::cmp::Reverse(s.1.h));
     let (mut x, mut y, mut row_h, mut layer) = (0u32, 0u32, 0u32, 0u32);
     let mut place = vec![];
     let mut layer_h = 1u32;
-    for (_, _, e) in &sel {
+    for (_, e) in &sel {
         let (w, h) = (e.w as u32 + 1, e.h as u32 + 1);
         if w > atlas_width || h > max_height {
             return Err(format!("atlas sprite {} too large for page", e.name));
@@ -737,14 +732,44 @@ fn build_atlas_indexed(
             .ok_or("atlas size overflow")?
     ];
     let mut sprites = HashMap::new();
-    for ((name, pixels, e), (ly, ax, ay)) in sel.into_iter().zip(place) {
+    let mut by_page: Vec<_> = sel.into_iter().zip(place).collect();
+    by_page.sort_by_key(|((source, _), _)| *source);
+    let mut current: Option<(usize, Arc<DecodedPage>)> = None;
+    for ((source, e), (ly, ax, ay)) in by_page {
+        let pixels = match source {
+            Some(i) => {
+                if current.as_ref().is_none_or(|(at, _)| *at != i) {
+                    let (file, png) = &sources[i];
+                    let (name, path, file) = &mut files[*file];
+                    let key = (path.as_ref()).map(|p| (p.clone(), png.start, png.end));
+                    let mut decode = || {
+                        let bytes = file.read(png.clone());
+                        DecodedPage::decode(&bytes.map_err(|e| format!("{name}: {e:?}"))?)
+                    };
+                    let page = if let (Some(cache), Some(key)) = (&shared, &key) {
+                        cache.get_or_decode_with(key, decode)?
+                    } else {
+                        Arc::new(decode()?)
+                    };
+                    if let Some(key) = key.filter(|_| shared.is_none()) {
+                        cache.insert(key, page.clone());
+                    }
+                    current = Some((i, page));
+                }
+                let (_, page) = current.as_ref().ok_or("no source page")?;
+                page.crop(&e)?
+            }
+            // solid blocks, not from the game
+            None if &*e.name == "__player" => [255u8, 40, 40, 255].repeat(8 * 8),
+            None => [40u8, 200, 60, 255].repeat(8 * 8),
+        };
         for yy in 0..e.h as u32 {
             let s = yy as usize * e.w as usize * 4;
             let d = layer_px * ly as usize + (((ay + yy) * atlas_width + ax) * 4) as usize;
             rgba[d..d + e.w as usize * 4].copy_from_slice(&pixels[s..s + e.w as usize * 4]);
         }
         sprites.insert(
-            name,
+            e.name.to_string(),
             Sprite {
                 layer: ly,
                 ax,
@@ -1058,8 +1083,10 @@ impl TextureCatalog {
         let mut entries = HashMap::new();
         for path in paths {
             let path: Arc<Path> = path.into();
-            let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            let pages = parse_pack(&bytes).map_err(|e| format!("{}: {e:?}", path.display()))?;
+            let pages = PackFile::open(&path)
+                .map_err(|e| format!("{}: {e}", path.display()))?
+                .pages()
+                .map_err(|e| format!("{}: {e:?}", path.display()))?;
             for page in pages {
                 for tile in page.entries {
                     entries
@@ -1500,7 +1527,7 @@ mod streaming_atlas_tests {
         }
         int(&mut pack, png_bytes.len() as u32);
         pack.extend_from_slice(&png_bytes);
-        let mut packs = std::iter::once(Ok(("not-on-disk.pack".into(), pack)));
+        let mut packs = std::iter::once(Ok(("not-on-disk.pack".into(), pack.into())));
         let wanted = HashSet::from(["first".to_owned()]);
         let (mut atlas, mut catalog) = build_atlas_and_catalog_from(
             &mut packs,

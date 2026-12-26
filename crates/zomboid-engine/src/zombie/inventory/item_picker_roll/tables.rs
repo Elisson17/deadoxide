@@ -39,8 +39,12 @@ pub struct LootTables {
 impl LootTables {
     /// The client's startup, LoadDirBase of shared and server, IsoWorld.init's distribution merge events, then
     /// `ItemPickerJava.Parse` and `InitSandboxLootSettings` (with the default sandbox options: a world with others calls
-    /// `picker.init_sandbox_loot_settings` again).
-    pub fn load(root: &Path, cache_dir: &str) -> Result<LootTables, String> {
+    /// `picker.init_sandbox_loot_settings` again). `scripts`: ScriptManager.instance when this process already loaded it.
+    pub fn load(
+        root: &Path,
+        cache_dir: &str,
+        scripts: Option<std::sync::Arc<crate::zombie::scripting::script_manager::ScriptManager>>,
+    ) -> Result<LootTables, String> {
         use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
         use crate::se::krka::kahlua::vm::object::Object;
         use crate::zombie::game_window::ClientStartup;
@@ -49,6 +53,9 @@ impl LootTables {
         use std::rc::Rc;
 
         let startup = ClientStartup::init(root).map_err(|e| format!("startup: {e}"))?;
+        if let Some(s) = scripts {
+            let _ = startup.loaded_scripts.set(s);
+        }
         let mut lm = LuaManager::init_after(root, Some(Rc::new(startup)))
             .map_err(|e| format!("init: {e:?}"))?;
         *lm.statics.cache_dir.borrow_mut() = Some(cache_dir.to_string());

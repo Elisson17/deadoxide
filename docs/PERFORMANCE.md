@@ -116,9 +116,9 @@ Read from the decompiled Java of 42.23; nothing in this list was timed in the or
 - **UI**: with `UIManager.useUiFbo` (option `uiRenderOffscreen`, on by default) `Core.StartFrameUI` draws the UI at most
   `uiRenderFPS` (60) times a second and shows the last picture between.
 
-**The port's area is smaller**: radius 4, 9x9 chunks, at every size (`--stream-radius` changes it; the light and cutaway
-window stays 9x9, `cutaway_view.rs` `WINDOW_RADIUS`). So the port's numbers are not like for like with the original's; the
-rows with the original's area are in the table below.
+**The port's area is the original's since 2026-12-26** (`calc_chunk_width`; `--stream-radius` changes it; the light and cutaway window has the
+same size). Runs without the menu keep 9x9. The rows below are older: 9x9 unless they say otherwise. The present numbers and the original's:
+`COMPATIBILITY.md`, "The original's 19x19 map in less memory".
 
 ### CPU, RAM, VRAM and load round (2026-12-23, branch `feat/perf`)
 

@@ -17,7 +17,8 @@ use std::{
 use zomboid_content::atlas::{PackPageCatalog, PackSprite, PageId, SourcePage};
 
 pub const DEFAULT_GPU_PAGE_BUDGET: usize = 1536 * 1024 * 1024;
-const IN_FLIGHT: usize = 8;
+/// Pages decoded ahead of their upload, about 21 MB each with their mipmaps; one is uploaded per frame.
+const IN_FLIGHT: usize = 4;
 /// Threads that decode source pages; the depth maps they share are behind one lock.
 const DECODERS: usize = 4;
 const UPLOADS_PER_POLL: usize = 1;

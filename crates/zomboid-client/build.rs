@@ -8,6 +8,15 @@ fn main() {
     if os == "windows" {
         if env == "msvc" {
             println!("cargo:rustc-link-arg-bins=/STACK:{STACK}");
+            // Windows' segment heap: the default one keeps more of what a load and a walk freed
+            let manifest =
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("windows.manifest");
+            println!("cargo:rustc-link-arg-bins=/MANIFEST:EMBED");
+            println!(
+                "cargo:rustc-link-arg-bins=/MANIFESTINPUT:{}",
+                manifest.display()
+            );
+            println!("cargo:rerun-if-changed=windows.manifest");
         } else {
             println!("cargo:rustc-link-arg-bins=-Wl,--stack,{STACK}");
         }

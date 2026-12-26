@@ -647,11 +647,11 @@ impl Scene {
                     start = end;
                 }
             } else if let Some(part) = self.presentations.get(&key) {
-                for (&z, squares) in &part.levels {
-                    for (&(y, x), entries) in squares {
-                        if entries.is_empty() {
-                            continue;
-                        }
+                for (&z, sprites_of_level) in &part.levels {
+                    for entries in
+                        sprites_of_level.chunk_by(|a, b| (a.1 .0, a.1 .1) == (b.1 .0, b.1 .1))
+                    {
+                        let (x, y, ..) = entries[0].1;
                         self.append_fbo_chunk_square(
                             state,
                             flags,

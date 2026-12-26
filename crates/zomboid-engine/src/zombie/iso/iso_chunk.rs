@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use super::chunk_save::ChunkSave;
 use super::iso_grid_square::{GetSquare, IsoGridSquare};
@@ -15,8 +16,9 @@ pub struct IsoChunk {
     pub wy: i32,
     min_level: i32,
     max_level: i32,
-    /// level -> 64 squares (`x + y * 8`)
-    squares: BTreeMap<i32, Vec<Option<Box<IsoGridSquare>>>>,
+    /// level -> 64 squares (`x + y * 8`). The copies of a chunk (the World Streamer's, the window's, the view's) share the
+    /// squares that are equal; a square is copied when one of them changes it.
+    squares: BTreeMap<i32, Vec<Option<Arc<IsoGridSquare>>>>,
     /// What a chunk save carried beyond the squares (`None` for chunks made from the map).
     pub save: Option<Box<ChunkSave>>,
     /// zombie.iso.IsoChunk.erosion (`getErosionData`): the erosion state of the chunk.
@@ -163,7 +165,32 @@ impl IsoChunk {
         if !(0..8).contains(&x) || !(0..8).contains(&y) {
             return None;
         }
-        self.squares.get_mut(&z)?[(x + y * 8) as usize].as_deref_mut()
+        self.squares.get_mut(&z)?[(x + y * 8) as usize]
+            .as_mut()
+            .map(Arc::make_mut)
+    }
+    /// Run `change` on every square. A square that other copies of the chunk hold stays shared when nothing in it changes.
+    pub fn change_squares(&mut self, mut change: impl FnMut(&mut IsoGridSquare)) {
+        for sq in self.squares.values_mut().flatten().flatten() {
+            if let Some(own) = Arc::get_mut(sq) {
+                change(own);
+                continue;
+            }
+            let mut copy = IsoGridSquare::clone(sq);
+            change(&mut copy);
+            if copy != **sq {
+                *sq = Arc::new(copy);
+            }
+        }
+    }
+    /// Not in the original: gives back the unused room of the object lists (most squares hold one or two objects
+    /// where the list took room for four). A square another copy of the chunk holds stays as it is.
+    pub fn shrink_squares(&mut self) {
+        for sq in self.squares.values_mut().flatten().flatten() {
+            if let Some(own) = Arc::get_mut(sq) {
+                own.objects.shrink_to_fit();
+            }
+        }
     }
     /// zombie.iso.IsoChunk.isValidLevel
     pub fn is_valid_level(&self, level: i32) -> bool {
@@ -175,7 +202,7 @@ impl IsoChunk {
     }
     /// zombie.iso.IsoChunk.getSquaresForLevel: the 64 squares (`x + y * 8`) of a level of the chunk's range; a level
     /// outside the range is an ArrayIndexOutOfBoundsException in the original, an empty slice here.
-    pub fn get_squares_for_level(&self, world_square_z: i32) -> &[Option<Box<IsoGridSquare>>] {
+    pub fn get_squares_for_level(&self, world_square_z: i32) -> &[Option<Arc<IsoGridSquare>>] {
         self.squares.get(&world_square_z).map_or(&[], Vec::as_slice)
     }
     /// zombie.iso.IsoChunk.setMinMaxLevel: levels outside the new range are dropped, new levels start empty.
@@ -202,7 +229,7 @@ impl IsoChunk {
         if let Some(l) = self.squares.get_mut(&z) {
             l[(x + y * 8) as usize] = square.map(|mut sq| {
                 sq.chunk_loaded = loaded;
-                Box::new(sq)
+                Arc::new(sq)
             });
         }
     }
@@ -210,23 +237,17 @@ impl IsoChunk {
     /// `chunk.loaded = true`: a square's `chunk.loaded` reads the same field, here `chunk_loaded`.
     pub fn mark_loaded(&mut self) {
         self.loaded = true;
-        for level in self.squares.values_mut() {
-            for sq in level.iter_mut().flatten() {
-                sq.chunk_loaded = true;
-            }
-        }
+        self.change_squares(|sq| sq.chunk_loaded = true);
     }
 
     /// The part of zombie.network.ServerMap.ServerCell.RecalcAll2 that marks a chunk loaded: `chunk.loaded = true`
     /// and `propertiesDirty = true` on every square.
     pub fn set_loaded(&mut self) {
         self.loaded = true;
-        for level in self.squares.values_mut() {
-            for sq in level.iter_mut().flatten() {
-                sq.chunk_loaded = true;
-                sq.properties_dirty = true;
-            }
-        }
+        self.change_squares(|sq| {
+            sq.chunk_loaded = true;
+            sq.properties_dirty = true;
+        });
     }
 }
 
@@ -381,11 +402,7 @@ impl IsoChunk {
                 sq.vision_matrix = v;
             }
         }
-        for level in self.squares.values_mut() {
-            for sq in level.iter_mut().flatten() {
-                sq.properties_dirty = true;
-            }
-        }
+        self.change_squares(|sq| sq.properties_dirty = true);
     }
 }
 

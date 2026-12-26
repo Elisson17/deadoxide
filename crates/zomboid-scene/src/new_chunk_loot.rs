@@ -11,6 +11,7 @@ pub mod vehicles;
 use anyhow::{anyhow, Result};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
 use zomboid_engine::java;
 use zomboid_engine::java_nio::ByteBufferWriter;
 use zomboid_engine::zombie::core::random::rand_abstract::RandAbstract;
@@ -35,6 +36,7 @@ use zomboid_engine::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager;
 use zomboid_engine::zombie::iso::world_init::randomized_story_classes;
 use zomboid_engine::zombie::load_gridsquare_performance_workaround::LoadGridsquare;
 use zomboid_engine::zombie::sandbox_options::SandboxOptions;
+use zomboid_engine::zombie::scripting::script_manager::ScriptManager;
 
 /// The loot tables and what the rolls keep from chunk to chunk.
 pub struct NewChunkLoot {
@@ -66,9 +68,15 @@ pub(crate) struct Batch<'a> {
 }
 
 impl NewChunkLoot {
-    /// Runs the game's shared and server Lua for the distribution tables. `sandbox` is the world's.
-    pub fn load(root: &Path, cache_dir: &str, sandbox: SandboxOptions) -> Result<Self> {
-        let mut tables = LootTables::load(root, cache_dir).map_err(|e| anyhow!(e))?;
+    /// Runs the game's shared and server Lua for the distribution tables. `sandbox` is the world's,
+    /// `scripts` the ScriptManager already loaded (None: loads its own).
+    pub fn load(
+        root: &Path,
+        cache_dir: &str,
+        sandbox: SandboxOptions,
+        scripts: Option<Arc<ScriptManager>>,
+    ) -> Result<Self> {
+        let mut tables = LootTables::load(root, cache_dir, scripts).map_err(|e| anyhow!(e))?;
         tables.picker.init_sandbox_loot_settings(&sandbox);
         let mut stories = ChunkStories::default();
         for (list, classes) in randomized_story_classes() {

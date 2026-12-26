@@ -529,6 +529,7 @@ impl ScriptManager {
                 }
             }
         }
+        self.items.shrink_to_fit();
     }
 }
 

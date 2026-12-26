@@ -344,6 +344,10 @@ impl KahluaTableImpl {
                 }
             }
             None => {
+                // `Vec` alone would take room for 4 entries at once and then double: most tables hold 1 to 3
+                if self.entries.len() == self.entries.capacity() {
+                    self.entries.reserve_exact((self.entries.len() / 2).max(2));
+                }
                 self.entries.push(Some((key, value)));
                 self.len += 1;
                 // removed entries keep their index slot until the next rebuild, so `entries` bounds the slots in use

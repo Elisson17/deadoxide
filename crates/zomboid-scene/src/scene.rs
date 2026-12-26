@@ -11,6 +11,7 @@ use zomboid_content::atlas::{
     build_atlas_and_catalog_from_shared, build_atlas_from, pack_order, Atlas, AtlasDelta,
     AtlasPatch, SharedDecodedPages, StreamAlpha, TextureCatalog,
 };
+use zomboid_content::pack::PackFile;
 #[cfg(test)]
 use zomboid_content::tiledefs::TileDefs;
 use zomboid_engine::java;
@@ -119,7 +120,8 @@ pub struct Scene {
     /// Present for scenes built by `load_region`.
     pub state: Option<SceneState>,
     /// Per-chunk presentation cache, maintained like IsoChunk.doLoadGridsquare.
-    presentations: HashMap<(i32, i32), ChunkPresentation>,
+    /// (the World Streamer's scene and the foreground hold the same ones)
+    presentations: HashMap<(i32, i32), Arc<ChunkPresentation>>,
     /// Foreground-only global painter order, cached by (z, chunk row).
     presentation_bands: PresentationBands,
     /// Only these chunks can differ after the last completed WorldStreamer job.
@@ -1111,6 +1113,7 @@ fn load_region_from_save_internal(
                     // ServerMap.ServerCell.RecalcAll2: the post-processors require loaded
                     // neighbours, and freshly created squares inherit this state.
                     ch.set_loaded();
+                    ch.shrink_squares();
                     zmin = zmin.min(ch.get_min_level());
                     zmax = zmax.max(ch.get_max_level());
                     chunks.push(ch);
@@ -1248,11 +1251,12 @@ fn load_region_from_save_internal(
     let mut packs = names.into_iter().map(|n| {
         let p = pack_dir.join(&n);
         // In the browser a pack is dropped from memory once read.
-        vfs::take(&p)
-            .map(Ok)
-            .unwrap_or_else(|| vfs::read(&p))
-            .map(|b| (n, b))
-            .map_err(|e| e.to_string())
+        match vfs::take(&p) {
+            Some(bytes) => Ok(PackFile::from(bytes)),
+            None => PackFile::open(&p),
+        }
+        .map(|file| (n, file))
+        .map_err(|e| e.to_string())
     });
     let (mut atlas, texture_catalog) = if stream_window.is_some() {
         let (atlas, catalogue) =
@@ -1582,7 +1586,8 @@ impl WorldStreamState {
         Ok(true)
     }
 
-    const CLEAN_CACHE_LIMIT: usize = 256;
+    /// About four rows of the 19x19 window. The original keeps none: a chunk that leaves the map is saved and freed.
+    const CLEAN_CACHE_LIMIT: usize = 81;
 
     fn park(&mut self, chunk: IsoChunk) {
         let key = (chunk.wx, chunk.wy);
@@ -1631,7 +1636,8 @@ type PlacedSprite = (Instance, (i32, i32, i32, i32), bool, SpriteDepthKind);
 
 #[derive(Clone, Default)]
 pub struct ChunkPresentation {
-    levels: BTreeMap<i32, BTreeMap<(i32, i32), Vec<PlacedSprite>>>,
+    /// Per level, the sprites of the squares in (y, x) order.
+    levels: BTreeMap<i32, Vec<PlacedSprite>>,
     collision: Collision,
     unresolved: u64,
     /// First occurrence of each atlas placement, computed once by the worker.
@@ -1644,7 +1650,6 @@ impl ChunkPresentation {
     pub fn depth_instances(&self) -> impl Iterator<Item = (&Instance, SpriteDepthKind)> + '_ {
         self.levels
             .values()
-            .flat_map(|squares| squares.values())
             .flatten()
             .map(|(instance, _, _, kind)| (instance, *kind))
     }
@@ -1663,6 +1668,14 @@ struct PresentationBand {
 }
 
 impl PresentationBand {
+    fn with_room(sprites: usize) -> Self {
+        Self {
+            instances: Vec::with_capacity(sprites),
+            meta: Vec::with_capacity(sprites),
+            floor_pass: Vec::with_capacity(sprites),
+            depth_kind: Vec::with_capacity(sprites),
+        }
+    }
     fn push(&mut self, &(sprite, location, floor, depth): &PlacedSprite) {
         self.instances.push(sprite);
         self.meta.push(location);
@@ -1688,7 +1701,7 @@ impl PresentationBands {
     /// ordered by (y,x); merge rows across chunks without sorting squares.
     fn refresh(
         &mut self,
-        parts: &HashMap<(i32, i32), ChunkPresentation>,
+        parts: &HashMap<(i32, i32), Arc<ChunkPresentation>>,
         touched: &HashSet<(i32, i32)>,
     ) -> HashSet<BandKey> {
         let mut dirty_rows: HashSet<i32> = touched.iter().map(|&(_, wy)| wy).collect();
@@ -1718,20 +1731,18 @@ impl PresentationBands {
             chunks.sort_unstable_by_key(|&(wx, _)| wx);
             let mut levels = BTreeMap::<i32, Vec<_>>::new();
             for (_, part) in chunks {
-                for (&z, squares) in &part.levels {
-                    levels.entry(z).or_default().push(squares);
+                for (&z, sprites) in &part.levels {
+                    levels.entry(z).or_default().push(&sprites[..]);
                 }
             }
-            for (z, chunks) in levels {
-                let mut band = PresentationBand::default();
+            for (z, mut chunks) in levels {
+                let mut band = PresentationBand::with_room(chunks.iter().map(|c| c.len()).sum());
                 let y0 = wy * 8;
                 for y in y0..=y0 + 7 {
-                    for squares in &chunks {
-                        for (_, sprites) in squares.range((y, i32::MIN)..=(y, i32::MAX)) {
-                            for sprite in sprites {
-                                band.push(sprite);
-                            }
-                        }
+                    for rest in &mut chunks {
+                        let (row, after) = rest.split_at(rest.partition_point(|s| s.1 .1 <= y));
+                        row.iter().for_each(|sprite| band.push(sprite));
+                        *rest = after;
                     }
                 }
                 if band.len() != 0 {
@@ -1870,32 +1881,75 @@ fn present_chunk(
                         });
                     }
                     ordinal += 1;
-                    out.levels
-                        .entry(z)
-                        .or_default()
-                        .entry((gy, gx))
-                        .or_default()
-                        .push((
-                            Instance {
-                                rect: [x, y, sprite.w as f32, sprite.h as f32],
-                                uv: [
-                                    sprite.ax as f32 / aw,
-                                    sprite.ay as f32 / ah,
-                                    (sprite.ax as i32 + sprite.w) as f32 / aw,
-                                    (sprite.ay as i32 + sprite.h) as f32 / ah,
-                                ],
-                                layer: sprite.layer as f32,
-                            },
-                            (gx, gy, z, room),
-                            floor,
-                            kind,
-                        ));
+                    out.levels.entry(z).or_default().push((
+                        Instance {
+                            rect: [x, y, sprite.w as f32, sprite.h as f32],
+                            uv: [
+                                sprite.ax as f32 / aw,
+                                sprite.ay as f32 / ah,
+                                (sprite.ax as i32 + sprite.w) as f32 / aw,
+                                (sprite.ay as i32 + sprite.h) as f32 / ah,
+                            ],
+                            layer: sprite.layer as f32,
+                        },
+                        (gx, gy, z, room),
+                        floor,
+                        kind,
+                    ));
                 }
             }
         }
     }
+    out.levels.values_mut().for_each(Vec::shrink_to_fit);
     out.depth_usage = depth_usage.into();
     (out, matrix_updates)
+}
+
+/// Every sprite handle an object of a chunk holds.
+fn object_sprites(
+    obj: &zomboid_engine::zombie::iso::iso_object::IsoObject,
+    sprite: &mut dyn FnMut(SpriteRef),
+) {
+    obj.sprite.into_iter().for_each(&mut *sprite);
+    if let Some(a) = &obj.attached_anim_sprite {
+        a.iter().copied().for_each(&mut *sprite);
+    }
+    match &obj.kind {
+        ObjectKind::IsoDoor(d) => {
+            d.open_sprite.into_iter().for_each(&mut *sprite);
+            d.closed_sprite.into_iter().for_each(&mut *sprite);
+        }
+        ObjectKind::IsoThumpable(d) => {
+            d.open_sprite.into_iter().for_each(&mut *sprite);
+            d.closed_sprite.into_iter().for_each(&mut *sprite);
+        }
+        ObjectKind::IsoWindow(w) => {
+            w.open_sprite.into_iter().for_each(&mut *sprite);
+            w.closed_sprite.into_iter().for_each(&mut *sprite);
+            w.smashed_sprite.into_iter().for_each(&mut *sprite);
+            w.glass_removed_sprite.into_iter().for_each(&mut *sprite);
+        }
+        ObjectKind::IsoCurtain(c) => {
+            c.open_sprite.into_iter().for_each(&mut *sprite);
+            c.closed_sprite.into_iter().for_each(&mut *sprite);
+        }
+        _ => {}
+    }
+    if let Some(save) = &obj.save {
+        save.overlay_sprite.into_iter().for_each(&mut *sprite);
+        for splat in &save.wall_blood_splats {
+            splat.sprite.into_iter().for_each(&mut *sprite);
+        }
+        if let zomboid_engine::zombie::iso::chunk_save::ClassSave::Barbecue {
+            normal,
+            no_tank,
+            ..
+        } = &save.class
+        {
+            normal.iter().copied().for_each(&mut *sprite);
+            no_tank.iter().copied().for_each(&mut *sprite);
+        }
+    }
 }
 
 /// Prepared off the World Streamer worker. Only changed chunks and their affected
@@ -1910,7 +1964,7 @@ pub struct StreamSnapshot {
     pub sprite_names: Vec<(SpriteRef, Option<String>)>,
     pub atlas: Option<Atlas>,
     pub atlas_delta: Option<AtlasDelta>,
-    pub presentations: Vec<((i32, i32), ChunkPresentation)>,
+    pub presentations: Vec<((i32, i32), Arc<ChunkPresentation>)>,
     /// Grid-square vision matrices recalculated when neighbouring chunks change.
     /// These are part of the native IsoGridSquare state, not merely GPU data.
     /// Resident square coordinates and native collide/path/vision matrices.
@@ -1931,40 +1985,129 @@ pub struct StreamSnapshot {
     construction_flags: Vec<usize>,
 }
 
-/// The part of `IsoMetaGrid` that chunk loading grows: room/building defs and the runtime rooms and buildings.
+/// The entries of one worker table that are new or changed since the snapshot before (index, value), ascending.
+#[derive(Clone, Debug)]
+struct TableChanges<T> {
+    len: usize,
+    entries: Vec<(usize, T)>,
+}
+
+impl<T: Clone + std::hash::Hash> TableChanges<T> {
+    /// What of `now` differs from the hashes in `sent`, which become those of `now`.
+    fn since(sent: &mut Vec<u64>, now: &[T]) -> Self {
+        use std::hash::{DefaultHasher, Hasher};
+        sent.truncate(now.len());
+        let mut entries = Vec::new();
+        for (i, value) in now.iter().enumerate() {
+            let mut hasher = DefaultHasher::new();
+            value.hash(&mut hasher);
+            let hash = hasher.finish();
+            match sent.get_mut(i) {
+                Some(old) if *old == hash => continue,
+                Some(old) => *old = hash,
+                None => sent.push(hash),
+            }
+            entries.push((i, value.clone()));
+        }
+        Self {
+            len: now.len(),
+            entries,
+        }
+    }
+
+    /// Makes `table` the worker's, keeping of an entry it replaces what `keep_live` says.
+    fn apply(self, table: &mut Vec<T>, keep_live: impl Fn(&mut T, &T)) -> Result<()> {
+        table.truncate(self.len);
+        for (i, mut value) in self.entries {
+            let len = table.len();
+            match table.get_mut(i) {
+                Some(live) => {
+                    keep_live(&mut value, live);
+                    *live = value;
+                }
+                None if i == len => table.push(value),
+                None => return Err(anyhow!("worker room tables out of step at {i}")),
+            }
+        }
+        Ok(())
+    }
+}
+
+/// What the World Streamer sent so far of its room and building tables, as one hash per entry.
+#[derive(Default)]
+struct SentIsoTables {
+    room_defs: Vec<u64>,
+    building_defs: Vec<u64>,
+    buildings: Vec<u64>,
+    iso_rooms: Vec<u64>,
+    iso_buildings: Vec<u64>,
+}
+
+/// The part of `IsoMetaGrid` that chunk loading grows: room/building defs and the runtime rooms and buildings. Only
+/// what changed: the whole city's (tens of thousands of small blocks) went over for every new room, which left the
+/// heap full of holes.
 #[derive(Clone, Debug)]
 pub struct IsoTables {
-    room_defs: Vec<zomboid_engine::zombie::iso::room_def::RoomDef>,
-    building_defs: Vec<zomboid_engine::zombie::iso::building_def::BuildingDef>,
-    buildings: Vec<zomboid_engine::zombie::iso::iso_meta_grid::BuildingRef>,
-    iso_rooms: Vec<zomboid_engine::zombie::iso::iso_meta_grid::IsoRoom>,
-    iso_buildings: Vec<zomboid_engine::zombie::iso::iso_meta_grid::IsoBuilding>,
-    iso_room_by_id: HashMap<i64, usize>,
-    iso_building_by_id: HashMap<i64, usize>,
+    room_defs: TableChanges<zomboid_engine::zombie::iso::room_def::RoomDef>,
+    building_defs: TableChanges<zomboid_engine::zombie::iso::building_def::BuildingDef>,
+    buildings: TableChanges<zomboid_engine::zombie::iso::iso_meta_grid::BuildingRef>,
+    iso_rooms: TableChanges<zomboid_engine::zombie::iso::iso_meta_grid::IsoRoom>,
+    iso_buildings: TableChanges<zomboid_engine::zombie::iso::iso_meta_grid::IsoBuilding>,
+    /// The entries from an index on, the first one not sent before: these maps only grow.
+    iso_room_by_id: (usize, Vec<(i64, usize)>),
+    iso_building_by_id: (usize, Vec<(i64, usize)>),
 }
 
 impl IsoTables {
-    /// The tables of the worker's grid replace this one's, but what play changed (rooms explored and spawned, lights,
-    /// alarms, visits) happened here: the worker's copy never sees it.
-    fn keep_live_state(
-        &mut self,
-        rooms: &[zomboid_engine::zombie::iso::room_def::RoomDef],
-        buildings: &[zomboid_engine::zombie::iso::building_def::BuildingDef],
-    ) {
-        for (new, live) in self.room_defs.iter_mut().zip(rooms) {
+    fn since(
+        sent: &mut SentIsoTables,
+        g: &zomboid_engine::zombie::iso::iso_meta_grid::IsoMetaGrid,
+    ) -> Self {
+        let added = |map: &HashMap<i64, usize>, from: usize| {
+            let new = map.iter().filter(|(_, i)| **i >= from);
+            (from, new.map(|(id, i)| (*id, *i)).collect())
+        };
+        Self {
+            iso_room_by_id: added(&g.iso_room_by_id, sent.iso_rooms.len()),
+            iso_building_by_id: added(&g.iso_building_by_id, sent.iso_buildings.len()),
+            room_defs: TableChanges::since(&mut sent.room_defs, &g.room_defs),
+            building_defs: TableChanges::since(&mut sent.building_defs, &g.building_defs),
+            buildings: TableChanges::since(&mut sent.buildings, &g.buildings),
+            iso_rooms: TableChanges::since(&mut sent.iso_rooms, &g.iso_rooms),
+            iso_buildings: TableChanges::since(&mut sent.iso_buildings, &g.iso_buildings),
+        }
+    }
+
+    /// The worker's entries replace this grid's, but what play changed (rooms explored and spawned, lights, alarms,
+    /// visits) happened here: the worker's copy never sees it.
+    fn apply(self, g: &mut zomboid_engine::zombie::iso::iso_meta_grid::IsoMetaGrid) -> Result<()> {
+        self.room_defs.apply(&mut g.room_defs, |new, live| {
             if new.meta_id == live.meta_id {
                 new.explored |= live.explored;
                 new.done_spawn |= live.done_spawn;
                 new.lights_active = live.lights_active;
             }
+        })?;
+        self.building_defs
+            .apply(&mut g.building_defs, |new, live| {
+                if new.meta_id == live.meta_id {
+                    new.alarmed &= live.alarmed;
+                    new.seen |= live.seen;
+                    new.has_been_visited |= live.has_been_visited;
+                }
+            })?;
+        self.buildings.apply(&mut g.buildings, |_, _| {})?;
+        self.iso_rooms.apply(&mut g.iso_rooms, |_, _| {})?;
+        self.iso_buildings.apply(&mut g.iso_buildings, |_, _| {})?;
+        for (map, (sent_before, added)) in [
+            (&mut g.iso_room_by_id, self.iso_room_by_id),
+            (&mut g.iso_building_by_id, self.iso_building_by_id),
+        ] {
+            // a room this grid made by itself gives way to the worker's
+            map.retain(|_, i| *i < sent_before);
+            map.extend(added);
         }
-        for (new, live) in self.building_defs.iter_mut().zip(buildings) {
-            if new.meta_id == live.meta_id {
-                new.alarmed &= live.alarmed;
-                new.seen |= live.seen;
-                new.has_been_visited |= live.has_been_visited;
-            }
-        }
+        Ok(())
     }
 }
 
@@ -1976,6 +2119,7 @@ pub struct StreamSnapshotCache {
     previous: HashMap<(i32, i32), IsoChunk>,
     previous_bounds: Option<(i32, i32, i32, i32)>,
     previous_iso: Option<(usize, usize, usize)>,
+    sent_iso: SentIsoTables,
 }
 
 impl Scene {
@@ -2002,11 +2146,9 @@ impl Scene {
             }
         }
         for (_, part) in &snapshot.presentations {
-            for (&z, squares) in &part.levels {
-                for (&(y, x), sprites) in squares {
-                    for (instance, _, _, kind) in sprites {
-                        entries.push(((z, y, x), instance, *kind));
-                    }
+            for (&z, sprites) in &part.levels {
+                for (instance, (x, y, ..), _, kind) in sprites {
+                    entries.push(((z, *y, *x), instance, *kind));
                 }
             }
         }
@@ -2125,14 +2267,11 @@ impl Scene {
         let mut updates = Vec::new();
         for (key, part, matrices) in rendered {
             for &(x, y, z, collide, path, vision) in &matrices {
-                if let Some(sq) = state.square_mut(x, y, z) {
-                    sq.collide_matrix = collide;
-                    sq.path_matrix = path;
-                    sq.vision_matrix = vision;
+                if state.set_matrices(x, y, z, (collide, path, vision)) {
                     updates.push((x, y, z, collide, path, vision));
                 }
             }
-            self.presentations.insert(key, part);
+            self.presentations.insert(key, Arc::new(part));
         }
         updates
     }
@@ -2283,8 +2422,10 @@ impl Scene {
         let mut chunk_changes = Vec::new();
         for chunk in &state.chunks {
             let key = (chunk.wx, chunk.wy);
-            if changed.contains(&key) {
+            if changed.contains(&key) || candidates.contains(&key) {
                 cache.previous.insert(key, chunk.clone());
+            }
+            if changed.contains(&key) {
                 chunk_changes.push(chunk.clone());
             }
         }
@@ -2296,47 +2437,10 @@ impl Scene {
                         continue;
                     };
                     for obj in &sq.objects {
-                        refs.extend(obj.sprite);
                         refs.extend(double_door::counterpart_sprite(&state.world, obj));
-                        if let Some(a) = &obj.attached_anim_sprite {
-                            refs.extend(a.iter().copied());
-                        }
-                        match &obj.kind {
-                            ObjectKind::IsoDoor(d) => {
-                                refs.extend(d.open_sprite);
-                                refs.extend(d.closed_sprite);
-                            }
-                            ObjectKind::IsoThumpable(d) => {
-                                refs.extend(d.open_sprite);
-                                refs.extend(d.closed_sprite);
-                            }
-                            ObjectKind::IsoWindow(w) => {
-                                refs.extend(w.open_sprite);
-                                refs.extend(w.closed_sprite);
-                                refs.extend(w.smashed_sprite);
-                                refs.extend(w.glass_removed_sprite);
-                            }
-                            ObjectKind::IsoCurtain(c) => {
-                                refs.extend(c.open_sprite);
-                                refs.extend(c.closed_sprite);
-                            }
-                            _ => {}
-                        }
-                        if let Some(save) = &obj.save {
-                            refs.extend(save.overlay_sprite);
-                            for splat in &save.wall_blood_splats {
-                                refs.extend(splat.sprite);
-                            }
-                            if let zomboid_engine::zombie::iso::chunk_save::ClassSave::Barbecue {
-                                normal,
-                                no_tank,
-                                ..
-                            } = &save.class
-                            {
-                                refs.extend(*normal);
-                                refs.extend(*no_tank);
-                            }
-                        }
+                        object_sprites(obj, &mut |sprite| {
+                            refs.insert(sprite);
+                        });
                     }
                 }
             }
@@ -2353,15 +2457,8 @@ impl Scene {
             g.iso_buildings.len(),
             g.building_defs.len(),
         );
-        let iso_tables = (cache.previous_iso != Some(iso_now)).then(|| IsoTables {
-            room_defs: g.room_defs.clone(),
-            building_defs: g.building_defs.clone(),
-            buildings: g.buildings.clone(),
-            iso_rooms: g.iso_rooms.clone(),
-            iso_buildings: g.iso_buildings.clone(),
-            iso_room_by_id: g.iso_room_by_id.clone(),
-            iso_building_by_id: g.iso_building_by_id.clone(),
-        });
+        let iso_tables =
+            (cache.previous_iso != Some(iso_now)).then(|| IsoTables::since(&mut cache.sent_iso, g));
         cache.previous_iso = Some(iso_now);
         cache.previous_bounds = Some(bounds);
         let presentations = dirty
@@ -2449,23 +2546,8 @@ impl Scene {
                 .merge_offsets(&snapshot.construction_flags)
                 .map_err(|e| anyhow!(e))?;
         }
-        if let Some(mut t) = snapshot.iso_tables.take() {
-            let g = &mut state.world.meta_grid;
-            t.keep_live_state(&g.room_defs, &g.building_defs);
-            let old = IsoTables {
-                room_defs: std::mem::replace(&mut g.room_defs, t.room_defs),
-                building_defs: std::mem::replace(&mut g.building_defs, t.building_defs),
-                buildings: std::mem::replace(&mut g.buildings, t.buildings),
-                iso_rooms: std::mem::replace(&mut g.iso_rooms, t.iso_rooms),
-                iso_buildings: std::mem::replace(&mut g.iso_buildings, t.iso_buildings),
-                iso_room_by_id: std::mem::replace(&mut g.iso_room_by_id, t.iso_room_by_id),
-                iso_building_by_id: std::mem::replace(
-                    &mut g.iso_building_by_id,
-                    t.iso_building_by_id,
-                ),
-            };
-            // freeing them takes 8-10 ms; without threads (wasm) the failed spawn frees them here
-            let _ = std::thread::Builder::new().spawn(move || drop(old));
+        if let Some(t) = snapshot.iso_tables.take() {
+            t.apply(&mut state.world.meta_grid)?;
         }
         let mut sprite_map = HashMap::new();
         for (remote, name) in snapshot.sprite_names {
@@ -2487,6 +2569,21 @@ impl Scene {
         for chunk in &mut snapshot.chunks {
             for z in chunk.get_min_level()..=chunk.get_max_level() {
                 for i in 0..64 {
+                    // a square whose sprites have the same handles here stays shared with the worker's
+                    let other_handles = |square: &IsoGridSquare| {
+                        let mut other = false;
+                        for object in &square.objects {
+                            other |= object.save.is_none()
+                                && matches!(object.kind, ObjectKind::IsoWindow(_));
+                            object_sprites(object, &mut |s| {
+                                other |= sprite_map.get(&s) != Some(&s)
+                            });
+                        }
+                        other
+                    };
+                    if !(chunk.get_grid_square(i % 8, i / 8, z)).is_some_and(other_handles) {
+                        continue;
+                    }
                     let Some(square) = chunk.get_grid_square_mut(i % 8, i / 8, z) else {
                         continue;
                     };
@@ -2592,6 +2689,9 @@ impl Scene {
         // worker fails. Keep evicted edited chunks instead of silently losing
         // their object state on that fallback path.
         if let Some(stream) = state.stream.as_mut() {
+            // the worker wrote the others that left the map: they need not stay here
+            let resident: HashSet<_> = state.chunks.iter().map(|c| (c.wx, c.wy)).collect();
+            stream.dirty.retain(|key| resident.contains(key));
             stream.dirty.extend(snapshot.dirty_chunks.iter().copied());
             stream.own_chunks.extend(snapshot.own_chunks);
             stream.kept_files.extend(snapshot.kept_files);
@@ -2625,11 +2725,7 @@ impl Scene {
         // renderer collision masks. Propagate all three, including unchanged
         // chunks whose neighbours were loaded, removed or edited.
         for (x, y, z, collide, path, vision) in snapshot.matrix_updates {
-            if let Some(square) = state.square_mut(x, y, z) {
-                square.collide_matrix = collide;
-                square.path_matrix = path;
-                square.vision_matrix = vision;
-            }
+            state.set_matrices(x, y, z, (collide, path, vision));
         }
         if let Some(runtime) = state.worldgen.as_mut() {
             runtime
@@ -3077,13 +3173,7 @@ impl Scene {
                 if !affected.contains(&(chunk.wx, chunk.wy)) {
                     continue;
                 }
-                for z in chunk.get_min_level()..=chunk.get_max_level() {
-                    for i in 0..64 {
-                        if let Some(square) = chunk.get_grid_square_mut(i % 8, i / 8, z) {
-                            square.recalc_properties(&state.world.sprites);
-                        }
-                    }
-                }
+                chunk.change_squares(|square| square.recalc_properties(&state.world.sprites));
             }
             self.stream_touched.extend(affected.iter().copied());
             if stream.persist_worldgen {
@@ -3453,6 +3543,30 @@ impl SceneState {
     fn square_mut(&mut self, x: i32, y: i32, z: i32) -> Option<&mut IsoGridSquare> {
         let i = self.chunk(x, y)?;
         self.chunks[i].get_grid_square_mut(x.rem_euclid(8), y.rem_euclid(8), z)
+    }
+    /// Collide, path and vision matrix of a square; false without the square. One that has them already is not copied.
+    fn set_matrices(&mut self, x: i32, y: i32, z: i32, matrices: (i32, i32, i32)) -> bool {
+        let square = self
+            .chunk(x, y)
+            .and_then(|i| self.chunks[i].get_grid_square(x.rem_euclid(8), y.rem_euclid(8), z));
+        let Some(square) = square else {
+            return false;
+        };
+        if (
+            square.collide_matrix,
+            square.path_matrix,
+            square.vision_matrix,
+        ) != matrices
+        {
+            if let Some(square) = self.square_mut(x, y, z) {
+                (
+                    square.collide_matrix,
+                    square.path_matrix,
+                    square.vision_matrix,
+                ) = matrices;
+            }
+        }
+        true
     }
 }
 impl GetSquare for SceneState {
@@ -9905,32 +10019,52 @@ mod collision_oracle_tests {
     #[test]
     fn a_worker_snapshot_keeps_what_play_changed_in_the_rooms() {
         use zomboid_engine::zombie::iso::building_def::BuildingDef;
+        use zomboid_engine::zombie::iso::iso_meta_grid::{
+            BuildingRef, IsoMetaGrid, IsoRoom, RoomRef,
+        };
         use zomboid_engine::zombie::iso::room_def::RoomDef;
-        let rooms = vec![RoomDef::new(1, "a".into()), RoomDef::new(2, "b".into())];
-        let buildings = vec![BuildingDef {
+        let mut worker = IsoMetaGrid::default();
+        worker.room_defs = vec![RoomDef::new(1, "a".into()), RoomDef::new(2, "b".into())];
+        worker.building_defs = vec![BuildingDef {
             alarmed: true,
             ..Default::default()
         }];
-        let mut worker = IsoTables {
-            room_defs: rooms.clone(),
-            building_defs: buildings.clone(),
-            buildings: Vec::new(),
-            iso_rooms: Vec::new(),
-            iso_buildings: Vec::new(),
-            iso_room_by_id: HashMap::new(),
-            iso_building_by_id: HashMap::new(),
-        };
-        // a room the worker found meanwhile
+        let mut live = worker.clone();
+        let mut sent = SentIsoTables::default();
+        IsoTables::since(&mut sent, &worker)
+            .apply(&mut live)
+            .unwrap();
+        // play
+        live.room_defs[0].explored = true;
+        live.room_defs[1].done_spawn = true;
+        live.building_defs[0].alarmed = false;
+        live.building_defs[0].has_been_visited = true;
+        let (rooms, buildings) = (live.room_defs.clone(), live.building_defs.clone());
+        // a room the worker found meanwhile, in a building of its own; the second room changed there too
         worker.room_defs.push(RoomDef::new(3, "new".into()));
-        let (mut live_rooms, mut live_buildings) = (rooms, buildings);
-        live_rooms[0].explored = true;
-        live_rooms[1].done_spawn = true;
-        live_buildings[0].alarmed = false;
-        live_buildings[0].has_been_visited = true;
-        worker.keep_live_state(&live_rooms, &live_buildings);
-        assert_eq!(worker.room_defs[..2], live_rooms);
-        assert_eq!(worker.room_defs.len(), 3);
-        assert_eq!(worker.building_defs, live_buildings);
+        worker.room_defs[1].building = Some(BuildingRef(1));
+        worker.building_defs.push(BuildingDef::default());
+        worker.iso_rooms.push(IsoRoom {
+            def: RoomRef(2),
+            building: 0,
+        });
+        worker.iso_room_by_id.insert(3, 0);
+        let changes = IsoTables::since(&mut sent, &worker);
+        assert_eq!(changes.room_defs.entries.len(), 2, "only what changed");
+        changes.apply(&mut live).unwrap();
+        assert_eq!(live.room_defs[0], rooms[0]);
+        assert!(live.room_defs[1].done_spawn);
+        assert_eq!(live.room_defs[1].building, Some(BuildingRef(1)));
+        assert_eq!(live.room_defs[2], worker.room_defs[2]);
+        assert_eq!(live.building_defs[0], buildings[0]);
+        assert_eq!(live.building_defs.len(), 2);
+        assert_eq!(live.iso_rooms, worker.iso_rooms);
+        assert_eq!(live.iso_room_by_id, worker.iso_room_by_id);
+        // nothing new: nothing sent
+        assert!(IsoTables::since(&mut sent, &worker)
+            .room_defs
+            .entries
+            .is_empty());
     }
 
     #[test]
@@ -10527,7 +10661,7 @@ mod world_stream_unit_tests {
             "a changed chunk must survive eviction"
         );
         assert!(
-            stream.parked.len() <= 257,
+            stream.parked.len() <= 82,
             "the clean cache must stay bounded"
         );
         assert!(
@@ -11833,25 +11967,20 @@ mod low_fence_tests {
     #[test]
     fn incremental_bands_preserve_painter_order_and_reuse_untouched_storage() {
         fn put(part: &mut ChunkPresentation, z: i32, x: i32, y: i32, id: f32) {
-            part.levels
-                .entry(z)
-                .or_default()
-                .entry((y, x))
-                .or_default()
-                .push((
-                    Instance {
-                        rect: [id, x as f32, y as f32, z as f32],
-                        uv: [0.0; 4],
-                        layer: id,
-                    },
-                    (x, y, z, id as i32),
-                    id as i32 % 2 == 0,
-                    if id as i32 % 2 == 0 {
-                        SpriteDepthKind::Floor
-                    } else {
-                        SpriteDepthKind::Default
-                    },
-                ));
+            part.levels.entry(z).or_default().push((
+                Instance {
+                    rect: [id, x as f32, y as f32, z as f32],
+                    uv: [0.0; 4],
+                    layer: id,
+                },
+                (x, y, z, id as i32),
+                id as i32 % 2 == 0,
+                if id as i32 % 2 == 0 {
+                    SpriteDepthKind::Floor
+                } else {
+                    SpriteDepthKind::Default
+                },
+            ));
         }
         fn assert_reference(scene: &Scene) {
             let levels = scene.state.as_ref().unwrap().levels;
@@ -11859,16 +11988,14 @@ mod low_fence_tests {
             let mut ranges = Vec::new();
             for z in levels.0..=levels.1 {
                 ranges.push(expected.len() as u32);
-                let mut squares = Vec::new();
+                let mut sprites = Vec::new();
                 for part in scene.presentations.values() {
                     if let Some(tiles) = part.levels.get(&z) {
-                        squares.extend(tiles.iter());
+                        sprites.extend_from_slice(tiles);
                     }
                 }
-                squares.sort_by_key(|&(key, _)| *key);
-                for (_, sprites) in squares {
-                    expected.extend_from_slice(sprites);
-                }
+                sprites.sort_by_key(|&(_, (x, y, ..), ..)| (y, x));
+                expected.extend(sprites);
             }
             ranges.push(expected.len() as u32);
             assert_eq!(scene.level_ranges, ranges);
@@ -11899,9 +12026,9 @@ mod low_fence_tests {
         let mut c = ChunkPresentation::default();
         put(&mut c, 0, 0, 0, 6.0);
         put(&mut c, 1, 0, 0, 7.0);
-        scene
-            .presentations
-            .extend([((-1, -1), a), ((0, -1), b), ((0, 0), c)]);
+        scene.presentations.extend(
+            [((-1, -1), a), ((0, -1), b), ((0, 0), c)].map(|(key, part)| (key, Arc::new(part))),
+        );
         scene.compose_stream_instances(&HashSet::new(), &HashSet::new());
         assert_reference(&scene);
         assert_eq!(
@@ -11912,14 +12039,9 @@ mod low_fence_tests {
         let full_ptr = scene.instances.as_ptr();
         let offsets = scene.presentation_bands.offsets.clone();
         // Equal-sized mutation patches only one dirty band.
-        scene
-            .presentations
-            .get_mut(&(-1, -1))
-            .unwrap()
+        Arc::make_mut(scene.presentations.get_mut(&(-1, -1)).unwrap())
             .levels
             .get_mut(&0)
-            .unwrap()
-            .get_mut(&(-8, -8))
             .unwrap()[0]
             .0
             .layer = 11.0;
@@ -11935,7 +12057,7 @@ mod low_fence_tests {
         // unchanged band is rebuilt or reordered.
         scene.presentations.remove(&(-1, -1));
         put(
-            scene.presentations.get_mut(&(0, -1)).unwrap(),
+            Arc::make_mut(scene.presentations.get_mut(&(0, -1)).unwrap()),
             -1,
             0,
             -8,

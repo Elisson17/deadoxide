@@ -137,17 +137,19 @@ fn load_image(root: &Path, key: &str) -> Result<(Vec<u8>, u32, u32), String> {
             return Err(format!("invalid UI pack path {key}"));
         }
         let path = root.join("media/texturepacks").join(format!("{pack}.pack"));
-        let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let pages = zomboid_content::pack::parse_pack(&bytes)
+        let mut file = zomboid_content::pack::PackFile::open(&path)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        let pages = file
+            .pages()
             .map_err(|e| format!("{}: {e:?}", path.display()))?;
         let page = pages
             .iter()
             .find(|p| p.name == page)
             .ok_or_else(|| format!("missing UI texture page {key}"))?;
-        let png = bytes
-            .get(page.png.clone())
-            .ok_or_else(|| format!("invalid PNG range {key}"))?;
-        zomboid_content::atlas::decode_png(png).map_err(|e| format!("{key}: {e}"))
+        let png = file
+            .read(page.png.clone())
+            .map_err(|e| format!("{key}: {e:?}"))?;
+        zomboid_content::atlas::decode_png(&png).map_err(|e| format!("{key}: {e}"))
     } else {
         let path = root.join(key);
         let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -421,7 +423,7 @@ impl LuaUiRenderer {
                             previous = None;
                             continue;
                         }
-                        let Some(glyph) = font.chars.get(unit as usize).and_then(Option::as_ref)
+                        let Some(glyph) = font.chars.get(unit as usize).and_then(Option::as_deref)
                         else {
                             continue;
                         };

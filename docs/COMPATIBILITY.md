@@ -3218,7 +3218,7 @@ Now: `CutawayView` keeps one `LightingState` per window and only re-runs the pas
 
 - PROVEN: oracle `lightingmemory` (`tools/oracle.d/1740-lightingmemory.sh`, `tests/vision_memory_walk.txt`, nine poses with turn-aways, DLL state carried over, flags + darkMulti + target + 8 corner colours): `OK lightingmemory: 1844 lines identical`; `lightingvis` 17706, `lightingcolor` 3962, `cutaway` 2752, `cutawaymask` 195580 still identical.
 - Unit-tested only (independent values, NOT oracle-proven): the polygon geometry, the persistence of the flags (`lighting_native` tests), the depth/projection helpers. UNKNOWN: the shadow's pixels against the original.
-- PLACEHOLDER: shadow polygons use a full-resolution depth target (original: half resolution), are drawn after the translucent floors (original: inside the translucent loop of the player's level), the window is the view's 9x9 chunks (original: the chunk map), the vehicle reverse look flip and `isDirty` zoom term are not modelled, the saved `vis` byte is not flushed unless the chunk is exported for another reason.
+- PLACEHOLDER: shadow polygons use a full-resolution depth target (original: half resolution), are drawn after the translucent floors (original: inside the translucent loop of the player's level), the window is the chunk map (19x19 at 1920x1080 and up) since 2026-12-26, the vehicle reverse look flip and `isDirty` zoom term are not modelled, the saved `vis` byte is not flushed unless the chunk is exported for another reason.
 
 ## The character's model lights (ModelInstance.updateLights, main, 2026-12-19, Windows)
 
@@ -3618,9 +3618,67 @@ player stops at a wall after 8 tiles), `--mute`, RX 9070 XT (Vulkan). Two runs o
   once uploaded (`TextureID.generateHwId`). The port still has two Lua states and three worlds in game; the world draws on the
   menu's GPU device (corrected: an earlier note here said two devices).
 - About 1.2 GB of the private memory goes only with that device: taken to be video memory, not proven.
-- UNKNOWN: the original's memory on this save; long walks, vehicles, zombies, integrated GPUs, Linux; the DX12/OpenGL fallback was not run.
+- The original's memory: next section (2026-12-26). UNKNOWN: long walks, vehicles, zombies, integrated GPUs, Linux; the DX12/OpenGL fallback was not run.
 - Checks: 47 oracle cases identical; `luagame` differed once in 9 values of BootstrapConnectPopup on the Java side (the port's output
   did not change) and was identical when repeated.
+
+### The original's 19x19 map in less memory (2026-12-26, Windows, branch feat/perf)
+
+435f0b36 (9x9 chunks) against this branch (19x19, as `IsoChunkMap.CalcChunkWidth` from 1920x1080 up) and the original 42.23
+(`-Xmx3072m`, its own `java.exe`): a copy of the save Apocalypse 2026-12-26_08-47-16, 2560x1440, muted, walking D, S, A, W for 8 s
+each; Ryzen 7 5700X, 16 GB, RX 9070 XT, 60 frames a second. Two runs of each, MB. "RAM" is the private working set, the
+number the Task Manager shows; "private" also counts the video card's memory mapped into the process.
+
+| | port before | port now | original |
+|---|---|---|---|
+| map loaded | 9x9 | 19x19 | 19x19 |
+| RAM in the first menu | 554 | 432 / 451 | 690 / 621 |
+| RAM while loading, peak | 1906 / 1908 | 1473 / 1456 | 2359 / 2523 |
+| RAM in game, 3 s | 1731 / 1732 | 1571 / 1515 | 2379 / 2620 |
+| RAM in game, 20 s | 1766 / 1773 | 1600 / 1564 | 2345 / 2565 |
+| RAM in game, peak | 1807 / 1799 | 1623 / 1602 | 2517 / 2651 |
+| RAM back in the menu | 704 / 764 | 616 / 604 | UNKNOWN |
+| working set in game, peak | 1871 / 1863 | 1715 / 1667 | 5152 / 5775 |
+| private in game, peak | 3539 / 3562 | 3943 / 3871 | 8862 / 8915 |
+| load, from Continue to the first frame | 23.2 / 17.6 s | 22.9 / 20.9 s | 21 / 23.6 s |
+| time between frames: mean | 16.67 / 16.67 ms | 16.75 / 16.81 ms | UNKNOWN |
+| time between frames: p99, slowest | 27.6, 31 / 27.9, 31 ms | 29.6, 49 / 31.2, 63 ms | UNKNOWN |
+| CPU of a frame: mean | 7.8 / 7.3 ms | 11.9 / 11.9 ms | UNKNOWN |
+
+- The map has 4.5 times the chunks, so a frame costs about 4 ms more CPU; it still fits in 60 frames a second. Radius 9 with nothing else
+  changed was not kept as a row.
+- Walking 4 minutes (the build before the last fix below): 1528, 1576, 1565, 1590 and 1557 MB at 3 s, 1, 2, 3 and 4 minutes. The last build in 97 s: 1537, 1580, 1616.
+- Largest zoom out: 1485-1508 MB, 17.0 ms between frames, no grey cut at the edge (`screenshots/arvore_original_e_port.png`).
+  The port's profile allows 200% and the original's 250% (option `zoomLevels2x`); with the same option both show the same area.
+- What was saved: the squares of a chunk are shared (`Arc`) by the World Streamer's scene, the window's and the cutaway's; packs are read piece by
+  piece (`Tiles2x.pack` alone has 271 MB); a script item keeps only the fields that differ from their default (40 MB); the loot tables take the scripts
+  already loaded and the menu session keeps none; the UI's images are given back once on the GPU; decoded pages while loading 128 MB, not 256; the
+  process uses the Windows segment heap (`windows.manifest`).
+- What still holds it: the 361 chunks and their light, the Lua state, the scripts, the driver's share of the video memory. (An earlier note said
+  "two Lua states": a game started from the menu opens no `LuaInventory`, so it has one.)
+- Written on 2026-12-26 in `feat/perf2`, compiled only, NOT RUN and NOT MEASURED: a square's light keeps only the lights that reach it (it held room
+  for four: 208 bytes a square); the string constants of the scripts are one object per text, as the original's `intern()` (`LexState.newstring`,
+  so `rawequal` of equal constants is true as there), and a file's functions share its name; a small Lua table takes room for 2 entries, not 4, and
+  grows by half; a loaded chunk gives back the unused room of its object lists; a chunk's sprites are one list per level, not one per square;
+  `PropertyContainer` is a sorted list. To run: `luavm`, `luacompile`, `luagame`, `lightingcolor`, `lightingvis`, `cellload`, the tests of engine,
+  scene and client, then the memory table above again.
+- Stalls of the larger map while walking, removed: a new light and cutaway window for each published chunk (far ones now share one, at most
+  250 ms later), a whole row of chunks fed to the light and drawn in one frame (now 12 and 32 a frame), and 250-300 ms at every hot save, which started a
+  Lua machine to read `BodyLocations.lua` again (`player_db::human_body_locations`; 30 of 30 stalls fell on a hot save).
+- Hot saves are more frequent with 19x19 (30 in 4 minutes); in the port they run on the window's thread, in the original mostly on the World Streamer's.
+- Since `feat/perf2` (2026-12-26, compiled only, NOT RUN and NOT MEASURED) the window's thread only takes the state of a hot save; the files are read
+  and written by one thread in the order asked (`iso/chunk_save_worker.rs`): `players.db`, `map_meta.bin`, `map_animals.bin`, `map_t.bin`,
+  `map_symbols.bin`, `map_visited.bin`, `entity_data.bin`. A player that could not be written leaves the rest of that hot save out, as before. A new
+  hot save waits for the one being written; every other save, load or exit waits for it too (`chunk_save_worker::finish`). `map_meta.bin` is written
+  once, not twice, and the session reads only the cells that changed since the last hot save (the first one after a whole save reads all; what the
+  session's Lua wrote on a building of an unchanged cell now stays in the session's grid until that cell changes or the next whole save).
+  To run: the tests of engine and client, `newgamesave`, `saveplayer`, `mapmeta`, `visited`; a walk with the frame times; and a save, exit and
+  Continue where the player, the clock and the visited map are the ones left.
+- `ON_SCREEN_RADIUS` of the cutaway stays 5x5 chunks. The light at the edge of view depends on the window's width, in the original's
+  DLL too: `lightingvis` with width 9 is identical to the DLL at that width and differs from width 19 at the squares 8040/8041,11549.
+- Checks: 47 oracle cases, `saveplayer` and `newgamesave` identical; tests of engine, content, scene and client pass but the two path-dependent goldens
+  (`luagame`, `msstartup`) in a worktree, whose cases are identical when run.
+- UNKNOWN: with many zombies, in a vehicle, integrated or slower video cards, Linux, the original's frame time; `--shot` was not compared before and after.
 
 ### Frame time of the client (2026-12-21, Windows, branch feat/memory)
 
@@ -3734,11 +3792,32 @@ client at 1280x720 (EN, muted), one or two runs each. No oracle case covers the 
 - A crash fixed on the way: walking could stop the client (`world_depth.rs`, index out of bounds) when the cutaway hid a roof piece.
 - PLACEHOLDER: the opacity jumps to its target (no fade); barricades do not take the alpha of what they bar; client global objects
   (campfires, traps...) hold no objects; `fillContainer` and `triggerMusicIntensityEvent` do nothing in the session.
-- Open: trees in front of the character stay opaque (`IsoTree.fadeAlpha`, the stencil of `FBORenderTrees`); the inventory preload error;
+- Trees in front of the character: done on 2026-12-26 (next section). Open: the inventory preload error;
   `ErosionMain.getInstance` and `IsoSpriteManager.instance` at OnGameStart; a `BufferUnderflowException` logged once when a save the port wrote is loaded.
 - UNKNOWN: moving items in the windows, food, doors and options in this build; the opacities against a picture of the original at the same position.
 - Checks: luagame, msstartup, newgamesave, cutaway, cutawaymask, gameloading, ingame, luaboot, luaclient, menudraw, menuinput, chunkload and
   loadingqueue identical to the original; engine, scene and client tests pass but the two path-dependent goldens (`luagame`, `msstartup`) in a worktree.
+
+### Trees in front of the character (2026-12-26, Windows, branch feat/perf)
+
+`FBORenderCell.isTranslucentTree`, `IsoTree.render` (`fadeAlpha`, `renderFlag`) and `FBORenderTrees`: a tree on a square with x and y
+not smaller than the player's (any tree while aiming or driving) whose sprite touches the mask `media/mask_transparency_player.png`
+fades by 0.045 a step (0.09 in a vehicle) to 0.05 and comes back when it no longer does. Inside the mask it is drawn at that opacity
+with the outline of `vboRenderer_Tree.frag`, outside whole. Code: `world_fbo.rs` (`fade_trees`), `world_fbo.wgsl` (`faded_tree`), `world_cutaway.rs` (the masks).
+
+- Seen: the original and the port on copies of one save, 2560 wide, at zoom 250%: the tree over the character dissolves into the same specks and the
+  character shows (`screenshots/arvore_original_e_port.png`). One position; the pixels were not compared one by one.
+- Unit test: `trees_in_front_of_the_player_fade_and_come_back`. The shader is parsed and validated by `the_world_shader_is_valid`.
+- Giant trees (`JUMBOXL`, `JUMBOXXL`; branch feat/perf2, WRITTEN FROM THE JAVA, NOT RUN: it only compiles): `IsoTree.render`'s `transparent`
+  (aiming with the tree or four squares around it in sight, the player in a room or within 9 squares of one, the cones in front of a vehicle)
+  puts the trunk and the treetop of `IsoTreeJumbo` in place of the whole tree, and the treetop goes by `cutawayAlpha`. Code: `iso_tree_jumbo.rs`,
+  `world_fbo.rs` (`TreeAlpha`, `is_cut_tree`), `world_depth.rs` (`TreeCut`), `main.rs` (`tree_cut`).
+- A tree new on the screen fades in from 0, as `cutawayAlpha` of a new `IsoTree` is 0 (one reused by `isoTreeCache` starts at 1); the first frame
+  of the window draws them as they end up, for `--shot`.
+- UNKNOWN: how it looks beside the original; the video memory of the cut sprites, which are now asked for with every giant tree on the map.
+- NOT PORTED: the stump a felled giant tree leaves (`toppleTree`), a room the player built (`isInARoom`), the nearest sampling of whole trees,
+  the depth trees write.
+- UNKNOWN: the mask at the cursor while aiming and the faster step in a vehicle were not looked at in either game.
 
 ### Which Java functions the game's Lua calls (2026-12-22, Windows, game 42.23)
 
@@ -5113,13 +5192,11 @@ when the chunk comes in. In the original both are one `IsoWorld`.
 - Zombies and animals fade in and out with the player's sight: `IsoGameCharacter.updateSeenVisibility` and `TestIfSeen`, the target alphas of
   `IsoPlayer.updateLOS`, `IsoObject.updateAlpha` (`desktop_sight.rs`, once per drawn frame, over the square lights). Below 0.03 a zombie also takes the
   original's skipped animation frames.
-- Trees between the camera and the player are seen through: `FBORenderCell.isTranslucentTree`, `media/mask_transparency_player.png` and the leaves'
-  outline of `vboRenderer_Tree.frag`. Zoomed out, that outline is a cloud of small black dots, in the original too.
+- Trees between the camera and the player are seen through: see "Trees in front of the character". Zoomed out, the leaves' outline is a cloud of small
+  black dots, in the original too.
 - Looked at in both windows, same save, same place (`target/compare/sight.sh`): with the back turned the sheep 7 squares away goes and the one 3
   squares away stays; the tree by the fence looks the same. The original's own numbers with four zombies there: alpha 0 at 5, 7 and 9 squares behind the
   player, 1 at 3 squares. Zombies NOT seen in the port's window: its Lua has no `addZombiesInOutfit` with six arguments.
-- NOT PORTED: the head square of a zombie in a window (`canSeeHeadSquare`); an animal on the player's rope (always shown); hearing under a helmet; the
-  second mask, around the cursor of a player who aims; the cut crowns of the giant trees (`IsoTreeJumbo`, `cutawayAlpha`). A tree takes its end alpha at
-  once (0.045 a thirtieth of a second in the original).
+- NOT PORTED: the head square of a zombie in a window (`canSeeHeadSquare`); an animal on the player's rope (always shown); hearing under a helmet.
 - The zombies that break in while the player sleeps never come in the original either: `SleepingEvent.zombiesInvasion` starts false and nothing in the
   jar or in `media/lua` sets it (searched 2026-12-26, class file included); `forceZombieEvent` is false in both `setPlayerFallAsleep` calls of the game's Lua.

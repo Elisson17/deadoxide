@@ -15,7 +15,13 @@ use super::CutMask;
 
 pub(super) const MASK_W: u32 = 1280;
 pub(super) const MASK_H: u32 = 2048;
-pub(super) const MASK_LAYERS: u32 = 4;
+/// The four cutaway textures, then the two stencil masks of `IsoCell.drawStencilMask` (`STENCIL_MASKS`).
+pub(super) const MASK_LAYERS: u32 = 5;
+/// The stencil masks in the last layer: the file and its top row (`world_fbo.wgsl`, `in_stencil`).
+const STENCIL_MASKS: [(&str, u32); 2] = [
+    ("media/mask_transparency_player.png", 0),
+    ("media/mask_transparency_cursor.png", 1024),
+];
 
 /// The array layer of a cutaway texture (the order of `CutawayTexture`).
 pub(super) fn mask_layer(t: CutawayTexture) -> u32 {
@@ -27,7 +33,7 @@ pub(super) fn mask_layer(t: CutawayTexture) -> u32 {
     }
 }
 
-/// The four cutaway PNGs of the player's install and its transparency mask, as RGBA8 in `MASK_W x MASK_H` layers (a narrower PNG is padded with zero).
+/// The four cutaway PNGs of the player's install, as RGBA8 in `MASK_W x MASK_H` layers (a narrower PNG is padded with zero).
 pub(super) fn load_masks(root: &Path) -> Result<Vec<Vec<u8>>, String> {
     let mut layers = Vec::new();
     for t in [
@@ -50,21 +56,20 @@ pub(super) fn load_masks(root: &Path) -> Result<Vec<Vec<u8>>, String> {
         }
         layers.push(layer);
     }
-    // the player's transparency mask, a bit a pixel (`glAlphaFunc(GL_GREATER, 0.1)`), beside the 1024 pixels of the
-    // first window frame sheet
-    let path = root.join("media/mask_transparency_player.png");
-    let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let (rgba, w, h) = decode_png(&bytes)?;
-    if (w, h) != (1024, 1024) {
-        return Err(format!("{}: unexpected size {w}x{h}", path.display()));
-    }
-    for (i, px) in rgba.as_chunks::<4>().0.iter().enumerate() {
-        if f32::from(px[3]) / 255.0 > 0.1 {
-            let (x, y) = (i % 1024, i / 1024);
-            let at = (y * MASK_W as usize + 1024 + x / 32) * 4 + x % 32 / 8;
-            layers[1][at] |= 1 << (x % 8);
+    let mut layer = vec![0u8; (MASK_W * MASK_H * 4) as usize];
+    for (file, top) in STENCIL_MASKS {
+        let path = root.join(file);
+        let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let (rgba, w, h) = decode_png(&bytes)?;
+        if w > MASK_W || top + h > MASK_H {
+            return Err(format!("{}: unexpected size {w}x{h}", path.display()));
+        }
+        for (y, row) in rgba.chunks_exact(w as usize * 4).enumerate() {
+            let dst = (top as usize + y) * MASK_W as usize * 4;
+            layer[dst..dst + row.len()].copy_from_slice(row);
         }
     }
+    layers.push(layer);
     Ok(layers)
 }
 

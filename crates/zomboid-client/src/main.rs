@@ -38,6 +38,7 @@ mod zombie_outfit_visual;
 use character_renderer::{CharacterRenderer, CharacterView};
 use desktop_player::DesktopPlayer;
 use zomboid_engine::zombie::characters::player_window::WindowMutation;
+use zomboid_engine::zombie::iso::chunk_save_worker;
 use zomboid_engine::zombie::iso::lighting_jni::VehicleFacts;
 use zomboid_engine::zombie::iso::lighting_lights::{player_torches, MovingLights};
 use zomboid_engine::zombie::iso::player_camera::{CameraVehicle, Pan};
@@ -95,16 +96,32 @@ pub(crate) fn start_phase(label: &str) {
     }
 }
 
-/// `--stream-radius`'s default: the chunk window's radius around the player.
-const DEFAULT_STREAM_RADIUS: i32 = 4;
+/// `IsoChunkMap.chunkGridWidth / 2`: the chunk window's radius around the player, which the loading of a game from the menu
+/// sets (`calc_chunk_width`). A run without the menu (captures, traces) has 9x9 chunks unless `--stream-radius` is given.
+static CHUNK_MAP_RADIUS: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(4);
 
-/// The chunk window's radius `args` ask for (`--stream-radius`).
+/// GameLoadingState.enter: `IsoChunkMap.CalcChunkWidth()` for the window's size; a game keeps it when the window is resized.
+fn calc_chunk_width(size: (u32, u32)) {
+    let radius = desktop_vehicles::chunk_grid_width(size) / 2;
+    CHUNK_MAP_RADIUS.store(radius, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The chunk window's radius: `--stream-radius` of `args`, else the chunk map's.
 fn stream_radius(args: &[String]) -> anyhow::Result<i32> {
     args.iter()
         .position(|s| s == "--stream-radius")
         .and_then(|i| args.get(i + 1))
-        .map_or(Ok(DEFAULT_STREAM_RADIUS), |s| s.parse())
+        .map_or_else(
+            || Ok(CHUNK_MAP_RADIUS.load(std::sync::atomic::Ordering::Relaxed)),
+            |s| s.parse(),
+        )
         .map_err(|e| anyhow::anyhow!("--stream-radius: {e}"))
+}
+
+/// `stream_radius` of the process' own arguments (a value that is no number is reported by the scene itself).
+fn process_stream_radius() -> i32 {
+    let radius = CHUNK_MAP_RADIUS.load(std::sync::atomic::Ordering::Relaxed);
+    stream_radius(&std::env::args().collect::<Vec<_>>()).unwrap_or(radius)
 }
 
 /// The World Streamer worker the menu's loading screen started before the click (`prefetch_world`), with what
@@ -127,7 +144,7 @@ thread_local! {
 
 /// The decoded texture pages kept while the world loads (the World Streamer's atlas and the GPU pages read the same
 /// ones), and once it is on screen (a chunk's new pages, of 8 to 16 MiB each, are read twice within moments).
-const DECODED_PAGES_LOADING: usize = 256 << 20;
+const DECODED_PAGES_LOADING: usize = 128 << 20;
 const DECODED_PAGES_IN_GAME: usize = 64 << 20;
 
 /// GameLoadingState's world load runs on its own thread in the original, so the world's chunks are being streamed
@@ -159,10 +176,10 @@ fn prefetch_world(
     }
     // the menu session keeps its world under the scene's: they share the map headers and the sprites
     world_metadata.offer_menu(menu_load);
+    // nothing of the session rolls loot (the World Streamer's tables do): 36 MB
+    menu_load.item_picker = Default::default();
     start_phase("prefetch: spawning World Streamer worker");
-    // (a value that is no number is reported by the scene itself)
-    let radius =
-        stream_radius(&std::env::args().collect::<Vec<_>>()).unwrap_or(DEFAULT_STREAM_RADIUS);
+    let radius = process_stream_radius();
     match spawn_world_streamer(
         root,
         Some(&start.save_dir),
@@ -342,8 +359,9 @@ thread_local! {
     pub(crate) static PLAYER_NOT_SAVED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The next `exiting` is a save of the game that goes on
     pub(crate) static SAVE_IN_GAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// Chunks were hot saved and the player after them: the session's files are due (`MenuSession::hot_save`)
-    pub(crate) static HOT_SAVED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Chunks were hot saved and the player after them: the session's files are due (`MenuSession::hot_save`), with these
+    /// rooms and buildings of the scene
+    pub(crate) static HOT_SAVED: std::cell::Cell<Option<Vec<u8>>> = const { std::cell::Cell::new(None) };
     /// Set by the menu's flow while it asks the world scene to save and leave for the main menu; the scene clears it
     /// once it has saved.
     pub(crate) static TO_MENU: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -956,10 +974,9 @@ fn model_light_uniforms(
     let square = |x: i32, y: i32, z: i32| -> Option<SquareLights> {
         let l = map.get(&(x, y, z))?;
         let (outside, room) = scene.square_outside_room(x, y, z)?;
-        let n = usize::from(l.lights_count).min(4);
         Some(SquareLights {
             verts: [l.verts[0], l.verts[1], l.verts[2], l.verts[3]].map(|v| v as i32),
-            lights: l.lights[..n].to_vec(),
+            lights: l.lights.to_vec(),
             outside,
             room: room.map(|r| cutaway.room_light_ids(r)),
         })
@@ -1169,6 +1186,12 @@ struct Gfx {
     model_lights:
         Option<zomboid_engine::zombie::core::skinnedmodel::model::model_instance::PlayerData>,
     model_lights_at: Option<std::time::Instant>,
+    /// `IsoCamera.getRightClickOffX/Y`, and the mouse in display pixels (`AimingReticle`): the stencil masks' places
+    right_click: [f32; 2],
+    mouse: [f32; 2],
+    tree_fade_at: Option<std::time::Instant>,
+    /// `IsoPlayer.checkNearbyRooms` and `numNearbyBuildingsRooms != 0`
+    nearby_rooms: (f32, bool),
     /// `ModelInstance.playerData[0]` of each drawn zombie's model, by actor id
     zombie_model_lights: std::collections::HashMap<
         usize,
@@ -1183,6 +1206,61 @@ struct GpuInstanceBand {
     start: usize,
     /// CPU shadow: do not upload untouched bands after a new chunk is integrated.
     bytes: Vec<u8>,
+}
+
+/// What `IsoTree.render` asks about the player at `at` to cut the giant trees. `nearby` is `IsoPlayer.updateSoundListener`'s
+/// count of the rooms around, taken again every 30 steps of 1/30 s. NOT PORTED: a room the player built counts as a room in
+/// `IsoGridSquare.isInARoom`.
+fn tree_cut(
+    scene: &Scene,
+    player: &DesktopPlayer,
+    at: [f32; 3],
+    thirty: f32,
+    nearby: &mut (f32, bool),
+) -> world_depth::TreeCut {
+    use zomboid_engine::zombie::iso::iso_grid_square::GetSquare;
+    let [x, y, z] = at.map(|v| v.floor() as i32);
+    let state = scene.state.as_ref();
+    nearby.0 -= thirty;
+    if nearby.0 <= 0.0 {
+        *nearby = (
+            30.0,
+            // IsoMetaGrid.countNearbyBuildingsRooms: only "none or some" is asked, and a building is in the list for a room
+            state.is_some_and(|s| {
+                let grid = &s.world.meta_grid;
+                !(grid.get_buildings_intersecting(x - 20, y - 20, 40, 40)).is_empty()
+            }),
+        );
+    }
+    // IsoRoom.getRectsBounds
+    let room = state.and_then(|s| {
+        let grid = &s.world.meta_grid;
+        let room = s.get_grid_square(x, y, z)?.room?;
+        let rects = &grid.room(grid.iso_rooms.get(room)?.def).rects;
+        let x1 = rects.iter().map(|r| r.x).min()?;
+        let y1 = rects.iter().map(|r| r.y).min()?;
+        let x2 = rects.iter().map(|r| r.get_x2()).max()?;
+        let y2 = rects.iter().map(|r| r.get_y2()).max()?;
+        Some([x1, y1, x2 - x1, y2 - y1])
+    });
+    let c = &player.controller.player;
+    world_depth::TreeCut {
+        at: [at[0], at[1]],
+        aiming: c.aiming,
+        near_room: nearby.1 && room.is_none(),
+        room,
+        driving: player.vehicle.map(|v| {
+            let f = c.base.forward_direction;
+            let [sx, sy] = v.velocity;
+            let back =
+                (sx * sx + sy * sy).sqrt() > 1.0 && v.forward.x * sx + v.forward.z * sy < 0.0;
+            if back {
+                [-f.x, -f.y]
+            } else {
+                [f.x, f.y]
+            }
+        }),
+    }
 }
 
 impl Gfx {
@@ -1363,7 +1441,7 @@ impl Gfx {
 
     /// Keep the exact (z, y, x) painter order with separate GPU buffers for
     /// eight-row bands. IsoChunkMap.doLoadGridsquare only changes local squares;
-    /// wgpu likewise need not receive the entire 9x9 window for every chunk.
+    /// wgpu likewise need not receive the entire window for every chunk.
     fn set_instances(&mut self, scene: &Scene) {
         if let Some(depth) = &mut self.world_depth {
             self.depth_error = depth
@@ -1671,7 +1749,7 @@ impl Gfx {
             atlas_tex: tex,
             player_buf,
             clear: [0.0; 3],
-            cutaway: zomboid_scene::cutaway_view::CutawayView::new(),
+            cutaway: zomboid_scene::cutaway_view::CutawayView::with_radius(process_stream_radius()),
             vision_shadow: None,
             ground_items: None,
             ground_items_failed: false,
@@ -1684,6 +1762,10 @@ impl Gfx {
             light: None,
             model_lights: None,
             model_lights_at: None,
+            right_click: [0.0; 2],
+            mouse: [0.0; 2],
+            tree_fade_at: None,
+            nearby_rooms: (0.0, false),
             zombie_model_lights: Default::default(),
         })
     }
@@ -1801,12 +1883,10 @@ impl Gfx {
 
     /// `FPSTracking.frameStep`: `GameTime.fpsMultiplier = 60 / (1 / frame seconds)`, at most 5, then
     /// `GameTime.getMultiplier` (multiplier, bias and perObject 1). Once per drawn frame.
-    fn frame_multiplier(&mut self) -> f32 {
+    fn frame_multiplier(last: &mut Option<std::time::Instant>) -> f32 {
         let now = std::time::Instant::now();
-        let seconds = self
-            .model_lights_at
-            .map_or(1.0 / 60.0, |t| now.duration_since(t).as_secs_f64());
-        self.model_lights_at = Some(now);
+        let seconds = last.map_or(1.0 / 60.0, |t| now.duration_since(t).as_secs_f64());
+        *last = Some(now);
         zomboid_engine::zombie::game_time::GameTime {
             fps_multiplier: ((60.0 * seconds) as f32).min(5.0),
             ..Default::default()
@@ -1834,7 +1914,7 @@ impl Gfx {
             self.zombie_model_lights.clear();
             return out;
         }
-        let multiplier = self.frame_multiplier();
+        let multiplier = Self::frame_multiplier(&mut self.model_lights_at);
         let Some(map) = self.cutaway.light_map() else {
             return out;
         };
@@ -1971,6 +2051,35 @@ impl Gfx {
             self.min_level.saturating_add(cam.max_level as i32)
         };
         let center = [p.x, p.y];
+        if let Some(d) = self.world_depth.as_mut() {
+            // IsoTree.render: 0.045 a thirtieth of a second (GameTime.getThirtyFPSMultiplier), twice that in a vehicle
+            // (the first frame draws the trees as they end up: `--shot` has no other)
+            let first = self.tree_fade_at.is_none();
+            let thirty = Self::frame_multiplier(&mut self.tree_fade_at) / 1.6;
+            let aiming = player.controller.player.aiming;
+            let driving = player.vehicle.is_some();
+            d.set_tree_fade(Some(world_depth::TreeFade {
+                player: [p.x.floor() as i32, p.y.floor() as i32],
+                everywhere: aiming || driving,
+                step: match (first, driving) {
+                    (true, _) => 1.0,
+                    (_, true) => 0.09 * thirty,
+                    _ => 0.045 * thirty,
+                },
+                cut: tree_cut(
+                    scene,
+                    player,
+                    [p.x, p.y, p.z],
+                    thirty,
+                    &mut self.nearby_rooms,
+                ),
+                mask: std::array::from_fn(|i| cam.center[i] - self.right_click[i].floor()),
+                cursor: aiming.then(|| {
+                    let half = [size.0 as f32 * 0.5, size.1 as f32 * 0.5];
+                    std::array::from_fn(|i| cam.center[i] + (self.mouse[i] - half[i]) / cam.zoom)
+                }),
+            }));
+        }
         // The wall cutaway of FBORenderCell.renderTilesInternal for player 0, before the chunks are drawn. The frame clock is
         // the client's own (System.currentTimeMillis of the original); the forward vector is the model's heading.
         let lit = self.lit && self.light.is_some();
@@ -2000,7 +2109,6 @@ impl Gfx {
                         traits: c.traits.clone(),
                         day_light_strength,
                         look_angle: a,
-                        aiming: c.aiming,
                         vehicle: player.vehicle.map(|v| VehicleFacts {
                             aiming_or_looking: c.aiming,
                             ..v.sight
@@ -2040,7 +2148,8 @@ impl Gfx {
                     self.light.filter(|_| lit).map(|l| l.desaturation),
                     self.light.map_or(1.0, |l| l.ambient),
                 );
-                d.refresh_cutaway(&self.device, &self.queue, &self.atlas_tex, scene)?;
+                let chunk = ((p.x / 8.0).floor() as i32, (p.y / 8.0).floor() as i32);
+                d.refresh_cutaway(chunk, &self.device, &self.queue, &self.atlas_tex, scene)?;
             }
         }
         self.update_sight(scene, player, animals.as_deref(), sample);
@@ -2705,6 +2814,29 @@ impl WorldAttackInput {
     }
 }
 
+/// `--hold-keys`, a diagnostic of the moving scene as `--capture-frames`: `WD` holds those keys all the time (R: Shift),
+/// `D:20,S:9.5` each step's keys for its seconds, then again from the first.
+fn walk_script(script: &str) -> Vec<(std::collections::HashSet<KeyCode>, f32)> {
+    script
+        .split(',')
+        .map(|step| {
+            let (keys, seconds) = step.split_once(':').unwrap_or((step, "1"));
+            let keys = keys
+                .chars()
+                .filter_map(|c| match c.to_ascii_uppercase() {
+                    'W' => Some(KeyCode::KeyW),
+                    'A' => Some(KeyCode::KeyA),
+                    'S' => Some(KeyCode::KeyS),
+                    'D' => Some(KeyCode::KeyD),
+                    'R' => Some(KeyCode::ShiftLeft),
+                    _ => None,
+                })
+                .collect();
+            (keys, seconds.parse().unwrap_or(1.0_f32).max(0.01))
+        })
+        .collect()
+}
+
 /// The key codes held (GameKeyboard's), a modifier also when only the window's modifier state tells of it.
 fn held_codes(
     keys: &std::collections::HashSet<KeyCode>,
@@ -3166,6 +3298,9 @@ struct App {
     context_error: Option<String>,
     acc: f32,
     keys: std::collections::HashSet<KeyCode>,
+    /// `--hold-keys` (`walk_script`) and when its first frame was
+    walk: Vec<(std::collections::HashSet<KeyCode>, f32)>,
+    walk_start: Option<std::time::Instant>,
     drag: Option<(f64, f64)>,
     last: std::time::Instant,
     /// Continuous height of the player (fractional on stairs); `None` until the first move.
@@ -3487,6 +3622,18 @@ impl App {
     fn update_input(&mut self) {
         use zomboid_engine::zombie::characters::character_input::InputKeys;
         let Some(l) = &self.live else { return };
+        if !self.walk.is_empty() {
+            let start = *self.walk_start.get_or_insert_with(std::time::Instant::now);
+            let round: f32 = self.walk.iter().map(|step| step.1).sum();
+            let mut at = start.elapsed().as_secs_f32() % round;
+            for (keys, seconds) in &self.walk {
+                if at < *seconds {
+                    self.keys.clone_from(keys);
+                    break;
+                }
+                at -= seconds;
+            }
+        }
         let options = view_options::get();
         let session = options.as_ref().filter(|o| o.keys.has_binding("Forward"));
         let default = session.is_none().then(view_options::default_keys);
@@ -3711,15 +3858,37 @@ impl App {
     }
 
     /// zombie.iso.ChunkSaveWorker.HotsaveAncilliarySystems, once the chunks are written: PlayerDB.savePlayers and
-    /// `map_meta.bin` here, the rest by the session (`HOT_SAVED`).
+    /// `map_meta.bin` here, the rest by the session (`HOT_SAVED`). The files are written by `chunk_save_worker`.
     fn save_after_hot_save(&mut self) {
+        if let (Some(_), Some(dir), Some(player), Some(state)) = (
+            self.session_ui.as_ref(),
+            self.save_dir.as_deref(),
+            self.real_player.as_ref(),
+            self.scene.state.as_ref(),
+        ) {
+            let world = &state.world;
+            if new_game_save::hot_save_player(
+                &self.root,
+                dir,
+                &world.scripts,
+                player,
+                self.new_game_save,
+            ) {
+                HOT_SAVED.set(Some(new_game_save::rooms_and_buildings(&world.meta_grid)));
+                return;
+            }
+        }
         if let Err(e) = self.persist_new_game() {
             log::error!("hot save: the player was not saved: {e}");
             return;
         }
         self.persist_continued_game();
-        if !PLAYER_NOT_SAVED.take() {
-            HOT_SAVED.set(true);
+        if PLAYER_NOT_SAVED.take() || self.session_ui.is_none() {
+            return;
+        }
+        if let Some(state) = &self.scene.state {
+            let rooms = new_game_save::rooms_and_buildings(&state.world.meta_grid);
+            HOT_SAVED.set(Some(rooms));
         }
     }
 
@@ -4267,7 +4436,9 @@ impl ApplicationHandler for App {
             self.update_input();
             self.update_zoom(self.last.elapsed().as_secs_f32());
         }
-        if std::mem::take(&mut self.stream_publication.hot_saved) {
+        // one still being written: this one waits, and takes the state of then
+        if self.stream_publication.hot_saved && !chunk_save_worker::busy() {
+            self.stream_publication.hot_saved = false;
             self.save_after_hot_save();
         }
         let Some(l) = &mut self.live else { return };
@@ -5963,9 +6134,8 @@ impl ApplicationHandler for App {
                         c[0] + camera.right_click_x,
                         c[1] - elevation * LEVEL_PX as f32 - CAM_OVER_FEET + camera.right_click_y,
                     ];
-                    if let Some(d) = l.gfx.world_depth.as_mut() {
-                        d.pan = [camera.right_click_x, camera.right_click_y];
-                    }
+                    l.gfx.right_click = [camera.right_click_x, camera.right_click_y];
+                    l.gfx.mouse = l.cursor.map(|v| v as f32);
                     if let Some(w) = l.gfx.weather.as_mut() {
                         w.right_click = [camera.right_click_x, camera.right_click_y];
                     }
@@ -9863,23 +10033,14 @@ fn run_main_with_character(
         diagnostic_inventory: a.iter().any(|s| s == "--diagnostic-inventory"),
         context_error: None,
         acc: 0.0,
-        // `--hold-keys WD`: those keys held from the start (a diagnostic of the moving scene, as `--capture-frames`)
-        keys: a
+        keys: Default::default(),
+        walk: a
             .iter()
             .position(|s| s == "--hold-keys")
             .and_then(|i| a.get(i + 1))
-            .map(|k| {
-                k.chars()
-                    .filter_map(|c| match c.to_ascii_uppercase() {
-                        'W' => Some(KeyCode::KeyW),
-                        'A' => Some(KeyCode::KeyA),
-                        'S' => Some(KeyCode::KeyS),
-                        'D' => Some(KeyCode::KeyD),
-                        _ => None,
-                    })
-                    .collect()
-            })
+            .map(|k| walk_script(k))
             .unwrap_or_default(),
+        walk_start: None,
         drag: None,
         last: std::time::Instant::now(),
         height: None,

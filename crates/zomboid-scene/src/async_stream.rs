@@ -950,12 +950,13 @@ impl Filler {
         }
     }
 
-    fn load_tables(&mut self) {
+    fn load_tables(&mut self, scene: &Scene) {
         let Some((root, w)) = self.tables.take() else {
             return;
         };
         let started = std::time::Instant::now();
-        self.loot = NewChunkLoot::load(&root, &w.cache_dir, w.sandbox)
+        let scripts = scene.state.as_ref().map(|s| s.world.scripts.clone());
+        self.loot = NewChunkLoot::load(&root, &w.cache_dir, w.sandbox, scripts)
             .inspect_err(|e| log::error!("loot tables: {e:#}"))
             .ok();
         log::info!("loot tables in {:.2}s", started.elapsed().as_secs_f64());
@@ -963,7 +964,7 @@ impl Filler {
 
     /// Whether a chunk changed.
     fn fill(&mut self, scene: &mut Scene, player: (f32, f32)) -> bool {
-        self.load_tables();
+        self.load_tables(scene);
         let Some(loot) = &mut self.loot else {
             return false;
         };
@@ -995,7 +996,7 @@ fn fill_corpse(filler: &mut Option<Filler>, scene: &mut Scene, cmd: &Command) {
     if let Command::VehicleLoot { loot, reply } = cmd {
         // without tables the answer is empty: the containers stay as the vehicle's script made them
         let filled = filler.as_mut().and_then(|f| {
-            f.load_tables();
+            f.load_tables(scene);
             let made = scene.fill_vehicle(loot, f.loot.as_mut()?, &f.clock);
             made.inspect_err(|e| log::error!("{e:#}")).ok()
         });
@@ -1006,7 +1007,7 @@ fn fill_corpse(filler: &mut Option<Filler>, scene: &mut Scene, cmd: &Command) {
         return;
     };
     let filler = filler.as_mut().and_then(|f| {
-        f.load_tables();
+        f.load_tables(scene);
         Some((f.loot.as_mut()?, &f.clock))
     });
     let Some((loot, clock)) = filler else {

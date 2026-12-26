@@ -5,7 +5,7 @@ use crate::zombie::core::math::pz_math;
 
 /// zombie.iso.BuildingDef: the map-file side of a building. `rooms` and `emptyoutside` are handles into
 /// `IsoMetaGrid::room_defs` (the original holds RoomDef references).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 pub struct BuildingDef {
     pub emptyoutside: Vec<RoomRef>,
     pub rooms: Vec<RoomRef>,

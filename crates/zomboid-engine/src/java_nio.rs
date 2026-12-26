@@ -316,14 +316,10 @@ impl ByteBufferWriter {
     }
 
     fn put_slice(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            if self.position < self.data.len() {
-                self.data[self.position] = b;
-            } else {
-                self.data.push(b);
-            }
-            self.position += 1;
-        }
+        let over = bytes.len().min(self.data.len() - self.position);
+        self.data[self.position..self.position + over].copy_from_slice(&bytes[..over]);
+        self.data.extend_from_slice(&bytes[over..]);
+        self.position += bytes.len();
     }
 
     /// ByteBuffer.put(byte)

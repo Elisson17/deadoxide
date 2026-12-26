@@ -739,7 +739,10 @@ fn assemble(n: &Node) -> [i32; 43] {
     for (k, e) in list.iter().enumerate() {
         // the fifth light's colour is int 43: the 43 ints kept here (what the probe prints) stop before it
         let b = 14 + 6 * k;
-        for (j, v) in [e.id, e.x, e.y, e.z, e.radius as i32, e.colour as i32].into_iter().enumerate() {
+        for (j, v) in [e.id, e.x, e.y, e.z, e.radius as i32, e.colour as i32]
+            .into_iter()
+            .enumerate()
+        {
             if let Some(slot) = o.get_mut(b + j) {
                 *slot = v;
             }
@@ -756,7 +759,7 @@ pub fn colour_pass(
     room_lights: &[RoomLight],
     torches: &[Torch],
     sky: i32,
-) -> HashMap<Key, [i32; 43]> {
+) -> impl Iterator<Item = (Key, [i32; 43])> {
     // the squares in stage order: chunk rows, chunk columns, level ascending, x-major inside a chunk
     let mut keys: Vec<Key> = st.squares.keys().copied().collect();
     let order_key = |k: &Key| {
@@ -828,7 +831,11 @@ pub fn colour_pass(
     for l in room_lights.iter().filter(|l| l.active) {
         // 0x180001cf0: the rectangle widened by 7 must touch the window
         let (xmax, ymax) = (st.xmin + st.width, st.ymin + st.width);
-        if !(l.x - 7 < xmax && st.xmin < l.width + l.x + 7 && l.y - 7 < ymax && st.ymin < l.height + l.y + 7) {
+        if !(l.x - 7 < xmax
+            && st.xmin < l.width + l.x + 7
+            && l.y - 7 < ymax
+            && st.ymin < l.height + l.y + 7)
+        {
             continue;
         }
         for y in l.y.max(st.ymin)..(l.y + l.height).min(ymax) {
@@ -919,7 +926,7 @@ pub fn colour_pass(
     for i in 0..p.nodes.len() {
         p.corners_final(i);
     }
-    p.nodes.iter().map(|n| (n.key, assemble(n))).collect()
+    p.nodes.into_iter().map(|n| (n.key, assemble(&n)))
 }
 
 #[cfg(test)]

@@ -21,6 +21,7 @@ use winit::{
     window::{Window, WindowId},
 };
 use zomboid_engine::zombie::core::display_mode::DisplayMode;
+use zomboid_engine::zombie::iso::chunk_save_worker;
 use zomboid_engine::zombie::lua::client_boot::{
     DisplayModes, DisplayRequest, MenuBoot as MenuBootSteps, MenuSession,
 };
@@ -1287,6 +1288,7 @@ impl Flow<'_, '_> {
 
 /// `vehicles`: what of them was not written
 fn save_session(session: &mut MenuSession, vehicles: Vec<String>) {
+    chunk_save_worker::finish();
     for e in vehicles {
         eprintln!("ingame: saving the vehicles: {e}");
     }
@@ -1310,6 +1312,7 @@ impl ApplicationHandler for Flow<'_, '_> {
         if let Some(w) = &mut self.world {
             w.exiting(el);
         }
+        chunk_save_worker::finish();
     }
 
     fn resumed(&mut self, el: &ActiveEventLoop) {
@@ -1403,8 +1406,8 @@ impl ApplicationHandler for Flow<'_, '_> {
                 let vehicles = menu.vehicles.save_in_game(&mut menu.session);
                 save_session(&mut menu.session, vehicles);
             }
-            if crate::HOT_SAVED.take() {
-                for e in menu.session.hot_save() {
+            if let Some(rooms) = crate::HOT_SAVED.take() {
+                for e in menu.session.hot_save(rooms) {
                     eprintln!("ingame: hot save: {e}");
                 }
             }
@@ -1467,6 +1470,9 @@ impl ApplicationHandler for Flow<'_, '_> {
                 self.prefetched = true;
                 let loaded = menu.session.world_for_scene();
                 let load = &mut menu.session.world_load;
+                if let Some(live) = &menu.live {
+                    crate::calc_chunk_width((live.config.width, live.config.height));
+                }
                 crate::prefetch_world(&self.root, &start, load, loaded, &self.cache_dir);
             }
         }

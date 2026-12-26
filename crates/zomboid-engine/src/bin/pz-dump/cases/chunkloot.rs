@@ -53,7 +53,7 @@ pub fn parse_zone(s: &str) -> Result<Zone, String> {
 fn chunkloot(root: &Path, scratch: &str, args: &[String]) -> Result<String, String> {
     let r = chunk_range(&args[..4])?;
     let seed: i64 = args[4].parse().map_err(|_| "seed")?;
-    let lua = LootTables::load(root, scratch)?;
+    let lua = LootTables::load(root, scratch, None)?;
     let (mut sm, alias, mut defs) = load_tile_definitions(root)?;
     sm.add_sprite("media/ui/missing-tile.png");
     defs.loaded_tile_definitions(&mut sm, &alias, &|_| false)?;

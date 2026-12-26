@@ -63,6 +63,42 @@ impl Default for MapMeta {
 /// The world version whose `map_meta.bin` lists are laid out as today's (SafeHouse got its last fields there).
 const WORLD_LISTS_VERSION: i32 = 223;
 
+/// A whole `map_meta.bin`: these rooms and buildings, and the lists of `existing` (`save_keeping_world_lists`).
+pub fn keep_world_lists(rooms_and_buildings: &[u8], existing: Option<&[u8]>) -> Vec<u8> {
+    let mut output = ByteBufferWriter::new();
+    output.put_bytes(rooms_and_buildings);
+    let kept = existing.and_then(|data| {
+        let (version, start) = world_lists_start(data).ok()?;
+        (version >= WORLD_LISTS_VERSION).then(|| &data[start..])
+    });
+    match kept {
+        Some(lists) => output.put_bytes(lists),
+        None => MapMeta::default().save_world_lists(&mut output),
+    }
+    output.bytes().to_vec()
+}
+
+/// Where each cell (x, y) of `savePart` 0's bytes is, in the file's order.
+#[allow(clippy::type_complexity)]
+fn cells_of(data: &[u8]) -> Result<Vec<(i32, i32, std::ops::Range<usize>)>, String> {
+    let mut b = ByteBuffer::wrap(data);
+    b.set_position(8)?;
+    let (x1, y1, x2, y2) = (b.get_int()?, b.get_int()?, b.get_int()?, b.get_int()?);
+    let mut cells = Vec::new();
+    for x in x1..=x2 {
+        for y in y1..=y2 {
+            let start = b.position();
+            // rooms: metaID, flags; buildings: as `world_lists_start` of the present version
+            for size in [10, 23] {
+                let count = usize::try_from(b.get_int()?).map_err(|e| e.to_string())?;
+                b.set_position(b.position() + count * size)?;
+            }
+            cells.push((x, y, start..b.position()));
+        }
+    }
+    Ok(cells)
+}
+
 /// Where the world lists of a `map_meta.bin` start (the end of `savePart` 0), and the file's world version.
 pub fn world_lists_start(data: &[u8]) -> Result<(i32, usize), String> {
     let mut b = ByteBuffer::wrap(data);
@@ -139,15 +175,36 @@ impl IsoMetaGrid {
     pub fn save_keeping_world_lists(&self, existing: Option<&[u8]>) -> Vec<u8> {
         let mut output = ByteBufferWriter::new();
         self.save_rooms_and_buildings(&mut output);
-        let kept = existing.and_then(|data| {
-            let (version, start) = world_lists_start(data).ok()?;
-            (version >= WORLD_LISTS_VERSION).then(|| &data[start..])
-        });
-        match kept {
-            Some(lists) => output.put_bytes(lists),
-            None => MapMeta::default().save_world_lists(&mut output),
+        keep_world_lists(output.bytes(), existing)
+    }
+
+    /// `load` of the rooms and buildings another grid of this world saved (`save_rooms_and_buildings`), where `before`
+    /// are the ones loaded last: only the cells that differ are read again.
+    pub fn load_rooms_and_buildings(
+        &mut self,
+        before: Option<&[u8]>,
+        now: &[u8],
+    ) -> Result<(), String> {
+        let mut lists = ByteBufferWriter::new();
+        MapMeta::default().save_world_lists(&mut lists);
+        let rand = &mut RandAbstract::new(crate::java::Random::new(0));
+        let mut load = |grid: &mut Self, parts: &[&[u8]]| {
+            let file = [&parts.concat()[..], lists.bytes()].concat();
+            grid.load(&mut ByteBuffer::wrap(&file), MetaSide::SinglePlayer, rand)
+                .map(|_| ())
+        };
+        let cells = |data| cells_of(data).ok();
+        let same_cells = before.and_then(|b| Some((b, cells(b)?, cells(now)?)));
+        let Some((before, old, new)) = same_cells.filter(|(b, ..)| b[..24] == now[..24]) else {
+            return load(self, &[now]);
+        };
+        for ((x, y, was), (_, _, is)) in old.into_iter().zip(new) {
+            if before[was] != now[is.clone()] {
+                let range = [x, y, x, y].map(i32::to_be_bytes).concat();
+                load(self, &[&now[..8], &range, &now[is]])?;
+            }
         }
-        output.bytes().to_vec()
+        Ok(())
     }
 
     /// zombie.iso.IsoMetaGrid.savePart, part 0: the room and building state in column-major cell order.
@@ -392,6 +449,46 @@ mod tests {
     use crate::zombie::iso::{
         building_def::BuildingDef, iso_meta_cell::IsoMetaCell, iso_meta_grid::BuildingRef,
     };
+
+    /// Two grids of one world: what changes in one reaches the other, and a cell that did not change is not read again.
+    #[test]
+    fn only_the_cells_that_changed_are_loaded_again() {
+        let grid = || {
+            let mut grid = IsoMetaGrid::default();
+            grid.create_step1(std::path::Path::new("."), &[], (0, 0, 1, 1))
+                .unwrap();
+            for (x, y, id) in [(0, 0, 42), (1, 1, 99)] {
+                let mut cell = IsoMetaCell::new(x, y, Some(0));
+                let r = BuildingRef(grid.building_defs.len() as u32);
+                grid.building_defs.push(BuildingDef {
+                    meta_id: id,
+                    ..Default::default()
+                });
+                cell.buildings.push(r);
+                cell.building_by_meta_id.insert(id, r);
+                grid.set_cell(grid.cell_index(x, y).unwrap(), cell);
+            }
+            grid
+        };
+        let save = |g: &IsoMetaGrid| {
+            let mut w = ByteBufferWriter::new();
+            g.save_rooms_and_buildings(&mut w);
+            w.bytes().to_vec()
+        };
+        let (mut scene, mut session) = (grid(), grid());
+        scene.building_defs[0].key_id = 5;
+        let first = save(&scene);
+        session.load_rooms_and_buildings(None, &first).unwrap();
+        assert_eq!(session.building_defs[0].key_id, 5);
+        scene.building_defs[1].has_been_visited = true;
+        session.building_defs[0].key_id = 6;
+        let second = save(&scene);
+        session
+            .load_rooms_and_buildings(Some(&first), &second)
+            .unwrap();
+        assert!(session.building_defs[1].has_been_visited);
+        assert_eq!(session.building_defs[0].key_id, 6);
+    }
 
     #[test]
     fn building_keys_match_cell_and_meta_identity_transactionally() {

@@ -212,7 +212,8 @@ pub fn lightingcolor(root: &Path, save: &Path, args: &[String]) -> Result<String
             let active: &[GlobalLight] = if pass == 0 { &[] } else { &lights };
             let rooms: &[RoomLight] = if pass == 0 { &[] } else { &room_lights };
             let lit: &[Torch] = if pass == 0 { &[] } else { &torches };
-            let r = colour_pass(&st, active, rooms, lit, sky);
+            let r: std::collections::HashMap<_, _> =
+                colour_pass(&st, active, rooms, lit, sky).collect();
             if pass == 1 {
                 published = Some(r);
             }

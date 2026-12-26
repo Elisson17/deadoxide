@@ -5,6 +5,8 @@ use super::objects::resource_location::ResourceLocation;
 use super::script_parser::{self, BlockElement};
 use crate::java;
 use crate::zombie::util::string_utils;
+use std::collections::HashMap;
+use std::sync::LazyLock;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum FieldValue {
@@ -50,8 +52,9 @@ pub struct Item {
     pub name: String,
     pub enabled: bool,
     pub debug_only: bool,
-    /// Values of `FIELDS`, same order.
-    pub values: Vec<Value>,
+    /// The `FIELDS` whose value is not the declared default, as (index, value) by index (`get` answers for all): the
+    /// 345 of each of the game's 4700 items took 40 MB.
+    values: Vec<(u16, Value)>,
     /// Parameters with non-trivial handling in the original (`COMPLEX`), as (lower-case name, value text), in script order.
     pub unported: Vec<(String, String)>,
     /// Parameters the original has no branch for at all, as (name, value): `Item.DoParam` puts them into `defaultModData`.
@@ -387,23 +390,36 @@ const ATTRIBUTES: [&str; 17] = [
     "originz",
 ];
 
+/// The declared defaults of `FIELDS`, same order.
+static DEFAULTS: LazyLock<Vec<Value>> = LazyLock::new(|| {
+    FIELDS
+        .iter()
+        .map(|f| match &f.default {
+            FieldValue::F32(v) => Value::F32(*v),
+            FieldValue::I32(v) => Value::I32(*v),
+            FieldValue::Bool(v) => Value::Bool(*v),
+            FieldValue::Str(v) => Value::Str(v.map(str::to_string)),
+        })
+        .collect()
+});
+
+/// The index in `FIELDS` of each name (the first of equal ones).
+static FIELD_INDEX: LazyLock<HashMap<&'static str, usize>> = LazyLock::new(|| {
+    let mut index = HashMap::new();
+    for (i, f) in FIELDS.iter().enumerate() {
+        index.entry(f.name).or_insert(i);
+    }
+    index
+});
+
 impl Item {
     pub fn new(module: &str, name: &str) -> Self {
-        let values = FIELDS
-            .iter()
-            .map(|f| match &f.default {
-                FieldValue::F32(v) => Value::F32(*v),
-                FieldValue::I32(v) => Value::I32(*v),
-                FieldValue::Bool(v) => Value::Bool(*v),
-                FieldValue::Str(v) => Value::Str(v.map(str::to_string)),
-            })
-            .collect();
         Item {
             module: module.to_string(),
             name: name.to_string(),
             enabled: true,
             debug_only: false,
-            values,
+            values: Vec::new(),
             unported: Vec::new(),
             unknown: Vec::new(),
             sound_parameters: Vec::new(),
@@ -445,15 +461,31 @@ impl Item {
     }
 
     pub fn get(&self, field: &str) -> Option<&Value> {
-        FIELDS
-            .iter()
-            .position(|f| f.name == field)
-            .map(|i| &self.values[i])
+        let i = *FIELD_INDEX.get(field)?;
+        match self.values.binary_search_by_key(&(i as u16), |v| v.0) {
+            Ok(at) => Some(&self.values[at].1),
+            Err(_) => DEFAULTS.get(i),
+        }
+    }
+
+    fn set_index(&mut self, i: usize, value: Value) {
+        let at = self.values.binary_search_by_key(&(i as u16), |v| v.0);
+        // a float by its bits: `-0.0` is not the default `0.0`
+        let default = match (&value, &DEFAULTS[i]) {
+            (Value::F32(a), Value::F32(b)) => a.to_bits() == b.to_bits(),
+            (a, b) => a == b,
+        };
+        match (at, default) {
+            (Ok(at), true) => drop(self.values.remove(at)),
+            (Ok(at), false) => self.values[at].1 = value,
+            (Err(_), true) => {}
+            (Err(at), false) => self.values.insert(at, (i as u16, value)),
+        }
     }
 
     pub fn set(&mut self, field: &str, value: Value) {
-        if let Some(i) = FIELDS.iter().position(|f| f.name == field) {
-            self.values[i] = value;
+        if let Some(&i) = FIELD_INDEX.get(field) {
+            self.set_index(i, value);
         }
     }
 
@@ -578,7 +610,7 @@ impl Item {
         };
         let nfe =
             || format!("java.lang.NumberFormatException: For input string: \"{val}\" ({param})");
-        self.values[i] = match (&FIELDS[i].default, op) {
+        let value = match (&FIELDS[i].default, op) {
             (FieldValue::F32(_), Op::IntToFloat) => {
                 Value::F32(java::parse_int(val).ok_or_else(nfe)? as f32)
             }
@@ -591,6 +623,7 @@ impl Item {
             }
             (FieldValue::Str(_), _) => Value::Str(Some(val.to_string())),
         };
+        self.set_index(i, value);
         Ok(())
     }
 }

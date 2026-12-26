@@ -42,7 +42,7 @@ pub struct MannequinZoneRef(pub u32);
 pub struct WorldGenZoneRef(pub u32);
 
 /// zombie.iso.areas.IsoRoom: the runtime room made from a `RoomDef` the first time a square of it is loaded.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 pub struct IsoRoom {
     pub def: RoomRef,
     /// Index into `IsoMetaGrid::iso_buildings`.
@@ -50,7 +50,7 @@ pub struct IsoRoom {
 }
 
 /// zombie.iso.areas.IsoBuilding: the runtime building; `rooms` are indices into `IsoMetaGrid::iso_rooms`.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 pub struct IsoBuilding {
     pub id: i32,
     pub score_update: i32,

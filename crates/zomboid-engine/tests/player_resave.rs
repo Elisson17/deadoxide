@@ -27,6 +27,9 @@ fn a_loaded_player_saves_back_to_the_same_bytes() {
             }
             let player =
                 player_db::load_saved_player(&root, &db, row.sql_id, &scripts).expect("player");
+            // the second time the clothes' places are not read from the Lua again
+            let again = player_db::load_saved_player(&root, &db, row.sql_id, &scripts);
+            assert!(again.expect("again") == player, "{}", dir.display());
             let blob = player.loaded_inventory_blob();
             let data = player.save_with(&dictionary, Some(&blob)).expect("save");
             // the perks' experience is a HashMap over keys without a hashCode: its order changes from run to run

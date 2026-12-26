@@ -169,7 +169,8 @@ fn the_loot_of_a_new_world_is_saved() {
     let clock = GameTime::default();
     let start = std::time::Instant::now();
     let cache = save.to_string_lossy().into_owned();
-    let mut loot = NewChunkLoot::load(&root, &cache, SandboxOptions::new()).expect("distributions");
+    let mut loot =
+        NewChunkLoot::load(&root, &cache, SandboxOptions::new(), None).expect("distributions");
     let tables = start.elapsed();
     // a 5x5 window: the 9 chunks in the middle have all their neighbours
     assert_eq!(
@@ -226,7 +227,7 @@ fn a_continued_game_fills_the_edge_of_the_last_one() {
         return;
     };
     let cache = save.to_string_lossy().into_owned();
-    let tables = || NewChunkLoot::load(&root, &cache, SandboxOptions::new()).expect("tables");
+    let tables = || NewChunkLoot::load(&root, &cache, SandboxOptions::new(), None).expect("tables");
     let clock = GameTime::default();
     // (square, object, container) -> explored, how many items
     let state = |scene: &Scene| -> BTreeMap<_, (bool, usize)> {
@@ -431,7 +432,8 @@ fn a_looted_corpse_is_saved() {
     };
     let mut scene = load(&root, &save);
     let cache = save.to_string_lossy().into_owned();
-    let mut loot = NewChunkLoot::load(&root, &cache, SandboxOptions::new()).expect("distributions");
+    let mut loot =
+        NewChunkLoot::load(&root, &cache, SandboxOptions::new(), None).expect("distributions");
     let clock = GameTime::default();
     let square = (PLAYER.0 as i32, PLAYER.1 as i32, 0);
     let chunk = (square.0.div_euclid(8), square.1.div_euclid(8));
