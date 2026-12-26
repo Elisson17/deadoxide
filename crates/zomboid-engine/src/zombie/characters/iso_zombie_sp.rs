@@ -16,8 +16,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::action::action_context::ActionContext;
-use super::player_landing::{FallDamage, FallSeverity};
 use super::iso_zombie::{IsoZombie, ZombieAnim, ZombieState, ZombieWorld, ANIM_EVENT_HANDLERS};
+use super::player_landing::{FallDamage, FallSeverity};
 use crate::java::{self, Random};
 use crate::zombie::ai::states::attack_state::Bite;
 use crate::zombie::core::math::pz_math;
@@ -1509,6 +1509,7 @@ impl IsoZombie {
         if self.sp.current.is_none() {
             return Ok(());
         }
+        self.update_alpha(world, rd);
         self.update_ballistics_target(world);
         // super.update() = IsoGameCharacter.updateInternal: the state timer, then StateMachine.update
         self.character.moving.state_event_delay_timer -= thirty;
@@ -1735,7 +1736,9 @@ impl IsoZombie {
             Some(ZombieState::Sitting) => Ok(()),
             Some(ZombieState::RagdollOnGround) => self.ragdoll_on_ground_execute(world, rd),
             // ZombieFallingState and FakeDeadAttackState have no execute
-            Some(ZombieState::Falling | ZombieState::FakeDeadAttack) => Ok(()),
+            Some(
+                ZombieState::Falling | ZombieState::FakeDeadAttack | ZombieState::GenericDefault,
+            ) => Ok(()),
             Some(ZombieState::FakeDead) => self.fake_dead_execute(world),
             // zombie.ai.states.VehicleCollisionState.execute is empty
             Some(ZombieState::VehicleCollision) => Ok(()),
@@ -1781,7 +1784,7 @@ impl IsoZombie {
             ZombieState::OnGround => self.on_ground_enter(world, rd),
             ZombieState::GetUp => self.get_up_enter(),
             ZombieState::FloorHitReaction | ZombieState::HitReaction => self.hit_reaction_enter(),
-            ZombieState::CrawlingTurn => Ok(()),
+            ZombieState::CrawlingTurn | ZombieState::GenericDefault => Ok(()),
             ZombieState::Thump => self.thump_enter(world),
             ZombieState::ClimbFence => self.climb_fence_enter(world, rd),
             ZombieState::ClimbWindow => self.climb_window_enter(world, rd),
@@ -1841,6 +1844,7 @@ impl IsoZombie {
             | ZombieState::Lunge
             | ZombieState::FaceTarget
             | ZombieState::FakeDeadAttack
+            | ZombieState::GenericDefault
             | ZombieState::Sitting => Ok(()),
             ZombieState::Falling => self.falling_exit(),
             ZombieState::FakeDead => {

@@ -4949,12 +4949,23 @@ The bodies are the game's own `PZBullet64.dll` behind `tools/bullet_bridge`; the
 - The weight of a car is drawn, not fixed: five new `Base.CarNormal` of the original's window weigh 1112, 1115, 1135, 1119 and 1117. The script's 800,
   302.7 to 312.7 of parts (tank 11, 13 or 15; suspension 2 or 3 a wheel) and 4.7 to 22.7 of things in the seats, the boot and the glove box. The
   port's 1109 and 1111 are the same sums without the things (`addVehicle` in a test has no loot): 800 + 308.7 and 800 + 310.7.
-- NOT COMPARED with the original: a vehicle's hit as a ragdoll, the ragdoll of a fall from a height, the smoke on zombies,
-  the aim's `BallisticsController` (`core/physics/ballistics.rs`), `isUnderVehicle`.
-- NOT PORTED: a shot at another floor (`lineClear` between floors, `filterTargetsByZ`), the priority rules of `RangeTargetComparator`,
-  `resolveHitReaction` of a target the barrel meets that is not under the reticle; the fake zombie that stands for the thrower of a device read
-  from a save (the player stands for it); the player's animation, clothes, blood and armour sound in a blast; animals in a blast; the fake-dead
-  zombie, the driver's kill count and the long blade of a driver.
+- `sh tools/oracle.sh carhit`: 6 scenarios, 5510 lines identical. A zombie a car meets: slow, fast, sideways, from behind, driven over, drawn and
+  not. The car stands in with no body in the library, so its push on the ragdoll's bones is NOT COMPARED.
+- `sh tools/oracle.sh bullet`: a bullet in a zombie: `CombatManager.processHit` (called twice a bullet, by the attack and by
+  `IsoZombie.hitConsequences`), under the reticle and not, critical and not. 6 scenarios, 2341 lines identical.
+- `sh tools/oracle.sh zombiefall`: falls of 1 to 5 floors and the zombie that pretends to be dead, drawn and not. 9 scenarios, 7657 lines identical.
+  One that pretends to be dead is always visible (`IsoZombie.updateAlpha`), so its animation runs every frame; the others out of sight run
+  every fifth.
+- Shots at another floor and the order of the targets (`filterTargetsByZ`, `RangeTargetComparator`, `isHittableBallisticsTarget`) are ported in
+  `desktop_firearm.rs` with unit tests; NOT COMPARED with the original's window.
+- The player in a blast: the reaction (`HitReactionPvp`), holes in the clothes, armour sound, blood on the floor. `luablast` compares the wounds; the
+  animation and the clothes are NOT COMPARED.
+- NOT COMPARED with the original: the smoke on zombies, the aim's `BallisticsController` (`core/physics/ballistics.rs`), `isUnderVehicle`.
+- NOT PORTED: animals in a blast (this branch has no live animals); the fake zombie that stands for the thrower of a device read from a save (the
+  player stands for it); a hat that falls from a zombie hit (`helmetFall`); the driver's kill count and the long blade of a driver.
+- NOT PORTED, the fake-dead zombie beyond a landing and the dump's `fake=`: the corpse that wakes (`IsoDeadBody.updateFakeDead`,
+  `DisableFakeDead` 2), the flags of a saved zombie (`IsoZombie.load`), hordes and stories that place them (`createHorde2`, `RVSCrashHorde`,
+  `VirtualZombieManager`, `ZombieGroupManager`), and what aiming and pushing ask of one (`CombatManager` 1731, 1858, 1996, `IsoPlayer` 5787).
 - Doors, hoods and trunks: the original animates none on the vehicles the game places. Only `ModernCar_Martin` and `SportsCar_ez`, which no
   script or Lua of the game places, have parts that are not `static` with `*_closing` clips. The port keeps the clip's name (`play_part_anim`) and
   does not draw it.

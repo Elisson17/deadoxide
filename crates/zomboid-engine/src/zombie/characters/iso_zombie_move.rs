@@ -772,7 +772,7 @@ impl IsoZombie {
     /// event `OnCharacterCollide` (no handler in the game's Lua; `getThumpableFor` of a player is null).
     pub(crate) fn separate(&mut self, rd: &SpRead) -> Result<(), String> {
         use crate::zombie::iso::vector2::Vector2;
-        // IsoZombie.isSolidForSeparate: not in FallDown, OnGround or GetUp (FakeDead is not ported), nor in HitReaction
+        // IsoZombie.isSolidForSeparate: not in FakeDead, FallDown, OnGround or GetUp, nor in HitReaction
         // unless a sprinter, not sitting against a wall, not a ragdoll; IsoMovingObject.isSolidForSeparate: `current != null`,
         // `solid`, `!isOnFloor`
         if self.sp.current.is_none()
@@ -1014,7 +1014,7 @@ impl IsoZombie {
     ) -> [f32; 2] {
         // that update asks the frame delay again
         let updating = self.anim.as_ref().is_some_and(|a| {
-            max_alpha >= 0.03
+            max_alpha.max(self.sp.landing.alpha) >= 0.03
                 || a.animation_invisible_frame_delay.clone().update(
                     world.time_delta(),
                     world.multiplier,

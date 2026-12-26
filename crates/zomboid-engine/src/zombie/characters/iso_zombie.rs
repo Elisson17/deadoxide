@@ -79,7 +79,11 @@ impl Lore {
             active_only: get("ActiveOnly")?,
             zombies_fall_damage: match sandbox.get("ZombieLore.ZombiesFallDamage") {
                 Some(crate::zombie::sandbox_options::Value::Double(d)) => *d as f32,
-                _ => return Err("sandbox option ZombieLore.ZombiesFallDamage is not a double".into()),
+                _ => {
+                    return Err(
+                        "sandbox option ZombieLore.ZombiesFallDamage is not a double".into(),
+                    )
+                }
             },
             disable_fake_dead: get("DisableFakeDead")?,
         })
@@ -322,6 +326,8 @@ pub enum ZombieState {
     FakeDead,
     /// zombie.ai.states.FakeDeadAttackState
     FakeDeadAttack,
+    /// zombie.ai.states.GenericDefaultState: an action state that has no AI state
+    GenericDefault,
 }
 
 impl ZombieState {
@@ -356,6 +362,7 @@ impl ZombieState {
             ZombieState::Falling => "ZombieFallingState",
             ZombieState::FakeDead => "FakeDeadZombieState",
             ZombieState::FakeDeadAttack => "FakeDeadAttackState",
+            ZombieState::GenericDefault => "GenericDefaultState",
         }
     }
 }
@@ -1072,7 +1079,7 @@ impl IsoZombie {
         self.sp.next_y = self.character.moving.y;
         anim.animation_time_scale = 1.0;
         anim.animation_updating_this_frame = true;
-        if max_alpha < 0.03 {
+        if max_alpha.max(self.sp.landing.alpha) < 0.03 {
             anim.animation_updating_this_frame = anim.animation_invisible_frame_delay.update(
                 world.time_delta(),
                 world.multiplier,

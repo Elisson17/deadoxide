@@ -1,7 +1,7 @@
 //! A vehicle that hits the single-player zombie: the zombie's side of `BaseVehicle.hitCharacter`
 //! (`IsoZombie.onHitByVehicle` and what it reaches). The vehicle's side is `lua/vehicles/pedestrians.rs`.
 //!
-//! NOT PORTED: a zombie that pretends to be dead, the driver's kill count, a driver with a long blade in hand
+//! NOT PORTED: the driver's kill count, a driver with a long blade in hand
 //! (`isKilledBySlicingWeapon`). The splats and the giblets are only their random draws, as in `iso_zombie_kill`.
 use super::iso_zombie::{IsoZombie, ZombieState, ZombieWorld};
 use super::iso_zombie_kill::make_giblets;

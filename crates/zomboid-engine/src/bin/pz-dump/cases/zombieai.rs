@@ -9,6 +9,7 @@ use std::path::Path;
 use zomboid_engine::org::joml::vector3f::Vector3f;
 use zomboid_engine::zombie::characters::iso_zombie::IsoZombie;
 use zomboid_engine::zombie::characters::iso_zombie_ragdoll::RagdollContact;
+use zomboid_engine::zombie::characters::player_firearm_hit::blood_part;
 use zomboid_engine::zombie::core::physics::transform::Transform;
 use zomboid_engine::zombie::core::random::rand_abstract::RandAbstract;
 use zomboid_engine::zombie::iso::iso_chunk::IsoChunk;
@@ -1046,6 +1047,9 @@ fn zombie_ai_scenario(
                 .find(|i| i.full_name() == *gun)
                 .ok_or_else(|| format!("{spec}: no item {gun}"))?;
             let weapon = HitWeapon::from_live_pistol(item)?;
+            // the probe makes the weapon here: Item.InstanceItem gives OutfitRNG its getSeed back as the seed
+            let state = world.outfit_rng.get_seed();
+            world.outfit_rng.set_seed(state);
             let grid = ZombieGrid::new(&chunks);
             let forward = (-1.0, 0.0);
             let shot = Shot {
@@ -1055,6 +1059,10 @@ fn zombie_ai_scenario(
             };
             z.add_ballistics_target(&world, &SpRead::new(&grid, &spw));
             let (hit, critical) = z.shot_location(&mut world, &grid, &weapon, shot)?;
+            if hit == 2 {
+                // the probe's applyRangeHitLocationDamage, whose damage it does not use: RagdollBodyPart.getBodyPartType
+                blood_part(hit, &mut world.rand)?;
+            }
             if let Some(sp) = world.sp.as_mut() {
                 sp.player.critical_hit = critical;
             }

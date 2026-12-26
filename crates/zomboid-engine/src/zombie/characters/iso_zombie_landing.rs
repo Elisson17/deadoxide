@@ -27,6 +27,8 @@ pub struct Landing {
     /// IsoZombie `fakeDead`, `crawlerType`
     pub fake_dead: bool,
     pub crawler_type: i32,
+    /// `getAlpha` that a fake death gave: 1 while it lasts, then it fades (the host knows how visible the others are)
+    pub alpha: f32,
     /// `player.getStats().add(PANIC, ...)` of a fake dead zombie that wakes, for the host's player
     pub scared_player: bool,
 }
@@ -41,6 +43,7 @@ impl Default for Landing {
             damage: FallDamage::default(),
             fake_dead: false,
             crawler_type: 0,
+            alpha: 0.0,
             scared_player: false,
         }
     }
@@ -48,7 +51,11 @@ impl Default for Landing {
 
 impl IsoZombie {
     /// `setZ`, `setCurrentSquareFromPosition`: put at that height
-    pub fn drop_from(&mut self, z: f32, squares: &dyn crate::zombie::iso::iso_grid_square::GetSquare) {
+    pub fn drop_from(
+        &mut self,
+        z: f32,
+        squares: &dyn crate::zombie::iso::iso_grid_square::GetSquare,
+    ) {
         self.set_z(z);
         let m = &self.character.moving;
         let at = [m.x, m.y, m.z].map(pz_math::fastfloor);
@@ -195,8 +202,8 @@ impl IsoZombie {
             return Ok(());
         }
         self.sp.hit_dir = Vector2::new(0.0, 0.0);
-        let hurt = self.hurt_sound.clone();
-        self.land_sound(world, rd, &hurt)?;
+        // IsoZombie.playHurtSound: only the parameter of its voice
+        self.sp.notes.state = crate::zombie::audio::zombie_sounds::ZombieState::Hit;
         let alpha = fall.impact_iso_speed / iso_impact_speed_from_height(20.0);
         let adjust = alpha * world.rand.next_float(-0.25, 0.25);
         let impact = pz_math::lerp_func_ease_out_quad(1.05 * alpha);
@@ -224,6 +231,16 @@ impl IsoZombie {
         }
         self.splat_blood_floor_big(world);
         self.land_sound(world, rd, "LandHeavy")
+    }
+
+    /// zombie.characters.IsoZombie.updateAlpha; of the others only the fade to a target of 0
+    pub(crate) fn update_alpha(&mut self, world: &ZombieWorld, rd: &SpRead) {
+        if self.is_fake_dead(world.lore.disable_fake_dead, rd) {
+            self.sp.landing.alpha = 1.0;
+        } else {
+            let step = world.multiplier * 0.28;
+            self.sp.landing.alpha = (self.sp.landing.alpha - step / 14.0).max(0.0);
+        }
     }
 
     /// zombie.characters.IsoZombie.isFakeDead
@@ -330,8 +347,9 @@ impl IsoZombie {
                     fake_dead: true,
                 });
             } else {
-                let bite = bite
-                    .ok_or("FakeDeadAttackState.animEvent: AttackCollisionCheck outside an update")?;
+                let bite = bite.ok_or(
+                    "FakeDeadAttackState.animEvent: AttackCollisionCheck outside an update",
+                )?;
                 self.bite_player(rand, bite, rd, "")?;
             }
         }

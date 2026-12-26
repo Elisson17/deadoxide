@@ -4567,6 +4567,8 @@ impl PlayerController {
                         | "shovewithfirearm"
                         | "shovewithhandgun"
                         | "stomp"
+                        | "hitreactionpvp"
+                        | "hitreaction-hit"
                 )
             }) {
                 return Err(not_ported(&format!(
@@ -4663,10 +4665,10 @@ impl PlayerController {
                 self.state.stomp = None;
             }
             self.state.previous_state = ctx.peek_previous_state_name();
-            // PlayerHitReactionPVPState.enter and exit
+            // PlayerHitReactionPVPState.enter and exit; both names are that state
             let pvp = children
                 .iter()
-                .any(|s| s.eq_ignore_ascii_case("hitreactionpvp"));
+                .any(|s| matches!(ai_state_for(s), Ok(AiState::HitReactionPvp)));
             if self.state.blast_active && !pvp {
                 self.player.ignore_movement = false;
                 self.state.hit_reaction = None;

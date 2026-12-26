@@ -158,8 +158,9 @@ pub const CRAWLER_AI_STATES: [(&str, &str); 30] = [
 /// The AI state the action state `root` selects, in the table `initializeStates` registered last (`crawler`: the crawling
 /// branch). `Err` for a registered state whose class is not ported.
 pub fn ai_state_for(root: &str, crawler: bool) -> Result<ZombieState, String> {
-    // StateMachineComponent.actionStateChanged: `aiState == null` -> `defaultState` (`setDefaultState(ZombieIdleState)`)
-    Ok(registered_ai_state(root, crawler)?.unwrap_or(ZombieState::Idle))
+    // StateMachineComponent.actionStateChanged: `aiState == null` -> `defaultState` (the constructor's; only `IsoZombie.load`
+    // makes it ZombieIdleState)
+    Ok(registered_ai_state(root, crawler)?.unwrap_or(ZombieState::GenericDefault))
 }
 
 /// StateMachineComponent.getAiStateFromActionState: None for an action state nothing registered.
