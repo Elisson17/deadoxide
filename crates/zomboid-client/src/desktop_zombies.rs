@@ -255,7 +255,11 @@ pub(crate) fn construct_indoor_population_actor(
 /// Body appearance is initialized once using OutfitRNG, independently of the
 /// combat Rand. Hair meshes are outside this slice; native blood and damage
 /// visuals are supplied separately to the original-asset outfit compositor.
-fn initialize_body_skin(actor: &mut IsoZombie, world: &mut ZombieWorld, world_age_days: i32) {
+pub(crate) fn initialize_body_skin(
+    actor: &mut IsoZombie,
+    world: &mut ZombieWorld,
+    world_age_days: i32,
+) {
     let v = &mut actor.character.human_visual;
     if v.skin_texture_name.is_some() {
         return;

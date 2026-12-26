@@ -3402,6 +3402,15 @@ NOT PORTED, and what blocks it (Rust state of each dependency at 2026-12-19):
 - UPDATE 2026-12-20: the selection now has a caller for the chunks of a new game (`iso/do_load_gridsquare.rs`, next
   section). `chunk_hooks.rs` has the three tails of doLoadGridsquare: randomizeBuildingsEtc → ChunkLoaded,
   AddZombieZoneStory → isValidForStory, AddVehicles' gate → addRandomCarCrash.
+- UPDATE 2026-12-26 (zone stories): the bodies of the 41 zone stories (camps, parties, dumps, the animals that got away)
+  are `zone_story_bodies.rs`, from the Java text, run in the session by `lua/vehicles/zone_story_host.rs` when the chunks
+  around their spot are here; their sprites then get the functions of MapObjects (`map_load.rs`, `new_and_load_square`), so a
+  camp fire is a real one. Proof: `tests/vehicle_stories.rs` runs each three times in a session and counts what it leaves;
+  there is NO oracle against the original and none was looked at in a window. NOT PORTED: `removeBlood`, the zombie that
+  eats the last corpse, addRandomVisualDamages, the condition of the clothes in RZSMurderScene, and an object of a door on
+  several squares is not cleaned away. The same holds for the corpse of RZSRangerSmith. Known differences: a bag gets its
+  loot some frames later and the roll does not see what the story put in it (it can end over its capacity); with zombies
+  switched off RZSMurderScene and RZSHogWild draw other random numbers; RZSHogWild always leaves its skeleton.
 - UPDATE 2026-12-26: the vehicle stories run in a new map chunk. `IsoChunk.updateVehicleStory` is
   `ChunkStories.update_vehicle_stories` (asked when a chunk comes, not at every update of it); `randomizeVehicleStory` with the
   bodies of all 23 stories is `vehicle_story_bodies.rs`, run by `lua/vehicles/story_host.rs` in the session, with
@@ -3410,7 +3419,7 @@ NOT PORTED, and what blocks it (Rust state of each dependency at 2026-12-19):
   street). What the bodies then do with each element follows the Java text and has no oracle. NOT PORTED: blood on the
   ground and on corpses, giblets, the bandages of a zombie, the texture of a skeleton, a corpse that plays dead getting up, the
   sandbox option RemoveStoryLoot, `trySpawnBuildingKey`. An outfit a zombie's sex does not have gives a random one (naked
-  in the original). The notes below are from before, and still hold for the building, survivor and zone stories.
+  in the original). The notes below are from before, and still hold for the building and survivor stories.
 - What every story does (`randomizeBuilding`, `randomizeDeadSurvivor`, `randomizeZoneStory`, `randomizeVehicleStory` and the
   RandomizedWorldBase helpers): zombies (`VirtualZombieManager.createRealZombieAlways`, only a note at
   `population_spawn.rs:231`), corpses (`createCorpse` / `IsoDeadBody` from a zombie: only the saved fields exist,

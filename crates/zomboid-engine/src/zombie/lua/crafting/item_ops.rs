@@ -81,7 +81,7 @@ pub(in crate::zombie::lua) fn sharpness_attribute(u: &Value) -> Result<Option<f3
 }
 
 /// InventoryItem.hasHeadCondition
-pub(super) fn has_head_condition(u: &Value) -> Result<bool, Fail> {
+pub(in crate::zombie::lua) fn has_head_condition(u: &Value) -> Result<bool, Fail> {
     Ok(attributes(u)?.head_condition.is_some())
 }
 
@@ -115,7 +115,7 @@ pub(super) fn is_dull(u: &Value) -> Result<bool, Fail> {
 }
 
 /// InventoryItem.setSharpness
-pub(super) fn set_sharpness(u: &Value, mut value: f32) -> Result<(), Fail> {
+pub(in crate::zombie::lua) fn set_sharpness(u: &Value, mut value: f32) -> Result<(), Fail> {
     if has_sharpness(u)? {
         let max = max_sharpness(u)?;
         if value > max {

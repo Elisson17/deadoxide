@@ -31,6 +31,7 @@ use crate::zombie::lua::new_game_player::{client, shared};
 use crate::zombie::pathfind::collide_with_obstacles::CollidingVehicle;
 use crate::zombie::randomized_world::vehicle_story::ReadyStory;
 use crate::zombie::randomized_world::vehicle_story_bodies::randomize_vehicle_story;
+use crate::zombie::randomized_world::zone_story_bodies::randomize_zone_story;
 use crate::zombie::scripting::model_script::ModelScript;
 use crate::zombie::vehicles::base_vehicle as saved;
 use crate::zombie::vehicles::spawned_vehicle::SpawnedVehicle;
@@ -264,7 +265,8 @@ impl VehicleHost {
         self.update_meta(cx);
     }
 
-    /// The rest of zombie.iso.IsoChunk.updateVehicleStory: `randomizeVehicleStory` of the stories whose squares are here.
+    /// The rest of zombie.iso.IsoChunk.updateVehicleStory: `randomizeVehicleStory` of the stories whose squares are here,
+    /// and `randomizeZoneStory` of the zone stories.
     fn run_stories(&mut self, cx: &mut Cx) {
         let here = cx.world().chunks.borrow().clone();
         // the story goes with its chunk
@@ -283,7 +285,12 @@ impl VehicleHost {
                 cx: &mut *cx,
                 store: &mut self.store,
             };
-            if let Err(e) = randomize_vehicle_story(&mut s.story, &mut host, &s.zone, s.chunk) {
+            let r = if s.story.zone().is_some() {
+                randomize_zone_story(&mut s.story, &mut host, &s.zone)
+            } else {
+                randomize_vehicle_story(&mut s.story, &mut host, &s.zone, s.chunk)
+            };
+            if let Err(e) = r {
                 log(cx, format!("{class}: {e:?}"));
             }
             if s.story.base.rvs_vehicle_key_added_to_zombie {

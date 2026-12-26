@@ -179,7 +179,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         .or_else(|| skin::method(class, name))
 }
 
-pub(super) use build::entity_components;
+pub(super) use build::{entity_components, game_entity_script};
 pub(super) use logic::favourite_mod_data_string;
 pub(super) use script_objects::recipe_object;
 pub(super) use logic::call_lua_bool;

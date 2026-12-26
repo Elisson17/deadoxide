@@ -94,13 +94,22 @@ fn rotate(center_x: f32, center_y: f32, v: &mut Vector2, angle_radians: f32) {
     v.y = center_y + (vx * sin + vy * cos) as f32;
 }
 
-/// The lists of RandomizedWorldBase the vehicle stories pick items from.
+/// The lists of RandomizedWorldBase the stories pick items from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Clutter {
     DeadEnd,
     RichJerk,
     UtilityTool,
     CarpentryTool,
+    Bbq,
+    BeachParty,
+    Hoedown,
+    MurderScene,
+    NastyMattress,
+    OldShelter,
+    SadCampsite,
+    SurvivalistCampsite,
+    VanCamp,
 }
 
 /// `addVehicle` of a story: the arguments after the zone.
@@ -125,6 +134,10 @@ pub struct StoryCorpse {
     pub blood: i32,
     pub crawler_chance: i32,
     pub outfit: Option<String>,
+    /// `zombie.setFemaleEtc`
+    pub female: Option<bool>,
+    /// `IsoGridSquare.createCorpse(true)`, then `setSkinTextureIndex(2)`
+    pub skeleton: bool,
 }
 
 /// A zombie of `addZombiesOnSquare`.
@@ -137,6 +150,8 @@ pub struct StoryZombie {
     pub female: Option<bool>,
     /// `new IsoDeadBody(zombie, false)`: the story made a corpse of it at once
     pub corpse: Option<ZombieCorpse>,
+    /// What a zone story changed on it
+    pub person: super::zone_story_bodies::StoryPerson,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -285,6 +300,12 @@ pub enum AnimalState {
     Herd,
     /// randomizeAge, setHealth(0)
     Dead,
+    /// Live, then `if (Rand.NextBool(3)) animal.setStateEventDelayTimer(0)`
+    Escaped,
+    /// Live, setStressLevel(100)
+    Stressed,
+    /// Live, tied to a tree or a stake
+    Tied((i32, i32)),
 }
 
 fn vector(dir: IsoDirections) -> Vector2 {
@@ -1022,73 +1043,27 @@ impl<H: StoryHost> Run<'_, H> {
     }
 
     fn pick(&mut self, list: Option<Clutter>) -> Result<Option<String>, H::Error> {
-        let Some(mut l) = list.map(|l| self.host.clutter(l)) else {
-            return Ok(None);
-        };
-        if l.is_empty() {
-            return Ok(None);
+        match list {
+            Some(l) => clutter_item(self.host, l),
+            None => Ok(None),
         }
-        let i = self.host.rand(|r| r.next(l.len() as i32))?;
-        Ok(Some(l.swap_remove(i as usize)))
     }
 
-    /// RandomizedWorldBase.addZombiesOnVehicle
     fn zombies(
         &mut self,
-        mut total: i32,
+        total: i32,
         outfit: Option<&str>,
         female_chance: Option<i32>,
         vehicle: &H::Vehicle,
     ) -> Result<Vec<usize>, H::Error> {
-        let mut result = Vec::new();
-        let Some(sq) = self.host.vehicle_square(vehicle) else {
-            return Ok(result);
-        };
-        // shortcut: the original tries for ever when no square around is free of vehicles; stop when it has to
-        let mut rounds = 0;
-        while total > 0 && rounds < 100 {
-            rounds += 1;
-            for _ in 0..100 {
-                let x = self.host.rand(|r| r.next_range(sq.0 - 4, sq.0 + 4))?;
-                let y = self.host.rand(|r| r.next_range(sq.1 - 4, sq.1 + 4))?;
-                let at = (x, y, sq.2);
-                if self.host.has_square(at) && !self.host.has_vehicle(at) {
-                    total -= 1;
-                    result.extend(self.zombie_on_square(at, outfit, female_chance)?);
-                    break;
-                }
-            }
-        }
-        if !self.key_given && !result.is_empty() && !self.host.never_spawn_key(vehicle) {
-            let i = self.host.rand(|r| r.next_range(0, result.len() as i32))?;
-            self.host.give_vehicle_key(result[i as usize], vehicle)?;
-            self.key_given = true;
-        }
-        Ok(result)
-    }
-
-    /// RandomizedWorldBase.addZombiesOnSquare, one zombie
-    fn zombie_on_square(
-        &mut self,
-        square: (i32, i32, i32),
-        outfit: Option<&str>,
-        female_chance: Option<i32>,
-    ) -> Result<Option<usize>, H::Error> {
-        if self.host.zombies_disabled() || self.host.is_water_square(square) {
-            return Ok(None);
-        }
-        let dir = self.host.rand(IsoDirections::get_random)?;
-        let female = match female_chance {
-            Some(c) => Some(self.host.rand(|r| r.next(100))? < c),
-            None => None,
-        };
-        Ok(Some(self.host.add_zombie(StoryZombie {
-            square,
-            dir,
-            outfit: outfit.map(str::to_string),
-            female,
-            corpse: None,
-        })))
+        zombies_on_vehicle(
+            self.host,
+            total,
+            outfit,
+            female_chance,
+            vehicle,
+            &mut self.key_given,
+        )
     }
 
     /// `createRandomDeadBody(x, y, z, direction, false, blood, crawlerChance, null)`
@@ -1107,6 +1082,8 @@ impl<H: StoryHost> Run<'_, H> {
                 blood,
                 crawler_chance,
                 outfit: None,
+                female: None,
+                skeleton: false,
             });
         }
         Ok(())
@@ -1141,15 +1118,9 @@ impl<H: StoryHost> Run<'_, H> {
         Ok(())
     }
 
-    /// `addBloodSplat(square, Rand.Next(10, 20))`
     fn blood_splat(&mut self, sq: (i32, i32, i32)) -> Result<(), H::Error> {
-        for _ in 0..self.host.rand(|r| r.next_range(10, 20))? {
-            let x = sq.0 as f32 + self.host.rand(|r| r.next_float(-0.5, 0.5))?;
-            let y = sq.1 as f32 + self.host.rand(|r| r.next_float(-0.5, 0.5))?;
-            let kind = self.host.rand(|r| r.next(8))?;
-            self.host.add_blood_splat([x, y, sq.2 as f32], kind);
-        }
-        Ok(())
+        let n = self.host.rand(|r| r.next_range(10, 20))?;
+        blood_splat(self.host, sq, n)
     }
 
     /// RVSCrashHorde and RVSFlippedCrash
@@ -1322,4 +1293,93 @@ impl<H: StoryHost> Run<'_, H> {
         }
         Ok(())
     }
+}
+
+/// RandomizedWorldBase.addZombiesOnVehicle
+pub(super) fn zombies_on_vehicle<H: StoryHost>(
+    host: &mut H,
+    mut total: i32,
+    outfit: Option<&str>,
+    female_chance: Option<i32>,
+    vehicle: &H::Vehicle,
+    key_given: &mut bool,
+) -> Result<Vec<usize>, H::Error> {
+    let mut result = Vec::new();
+    let Some(sq) = host.vehicle_square(vehicle) else {
+        return Ok(result);
+    };
+    // shortcut: the original tries for ever when no square around is free of vehicles; stop when it has to
+    let mut rounds = 0;
+    while total > 0 && rounds < 100 {
+        rounds += 1;
+        for _ in 0..100 {
+            let x = host.rand(|r| r.next_range(sq.0 - 4, sq.0 + 4))?;
+            let y = host.rand(|r| r.next_range(sq.1 - 4, sq.1 + 4))?;
+            let at = (x, y, sq.2);
+            if host.has_square(at) && !host.has_vehicle(at) {
+                total -= 1;
+                result.extend(zombie_on_square(host, at, outfit, female_chance)?);
+                break;
+            }
+        }
+    }
+    if !*key_given && !result.is_empty() && !host.never_spawn_key(vehicle) {
+        let i = host.rand(|r| r.next_range(0, result.len() as i32))?;
+        host.give_vehicle_key(result[i as usize], vehicle)?;
+        *key_given = true;
+    }
+    Ok(result)
+}
+
+/// RandomizedWorldBase.addZombiesOnSquare, one zombie
+pub(super) fn zombie_on_square<H: StoryHost>(
+    host: &mut H,
+    square: (i32, i32, i32),
+    outfit: Option<&str>,
+    female_chance: Option<i32>,
+) -> Result<Option<usize>, H::Error> {
+    if host.zombies_disabled() || host.is_water_square(square) {
+        return Ok(None);
+    }
+    let dir = host.rand(IsoDirections::get_random)?;
+    let female = match female_chance {
+        Some(c) => Some(host.rand(|r| r.next(100))? < c),
+        None => None,
+    };
+    Ok(Some(host.add_zombie(StoryZombie {
+        square,
+        dir,
+        outfit: outfit.map(str::to_string),
+        female,
+        corpse: None,
+        person: Default::default(),
+    })))
+}
+
+/// RandomizedWorldBase.addBloodSplat
+pub(super) fn blood_splat<H: StoryHost>(
+    host: &mut H,
+    sq: (i32, i32, i32),
+    count: i32,
+) -> Result<(), H::Error> {
+    for _ in 0..count {
+        let x = sq.0 as f32 + host.rand(|r| r.next_float(-0.5, 0.5))?;
+        let y = sq.1 as f32 + host.rand(|r| r.next_float(-0.5, 0.5))?;
+        let kind = host.rand(|r| r.next(8))?;
+        host.add_blood_splat([x, y, sq.2 as f32], kind);
+    }
+    Ok(())
+}
+
+/// An item of one of the lists (`get...ClutterItem`)
+pub(super) fn clutter_item<H: StoryHost>(
+    host: &mut H,
+    list: Clutter,
+) -> Result<Option<String>, H::Error> {
+    let mut l = host.clutter(list);
+    if l.is_empty() {
+        return Ok(None);
+    }
+    let i = host.rand(|r| r.next(l.len() as i32))?;
+    Ok(Some(l.swap_remove(i as usize)))
 }

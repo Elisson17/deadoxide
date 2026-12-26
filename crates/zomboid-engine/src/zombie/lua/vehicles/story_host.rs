@@ -27,6 +27,7 @@ use crate::zombie::lua::exposed_player::square_object;
 use crate::zombie::lua::exposer::Fail;
 use crate::zombie::lua::floor_items::{add_world_inventory_item, with_factory};
 use crate::zombie::lua::item_place::read_item;
+use crate::zombie::lua::new_game_player::add_item_type;
 use crate::zombie::randomized_world::vehicle_story_bodies::{
     AnimalState, Clutter, ItemChange, StoryCorpse, StoryHost, StoryZombie, VehicleAsk, ZombieCorpse,
 };
@@ -53,6 +54,8 @@ pub struct BagRequest {
     pub offset: [f32; 2],
     /// How many times it is rolled
     pub times: i32,
+    /// An item it gets at the end
+    pub then: Option<&'static str>,
 }
 
 impl BagRequest {
@@ -72,12 +75,16 @@ impl BagRequest {
             ];
             cx.trigger("OnFillContainer", &args)?;
         }
+        if let Some(item) = self.then {
+            let inner = crate::zombie::lua::container_items::inner(&self.item)?;
+            add_item_type(cx.s, cx.t, &inner, item)?;
+        }
         put_down(cx, &self.item, self.at, self.offset)
     }
 }
 
 /// `square.AddWorldInventoryItem(item, x, y, 0)` as ItemSpawner.spawnItem does
-fn put_down(cx: &mut Cx, item: &Item, at: At, [x, y]: [f32; 2]) -> Result<(), Fail> {
+pub(super) fn put_down(cx: &mut Cx, item: &Item, at: At, [x, y]: [f32; 2]) -> Result<(), Fail> {
     if cx.square(at.0, at.1, at.2).is_none() {
         return Ok(());
     }
@@ -565,6 +572,15 @@ impl StoryHost for SessionStoryHost<'_, '_> {
             Clutter::RichJerk => "RichJerkClutter",
             Clutter::UtilityTool => "UtilityToolClutter",
             Clutter::CarpentryTool => "CarpentryToolClutter",
+            Clutter::Bbq => "BBQClutter",
+            Clutter::BeachParty => "BeachPartyClutter",
+            Clutter::Hoedown => "HoedownClutter",
+            Clutter::MurderScene => "MurderSceneClutter",
+            Clutter::NastyMattress => "NastyMattressClutter",
+            Clutter::OldShelter => "OldShelterClutter",
+            Clutter::SadCampsite => "SadCampsiteClutter",
+            Clutter::SurvivalistCampsite => "SurvivalistCampsiteClutter",
+            Clutter::VanCamp => "VanCampClutter",
         };
         let env = self.cx.s.env().ok();
         let list = table(env, "StoryClutter").and_then(|t| table(t, name));
@@ -615,6 +631,7 @@ impl StoryHost for SessionStoryHost<'_, '_> {
                 at: square,
                 offset,
                 times: if after == ItemChange::Rolled { 2 } else { 1 },
+                then: None,
             });
             return Ok(());
         }

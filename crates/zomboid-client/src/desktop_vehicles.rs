@@ -64,8 +64,8 @@ pub struct SeenChunks {
     revisions: HashMap<(i32, i32), u64>,
     /// The chunks whose new vehicles were handed over: a parked chunk comes back with the same list
     spawned: HashSet<(i32, i32)>,
-    /// The chunks whose vehicle story was handed over, the same
-    stories: HashSet<(i32, i32)>,
+    /// The stories that were handed over, with their chunk, the same
+    stories: HashSet<(String, i32, i32)>,
     /// Bullet.physicsShapeNameToIndex, once the library has its meshes
     meshes: HashMap<String, i32>,
     /// The levels' commands were made without them: make them all again
@@ -422,8 +422,10 @@ impl WorldScene for crate::App {
             }
             if !c.ready_stories.is_empty() {
                 let new = std::mem::take(&mut c.ready_stories).into_iter();
-                f.stories
-                    .extend(new.filter(|s| seen.stories.insert((s.chunk.wx, s.chunk.wy))));
+                f.stories.extend(new.filter(|s| {
+                    let class = s.story.class_name().to_string();
+                    seen.stories.insert((class, s.chunk.wx, s.chunk.wy))
+                }));
             }
             let revision = self.scene.fbo_chunk_revision(at.0, at.1);
             let before = seen.revisions.insert(at, revision);

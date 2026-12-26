@@ -71,7 +71,7 @@ pub struct VehicleStorySpawnData {
 }
 
 /// A story whose `VehicleStorySpawnData.isValid` said yes: `randomizeVehicleStory(zone, chunk)` is to be run where the
-/// vehicles live.
+/// vehicles live. Or a zone story whose squares are loaded: `randomizeZoneStory(zone)`, with the chunk of its spot.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ReadyStory {
     pub story: RandomizedStory,

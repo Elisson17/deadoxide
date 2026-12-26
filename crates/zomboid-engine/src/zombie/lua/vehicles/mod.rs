@@ -24,6 +24,7 @@ pub mod sounds;
 pub mod stats;
 mod store;
 pub mod story_host;
+mod zone_story_host;
 pub mod towing;
 pub mod update;
 pub mod vehicle;

@@ -1,5 +1,6 @@
-//! Every vehicle story runs in a session of the game, on a flat street: its cars, items and animals come to the world and
-//! nothing of it fails. What each story makes is in `vehicle_story_bodies`, from the original.
+//! Every vehicle and zone story runs in a session of the game, the first on a flat street: its cars, items and animals come
+//! to the world and nothing of it fails. What each makes is in `vehicle_story_bodies` and `zone_story_bodies`, from the
+//! original.
 //! Needs the installation, its PZBullet64 library and a save of the real game in profile/Saves/Sandbox.
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -87,7 +88,8 @@ const STORIES: [(&str, usize); 23] = [
     ("RVSCrashHorde", 1),
     ("RVSCarCrashDeer", 1),
     ("RVSDeadEnd", 1),
-    ("RVSRegionalProfessionVehicle", 1),
+    // one of the vehicles of Louisville is unique: there is none the second time
+    ("RVSRegionalProfessionVehicle", 0),
     ("RVSRoadKill", 0),
     ("RVSRoadKillSmall", 0),
     ("RVSAnimalOnRoad", 0),
@@ -107,68 +109,150 @@ const ANIMALS: [&str; 6] = [
     "RVSAnimalTrailerOnRoad",
 ];
 
-#[test]
-fn every_vehicle_story_comes_to_the_world() {
-    let root = std::env::var_os("PZ_ROOT").map_or_else(
-        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."),
-        PathBuf::from,
-    );
-    let cache = std::env::temp_dir().join(format!("pz-vehicle-stories-{}", std::process::id()));
-    let save = root
-        .join("media/lua")
-        .is_dir()
-        .then(|| copy_save(&root, &cache));
-    let Some(save) = save.flatten() else {
-        eprintln!("skipped: no game install or no save of the real game in profile/Saves/Sandbox");
-        return;
-    };
-    let mut s = MenuSession::boot(&root, &cache.to_string_lossy(), 0, true).expect("boot");
-    {
-        let mut game = s.lm.statics.state.game.borrow_mut();
-        game.game_mode = "Sandbox".into();
-        game.game_save_world = "R".into();
+/// The game's session on the street, with the chunks around its player
+struct Scene {
+    s: MenuSession,
+    host: VehicleHost,
+    /// The chunk of the player
+    at: (i32, i32),
+    now_ms: i64,
+    cache: PathBuf,
+}
+
+impl Scene {
+    fn boot(name: &str) -> Option<Scene> {
+        let root = std::env::var_os("PZ_ROOT").map_or_else(
+            || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."),
+            PathBuf::from,
+        );
+        let cache = std::env::temp_dir().join(format!("pz-{name}-{}", std::process::id()));
+        let save = root
+            .join("media/lua")
+            .is_dir()
+            .then(|| copy_save(&root, &cache));
+        let Some(save) = save.flatten() else {
+            eprintln!(
+                "skipped: no game install or no save of the real game in profile/Saves/Sandbox"
+            );
+            return None;
+        };
+        let mut s = MenuSession::boot(&root, &cache.to_string_lossy(), 0, true).expect("boot");
+        {
+            let mut game = s.lm.statics.state.game.borrow_mut();
+            game.game_mode = "Sandbox".into();
+            game.game_save_world = "R".into();
+        }
+        s.start_loading();
+        for _ in 0..4 {
+            s.frame(false).expect("queue, then loading");
+        }
+        let player = s.world_load.player0.clone().expect("players[0]");
+        let at = {
+            let p = player.player.borrow();
+            let m = &p.character.moving;
+            ((m.x as i32).div_euclid(8), (m.y as i32).div_euclid(8))
+        };
+        *s.lm.statics.state.vehicles.ground.borrow_mut() = Some(Rc::new(Street));
+        let mut scene = Scene {
+            s,
+            host: VehicleHost::new(&root, &save, false),
+            at,
+            now_ms: 1_000_000,
+            cache,
+        };
+        scene.step(VehicleFrame {
+            loaded: (0..13 * 13)
+                .map(|i| (at.0 - 6 + i % 13, at.1 - 6 + i / 13))
+                .collect(),
+            ..Default::default()
+        });
+        Some(scene)
     }
-    s.start_loading();
-    for _ in 0..4 {
-        s.frame(false).expect("queue, then loading");
-    }
-    let player = s.world_load.player0.clone().expect("players[0]");
-    let (cx, cy) = {
-        let p = player.player.borrow();
-        let m = &p.character.moving;
-        ((m.x as i32).div_euclid(8), (m.y as i32).div_euclid(8))
-    };
-    let statics = Rc::clone(&s.lm.statics);
-    let world = &statics.state.vehicles;
-    *world.ground.borrow_mut() = Some(Rc::new(Street));
-    let window = [cx - 6, cy - 6, 13];
-    let bounds = [
-        cx.div_euclid(32) - 1,
-        cy.div_euclid(32) - 1,
-        cx.div_euclid(32) + 1,
-        cy.div_euclid(32) + 1,
-    ];
-    let mut host = VehicleHost::new(&root, &save, false);
-    let mut now_ms = 1_000_000;
-    let mut step = |host: &mut VehicleHost, s: &mut MenuSession, first: VehicleFrame| {
-        now_ms += 17;
+    fn step(&mut self, first: VehicleFrame) {
+        self.now_ms += 17;
+        let (cx, cy) = self.at;
         let frame = VehicleFrame {
-            window,
-            bounds,
-            now_ms,
+            window: [cx - 6, cy - 6, 13],
+            bounds: [
+                cx.div_euclid(32) - 1,
+                cy.div_euclid(32) - 1,
+                cx.div_euclid(32) + 1,
+                cy.div_euclid(32) + 1,
+            ],
+            now_ms: self.now_ms,
             seat_clips: [0.5, 0.5],
             ..first
         };
-        host.step(s, frame);
-        s.tick_animals();
+        self.host.step(&mut self.s, frame);
+        self.s.tick_animals();
+    }
+    fn story(&mut self, story: ReadyStory) {
+        self.step(VehicleFrame {
+            stories: vec![story],
+            ..Default::default()
+        });
+    }
+    /// The middle of the most open ground near the player
+    fn open_spot(&self) -> (i32, i32) {
+        let grid = self.s.lm.statics.state.world_grid.borrow().clone();
+        let grid = grid.expect("the squares of the save");
+        let mut grid = grid.borrow_mut();
+        let (x0, y0) = (self.at.0 * 8 - 40, self.at.1 * 8 - 40);
+        let mut free = |x: i32, y: i32| {
+            let q = grid.square_mut((x0 + x, y0 + y, 0));
+            i32::from(q.is_some_and(|q| q.is_free(false, false)))
+        };
+        let all: Vec<Vec<i32>> = (0..88)
+            .map(|y| (0..88).map(|x| free(x, y)).collect())
+            .collect();
+        let count = |x: usize, y: usize| -> i32 {
+            let rows = all[y - 13..y + 13].iter();
+            rows.map(|r| r[x - 13..x + 13].iter().sum::<i32>()).sum()
+        };
+        let spots = (13..75).flat_map(|y| (13..75).map(move |x| (x, y)));
+        let (x, y) = spots.max_by_key(|(x, y)| count(*x, *y)).expect("a spot");
+        println!("the spot has {} free squares of 676", count(x, y));
+        (x0 + x as i32, y0 + y as i32)
+    }
+    /// Takes what a story left off the squares
+    fn clear_ground(&mut self, (x, y): (i32, i32)) {
+        let lua = format!(
+            "for x = {x} - 16, {x} + 16 do for y = {y} - 16, {y} + 16 do \
+             local q = getSquare(x, y, 0) \
+             if q then for i = q:getObjects():size() - 1, 1, -1 do \
+             pcall(q.transmitRemoveItemFromSquare, q, q:getObjects():get(i)) end end end end"
+        );
+        // an object the port cannot take away ends it: the next story then has a little less room
+        if let Err(e) = self.s.run_lua(&lua) {
+            println!("left on the ground: {e:?}");
+        }
+        self.step(VehicleFrame::default());
+    }
+    fn remove_cars(&mut self) {
+        self.s
+            .run_lua(
+                "local all = getCell():getVehicles() \
+                 for i = all:size() - 1, 0, -1 do all:get(i):permanentlyRemove() end",
+            )
+            .expect("no car is left");
+        self.step(VehicleFrame::default());
+    }
+}
+
+/// The animals of the world
+fn animals(statics: &Rc<zomboid_engine::zombie::lua::exposer::JavaStatics>) -> HashSet<u32> {
+    zomboid_engine::zombie::lua::animals::on_all(statics, |l| l.iter().map(|(k, _)| k).collect())
+        .unwrap_or_default()
+}
+
+#[test]
+fn every_vehicle_story_comes_to_the_world() {
+    let Some(mut scene) = Scene::boot("vehicle-stories") else {
+        return;
     };
-    let first = VehicleFrame {
-        loaded: (0..13 * 13)
-            .map(|i| (window[0] + i % 13, window[1] + i / 13))
-            .collect(),
-        ..Default::default()
-    };
-    step(&mut host, &mut s, first);
+    let (cx, cy) = scene.at;
+    let statics = Rc::clone(&scene.s.lm.statics);
+    let world = &statics.state.vehicles;
 
     let mut registry = RandomizedWorldRegistry::new();
     for (name, _) in STORIES {
@@ -182,15 +266,9 @@ fn every_vehicle_story_comes_to_the_world() {
         .zip(&registry.randomized_vehicle_story_list)
     {
         let (mut fewest, mut most_animals) = (usize::MAX, 0);
-        let animals = || {
-            zomboid_engine::zombie::lua::animals::on_all(&statics, |l| {
-                l.iter().map(|(k, _)| k).collect::<HashSet<_>>()
-            })
-            .unwrap_or_default()
-        };
         for turn in 0..6 {
             world.log.borrow_mut().clear();
-            let before = animals();
+            let before = animals(&statics);
             let along_x = turn % 2 == 0;
             let (w, h) = if along_x { (100, 12) } else { (12, 100) };
             // three chunks west of the player, who stands in nobody's way there
@@ -212,15 +290,11 @@ fn every_vehicle_story_comes_to_the_world() {
                 },
                 area: [wx * 8, wy * 8, wx * 8 + 8, wy * 8 + 8],
             };
-            let frame = VehicleFrame {
-                stories: vec![ready],
-                ..Default::default()
-            };
-            step(&mut host, &mut s, frame);
+            scene.story(ready);
             // a dead one is a corpse after its update, and those of a trailer go in it
-            let new = animals().difference(&before).count();
+            let new = animals(&statics).difference(&before).count();
             most_animals = most_animals.max(new);
-            step(&mut host, &mut s, VehicleFrame::default());
+            scene.step(VehicleFrame::default());
             let count = world.vehicles.borrow().len();
             fewest = fewest.min(count);
             let people = world.story_people.take();
@@ -237,12 +311,7 @@ fn every_vehicle_story_comes_to_the_world() {
                     .chain(trouble)
                     .map(|l| format!("{name}: {l}")),
             );
-            s.run_lua(
-                "local all = getCell():getVehicles() \
-                 for i = all:size() - 1, 0, -1 do all:get(i):permanentlyRemove() end",
-            )
-            .expect("the street is empty again");
-            step(&mut host, &mut s, VehicleFrame::default());
+            scene.remove_cars();
         }
         if ANIMALS.contains(&name) && most_animals == 0 {
             wrong.push(format!("{name}: no animal"));
@@ -253,6 +322,126 @@ fn every_vehicle_story_comes_to_the_world() {
     }
     wrong.sort();
     wrong.dedup();
-    let _ = std::fs::remove_dir_all(&cache);
+    let _ = std::fs::remove_dir_all(&scene.cache);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The classes of randomizedZoneStory, and what the original always leaves: zombies, objects, items on the ground or
+/// bags, animals (each at least so many). Three lists name items the game no longer has: those give nothing
+const ZONE_STORIES: [(&str, [usize; 4]); 41] = [
+    ("RZJackieJaye", [1, 0, 0, 0]),
+    ("RZSAttachedAnimal", [0, 1, 0, 1]),
+    ("RZSBBQParty", [3, 2, 3, 0]),
+    ("RZSBaseball", [20, 0, 0, 0]),
+    ("RZSBeachParty", [4, 2, 3, 0]),
+    ("RZSBurntWreck", [0, 0, 0, 0]),
+    ("RZSBuryingCamp", [1, 9, 1, 0]),
+    ("RZSCampsite", [0, 1, 0, 0]),
+    ("RZSCharcoalBurner", [0, 1, 0, 0]),
+    ("RZSDean", [1, 3, 4, 0]),
+    ("RZSDuke", [1, 0, 0, 0]),
+    ("RZSEscapedAnimal", [0, 0, 0, 1]),
+    ("RZSEscapedHerd", [0, 0, 0, 2]),
+    ("RZSFishingTrip", [2, 1, 4, 0]),
+    ("RZSForestCamp", [1, 4, 5, 0]),
+    ("RZSForestCampEaten", [1, 6, 5, 0]),
+    ("RZSFrankHemingway", [16, 0, 0, 0]),
+    ("RZSHermitCamp", [1, 3, 1, 0]),
+    ("RZSHillbillyHoedown", [3, 2, 3, 0]),
+    ("RZSHogWild", [0, 0, 0, 1]),
+    ("RZSHunterCamp", [2, 3, 2, 0]),
+    ("RZSKirstyKormick", [16, 0, 0, 0]),
+    ("RZSMurderScene", [3, 0, 2, 0]),
+    ("RZSMusicFest", [0, 0, 20, 0]),
+    ("RZSMusicFestStage", [5, 0, 7, 0]),
+    ("RZSNastyMattress", [0, 2, 3, 0]),
+    ("RZSOccultActivity", [0, 1, 4, 1]),
+    ("RZSOldFirepit", [0, 1, 0, 0]),
+    ("RZSOldShelter", [0, 2, 0, 0]),
+    ("RZSOrphanedFawn", [1, 0, 1, 1]),
+    ("RZSRangerSmith", [0, 0, 1, 0]),
+    ("RZSRockerParty", [3, 2, 1, 0]),
+    ("RZSSadCamp", [1, 3, 1, 0]),
+    ("RZSSexyTime", [2, 0, 6, 0]),
+    ("RZSSirTwiggy", [1, 0, 0, 0]),
+    ("RZSSurvivalistCamp", [1, 3, 2, 0]),
+    ("RZSTragicPicnic", [0, 0, 3, 0]),
+    ("RZSTrapperCamp", [2, 5, 0, 0]),
+    ("RZSVanCamp", [1, 4, 3, 0]),
+    ("RZSWasteDump", [0, 6, 0, 0]),
+    ("RZSWaterPump", [0, 1, 0, 0]),
+];
+
+#[test]
+fn every_zone_story_comes_to_the_world() {
+    use zomboid_engine::zombie::lua::exposed_doors::WorldRequest as R;
+    let Some(mut scene) = Scene::boot("zone-stories") else {
+        return;
+    };
+    let statics = Rc::clone(&scene.s.lm.statics);
+    let world = &statics.state.vehicles;
+    let mut registry = RandomizedWorldRegistry::new();
+    for (name, _) in ZONE_STORIES {
+        registry
+            .add(StoryList::Zone, name)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+    }
+    let (x, y) = scene.open_spot();
+    let mut wrong = Vec::new();
+    for ((name, least), story) in ZONE_STORIES.into_iter().zip(&registry.randomized_zone_list) {
+        let size = story.zone().map(|z| (z.min_zone_width, z.min_zone_height));
+        let (w, h) = size.expect("a zone story");
+        for turn in 0..3 {
+            world.log.borrow_mut().clear();
+            statics.state.world_requests.borrow_mut().clear();
+            let before = animals(&statics);
+            let mut zone = Zone::new(
+                "",
+                "ZoneStory",
+                x - w.max(20) / 2,
+                y - h.max(20) / 2,
+                0,
+                w.max(20),
+                h.max(20),
+            );
+            (zone.picked_x_for_zone_story, zone.picked_y_for_zone_story) = (x, y);
+            scene.story(ReadyStory {
+                story: story.clone(),
+                zone,
+                chunk: StoryChunk {
+                    wx: x.div_euclid(8),
+                    wy: y.div_euclid(8),
+                    has_vehicles: false,
+                    has_water_square: false,
+                },
+                area: [x, y, x + 1, y + 1],
+            });
+            let new = animals(&statics).difference(&before).count();
+            let people = world.story_people.take();
+            let bags = world.bags.take().len();
+            let cars = world.vehicles.borrow().len();
+            let (mut objects, mut items) = (0, bags);
+            for r in statics.state.world_requests.borrow().iter() {
+                match r {
+                    R::AddObject { .. } => objects += 1,
+                    R::AddFloorItem { .. } => items += 1,
+                    _ => {}
+                }
+            }
+            let count = [people.zombies.len(), objects, items, new];
+            println!("{name} {turn}: [zombies, objects, items, animals] {count:?}, {cars} vehicles, {} corpses", people.corpses.len());
+            if count.iter().zip(&least).any(|(n, least)| n < least) {
+                wrong.push(format!("{name}: {count:?}, not {least:?}"));
+            }
+            let trouble = statics.state.live_animals.trouble.take();
+            let log = world.log.take().into_iter().chain(trouble);
+            wrong.extend(log.map(|l| format!("{name}: {l}")));
+            scene.remove_cars();
+            scene.clear_ground((x, y));
+        }
+    }
+    wrong.sort();
+    wrong.dedup();
+    let _ = std::fs::remove_dir_all(&scene.cache);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

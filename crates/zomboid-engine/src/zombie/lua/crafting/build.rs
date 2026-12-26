@@ -40,6 +40,19 @@ const WALL_COVERING: &str = "zombie.scripting.objects.WallCoveringType";
 #[derive(Clone)]
 struct Entity(Arc<ScriptManager>, usize);
 
+/// `ScriptManager.instance.getGameEntityScript(name)`
+pub(in crate::zombie::lua) fn game_entity_script(s: &Js, name: &str) -> Result<Object, Fail> {
+    let client = super::super::new_game_player::client(s)?;
+    let scripts = super::super::new_game_player::shared(&client)?
+        .scripts
+        .clone();
+    let of = |e: &GameEntityScript| format!("{}.{}", e.module, e.name) == name;
+    let i = scripts.entities.iter().position(of);
+    Ok(i.map_or(Object::Nil, |i| {
+        ud(Rc::new(EntityObject(Entity(scripts, i))))
+    }))
+}
+
 impl Entity {
     fn get(&self) -> &GameEntityScript {
         &self.0.entities[self.1]

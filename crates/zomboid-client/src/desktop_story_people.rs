@@ -1,4 +1,4 @@
-//! The zombies and the corpses of the vehicle stories (zombie.randomizedWorld.RandomizedWorldBase.addZombiesOnSquare,
+//! The zombies and the corpses of the vehicle and zone stories (zombie.randomizedWorld.RandomizedWorldBase.addZombiesOnSquare,
 //! createRandomDeadBody), made in the live combat world.
 //!
 //! NOT PORTED: the blood on the corpse (`addBlood`), the texture of a skeleton, a corpse that only plays dead getting up.
@@ -178,6 +178,20 @@ impl DesktopPlayer {
         let look = (z.female, z.outfit.as_deref());
         let mut actor = self.story_actor(scene, zombies, z.square, z.dir, look, hours)?;
         actor.sp.items_to_spawn_at_death = items;
+        if let Some(skin) = z.person.skin {
+            actor.character.human_visual.skin_texture = skin;
+            // the look has a name already here; the original's is made from the number when it is drawn
+            actor.character.human_visual.skin_texture_name = None;
+            let world = self.combat.world.as_mut().ok_or("no combat world")?;
+            let days = (hours / 24.0).max(0.0) as i32;
+            crate::desktop_zombies::initialize_body_skin(&mut actor, world, days);
+        }
+        if let Some((forename, surname)) = z.person.name {
+            if let Some(d) = actor.character.descriptor.as_mut() {
+                d.forename = forename.into();
+                d.surname = surname.into();
+            }
+        }
         let Some(ZombieCorpse { skeleton, crawler }) = z.corpse else {
             return self.insert_population_actor(zombies, actor).map(Some);
         };
@@ -216,7 +230,7 @@ impl DesktopPlayer {
         let [x, y, z] = c.at;
         let at = (x.floor() as i32, y.floor() as i32, z.floor() as i32);
         let dir = IsoDirections::from_angle(c.direction);
-        let look = (None, c.outfit.as_deref());
+        let look = (c.female, c.outfit.as_deref());
         let mut actor = self.story_actor(scene, zombies, at, dir, look, hours)?;
         let world = self.combat.world.as_mut().ok_or("no combat world")?;
         if world.rand.next(100) < c.crawler_chance {
@@ -234,6 +248,14 @@ impl DesktopPlayer {
             align_corpse_to_square(st, at, &mut world.rand, &mut actor)?;
         }
         self.drop_story_corpse(actor, hours, |body, rand| {
+            if c.skeleton {
+                body.was_skeleton = true;
+                rand.next_range(1, 3);
+                body.human_visual.skin_texture = 2;
+                body.human_visual.hair_model = Some(String::new());
+                body.human_visual.beard_model = Some(String::new());
+                return;
+            }
             if !body.fake_dead && !body.was_skeleton && rand.next(20) == 0 {
                 body.fake_dead = true;
                 if rand.next(5) == 0 {

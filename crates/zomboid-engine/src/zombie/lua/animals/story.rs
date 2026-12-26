@@ -62,6 +62,13 @@ pub fn add(
                 }
             }
             AnimalState::Dead => a.animal.set_health(0.0),
+            AnimalState::Escaped => {
+                if cx.rand.next_bool(3) {
+                    a.animal.state_event_delay_timer = 0.0;
+                }
+            }
+            AnimalState::Stressed => a.animal.stress_level = 100.0,
+            AnimalState::Tied(tree) => live.set_attached_tree(key, Some(tree)),
         }
         Ok(())
     })

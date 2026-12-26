@@ -121,7 +121,7 @@ pub(super) fn made(body: IsoDeadBody) -> Rc<MapObjectObject> {
 }
 
 /// `staticMovingObjects` of a square.
-fn on_square(s: &JavaStatics, at: (i32, i32, i32)) -> Vec<Rc<MapObjectObject>> {
+pub(super) fn on_square(s: &JavaStatics, at: (i32, i32, i32)) -> Vec<Rc<MapObjectObject>> {
     let key = (at.0.div_euclid(8), at.1.div_euclid(8));
     let near = s.state.corpses.borrow();
     let here = near.get(&key).into_iter().flatten();

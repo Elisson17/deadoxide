@@ -1426,6 +1426,7 @@ fn object_method(name: &str) -> Option<Imp> {
             save(o).name.clone_from(&v);
             o.name = v;
         }),
+        "setOutlineOnMouseover" => set!(bool_arg, |o, v| o.outline_on_mouseover = v),
         "setKeyId" => set!(int_arg, |o, v| {
             save(o).key_id = v;
             thumpable(o)?.key_id = v;

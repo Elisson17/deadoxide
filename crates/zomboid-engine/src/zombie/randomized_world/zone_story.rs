@@ -1,7 +1,7 @@
 //! zombie.randomizedWorld.randomizedZoneStory.RandomizedZoneStoryBase's static selection: which zone story a
 //! "ZoneStory" zone gets (IsoChunk calls `isValidForStory` for every zone of a newly loaded chunk) and where.
-//! Every zone story class uses the base's `isValid`. The stories' `randomizeZoneStory` bodies (what a story places)
-//! are NOT PORTED: the world answers them (`ZoneStoryWorld::randomize_zone_story`).
+//! Every zone story class uses the base's `isValid`. The stories' `randomizeZoneStory` bodies (what a story places) are
+//! in `zone_story_bodies`: the world has them run (`ZoneStoryWorld::randomize_zone_story`).
 use super::registry::{get_random_story, put, RandomizedWorldRegistry, ZONE_STORY};
 use crate::java::JavaRandom;
 use crate::zombie::core::random::rand_abstract::RandAbstract;
@@ -18,8 +18,7 @@ pub trait ZoneStoryWorld {
     fn world_age_days_since_begin(&self) -> f64;
     /// `SandboxOptions.instance.zoneStoryChance.getValue()`
     fn zone_story_chance(&self) -> i32;
-    /// `zone.pickedRzStory.randomizeZoneStory(zone)` for the story at `story` in IsoWorld's randomizedZoneList:
-    /// NOT PORTED (each class's body places objects, corpses, vehicles and zombies).
+    /// `zone.pickedRzStory.randomizeZoneStory(zone)` for the story at `story` in IsoWorld's randomizedZoneList
     fn randomize_zone_story(
         &mut self,
         reg: &RandomizedWorldRegistry,

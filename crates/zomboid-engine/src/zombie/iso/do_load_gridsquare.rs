@@ -101,7 +101,7 @@ pub struct ChunkStories {
     pub shops: HashSet<String>,
     /// `IsoChunk.setRandomVehicleStoryToSpawnLater` by chunk, with the zone.
     pub vehicle_stories: BTreeMap<(i32, i32), (ZoneRef, VehicleStorySpawnData)>,
-    /// The vehicle stories `chunk_joined` found ready to run.
+    /// The vehicle and zone stories `chunk_joined` found ready to run.
     pub ready_stories: Vec<ReadyStory>,
     /// AddVehicles, once its types are known (`VehicleTypes.init` over the server Lua); None: no vehicle spawns.
     pub vehicle_spawner: Option<VehicleSpawner>,
@@ -126,6 +126,8 @@ struct StoryView<'a, W> {
     /// around the chunk (a vehicle story looks 150 squares around its "Nav" zone).
     zones: &'a [Zone],
     not_run: Vec<String>,
+    /// The zone stories to run
+    ready: Vec<ReadyStory>,
 }
 
 impl<W: LoadedChunks> StoryView<'_, W> {
@@ -236,8 +238,27 @@ impl<W: LoadedChunks> ZoneStoryWorld for StoryView<'_, W> {
         zone: &mut Zone,
     ) -> Result<(), String> {
         let (x, y) = (zone.picked_x_for_zone_story, zone.picked_y_for_zone_story);
-        let class = reg.randomized_zone_list[story].class_name();
-        self.not_run.push(format!("{class} {x} {y}"));
+        let story = reg.randomized_zone_list[story].clone();
+        let half = story
+            .zone()
+            .map_or((0, 0), |z| (z.min_zone_width / 2, z.min_zone_height / 2));
+        self.ready.push(ReadyStory {
+            story,
+            zone: zone.clone(),
+            chunk: StoryChunk {
+                wx: x.div_euclid(8),
+                wy: y.div_euclid(8),
+                has_vehicles: false,
+                has_water_square: false,
+            },
+            // checkCanSpawnStory
+            area: [
+                x - half.0 - 2,
+                y - half.1 - 2,
+                x + half.0 + 3,
+                y + half.1 + 3,
+            ],
+        });
         Ok(())
     }
 }
@@ -361,6 +382,7 @@ impl ChunkStories {
             shops: &self.shops,
             zones: &around,
             not_run: Vec::new(),
+            ready: Vec::new(),
         };
         if chunk.population_new {
             let story_chunk = StoryChunk {
@@ -415,6 +437,7 @@ impl ChunkStories {
         };
         randomize_buildings_stories(&mut self.registry, &mut ctx, &buildings)?;
         self.not_run.append(&mut view.not_run);
+        self.ready_stories.append(&mut view.ready);
         self.update_vehicle_stories(world, sprites, alias, meta, sandbox, days);
         Ok(())
     }
@@ -469,6 +492,7 @@ impl ChunkStories {
                 shops: &self.shops,
                 zones: &around,
                 not_run: Vec::new(),
+                ready: Vec::new(),
             };
             ready.chunk.has_water_square = view.has_water_square(chunk);
             if !zone_has_water_square(&view, &ready.zone)
