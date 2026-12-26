@@ -32,6 +32,8 @@ pub struct EatableBody {
     pub zombie: bool,
     /// the other zombies in its `getEatingZombies()`
     pub others: i32,
+    /// `getStaticMovingObjectIndex() == -1`: it is on no square any more
+    pub gone: bool,
 }
 
 /// The eating fields. The `bEatBodyTarget` variable changes them while the action context reads it, so they are a
@@ -107,6 +109,31 @@ fn assign(
 }
 
 impl IsoZombie {
+    /// A story's `setEatBodyTarget(body, true)`.
+    pub fn eat_body(&mut self, rand: &mut RandAbstract<Random>, body: usize) {
+        self.set_eat_body_target(rand, Some(EatTarget::Body(body)), true);
+    }
+
+    /// The corpse whose `getEatingZombies()` has this zombie
+    pub fn eaten_body(&self) -> Option<usize> {
+        match self.sp.eat.get().listed {
+            Some(EatTarget::Body(i)) => Some(i),
+            _ => None,
+        }
+    }
+
+    /// Every corpse this zombie still points at
+    pub fn known_bodies(&self) -> impl Iterator<Item = usize> {
+        let e = self.sp.eat.get();
+        let of = |t: Option<EatTarget>| match t {
+            Some(EatTarget::Body(i)) => Some(i),
+            _ => None,
+        };
+        [of(e.target), of(e.listed), e.body_to_eat, e.state_body]
+            .into_iter()
+            .flatten()
+    }
+
     /// zombie.characters.IsoZombie.setEatBodyTarget(target, force): the speed is drawn whatever happens. Only the
     /// forced and the clearing calls come here (the one with a corpse and no force is the variable's).
     pub(crate) fn set_eat_body_target(
@@ -162,8 +189,7 @@ impl IsoZombie {
         dx * dx + dy * dy
     }
 
-    /// zombie.characters.IsoZombie.updateEatBodyTarget. A corpse never leaves its square here and the player is never
-    /// reanimated, on the floor or reacting to a hit.
+    /// zombie.characters.IsoZombie.updateEatBodyTarget. The player is never reanimated, on the floor or reacting to a hit.
     pub(crate) fn update_eat_body_target(&self, rd: &SpRead) {
         let e = self.sp.eat.get();
         if let Some(body) = e.body_to_eat {
@@ -181,6 +207,11 @@ impl IsoZombie {
         }
         if self.sp.eat.get().target.is_none() {
             return;
+        }
+        if let Some(EatTarget::Body(i)) = self.sp.eat.get().target {
+            if rd.world.bodies.get(i).is_some_and(|b| b.gone) {
+                self.set_eat_body_target_reading(rd, None);
+            }
         }
         // `target != null && !target.isOnFloor() && target != eatBodyTarget`
         if self.sp.target && self.sp.eat.get().target != Some(EatTarget::Player) {
@@ -230,7 +261,9 @@ impl IsoZombie {
         if let Some(i) = e.body_to_eat {
             let count = rd.world.bodies.get(i).map_or(0, |b| b.others)
                 + i32::from(e.listed == Some(EatTarget::Body(i)));
-            if e.listed != Some(EatTarget::Body(i)) && count >= 3 {
+            if rd.world.bodies.get(i).is_some_and(|b| b.gone)
+                || e.listed != Some(EatTarget::Body(i)) && count >= 3
+            {
                 e.body_to_eat = None;
             }
         }
@@ -259,11 +292,12 @@ impl IsoZombie {
                         }
                         // getDeadBody(): the square's first corpse
                         let Some((i, b)) = rd.world.bodies.iter().enumerate().find(|(_, b)| {
-                            (
-                                pz_math::fastfloor(b.x),
-                                pz_math::fastfloor(b.y),
-                                pz_math::fastfloor(b.z),
-                            ) == square
+                            !b.gone
+                                && (
+                                    pz_math::fastfloor(b.x),
+                                    pz_math::fastfloor(b.y),
+                                    pz_math::fastfloor(b.z),
+                                ) == square
                         }) else {
                             continue;
                         };
@@ -386,7 +420,7 @@ impl IsoZombie {
     /// given part or on a drawn one, through `BloodClothingType.addBlood`: the intensity draw of the sandbox's
     /// `ClothingDegradation`, 0.05 on the `HumanVisual`'s part and, for `allLayers`, `OutfitRNG.NextBool` of what is
     /// left to fill (the loop over the worn items is empty).
-    pub(crate) fn add_blood(
+    pub fn add_blood(
         &mut self,
         outfit: &mut OutfitRng,
         clothing_degradation: i32,

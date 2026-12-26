@@ -1,7 +1,7 @@
 //! RBTrashed and RBSafehouse of zombie.randomizedWorld.randomizedBuilding: the looted and painted houses, and those
 //! somebody boarded up to live in.
 //!
-//! NOT PORTED: the loot of the lists `SafehouseLoot*`, the condition and the dirt of the clothes thrown on the ground,
+//! NOT PORTED: the condition and the dirt of the clothes thrown on the ground,
 //! `randomizeUses` of what is used up in part, updateOverlaySprite. The row of a neighbour's rooms along the walls of a
 //! house is left as it is (the original trashes it too), and one corpse in twenty plays dead, not one in ten.
 use super::basic_building::{Run, Seen};
@@ -578,6 +578,9 @@ impl<'r> Run<'r, '_, '_> {
                         _ if o.window => run.sheet(at, o)?,
                         _ => {}
                     }
+                }
+                if !for_kids {
+                    run.safehouse_loot(at, o)?;
                 }
                 if mean {
                     run.graffiti(at, for_kids, factor)?;

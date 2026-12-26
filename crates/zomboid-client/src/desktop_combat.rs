@@ -104,25 +104,27 @@ fn original_zombie_damage_assets(root: &Path) -> Result<Rc<HashMap<String, Damag
     ];
     let mut assets = HashMap::new();
     for name in TEXTURES {
-        let path = root.join(format!("media/clothing/clothingItems/{name}.xml"));
-        let xml = zomboid_engine::zombie::util::pz_xml_util::parse_xml(&path)?;
-        let item = ClothingItem::from_xml(&xml)?;
-        if item.failed {
-            return Err(format!("damage texture asset failed: {name}"));
-        }
-        assets.insert(
-            name.to_owned(),
-            DamageAsset {
-                name: name.to_owned(),
-                base_textures: item.base_textures.len(),
-                texture_choices: item.texture_choices.len(),
-                allow_random_hue: item.allow_random_hue,
-                allow_random_tint: item.allow_random_tint,
-                decal_group: item.decal_group.as_deref().is_some_and(|d| !d.is_empty()),
-            },
-        );
+        assets.insert(name.to_owned(), damage_asset(root, name)?);
     }
     Ok(Rc::new(assets))
+}
+
+/// The clothing item of a wound
+pub(super) fn damage_asset(root: &Path, name: &str) -> Result<DamageAsset, String> {
+    let path = root.join(format!("media/clothing/clothingItems/{name}.xml"));
+    let xml = zomboid_engine::zombie::util::pz_xml_util::parse_xml(&path)?;
+    let item = ClothingItem::from_xml(&xml)?;
+    if item.failed {
+        return Err(format!("damage texture asset failed: {name}"));
+    }
+    Ok(DamageAsset {
+        name: name.to_owned(),
+        base_textures: item.base_textures.len(),
+        texture_choices: item.texture_choices.len(),
+        allow_random_hue: item.allow_random_hue,
+        allow_random_tint: item.allow_random_tint,
+        decal_group: item.decal_group.as_deref().is_some_and(|d| !d.is_empty()),
+    })
 }
 
 #[derive(Default)]
@@ -160,6 +162,8 @@ pub(super) struct DesktopCombat {
     pub(super) corpses: Vec<zomboid_scene::scene::corpses::CorpseDrop>,
     /// The zombies and corpses of the vehicle stories that are not made yet
     story_people: StoryPeople,
+    /// The corpses a zombie may eat
+    pub(super) eatable: crate::desktop_eating::Eatables,
 }
 
 /// A corpse with what the engine's actor does not know: the outfit and the time.
@@ -739,8 +743,11 @@ impl DesktopPlayer {
                 {
                     continue;
                 }
+                let eaten = actor.eaten_body();
                 if let Some(sp) = world.sp.as_mut() {
                     sp.zombie_object_id = (id + 1) as i32;
+                    // the zombie's own count is not among the others'
+                    crate::desktop_eating::count(&mut sp.bodies, eaten, -1);
                 }
                 let done = match &blast.kind {
                     BlastKind::Smoke => actor.smoke_sp(world, st),
@@ -1274,6 +1281,7 @@ impl DesktopPlayer {
                 .and_then(|a| a.sp.live_outfit.as_ref());
             let seed = i64::from(world.rand.next(i32::MAX));
             let drop = corpse_drop(corpse, outfit, death_time, seed);
+            self.combat.eatable.add(&drop.body);
             self.combat.corpses.push(drop);
         }
     }
@@ -2775,6 +2783,9 @@ impl DesktopPlayer {
         world.multiplier = time.multiplier;
         if self.combat.live {
             if let Some(sp) = world.sp.as_mut() {
+                self.combat
+                    .eatable
+                    .refresh(scene, &self.combat.actors, &mut sp.bodies);
                 sp.vehicles = st.live_vehicles().into();
                 // IsoMovingObject.getSurroundingThumpers counts this zombie as
                 // well as the other resident actors, rather than an empty list.
@@ -3063,6 +3074,9 @@ impl DesktopPlayer {
                     },
                 );
                 self.combat.sim_profile.zombie_update_ms += elapsed(update_start);
+                if let Some(sp) = world.sp.as_mut() {
+                    crate::desktop_eating::count(&mut sp.bodies, actor.eaten_body(), 1);
+                }
                 if let Err(e) = result {
                     // Do not retry a partially executed state or replace it
                     // with marker AI. The actor is explicitly suspended.

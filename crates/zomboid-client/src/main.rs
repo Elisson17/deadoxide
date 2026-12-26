@@ -7,6 +7,7 @@ mod cursor;
 mod desktop_animals;
 mod desktop_climate;
 mod desktop_corpses;
+mod desktop_eating;
 mod desktop_inventory;
 mod desktop_player;
 mod desktop_sight;

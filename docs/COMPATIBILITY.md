@@ -3409,13 +3409,13 @@ NOT PORTED, and what blocks it (Rust state of each dependency at 2026-12-19):
   in each house near a save's player and counts doors, items and ovens; the text of RBBasic was compared by a second reader.
   There is NO oracle against the original and none was looked at in a window. Known differences: the containers have their
   loot before the story (after it in the original), a bag comes to the ground some frames later. NOT PORTED: `alarmed = false` when a window is moved, the plank stash, `randomizeFirearmAsLoot`,
-  `getOnCooked`, RemoveStoryLoot, `unsealIfNotFull`. The other building stories (`RB*`): see "places" below.
+  `getOnCooked`, `unsealIfNotFull`. The other building stories (`RB*`): see "places" below.
 - UPDATE 2026-12-26 (dead survivors): the story one building in four ends with is drawn after RBBasic is picked
   (`ChunkStories.rds`), and its body is `lua/vehicles/dead_survivor_stories.rs`: 32 of the 33 classes `RDS*`, from the Java text.
   The building is then explored and without an alarm (`desktop_vehicles.rs`). What a corpse carries goes in its container
   (`CorpseDrop.carried`). Proof: `tests/vehicle_stories.rs` runs each in the houses near a save's player and counts what it
-  leaves; NO oracle against the original, none looked at in a window. NOT PORTED: RDSResourceGarage (`spawnRandomWorkstation`),
-  and what the head of the file lists (blood, zombies that eat, the weapon in the
+  leaves; NO oracle against the original, none looked at in a window. RDSResourceGarage came later (`fixed_stories.rs`, see the end of this file). NOT PORTED:
+  what the head of the file lists (blood, zombies that eat, the weapon in the
   corpse's hand, the loot of a band's garage and of a profession's corpse). DEVIATION: RDSBanditRaid in a building of 50 rooms
   never ends in the original (its two loops share a counter); here it stops after the rounds it means to do.
 - UPDATE 2026-12-26 (places): `lua/vehicles/place_stories.rs` has the body of 32 classes `RB*` (three burnt houses; with
@@ -3424,15 +3424,14 @@ NOT PORTED, and what blocks it (Rust state of each dependency at 2026-12-19):
   crepes, Spiffo's, clinic, barn, bar, dorm, school, bank robbery, strip club, looted house, looted shop, RBOther and the seven
   people with a name), from the Java text. Proof: `tests/vehicle_stories.rs` runs them in the houses near a save's player with
   the living room and the kitchen renamed, and counts what each leaves; NO oracle, none looked at in a
-  window. Still only picked (`ChunkStories.not_run`): RBKateAndBaldspot. NOT PORTED: what the heads of
+  window. RBKateAndBaldspot came later (`fixed_stories.rs`, see the end of this file). NOT PORTED: what the heads of
   the three files list (the loot lists `SafehouseLoot*`, the sleeping bag of Jackie Jaye, names and skins, clothes' dirt).
 - A door can be taken off its square (`IsoGridSquare.RemoveTileObject`), for the stories and for the Lua.
 - UPDATE 2026-12-26 (zone stories): the bodies of the 41 zone stories (camps, parties, dumps, the animals that got away)
   are `zone_story_bodies.rs`, from the Java text, run in the session by `lua/vehicles/zone_story_host.rs` when the chunks
   around their spot are here; their sprites then get the functions of MapObjects (`map_load.rs`, `new_and_load_square`), so a
   camp fire is a real one. Proof: `tests/vehicle_stories.rs` runs each three times in a session and counts what it leaves;
-  there is NO oracle against the original and none was looked at in a window. NOT PORTED: `removeBlood`, the zombie that
-  eats the last corpse, addRandomVisualDamages, the condition of the clothes in RZSMurderScene, and an object of a door on
+  there is NO oracle against the original and none was looked at in a window. NOT PORTED: `removeBlood`, the condition of the clothes in RZSMurderScene, and an object of a door on
   several squares is not cleaned away. The same holds for the corpse of RZSRangerSmith. Known differences: a bag gets its
   loot some frames later and the roll does not see what the story put in it (it can end over its capacity); with zombies
   switched off RZSMurderScene and RZSHogWild draw other random numbers; RZSHogWild always leaves its skeleton.
@@ -3442,8 +3441,8 @@ NOT PORTED, and what blocks it (Rust state of each dependency at 2026-12-19):
   `lua/animals/story.rs` and, for the zombies and corpses, `zomboid-client/src/desktop_story_people.rs`. Proof: oracle
   `storylayout` (the layout of every story, 40 seeds each) and `tests/vehicle_stories.rs` (every story in a session, on a flat
   street). What the bodies then do with each element follows the Java text and has no oracle. NOT PORTED: blood on the
-  ground and on corpses, giblets, the bandages of a zombie, the texture of a skeleton, a corpse that plays dead getting up, the
-  sandbox option RemoveStoryLoot, `trySpawnBuildingKey`. An outfit a zombie's sex does not have gives a random one (naked
+  ground, giblets, the bandages of a zombie, the texture of a skeleton, a corpse that plays dead getting up, the
+  `trySpawnBuildingKey`. An outfit a zombie's sex does not have gives a random one (naked
   in the original). The notes below are from before, and still hold for the building and survivor stories.
 - What every story does (`randomizeBuilding`, `randomizeDeadSurvivor`, `randomizeZoneStory`, `randomizeVehicleStory` and the
   RandomizedWorldBase helpers): zombies (`VirtualZombieManager.createRealZombieAlways`, only a note at
@@ -5123,3 +5122,20 @@ when the chunk comes in. In the original both are one `IsoWorld`.
   once (0.045 a thirtieth of a second in the original).
 - The zombies that break in while the player sleeps never come in the original either: `SleepingEvent.zombiesInvasion` starts false and nothing in the
   jar or in `media/lua` sets it (searched 2026-12-26, class file included); `forceZombieEvent` is false in both `setPlayerFallAsleep` calls of the game's Lua.
+
+## Written and only compiled (branch `feat/portes`, 2026-12-26, 42.23)
+
+Everything in this section was written from the Java text and passed `cargo check --release --all-targets`. NO test, oracle, clippy or window was
+run for it: nothing here is a claim that it behaves like the original. Each part ends with what is left to run.
+
+### Map stories: the two that were missing, looks, wounds, meals and lists
+
+- `lua/vehicles/fixed_stories.rs`: RBKateAndBaldspot, RDSResourceGarage, `RemoveStoryLoot`.
+- People of a story have the hair, beard, colours and wounds the story gives them (`StoryLook`, `StoryCorpse.wound`), corpses their stage of decay and blood
+  (`desktop_story_people.rs`); `IsoZombie.addRandomVisualDamages` for the zombies that get it.
+- The live zombies know the corpses of the world (`desktop_eating.rs`, read again only when a chunk changes): the zombies of RDSZombiesEating and of the
+  zone stories start on theirs, and a zombie that finds one by itself may eat it (`iso_zombie_eat.rs`).
+- `SafehouseLoot*` and `BandPractice` (`lua/vehicles/list_loot.rs`): rolled in the loot thread, put in the container when ready.
+- NOT PORTED: what the heads of the files list. The Raider's shotgun is not drawn on the zombie's back.
+- TO RUN: `cargo test --release -p zomboid-engine --test vehicle_stories`; oracles `storylayout`, `zombieai`; in the window, a new game near Muldraugh with
+  a survivor's shelter (loot in its containers) and a house of RDSZombiesEating (zombies kneeling at the corpse).

@@ -1,7 +1,8 @@
 //! The zombies and the corpses of the vehicle and zone stories (zombie.randomizedWorld.RandomizedWorldBase.addZombiesOnSquare,
 //! createRandomDeadBody), made in the live combat world.
 //!
-//! NOT PORTED: the blood on the corpse (`addBlood`), the texture of a skeleton, a corpse that only plays dead getting up.
+//! NOT PORTED: the blood on the clothes (`addBlood` reddens the skin alone), the texture of a skeleton, a corpse that only
+//! plays dead getting up.
 use super::*;
 use zomboid_engine::zombie::characters::iso_zombie_kill::Corpse;
 use zomboid_engine::zombie::characters::iso_zombie_sp::SpRead;
@@ -11,10 +12,12 @@ use zomboid_engine::zombie::iso::sprite_details::{
     iso_flag_type::IsoFlagType as F, iso_object_type::IsoObjectType as T,
 };
 use zomboid_engine::zombie::lua::vehicles::story_host::StoryPeople;
+use zomboid_engine::zombie::pathfind::line_clear_collide_main::is_not_clear_old;
 use zomboid_engine::zombie::population_spawn::can_spawn_at;
 use zomboid_engine::zombie::randomized_world::vehicle_story_bodies::{
-    StoryCorpse, StoryZombie, ZombieCorpse,
+    EatsCorpse, StoryCorpse, StoryZombie, ZombieCorpse,
 };
+use zomboid_engine::zombie::randomized_world::zone_story_bodies::StoryLook;
 use zomboid_scene::scene::SceneState;
 use zomboid_scene::sim::GameClock;
 
@@ -88,11 +91,83 @@ fn align_corpse_to_square(
     actor.character.set_forward_iso_direction(dir)
 }
 
+/// VirtualZombieManager.pickEatingZombieSquare: whether a zombie can eat the corpse from there
+fn can_eat_from(st: &SceneState, [bx, by, bz]: [f32; 3], [x, y]: [f32; 2]) -> bool {
+    let z = bz.floor() as i32;
+    let at = [x.floor() as i32, y.floor() as i32, z];
+    st.get_grid_square(at[0], at[1], z)
+        .is_some_and(|s| !s.has_stairs())
+        && can_spawn_at(at, &|p| st.population_spawn_square(p, false))
+        // lineClearCollide(..., ignoreDoors = false, closeToWalls = true)
+        && matches!(
+            is_not_clear_old(st, &st.world.alias, bx, by, x, y, z, 2),
+            Ok(false)
+        )
+}
+
+/// setHairModel, setHairColor, setBeardModel and the tints of the clothes; then the blood and the way it moves
+fn apply_look(actor: &mut IsoZombie, world: &mut ZombieWorld, look: &StoryLook) {
+    let color = |c: [f32; 3]| c.map(|v| (v * 255.0) as i32);
+    let visual = &mut actor.character.human_visual;
+    visual.hair_model = Some(look.hair.into());
+    visual.hair_color = Some(color(look.hair_color));
+    if let Some(beard) = look.beard {
+        visual.beard_model = Some(beard.into());
+    }
+    if let Some(o) = actor.sp.live_outfit.as_mut() {
+        o.hair_model = look.hair.into();
+        o.hair_color = color(look.hair_color);
+        if let Some(beard) = look.beard {
+            o.beard_model = Some(beard.into());
+        }
+        for (name, tint) in look.tints {
+            for g in &mut o.garments {
+                if g.visual.clothing_item_name == *name {
+                    g.visual.tint = Some(color(*tint));
+                }
+            }
+        }
+    }
+    if look.bloody_leg {
+        // BloodBodyPartType.LowerLeg_L twice, UpperLeg_L twice
+        for part in [13, 13, 11, 11] {
+            stain(actor, world, Some(part), true);
+        }
+    }
+    if look.crawler {
+        actor.crawling = true;
+        actor.sp.can_walk = false;
+        actor.sp.landing.crawler_type = 1;
+    }
+}
+
+/// zombie.characters.IsoGameCharacter.addBlood(part, scratched, true, true)
+fn stain(actor: &mut IsoZombie, world: &mut ZombieWorld, part: Option<usize>, scratched: bool) {
+    let degradation = world.sp.as_ref().map_or(3, |sp| sp.clothing_degradation);
+    actor.add_blood(
+        &mut world.outfit_rng,
+        degradation,
+        part,
+        scratched,
+        true,
+        true,
+    );
+}
+
 impl DesktopPlayer {
     /// The stories' people wait here for `spawn_story_people`.
     pub(crate) fn queue_story_people(&mut self, people: StoryPeople) {
         let waiting = &mut self.combat.story_people;
-        waiting.zombies.extend(people.zombies);
+        // the numbers of the corpses go on from those that wait already
+        let before = waiting.corpses.len();
+        waiting
+            .zombies
+            .extend(people.zombies.into_iter().map(|mut z| {
+                if let Some(e) = &mut z.0.eats {
+                    e.corpse += before;
+                }
+                z
+            }));
         waiting.corpses.extend(people.corpses);
     }
 
@@ -110,18 +185,26 @@ impl DesktopPlayer {
         let people = std::mem::take(&mut self.combat.story_people);
         self.sync_combat_world(scene, false);
         let hours = Self::inventory_clock(clock).get_world_age_hours();
+        // the corpses first: a zombie that eats one stands beside where it came to lie
+        let mut made = Vec::new();
+        for (c, carried) in people.corpses {
+            let at = c.at;
+            let corpse = self.story_corpse(scene, zombies, c, carried, hours);
+            made.push(match corpse {
+                Ok(number) => Some(number),
+                Err(e) => {
+                    log::warn!("the corpse of a story at {at:?}: {e}");
+                    None
+                }
+            });
+        }
         let mut slots = Vec::new();
         for (z, items) in people.zombies {
             let at = z.square;
-            match self.story_zombie(scene, zombies, z, items, hours) {
+            let food = z.eats.map(|e| (e, made.get(e.corpse).copied().flatten()));
+            match self.story_zombie(scene, zombies, z, items, food, hours) {
                 Ok(slot) => slots.extend(slot),
                 Err(e) => log::warn!("the zombie of a story at {at:?}: {e}"),
-            }
-        }
-        for (c, carried) in people.corpses {
-            let at = c.at;
-            if let Err(e) = self.story_corpse(scene, zombies, c, carried, hours) {
-                log::warn!("the corpse of a story at {at:?}: {e}");
             }
         }
         Ok(slots)
@@ -173,10 +256,40 @@ impl DesktopPlayer {
         zombies: &mut Vec<Zombie>,
         z: StoryZombie,
         items: Vec<InventoryItem>,
+        food: Option<(EatsCorpse, Option<usize>)>,
         hours: f64,
     ) -> Result<Option<usize>, String> {
+        let st = scene.state.as_ref().ok_or("no scene")?;
+        // what it eats, where that lies, and where it stands to eat
+        let food = match food {
+            Some((eats, corpse)) => {
+                let food = corpse
+                    .and_then(|i| Some((i, self.combat.eatable.position(i)?)))
+                    .map(|(i, b)| (i, b, [b[0] + eats.offset[0], b[1] + eats.offset[1]]));
+                if eats.checked && !food.is_some_and(|(_, b, at)| can_eat_from(st, b, at)) {
+                    return Ok(None);
+                }
+                food.map(|f| (f, eats.checked))
+            }
+            None => None,
+        };
         let look = (z.female, z.outfit.as_deref());
         let mut actor = self.story_actor(scene, zombies, z.square, z.dir, look, hours)?;
+        if let Some(((corpse, [bx, by, bz], [x, y]), placed_first)) = food {
+            let world = self.combat.world.as_mut().ok_or("no combat world")?;
+            // faceLocationF; the zombie of a camp still stands on its first square then
+            if placed_first {
+                actor.place(x, y, bz);
+            }
+            let m = &actor.character.moving;
+            let (dx, dy) = (bx - m.x, by - m.y);
+            let far = dx.hypot(dy);
+            if far > 0.0 {
+                actor.character.set_forward_direction(dx / far, dy / far)?;
+            }
+            actor.place(x, y, bz);
+            actor.eat_body(&mut world.rand, corpse);
+        }
         actor.sp.items_to_spawn_at_death = items;
         if let Some(skin) = z.person.skin {
             actor.character.human_visual.skin_texture = skin;
@@ -192,6 +305,13 @@ impl DesktopPlayer {
                 d.surname = surname.into();
             }
         }
+        if z.person.damaged {
+            self.random_damage(scene, &mut actor)?;
+        }
+        if let Some(look) = z.person.look {
+            let world = self.combat.world.as_mut().ok_or("no combat world")?;
+            apply_look(&mut actor, world, look);
+        }
         let Some(ZombieCorpse { skeleton, crawler }) = z.corpse else {
             return self.insert_population_actor(zombies, actor).map(Some);
         };
@@ -206,6 +326,26 @@ impl DesktopPlayer {
             }
         })?;
         Ok(None)
+    }
+
+    /// zombie.characters.IsoZombie.addRandomVisualDamages, one of ScriptManager.getZedDmgMap each time. The list is in
+    /// the order of the scripts here, in the original in the order of a hash map.
+    fn random_damage(&mut self, scene: &Scene, actor: &mut IsoZombie) -> Result<(), String> {
+        let st = scene.state.as_ref().ok_or("no scene")?;
+        let world = self.combat.world.as_mut().ok_or("no combat world")?;
+        for _ in 0..5 {
+            if world.outfit_rng.next(5) != 0 {
+                continue;
+            }
+            let all = st.world.scripts.items.iter().map(|i| i.full_name());
+            let all: Vec<_> = all.filter(|n| n.starts_with("Base.ZedDmg_")).collect();
+            if let Some(i) = world.outfit_rng.pick_random_index(all.len()) {
+                let name = all[i].trim_start_matches("Base.");
+                let asset = damage_asset(&self.equipment_root, name)?;
+                actor.add_visual_damage(&mut world.outfit_rng, &asset)?;
+            }
+        }
+        Ok(())
     }
 
     /// setFakeDead(true), setCrawler(true), setCanWalk(false), setCrawlerType(1)
@@ -227,7 +367,7 @@ impl DesktopPlayer {
         c: StoryCorpse,
         carried: Vec<InventoryItem>,
         hours: f64,
-    ) -> Result<(), String> {
+    ) -> Result<usize, String> {
         let [x, y, z] = c.at;
         let at = (x.floor() as i32, y.floor() as i32, z.floor() as i32);
         let dir = IsoDirections::from_angle(c.direction);
@@ -238,6 +378,21 @@ impl DesktopPlayer {
             self.play_dead(scene, &mut actor)?;
         } else {
             actor.character.health = 0.0;
+        }
+        let world = self.combat.world.as_mut().ok_or("no combat world")?;
+        if !c.skeleton {
+            // `zombieRotStage = pickRandomZombieRotStage()`: the skin is made again
+            actor.character.human_visual.zombie_rot_stage = -1;
+            actor.character.human_visual.skin_texture_name = None;
+            let days = (hours / 24.0).max(0.0) as i32;
+            crate::desktop_zombies::initialize_body_skin(&mut actor, world, days);
+        }
+        for _ in 0..c.blood {
+            stain(&mut actor, world, None, false);
+        }
+        if let Some(wound) = c.wound {
+            let asset = damage_asset(&self.equipment_root, wound)?;
+            actor.add_visual_damage(&mut world.outfit_rng, &asset)?;
         }
         actor.place(x, y, z);
         actor
@@ -266,14 +421,14 @@ impl DesktopPlayer {
         })
     }
 
-    /// `new IsoDeadBody(zombie, ...)`, and what is changed on it
+    /// `new IsoDeadBody(zombie, ...)`, and what is changed on it; its number among those a zombie may eat
     fn drop_story_corpse(
         &mut self,
         actor: IsoZombie,
         carried: Vec<InventoryItem>,
         hours: f64,
         then: impl FnOnce(&mut IsoDeadBody, &mut RandAbstract<Random>),
-    ) -> Result<(), String> {
+    ) -> Result<usize, String> {
         let world = self.combat.world.as_mut().ok_or("no combat world")?;
         let outfit = actor.sp.live_outfit.clone();
         let mut corpse: Corpse = actor.into_dead_body(world)?;
@@ -281,7 +436,8 @@ impl DesktopPlayer {
         let seed = i64::from(world.rand.next(i32::MAX));
         let mut drop = corpse_drop(&corpse, outfit.as_ref(), hours as f32, seed);
         drop.carried = carried;
+        let number = self.combat.eatable.add(&drop.body);
         self.combat.corpses.push(drop);
-        Ok(())
+        Ok(number)
     }
 }

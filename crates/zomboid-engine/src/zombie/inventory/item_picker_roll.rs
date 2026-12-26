@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::inventory_item::ItemType;
 use super::item_picker_java::{
-    ItemPickerContainer, ItemPickerJava, ItemPickerRoom, ProceduralItem,
+    ItemPickerContainer, ItemPickerJava, ItemPickerRoom, LootModifiers, ProceduralItem,
 };
 use crate::java::{self, JavaRandom, Random};
 use crate::zombie::core::random::rand_abstract::RandAbstract;
@@ -790,7 +790,7 @@ impl<'a, R: JavaRandom> LootRoller<'a, R> {
     }
 
     /// ItemPickerJava.getLootType
-    fn loot_type(&self, item: &Item) -> Result<&'static str, String> {
+    fn loot_type(item: &Item) -> Result<&'static str, String> {
         let dc = script_str(item, "displayCategory");
         let is = |c: &str| dc == Some(c);
         let ty = script_item_type(item)?;
@@ -877,8 +877,8 @@ impl<'a, R: JavaRandom> LootRoller<'a, R> {
     }
 
     /// ItemPickerJava.doSandboxSettings
-    fn do_sandbox_settings(&self, value: i32) -> f32 {
-        let f = |name: &str| match self.sandbox.get(name) {
+    fn do_sandbox_settings(sandbox: &SandboxOptions, value: i32) -> f32 {
+        let f = |name: &str| match sandbox.get(name) {
             Some(SoValue::Double(d)) => *d as f32,
             _ => 0.0,
         };
@@ -895,12 +895,16 @@ impl<'a, R: JavaRandom> LootRoller<'a, R> {
     }
 
     /// ItemPickerJava.getLootModifierFromType
-    fn loot_modifier_from_type(&self, loot_type: &str) -> f32 {
-        let m = &self.picker.modifiers;
+    fn loot_modifier_from_type(
+        m: &LootModifiers,
+        sandbox: &SandboxOptions,
+        loot_type: &str,
+    ) -> f32 {
         match loot_type {
-            "Generator" => {
-                self.do_sandbox_settings(self.sandbox.get_int("GeneratorSpawning").unwrap_or(5))
-            }
+            "Generator" => Self::do_sandbox_settings(
+                sandbox,
+                sandbox.get_int("GeneratorSpawning").unwrap_or(5),
+            ),
             "Memento" => m.memento,
             "Medical" => m.medical,
             "Mechanics" => m.mechanics,
@@ -926,8 +930,8 @@ impl<'a, R: JavaRandom> LootRoller<'a, R> {
     }
 
     /// SandboxOptions.lootItemRemovalListContains
-    fn loot_item_removal_list_contains(&self, item_type: &str) -> bool {
-        match self.sandbox.get("LootItemRemovalList") {
+    fn loot_item_removal_list_contains(sandbox: &SandboxOptions, item_type: &str) -> bool {
+        match sandbox.get("LootItemRemovalList") {
             Some(SoValue::Str(s)) => s
                 .split(',')
                 .map(java::trim)
@@ -938,21 +942,36 @@ impl<'a, R: JavaRandom> LootRoller<'a, R> {
 
     /// ItemPickerJava.getLootModifier(String)
     fn loot_modifier(&self, item_name: &str) -> Result<f32, String> {
+        Self::loot_modifier_of(
+            self.startup,
+            &self.picker.modifiers,
+            self.sandbox,
+            item_name,
+        )
+    }
+    /// The same for who has no tables
+    pub fn loot_modifier_of(
+        startup: &ClientStartup,
+        modifiers: &LootModifiers,
+        sandbox: &SandboxOptions,
+        item_name: &str,
+    ) -> Result<f32, String> {
         let mut name = item_name;
-        let mut item = self.startup.find_item(name);
+        let mut item = startup.find_item(name);
         if item.is_none() && name.ends_with("Empty") {
             name = &name[..name.len() - 5];
-            item = self.startup.find_item(name);
+            item = startup.find_item(name);
         }
         let Some(idx) = item else {
-            return Ok(self.picker.modifiers.other);
+            return Ok(modifiers.other);
         };
         let short = name.split_once('.').map_or(name, |p| p.1);
-        if !self.loot_item_removal_list_contains(name)
-            && !self.loot_item_removal_list_contains(short)
+        if !Self::loot_item_removal_list_contains(sandbox, name)
+            && !Self::loot_item_removal_list_contains(sandbox, short)
         {
-            let lt = self.loot_type(self.script(idx)?)?;
-            Ok(self.loot_modifier_from_type(lt))
+            let script = startup.item(idx).ok_or("ScriptManager has no such item")?;
+            let lt = Self::loot_type(script)?;
+            Ok(Self::loot_modifier_from_type(modifiers, sandbox, lt))
         } else {
             Ok(0.0)
         }

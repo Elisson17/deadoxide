@@ -25,6 +25,7 @@ use zomboid_engine::zombie::lua::vehicles::car_controller::DrivingKeys;
 use zomboid_engine::zombie::lua::vehicles::draw::VehicleDraw;
 use zomboid_engine::zombie::lua::vehicles::fences_bent::FenceFall;
 use zomboid_engine::zombie::lua::vehicles::host::{ChunkShape, VehicleFrame, VehicleHost};
+use zomboid_engine::zombie::lua::vehicles::list_loot::ListRequest;
 use zomboid_engine::zombie::lua::vehicles::pedestrians::CorpseAt;
 use zomboid_engine::zombie::lua::vehicles::stats::LootRequest;
 use zomboid_engine::zombie::lua::vehicles::story_host::{BagRequest, StoryPeople};
@@ -138,6 +139,8 @@ pub struct DesktopVehicles {
     waiting: Vec<(LootRequest, Option<Receiver<FilledContainers>>)>,
     /// The bags of the stories, the same
     bags: Vec<(BagRequest, Option<Receiver<FilledContainers>>)>,
+    /// The containers of the stories that wait for the loot of a list
+    lists: Vec<(ListRequest, Option<Receiver<FilledContainers>>)>,
     /// The host's lines already printed
     printed: usize,
     animal_corpses: AnimalCorpses,
@@ -234,6 +237,17 @@ impl DesktopVehicles {
             }
             false
         });
+        self.lists.retain(|(request, answer)| {
+            let Some(filled) = ready(answer) else {
+                return true;
+            };
+            let loot = filled.first().map(|(_, raw)| raw.as_slice());
+            if let Err(e) = request.fill(cx, loot) {
+                let line = format!("the {} of a story: {e:?}", request.list);
+                world.log.borrow_mut().push(line);
+            }
+            false
+        });
         let log = std::mem::take(&mut *world.log.borrow_mut());
         for line in log {
             self.printed += 1;
@@ -319,6 +333,7 @@ impl DesktopVehicles {
                 special_loot_chance: request.special_loot_chance,
                 specific: request.specific.clone(),
                 bag: None,
+                list: None,
                 at: request.vehicle.square_at(),
                 containers: request.containers(),
             });
@@ -332,6 +347,15 @@ impl DesktopVehicles {
                 ..Default::default()
             });
             self.bags.push((bag, answer));
+        }
+        for request in world.lists.take() {
+            let answer = w.vehicle_loot(VehicleLoot {
+                at: request.at,
+                list: Some(request.list.into()),
+                containers: vec![(0, request.container_type.clone(), request.capacity)],
+                ..Default::default()
+            });
+            self.lists.push((request, answer));
         }
         if self.seen.meshes.is_empty() {
             if let Some(names) = self.host.as_ref().and_then(|h| h.mesh_names.as_ref()) {

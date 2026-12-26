@@ -329,9 +329,7 @@ impl<W: LoadedChunks> BuildingStoryWorld for StoryView<'_, W> {
         let class = story.class_name();
         if class == "RBBasic" {
             self.basic.push(def);
-        } else if !is_place_story(class)
-            && (!class.starts_with("RDS") || class == "RDSResourceGarage")
-        {
+        } else if !is_place_story(class) && !class.starts_with("RDS") {
             let line = format!("{} {} {}", story.class_name(), d.x, d.y);
             self.not_run.push(line);
             return Ok(());

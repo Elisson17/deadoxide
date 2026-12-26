@@ -2,11 +2,11 @@
 //! vehicles, items and animals are made here, the zombies and the corpses by the host that has the scene
 //! (`VehicleWorld.story_people`), the loot of the bags by its tables (`VehicleWorld.bags`).
 //!
-//! NOT PORTED: the blood on the ground and the giblets (the scene draws neither); the bandages of a zombie; the sandbox
-//! option RemoveStoryLoot for an item whose loot is set to none.
+//! NOT PORTED: the blood on the ground and the giblets (the scene draws neither); the bandages of a zombie.
 use std::rc::Rc;
 
 use super::exposed::get_vehicle_container;
+use super::fixed_stories::is_removed;
 use super::part::Item;
 use super::store::VehicleStore;
 use super::vehicle::VehicleObject;
@@ -246,9 +246,10 @@ impl SessionStoryHost<'_, '_> {
     pub(super) fn last_corpse(&self) -> usize {
         self.cx.world().story_people.borrow().corpses.len() - 1
     }
-    pub(super) fn human_corpse(&mut self, corpse: usize) {
+    pub(super) fn human_corpse(&mut self, corpse: usize, wound: Option<&'static str>) {
         let mut people = self.cx.world().story_people.borrow_mut();
         people.corpses[corpse].0.human = true;
+        people.corpses[corpse].0.wound = wound;
     }
     /// `body.getContainer().AddItem(item)`
     pub(super) fn give_corpse(&mut self, corpse: usize, item: &Item) -> Result<(), Fail> {
@@ -256,6 +257,12 @@ impl SessionStoryHost<'_, '_> {
         let mut people = self.cx.world().story_people.borrow_mut();
         people.corpses[corpse].1.push(item);
         Ok(())
+    }
+    /// ItemPickerJava.getSquareRegion
+    pub(super) fn region(&self, (x, y, _): At) -> Option<String> {
+        let mut zones = self.cx.zones(x, y).into_iter();
+        let region = zones.find(|(t, _)| t == "Region");
+        region.map_or(Some("General".into()), |(_, name)| name)
     }
     /// RandomizedWorldBase.spawnCar
     pub(super) fn spawn_car(
@@ -662,7 +669,7 @@ impl StoryHost for SessionStoryHost<'_, '_> {
         offset: Option<[f32; 2]>,
         after: ItemChange,
     ) -> Result<(), Fail> {
-        if item.trim().is_empty() || !self.has_square(square) {
+        if item.trim().is_empty() || !self.has_square(square) || is_removed(self.cx, item)? {
             return Ok(());
         }
         let Some(made) = self.cx.create_item(item)? else {
@@ -718,10 +725,7 @@ impl StoryHost for SessionStoryHost<'_, '_> {
         animals::trailer_animals(self.cx.s, self.cx.t, square, trailer.map(|t| &**t))
     }
     fn profession_vehicle(&mut self, square: At, dir: IsoDirections) -> Result<(), Fail> {
-        // ItemPickerJava.getSquareRegion
-        let zones = self.cx.zones(square.0, square.1);
-        let region = zones.into_iter().find(|(t, _)| t == "Region");
-        let region = region.map_or(Some("General".into()), |(_, name)| name);
+        let region = self.region(square);
         let q: Rc<dyn Userdata> = square_object(&self.cx.s.state, square.0, square.1, square.2);
         let args = [
             region.map_or(Object::Nil, |r| Object::str(&r)),

@@ -1,12 +1,12 @@
 //! What the dead survivor stories put in a building: `randomizeDeadSurvivor` of every class of
-//! zombie.randomizedWorld.randomizedDeadSurvivor but RDSResourceGarage. RBBasic ends with one, in one building of four.
+//! zombie.randomizedWorld.randomizedDeadSurvivor. RBBasic ends with one, in one building of four.
 //!
 //! Where the original stops with a NullPointerException (the room it wants is not there) the story stops too.
 //!
-//! NOT PORTED: blood and dirt on a zombie, the trails of blood, the wound of RDSSuicidePact, the weapon in the hand of a
-//! corpse (it is among what the corpse carries), the zombies of RDSZombiesEating eating, the loot of RDSBandPractice in the containers and that of the
-//! profession on the corpse of RDSSpecificProfession, `wearDownItem` and the condition of the clothes in `trashItemRats`,
-//! the sandbox's RemoveStoryLoot; the dead of RDSSuicidePact are dressed as zombies are. The bag of a mad scientist is not rolled a second time as a doctor's bag.
+//! NOT PORTED: blood and dirt on a zombie, the trails of blood, the weapon in the hand of a
+//! corpse (it is among what the corpse carries), the loot of the
+//! profession on the corpse of RDSSpecificProfession, `wearDownItem` and the condition of the clothes in `trashItemRats`;
+//! the dead of RDSSuicidePact are dressed as zombies are. The bag of a mad scientist is not rolled a second time as a doctor's bag.
 use super::basic_building::{Run, Seen};
 use super::object_hits::{drop_near, look};
 use super::story_host::BagRequest;
@@ -32,7 +32,8 @@ use crate::zombie::lua::item_place::read_item;
 use crate::zombie::population_spawn::{can_spawn_at, SpawnSquare};
 use crate::zombie::randomized_world::vehicle_story::StoryRoom;
 use crate::zombie::randomized_world::vehicle_story_bodies::{
-    blood_splat, turned, zombie_on_square, AnimalState, StoryCorpse, StoryHost, VehicleAsk,
+    blood_splat, turned, zombie_on_square, AnimalState, EatsCorpse, StoryCorpse, StoryHost,
+    StoryZombie, VehicleAsk,
 };
 use crate::zombie::randomized_world::zone_story_bodies::ZoneStoryHost;
 use std::rc::Rc;
@@ -179,10 +180,6 @@ pub(super) enum Fit {
     Clear2x2,
     /// is2x1or1x2AreaClear
     Clear2x1,
-    /// is2x1AreaClear
-    ClearWest,
-    /// is1x2AreaClear
-    ClearNorth,
     /// isFree(false)
     Free,
     /// isFree(true)
@@ -273,13 +270,13 @@ impl<'r> Run<'r, '_, '_> {
                 let Some((body, at)) = self.corpse_in(room, 0)? else {
                     return Ok(());
                 };
-                self.h.human_corpse(body);
+                self.h.human_corpse(body, Some("ZedDmg_HEAD_Bullet"));
                 blood_splat(self.h, at, 4)?;
                 if let Some(pistol) = self.weapon("Base.Pistol", true)? {
                     self.carry(body, &pistol)?;
                 }
                 if let Some((body, at)) = self.corpse_in(room, 0)? {
-                    self.h.human_corpse(body);
+                    self.h.human_corpse(body, Some("ZedDmg_HEAD_Bullet"));
                     blood_splat(self.h, at, 4)?;
                     self.note(body, at)?;
                 }
@@ -409,6 +406,7 @@ impl<'r> Run<'r, '_, '_> {
                         }
                     }
                 }
+                self.list_in_containers("BandPractice", 90)?;
             }
             "RDSGunmanInBathroom" => self.gunman()?,
             "RDSDevouredByRats" => {
@@ -433,6 +431,7 @@ impl<'r> Run<'r, '_, '_> {
             }
             "RDSZombieLockedBathroom" => self.locked_bathroom()?,
             "RDSBanditRaid" => self.bandit_raid()?,
+            "RDSResourceGarage" => self.resource_garage()?,
             other => self.h.not_ported(other),
         }
         Ok(())
@@ -508,8 +507,6 @@ impl<'r> Run<'r, '_, '_> {
                             is_clear(g, &t.alias, q) && to(D::N) && to(D::W) && to(D::NW)
                         }
                         Fit::Clear2x1 => is_clear(g, &t.alias, q) && (to(D::W) || to(D::N)),
-                        Fit::ClearWest => is_clear(g, &t.alias, q) && to(D::W),
-                        Fit::ClearNorth => is_clear(g, &t.alias, q) && to(D::N),
                         _ => spawns(g, &t.alias, q),
                     }
                 });
@@ -706,6 +703,7 @@ impl<'r> Run<'r, '_, '_> {
             female: None,
             skeleton: false,
             human: false,
+            wound: None,
         });
         Ok(Some((self.h.last_corpse(), at)))
     }
@@ -735,6 +733,7 @@ impl<'r> Run<'r, '_, '_> {
             female: None,
             skeleton,
             human: false,
+            wound: None,
         });
         Ok(())
     }
@@ -751,23 +750,27 @@ impl<'r> Run<'r, '_, '_> {
     /// VirtualZombieManager.createEatingZombies(body, Rand.Next(1, 3)): one on its west side, one on its east side
     fn eaten(&mut self, room: &StoryRoom) -> Result<bool, Fail> {
         let blood = self.range(5, 10)?;
-        let Some((_, (x, y, z))) = self.corpse_in(Some(room), blood)? else {
+        let Some((corpse, square)) = self.corpse_in(Some(room), blood)? else {
             return Ok(false);
         };
-        let n = self.range(1, 3)?;
-        // the body lies on the line west of its square, or on the one north of it; the zombies half a square from it
-        let west = self.fits((x, y, z), Fit::ClearWest)?;
-        let north = !west || {
-            let both = self.fits((x, y, z), Fit::Clear2x2)?;
-            !both && self.fits((x, y, z), Fit::ClearNorth)? && self.next(2)? == 0
-        };
-        let sides = if north { [x, x + 1] } else { [x - 1, x] };
-        for side in sides.into_iter().take(n as usize) {
-            let at = (side, y, z);
-            // pickEatingZombieSquare: no zombie where one cannot be, or on the other side of a wall
-            if self.fits(at, Fit::Spawn)? && (side == x || room.holds(at)) {
-                zombie_on_square(self.h, at, None, None)?;
-            }
+        // each beside where the corpse comes to lie, which the live world knows
+        for offset in [[-0.5, 0.0], [0.5, 0.0]]
+            .into_iter()
+            .take(self.range(1, 3)? as usize)
+        {
+            self.h.add_zombie(StoryZombie {
+                square,
+                dir: D::NW,
+                outfit: None,
+                female: None,
+                corpse: None,
+                person: Default::default(),
+                eats: Some(EatsCorpse {
+                    corpse,
+                    offset,
+                    checked: true,
+                }),
+            });
         }
         Ok(true)
     }

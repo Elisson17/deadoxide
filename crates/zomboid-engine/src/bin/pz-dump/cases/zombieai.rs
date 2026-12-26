@@ -776,6 +776,7 @@ fn zombie_ai_scenario(
             z: 0.0,
             zombie: false,
             others,
+            gone: false,
         })
         .collect();
     let mut combat = match (see, globals) {
