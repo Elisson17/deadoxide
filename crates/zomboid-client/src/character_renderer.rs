@@ -56,6 +56,8 @@ pub struct CharacterView {
     /// A UI3DModel's own camera (AnimatedModel.UIModelCamera) instead of the world's isometric one: `position`,
     /// `camera_center`, `zoom` and `square_depth` are then unused.
     pub ui_camera: Option<UiModelCamera>,
+    /// `ModelSlotRenderData.alpha`: 1 is solid
+    pub alpha: f32,
 }
 
 /// zombie.core.skinnedmodel.advancedanimation.AnimatedModel.UIModelCamera: what `DoRender(x, y, w, h, sizeV,
@@ -138,7 +140,7 @@ struct CharacterUniform {
     clip_x: [f32; 4],
     clip_y: [f32; 4],
     clip_z: [f32; 4],
-    // basicEffect.frag: AmbientColour (xyz), Light0..4Direction and Light0..4Colour (xyz), model space.
+    // basicEffect.frag: AmbientColour (xyz) and Alpha (w), Light0..4Direction and Light0..4Colour (xyz), model space.
     ambient: [f32; 4],
     light_dir: [[f32; 4]; 5],
     light_col: [[f32; 4]; 5],
@@ -291,7 +293,7 @@ fn lit(view: CharacterView, toward_camera: [f32; 3]) -> CharacterUniform {
         clip_x: [0.0; 4],
         clip_y: [0.0; 4],
         clip_z: [0.0; 4],
-        ambient: v4(ambient),
+        ambient: [ambient[0], ambient[1], ambient[2], view.alpha],
         light_dir: dir.map(v4),
         light_col: col.map(v4),
         skin_mode: [0; 4],
@@ -1549,6 +1551,7 @@ mod tests {
             lights: None,
             square_depth: None,
             ui_camera: None,
+            alpha: 1.0,
         }
     }
     #[test]

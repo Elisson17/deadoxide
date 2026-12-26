@@ -9,6 +9,7 @@ mod desktop_climate;
 mod desktop_corpses;
 mod desktop_inventory;
 mod desktop_player;
+mod desktop_sight;
 mod desktop_vehicles;
 mod desktop_zombie_paths;
 mod desktop_zombies;
@@ -991,8 +992,10 @@ fn model_light_uniforms(
 }
 
 /// The zombies the client draws: not pending virtualization, on a resident square up to the top level shown, and
-/// near the viewport (models outside it are culled before palette/upload work).
+/// near the viewport (models outside it are culled before palette/upload work), and not faded out of the player's sight
+/// (`Model.DrawChar`: an alpha of 0.01).
 fn zombie_drawn(
+    id: usize,
     actor: &zomboid_engine::zombie::characters::iso_zombie::IsoZombie,
     scene: &Scene,
     max_z: i32,
@@ -1001,6 +1004,7 @@ fn zombie_drawn(
 ) -> bool {
     let m = &actor.character.moving;
     !actor.sp.population_virtualization_pending
+        && desktop_sight::alpha(id) >= 0.01
         && model_in_view([m.x, m.y, m.z], scene, max_z, cam, size)
 }
 
@@ -1875,6 +1879,59 @@ impl Gfx {
         out
     }
 
+    /// The zombies and animals the player sees this frame, over the light map just drawn; all of them while there is none.
+    fn update_sight(
+        &self,
+        scene: &Scene,
+        player: &DesktopPlayer,
+        animals: Option<&desktop_animals::AnimalRenderers>,
+        sample: Option<&visual_interpolation::VisualSample>,
+    ) {
+        let map = self.cutaway.light_map();
+        let Some(map) = map.filter(|_| self.lit && self.light.is_some()) else {
+            desktop_sight::forget();
+            return;
+        };
+        let p = sample.map_or_else(|| player.position(), |s| s.position);
+        let rendered = sample.map_or_else(|| player.angle(), |s| s.angle);
+        let look = look_angle_from_rendered(rendered);
+        let c = &player.controller.player;
+        let mut fade_rate = if c.has_trait("ShortSighted") {
+            0.5
+        } else {
+            1.0
+        };
+        fade_rate *= if c.has_trait("EagleEyed") { 1.5 } else { 1.0 };
+        let eyes = desktop_sight::Eyes {
+            at: [p.x, p.y, p.z],
+            look: [look.cos(), look.sin()],
+            detection_range: desktop_sight::detection_range(c),
+            asleep: c.asleep,
+            view_dist: desktop_sight::view_dist(),
+            fade_rate,
+            lights: &map,
+        };
+        let body = |id, at: [f32; 3], fake_dead| {
+            let [x, y, z] = at.map(|v| v.floor() as i32);
+            let square = scene.square_outside_room(x, y, z);
+            desktop_sight::Body {
+                id,
+                at,
+                in_room: square.is_some_and(|(_, room)| room.is_some()),
+                fake_dead,
+            }
+        };
+        let zombies = player.live_zombie_actors().map(|(id, a)| {
+            let m = &a.character.moving;
+            body(id, [m.x, m.y, m.z], a.sp.landing.fake_dead)
+        });
+        // a corpse does not fade
+        let animals = (animals.iter().flat_map(|a| &a.draws))
+            .filter(|(_, d)| d.key.is_some())
+            .map(|(id, d)| body(*id, d.at, false));
+        desktop_sight::update(&eyes, zombies.chain(animals), session_ui::input().paused);
+    }
+
     /// IsoGameCharacter.getForwardDirection of the local player.
     fn controller_forward(&self, player: &DesktopPlayer) -> [f32; 2] {
         let f = player.controller.player.base.forward_direction;
@@ -1943,6 +2000,7 @@ impl Gfx {
                         traits: c.traits.clone(),
                         day_light_strength,
                         look_angle: a,
+                        aiming: c.aiming,
                         vehicle: player.vehicle.map(|v| VehicleFacts {
                             aiming_or_looking: c.aiming,
                             ..v.sight
@@ -1985,12 +2043,13 @@ impl Gfx {
                 d.refresh_cutaway(&self.device, &self.queue, &self.atlas_tex, scene)?;
             }
         }
+        self.update_sight(scene, player, animals.as_deref(), sample);
         // ModelInstance.updateLights of the player's model, once per drawn frame (after the light map of this frame)
         let rendered_angle = sample.map_or_else(|| player.angle(), |s| s.angle);
         let drawn: Vec<_> = if zombie_renderers.is_some() {
             player
                 .live_zombie_actors()
-                .filter(|(_, actor)| zombie_drawn(actor, scene, max_z, cam, size))
+                .filter(|(id, actor)| zombie_drawn(*id, actor, scene, max_z, cam, size))
                 .collect()
         } else {
             Vec::new()
@@ -2025,7 +2084,8 @@ impl Gfx {
                 (c.id, input(c.position, corpse_rendered_angle(c), forward))
             }))
             .chain(animals.iter().flat_map(|a| &a.draws).filter_map(|(id, d)| {
-                let seen = model_in_view(d.at, scene, max_z, cam, size);
+                let seen = desktop_sight::alpha(*id) >= 0.01
+                    && model_in_view(d.at, scene, max_z, cam, size);
                 seen.then(|| (*id, input(d.at, d.angle, d.forward)))
             }))
             .collect();
@@ -2139,6 +2199,7 @@ impl Gfx {
                 &palette,
                 CharacterView {
                     position: [p.x, p.y, p.z],
+                    alpha: 1.0,
                     rendered_angle,
                     camera_center: cam.center,
                     zoom: cam.zoom,
@@ -2158,11 +2219,13 @@ impl Gfx {
             animals.prepare(&self.device, &self.queue, renderer, seen)?;
             for i in 0..animals.draws.len() {
                 let (id, d) = &animals.draws[i];
-                if !seen(d.at) {
+                let alpha = desktop_sight::alpha(*id);
+                if alpha < 0.01 || !seen(d.at) {
                     continue;
                 }
                 let view = CharacterView {
                     position: d.at,
+                    alpha,
                     rendered_angle: d.angle,
                     camera_center: cam.center,
                     zoom: cam.zoom,
@@ -2196,6 +2259,7 @@ impl Gfx {
                     corpse,
                     CharacterView {
                         position: corpse.position,
+                        alpha: 1.0,
                         rendered_angle: corpse_rendered_angle(corpse),
                         camera_center: cam.center,
                         zoom: cam.zoom,
@@ -2220,6 +2284,7 @@ impl Gfx {
                     id,
                     CharacterView {
                         position: [m.x, m.y, m.z],
+                        alpha: desktop_sight::alpha(id),
                         rendered_angle: 0.0,
                         camera_center: cam.center,
                         zoom: cam.zoom,
@@ -5897,6 +5962,9 @@ impl ApplicationHandler for App {
                         c[0] + camera.right_click_x,
                         c[1] - elevation * LEVEL_PX as f32 - CAM_OVER_FEET + camera.right_click_y,
                     ];
+                    if let Some(d) = l.gfx.world_depth.as_mut() {
+                        d.pan = [camera.right_click_x, camera.right_click_y];
+                    }
                     if let Some(w) = l.gfx.weather.as_mut() {
                         w.right_click = [camera.right_click_x, camera.right_click_y];
                     }

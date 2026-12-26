@@ -7,6 +7,8 @@ struct Camera {
     light: vec4<f32>,
     origin: vec2<f32>,
     _pad: vec2<f32>,
+    mask: vec2<f32>, // the middle of the player's transparency mask, world pixels
+    _pad2: vec2<f32>,
 };
 struct Chunk {
     rect: vec4<f32>,
@@ -132,6 +134,8 @@ fn vs_world(@builtin(vertex_index) vi:u32,@location(0) rect:vec4<f32>,
     @location(9) seam_x:vec4<f32>,@location(10) seam_y:vec4<f32>,
     @location(11) seam_trim:vec2<f32>,@location(12) mask_slot:u32,@location(13) depth_delta:f32,@location(14) cols:vec4<u32>)->VOut{
     var out=make_vertex(vi,rect,uv,layer,mode,alpha,parent_uv,parent_layer,parent_origin,seam_x,seam_y,seam_trim,mask_slot,cols);
+    // drawStencilMask: 1024 mask pixels, two world pixels each
+    if (mode&4096u)!=0u{out.mask_px=(out.pos.xy-cam.mask)*0.5+vec2<f32>(512.0);}
     out.pos=vec4<f32>((out.pos.xy-cam.center)*cam.scale*vec2<f32>(1.0,-1.0),0.5,1.0);
     let p=anchor(square,mode);
     out.bounds=vec2<f32>(square_depth(p+vec3<f32>(1.0)),square_depth(p));
@@ -211,11 +215,46 @@ fn fragment(i:VOut,c0:vec4<f32>,light:f32)->Fragment{
     out.depth=clamp(depth,0.0,1.0);
     return out;
 }
+// The bit of media/mask_transparency_player.png (world_cutaway.rs packs it beside the window frame sheet).
+fn in_player_mask(px:vec2<f32>)->bool{
+    let p=vec2<i32>(floor(px));
+    if any(p<vec2<i32>(0))||any(p>=vec2<i32>(1024)){return false;}
+    let t=vec4<u32>(round(textureLoad(cut_masks,vec2<i32>(1024+p.x/32,p.y),1,0)*255.0));
+    let bit=u32(p.x)%32u;
+    return ((t[bit/8u]>>(bit%8u))&1u)!=0u;
+}
+// FBORenderTrees.renderTree with useStencil: whole outside the mask; inside it faded to 0.05 (IsoTree.render's minAlpha)
+// under the outline of its leaves (vboRenderer_Tree.frag: outlineColor 0.1, 0.1, 0.1, 0.8, stepSize 1/1024).
+// Mode bit 8192: the trunk of a tree with leaves, whose outline the leaves' quad hides.
+// PLACEHOLDER: the fade takes its end at once (0.045 a thirtieth of a second in the original).
+fn see_through_tree(i:VOut)->vec4<f32>{
+    let c=textureSampleLevel(atlas,samp,i.uv,i.layer,0.0);
+    let lit=c.rgb*i.col*cam.light.x;
+    if !in_player_mask(i.mask_px){return vec4<f32>(lit,c.a);}
+    let s=1.0/1024.0;
+    var o=4.0*c.a;
+    o-=textureSampleLevel(atlas,samp,i.uv+vec2<f32>(s,0.0),i.layer,0.0).a;
+    o-=textureSampleLevel(atlas,samp,i.uv-vec2<f32>(s,0.0),i.layer,0.0).a;
+    o-=textureSampleLevel(atlas,samp,i.uv+vec2<f32>(0.0,s),i.layer,0.0).a;
+    o-=textureSampleLevel(atlas,samp,i.uv-vec2<f32>(0.0,s),i.layer,0.0).a;
+    o=o*0.8;
+    if o<0.01||(i.mode&8192u)!=0u{o=0.0;}
+    o=min(o,1.0);
+    let a=c.a*0.05;
+    return vec4<f32>(lit*a*(1.0-o)+vec3<f32>(0.1)*o,1.0-(1.0-a)*(1.0-o));
+}
 @fragment fn fs_local(i:VOut)->Fragment{return fragment(i,textureSampleLevel(atlas,samp,i.uv,i.layer,0.0),1.0);}
 @fragment fn fs_world(i:VOut)->Fragment{
     // TextureID.bind selects nearest magnification at min camera zoom.
     // Client zoom is reciprocal; its upper endpoint is 4 (.25 original).
     var c=textureSample(atlas,world_samp,i.uv,i.layer);
+    if (i.mode&4096u)!=0u{
+        var out:Fragment;
+        out.color=see_through_tree(i);
+        if out.color.a<=0.0{discard;}
+        out.depth=clamp(i.bounds.y,0.0,1.0);
+        return out;
+    }
     if cam._pad.x>0.0{c=textureSampleLevel(atlas,samp,i.uv,i.layer,0.0);}
     return fragment(i,c,cam.light.x);
 }

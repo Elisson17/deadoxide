@@ -641,7 +641,9 @@ impl DesktopPlayer {
                 Pedestrian {
                     id,
                     at: [m.x, m.y, m.z],
-                    next: world.map_or([m.x, m.y], |(w, sp)| a.next_after_step(w, &sp.player, 1.0)),
+                    next: world.map_or([m.x, m.y], |(w, sp)| {
+                        a.next_after_step(w, &sp.player, crate::desktop_sight::alpha(id))
+                    }),
                     angle: a.anim_angle_radians(),
                     prone: a.is_prone(),
                     alive: !a.is_dead(),
@@ -2994,7 +2996,7 @@ impl DesktopPlayer {
                 let result = actor.tick_live_visual_sp_with_hearing(
                     world,
                     st,
-                    1.0,
+                    crate::desktop_sight::alpha(id),
                     |actor, world, squares| {
                         use zomboid_engine::zombie::characters::iso_zombie::iso_zombie_sound::{
                             HearingFacts, SoundRoom,

@@ -798,6 +798,7 @@ impl GroundItems {
                     camera_center: view.camera,
                     zoom: view.zoom,
                     viewport: view.size,
+                    alpha: 1.0,
                     ambient: view.ambient,
                     lights: None,
                     square_depth: Some(square_depth(view.center, position)),

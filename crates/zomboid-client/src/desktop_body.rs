@@ -4,7 +4,6 @@ use std::rc::Rc;
 use zomboid_engine::zombie::characters::iso_zombie::ZombieState;
 use zomboid_engine::zombie::characters::live_body::BodyFacts;
 use zomboid_engine::zombie::characters::player_controller::PlayerFrameTime;
-use zomboid_engine::zombie::characters::stats::CharacterStat;
 use zomboid_engine::zombie::game_time::GameTime;
 use zomboid_engine::zombie::sandbox_options::Value;
 use zomboid_scene::scene::Scene;
@@ -128,17 +127,7 @@ impl DesktopPlayer {
         let Some(at) = p.current_square else {
             return;
         };
-        // IsoGameCharacter.getDetectionRange, with nothing worn over the ears
-        let mut range = if p.has_trait("Deaf") { 2.0f32 } else { 3.5 };
-        range += if p.has_trait("KeenHearing") { 3.0 } else { 0.0 };
-        range -= if p.has_trait("HardOfHearing") {
-            1.0
-        } else {
-            0.0
-        };
-        range = 2.0 + (range.max(2.0) - 2.0);
-        range -= p.stats.get(CharacterStat::Fatigue);
-        range -= p.stats.get(CharacterStat::Intoxication) * 0.01;
+        let range = crate::desktop_sight::detection_range(p);
         let (x, y) = (p.base.moving.x, p.base.moving.y);
         let vis = crate::session_ui::square_vis();
         let own_room = scene.room_at(at);

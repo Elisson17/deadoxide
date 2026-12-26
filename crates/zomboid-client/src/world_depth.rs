@@ -64,6 +64,9 @@ struct Uniform {
     light: [f32; 4],
     origin: [f32; 2],
     pad: [f32; 2],
+    /// the middle of the player's transparency mask, in world pixels
+    mask: [f32; 2],
+    pad2: [f32; 2],
 }
 
 struct Band {
@@ -189,6 +192,8 @@ pub struct WorldDepth {
     ambient: f32,
     /// `DesaturationVal` of the screen shader, `Some` when the screen pass of `screen.frag` is applied to the chunk composite
     screen_desaturation: Option<f32>,
+    /// `IsoCamera.getRightClickOffX/Y`: the player's transparency mask does not follow it
+    pub pan: [f32; 2],
     static_flags: StaticRenderFlags,
     render_info_cache: StaticRenderInfoCache,
     chunk_usage: HashMap<(i32, i32), ChunkUsage>,
@@ -445,6 +450,9 @@ fn fade(frame: &CutawayFrame, info: &mut StaticRenderInfo, m: (i32, i32, i32, i3
         MinusFloorSE | TranslucentSE => TranslucentSE,
         _ => return true,
     };
+    if frame.trees.contains_key(&(m.0, m.1, m.2, info.object)) {
+        info.layer = layer;
+    }
     if let Some(&alpha) = frame.alphas.get(&(m.0, m.1, m.2, info.object)) {
         info.layer = layer;
         info.alpha = alpha;
@@ -651,6 +659,7 @@ impl WorldDepth {
             light: None,
             ambient: 1.0,
             screen_desaturation: None,
+            pan: [0.0; 2],
             static_flags: StaticRenderFlags::load(root)?,
             render_info_cache: StaticRenderInfoCache::default(),
             chunk_usage: HashMap::new(),
@@ -1394,6 +1403,12 @@ impl WorldDepth {
                     _ if *has => 0,
                     _ => 1,
                 };
+                // the leaves' quad is nearer: the outline of what is under it fails the depth test
+                let mode = match self.cut_frame.trees.get(&(m.0, m.1, m.2, info.object)) {
+                    Some(true) if info.sprite_index == 0 => mode | 4096 | 8192,
+                    Some(_) => mode | 4096,
+                    None => mode,
+                };
                 let parent = if !own_assigned || info.parent_depth_first {
                     info.parent_depth
                         .as_ref()
@@ -2085,6 +2100,11 @@ impl WorldDepth {
                 if cam.zoom >= 4.0 { 1.0 } else { 0.0 },
                 self.screen_desaturation.map_or(0.0, |d| 1.0 + d),
             ],
+            mask: [
+                cam.center[0] - self.pan[0].floor(),
+                cam.center[1] - self.pan[1].floor(),
+            ],
+            pad2: [0.0; 2],
         };
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&u));
         let viewport = Bounds::viewport(cam, size);

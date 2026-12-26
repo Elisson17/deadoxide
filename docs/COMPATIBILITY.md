@@ -5063,3 +5063,19 @@ when the chunk comes in. In the original both are one `IsoWorld`.
 - Measured on a copy of that save, continued for 15 s in the window: 32 such errors before, 0 after. Test: `a_change_of_a_far_object_waits_for_its_chunk`.
 - NOT LOOKED AT: the plants themselves in the window. Only changes of an object wait; one added or removed that far away is still an error in the log.
 - `not ported:` lines for members another part of the port does (animals' population, vehicle physics, sounds, items to process, chunk making) are gone.
+
+## What the player does not see (2026-12-26, 42.23, Windows)
+
+- Zombies and animals fade in and out with the player's sight: `IsoGameCharacter.updateSeenVisibility` and `TestIfSeen`, the target alphas of
+  `IsoPlayer.updateLOS`, `IsoObject.updateAlpha` (`desktop_sight.rs`, once per drawn frame, over the square lights). Below 0.03 a zombie also takes the
+  original's skipped animation frames.
+- Trees between the camera and the player are seen through: `FBORenderCell.isTranslucentTree`, `media/mask_transparency_player.png` and the leaves'
+  outline of `vboRenderer_Tree.frag`. Zoomed out, that outline is a cloud of small black dots, in the original too.
+- Looked at in both windows, same save, same place (`target/compare/sight.sh`): with the back turned the sheep 7 squares away goes and the one 3
+  squares away stays; the tree by the fence looks the same. The original's own numbers with four zombies there: alpha 0 at 5, 7 and 9 squares behind the
+  player, 1 at 3 squares. Zombies NOT seen in the port's window: its Lua has no `addZombiesInOutfit` with six arguments.
+- NOT PORTED: the head square of a zombie in a window (`canSeeHeadSquare`); an animal on the player's rope (always shown); hearing under a helmet; the
+  second mask, around the cursor of a player who aims; the cut crowns of the giant trees (`IsoTreeJumbo`, `cutawayAlpha`). A tree takes its end alpha at
+  once (0.045 a thirtieth of a second in the original).
+- The zombies that break in while the player sleeps never come in the original either: `SleepingEvent.zombiesInvasion` starts false and nothing in the
+  jar or in `media/lua` sets it (searched 2026-12-26, class file included); `forceZombieEvent` is false in both `setPlayerFallAsleep` calls of the game's Lua.

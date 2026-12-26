@@ -89,6 +89,8 @@ pub struct CutawayVision {
     pub look_angle: f32,
     /// the vehicle the player sits in
     pub vehicle: Option<VehicleFacts>,
+    /// `IsoPlayer.isAnyAimKeyDown()`
+    pub aiming: bool,
 }
 
 /// The passes of one cut wall object (`DoCutawayShader` called for it).
@@ -113,6 +115,8 @@ pub struct CutawayFrame {
     pub hidden_objects: Arc<BTreeSet<(i32, i32, i32, u32)>>,
     /// the objects drawn translucent (`FBORenderCell.calculateObjectTargetAlpha` below 1; 0 is not drawn)
     pub alphas: ObjectAlphas,
+    /// the trees seen through around the player (`FBORenderCell.isTranslucentTree`), and whether each has leaves attached
+    pub trees: BTreeMap<(i32, i32, i32, u32), bool>,
 }
 
 impl CutawayFrame {
@@ -142,6 +146,10 @@ impl CutawayFrame {
         }
         for (a, b) in [(self, other), (other, self)] {
             let changed = a.alphas.iter().filter(|(k, v)| b.alphas.get(k) != Some(v));
+            out.extend(changed.map(|(k, _)| chunk(k.0, k.1)));
+        }
+        for (a, b) in [(self, other), (other, self)] {
+            let changed = a.trees.iter().filter(|(k, v)| b.trees.get(k) != Some(v));
             out.extend(changed.map(|(k, _)| chunk(k.0, k.1)));
         }
         out.sort_unstable();
@@ -1223,6 +1231,7 @@ impl CutawayView {
                 ));
             }
         }
+        let any_way = (self.vision.as_ref()).is_some_and(|v| v.aiming || v.vehicle.is_some());
         for &i in &on_screen {
             let (zmin, zmax) = (
                 e.st.chunks[i].get_min_level(),
@@ -1240,6 +1249,17 @@ impl CutawayView {
                     };
                     if z == fz && q.room.is_none() && q.objects.iter().any(roof) {
                         roofs.push((q.x, q.y, q.z));
+                    }
+                    if (any_way || q.x >= fx && q.y >= fy) && in_player_mask(&player, q) {
+                        for (k, o) in q.objects.iter().enumerate() {
+                            if matches!(o.kind, ObjectKind::IsoTree(_)) {
+                                let leaves = o
+                                    .attached_anim_sprite
+                                    .as_ref()
+                                    .is_some_and(|a| !a.is_empty());
+                                next.trees.insert((q.x, q.y, q.z, k as u32), leaves);
+                            }
+                        }
                     }
                     let f = q.get_player_cutaway_flag(0, time_ms, true);
                     if f != 0 {
@@ -1281,6 +1301,23 @@ impl CutawayView {
         changed
     }
 }
+
+/// zombie.iso.IsoCell.isInStencil over the player's mask (`drawStencilMask`: `media/mask_transparency_player.png`, 1024
+/// pixels wide and high, drawn at twice its size around the middle of the screen without the pan).
+/// NOT PORTED: the second mask, around the cursor of a player who aims.
+fn in_player_mask(player: &CutawayPlayer, square: &IsoGridSquare) -> bool {
+    let at = |x, y, z| {
+        let sy = y_to_screen(x, y, z, 0, TILE_SCALE);
+        (x_to_screen(x, y, TILE_SCALE), sy)
+    };
+    let (sx, sy) = at(square.x as f32, square.y as f32, square.z as f32);
+    let (cx, cy) = at(player.x, player.y, player.z);
+    let (dx, dy) = (sx - cx, sy - (cy - CAM_OVER_FEET));
+    dx + 64.0 > -1024.0 && dx - 64.0 < 1024.0 && dy + 64.0 > -1024.0 && dy - 192.0 < 1024.0
+}
+
+/// How far over the player's feet the middle of the screen is, in world pixels
+const CAM_OVER_FEET: f32 = 56.0;
 
 /// The squares of a window for `testVisionAdjacent` (`square_at` over the window's chunks).
 struct StaticsGrid<'a> {

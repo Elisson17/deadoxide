@@ -27,7 +27,7 @@ pub(super) fn mask_layer(t: CutawayTexture) -> u32 {
     }
 }
 
-/// The four cutaway PNGs of the player's install, as RGBA8 in `MASK_W x MASK_H` layers (a narrower PNG is padded with zero).
+/// The four cutaway PNGs of the player's install and its transparency mask, as RGBA8 in `MASK_W x MASK_H` layers (a narrower PNG is padded with zero).
 pub(super) fn load_masks(root: &Path) -> Result<Vec<Vec<u8>>, String> {
     let mut layers = Vec::new();
     for t in [
@@ -49,6 +49,21 @@ pub(super) fn load_masks(root: &Path) -> Result<Vec<Vec<u8>>, String> {
             layer[dst..dst + src.len()].copy_from_slice(src);
         }
         layers.push(layer);
+    }
+    // the player's transparency mask, a bit a pixel (`glAlphaFunc(GL_GREATER, 0.1)`), beside the 1024 pixels of the
+    // first window frame sheet
+    let path = root.join("media/mask_transparency_player.png");
+    let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let (rgba, w, h) = decode_png(&bytes)?;
+    if (w, h) != (1024, 1024) {
+        return Err(format!("{}: unexpected size {w}x{h}", path.display()));
+    }
+    for (i, px) in rgba.as_chunks::<4>().0.iter().enumerate() {
+        if f32::from(px[3]) / 255.0 > 0.1 {
+            let (x, y) = (i % 1024, i / 1024);
+            let at = (y * MASK_W as usize + 1024 + x / 32) * 4 + x % 32 / 8;
+            layers[1][at] |= 1 << (x % 8);
+        }
     }
     Ok(layers)
 }

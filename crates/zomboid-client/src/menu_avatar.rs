@@ -470,6 +470,7 @@ impl MenuAvatarPreviews {
             camera_center: [0.0; 2],
             zoom: 1.0,
             viewport: (rw as u32, rh as u32),
+            alpha: 1.0,
             ambient: 1.0,
             // AnimatedModel.DoRender: a UI3DModel's default lights (no setAmbient/setLights)
             lights: Some(
