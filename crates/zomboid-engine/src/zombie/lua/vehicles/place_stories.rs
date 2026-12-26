@@ -3,7 +3,7 @@
 //! houses that were looted, the people with a name).
 //!
 //! NOT PORTED: the skin and the name of a zombie that has one (its clothes and its things are there), the name on the
-//! press card and on the licence, `updateOverlaySprite` of a container that is emptied, the loot a bag of
+//! press card and on the licence, the empty pockets of the firemen of RBBurntFireman, `updateOverlaySprite` of a container that is emptied, the loot a bag of
 //! RBSchool is filled with when it is not in the tables, the sandbox's RemoveStoryLoot.
 use super::basic_building::{Run, Seen};
 use super::keys::{is_shop_room, on_item};
@@ -108,6 +108,7 @@ pub(crate) fn is_place_story(class: &str) -> bool {
             "RBPoliceSiege",
             "RBSafehouse",
             "RBTrashed",
+            "RBSWATStation",
             "RBGunstoreSiege",
             "RBJackieJaye",
             "RBBurnt",
@@ -189,6 +190,7 @@ impl<'r> Run<'r, '_, '_> {
                 self.named("Joan", 100, Some("joanstudio"), Some("Base.PressID"))?;
             }
             "RBOther" => self.toilet_paper()?,
+            "RBSWATStation" => self.swat()?,
             "RBTrashed" => self.trashed()?,
             "RBSafehouse" => self.safehouse()?,
             "RBPoliceSiege" => self.siege(true)?,
@@ -337,9 +339,7 @@ impl<'r> Run<'r, '_, '_> {
                 self.each(at, |run, o| {
                     if o.table && run.h.object_count(at) <= 3 && run.chance(3)? {
                         let item = run.pick(list)?;
-                        if run.can_stand_beside(at)? {
-                            run.on_surface(item, at, o)?;
-                        }
+                        run.on_surface(item, at, o)?;
                     }
                     Ok(true)
                 })
@@ -548,7 +548,7 @@ impl<'r> Run<'r, '_, '_> {
         } else {
             "Base.PickUpTruckLightsFire"
         };
-        let v = self.car_on_nearest_nav(car)?;
+        let v = self.car_on_nearest_nav(car, None)?;
         let mut outfit = "FiremanFullSuit".to_string();
         if let Some(v) = &v {
             v.set_alarmed(false);
@@ -624,7 +624,7 @@ impl<'r> Run<'r, '_, '_> {
             let n = self.range(2, 4)?;
             self.zombies(n, Some("Police"), None, Some(room))?;
         }
-        let Some(v) = self.car_on_nearest_nav("Base.StepVan_LouisvilleSWAT")? else {
+        let Some(v) = self.car_on_nearest_nav("Base.StepVan_LouisvilleSWAT", None)? else {
             return Ok(());
         };
         v.set_alarmed(false);

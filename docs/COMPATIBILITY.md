@@ -3418,13 +3418,13 @@ NOT PORTED, and what blocks it (Rust state of each dependency at 2026-12-19):
   and what the head of the file lists (blood, zombies that eat, the weapon in the
   corpse's hand, the loot of a band's garage and of a profession's corpse). DEVIATION: RDSBanditRaid in a building of 50 rooms
   never ends in the original (its two loops share a counter); here it stops after the rounds it means to do.
-- UPDATE 2026-12-26 (places): `lua/vehicles/place_stories.rs` has the body of 31 classes `RB*` (three burnt houses; with
+- UPDATE 2026-12-26 (places): `lua/vehicles/place_stories.rs` has the body of 32 classes `RB*` (three burnt houses; with
   `boarded_stories.rs` the police and the gun store sieges and Jackie Jaye's studio, with `trashed_stories.rs` RBTrashed and
-  RBSafehouse; cafe, office, hair salon, pizza,
+  RBSafehouse, with `swat_stories.rs` RBSWATStation; cafe, office, hair salon, pizza,
   crepes, Spiffo's, clinic, barn, bar, dorm, school, bank robbery, strip club, looted house, looted shop, RBOther and the seven
   people with a name), from the Java text. Proof: `tests/vehicle_stories.rs` runs them in the houses near a save's player with
   the living room and the kitchen renamed, and counts what each leaves; NO oracle, none looked at in a
-  window. Still only picked (`ChunkStories.not_run`): RBKateAndBaldspot and RBSWATStation. NOT PORTED: what the heads of
+  window. Still only picked (`ChunkStories.not_run`): RBKateAndBaldspot. NOT PORTED: what the heads of
   the three files list (the loot lists `SafehouseLoot*`, the sleeping bag of Jackie Jaye, names and skins, clothes' dirt).
 - A door can be taken off its square (`IsoGridSquare.RemoveTileObject`), for the stories and for the Lua.
 - UPDATE 2026-12-26 (zone stories): the bodies of the 41 zone stories (camps, parties, dumps, the animals that got away)

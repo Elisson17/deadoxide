@@ -2,7 +2,8 @@
 //! somebody boarded up to live in.
 //!
 //! NOT PORTED: the loot of the lists `SafehouseLoot*`, the condition and the dirt of the clothes thrown on the ground,
-//! `randomizeUses` of what is used up in part, updateOverlaySprite.
+//! `randomizeUses` of what is used up in part, updateOverlaySprite. The row of a neighbour's rooms along the walls of a
+//! house is left as it is (the original trashes it too), and one corpse in twenty plays dead, not one in ten.
 use super::basic_building::{Run, Seen};
 use super::dead_survivor_stories::{number, Fit};
 use super::keys::on_item;
@@ -423,6 +424,7 @@ impl<'r> Run<'r, '_, '_> {
                         } else {
                             run.trash_container(at, &c, own, factor)?;
                         }
+                        method(run.h.cx, &c, "setExplored", &[Object::Boolean(true)])?;
                     }
                     let holder = run.held(at, o)?;
                     let second = [number(1)];
@@ -433,6 +435,8 @@ impl<'r> Run<'r, '_, '_> {
                         } else {
                             run.rob_container(&c)?;
                         }
+                        // else the first look into it fills it
+                        method(run.h.cx, &c, "setExplored", &[Object::Boolean(true)])?;
                     }
                     let bars = ["location_shop_mall_01_18", "location_shop_mall_01_19"];
                     if bar_there && z == 0 && o.name.as_deref().is_some_and(|n| bars.contains(&n)) {
@@ -533,11 +537,15 @@ impl<'r> Run<'r, '_, '_> {
     }
     /// A `Base.Key1` with the key id of the building
     fn house_key(&mut self, at: At) -> Result<Option<Item>, Fail> {
-        let near = self.h.cx.ground();
-        let near = near.and_then(|g| g.nearest_building(at.0 as f32, at.1 as f32));
+        let room = self.room(at)?;
+        let grid = self.h.cx.s.state.world_grid.borrow().clone();
+        let own = room.zip(grid).and_then(|((i, _), g)| {
+            let g = g.borrow();
+            g.rooms.get(i).map(|r| r.building_key)
+        });
         let key = self.h.cx.create_item("Base.Key1")?;
-        if let (Some(key), Some(near)) = (&key, near) {
-            on_item(key, |i| i.key_id = near.key_id)?;
+        if let (Some(key), Some(own)) = (&key, own) {
+            on_item(key, |i| i.key_id = own)?;
         }
         Ok(key)
     }
@@ -620,7 +628,8 @@ impl<'r> Run<'r, '_, '_> {
         let most = (room.area() / 2 + more).min(8);
         let most = if most < 2 { 3 } else { most };
         let n = self.range(2, most)?;
-        self.zombies(n, outfit, None, None).map(drop)
+        self.zombies(1, outfit, None, Some(room))?;
+        self.zombies(n - 1, outfit, None, None).map(drop)
     }
     fn floor_there(&mut self, (x, y, z): At) -> Result<bool, Fail> {
         with_tables(self.h.cx.s, |g, _| {

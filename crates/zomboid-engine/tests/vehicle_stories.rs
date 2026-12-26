@@ -615,7 +615,7 @@ const DEAD_SURVIVORS: [Case; 29] = [
 type Case = (&'static str, &'static str, [usize; 4]);
 
 /// The stories of a kind of place, in a house whose living room and kitchen have the name of a room of that place
-const PLACES: [Case; 31] = [
+const PLACES: [Case; 32] = [
     // these want a table with nothing on it: before the others leave their things
     ("RBDorm", "livingroom", [0, 0, 1, 0]),
     ("RBOffice", "office", [0, 0, 1, 0]),
@@ -642,6 +642,7 @@ const PLACES: [Case; 31] = [
     ("RBLooted", "livingroom", [0, 0, 1, 0]),
     ("RBOther", "livingroom", [0, 0, 0, 0]),
     ("RBSafehouse", "livingroom", [2, 1, 0, 0]),
+    ("RBSWATStation", "policeswat", [0, 0, 1, 0]),
     ("RBTrashed", "livingroom", [0, 0, 3, 0]),
     ("RBJackieJaye", "jackiejayestudio", [1, 0, 3, 0]),
     ("RBPoliceSiege", "livingroom", [1, 0, 1, 0]),

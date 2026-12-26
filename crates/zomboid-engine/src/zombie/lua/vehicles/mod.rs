@@ -29,6 +29,7 @@ pub mod stats;
 mod store;
 mod table_stories;
 pub mod story_host;
+mod swat_stories;
 mod trashed_stories;
 mod zone_story_host;
 pub mod towing;

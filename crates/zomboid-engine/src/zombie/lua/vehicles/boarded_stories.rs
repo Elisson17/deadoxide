@@ -272,7 +272,7 @@ impl Run<'_, '_, '_> {
         } else {
             return Ok(());
         };
-        if let Some(v) = self.car_on_nearest_nav(car)? {
+        if let Some(v) = self.car_on_nearest_nav(car, (!police).then_some("Survivalist"))? {
             v.set_alarmed(false);
             self.key_to_one(&made, &v)?;
         }

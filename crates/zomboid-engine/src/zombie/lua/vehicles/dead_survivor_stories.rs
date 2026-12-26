@@ -774,7 +774,12 @@ impl<'r> Run<'r, '_, '_> {
 
     // ---- the stories with more to them ----
 
-    fn call(&mut self, item: &Item, name: &str, args: &[Object]) -> Result<Object, Fail> {
+    pub(super) fn call(
+        &mut self,
+        item: &Item,
+        name: &str,
+        args: &[Object],
+    ) -> Result<Object, Fail> {
         method(self.h.cx, item, name, args)
     }
     fn int(&mut self, item: &Item, name: &str) -> Result<i32, Fail> {
@@ -783,14 +788,14 @@ impl<'r> Run<'r, '_, '_> {
             _ => 0,
         })
     }
-    fn text(&mut self, item: &Item, name: &str) -> Result<Option<String>, Fail> {
+    pub(super) fn text(&mut self, item: &Item, name: &str) -> Result<Option<String>, Fail> {
         let v = with_script_and_all(self.h.cx.s, item, |_, script, _| {
             script_str(script, name).map(str::to_string)
         })?;
         Ok(v.filter(|v| !v.trim().is_empty()))
     }
     /// addWeapon(type, addRandomBullets)
-    fn weapon(&mut self, item: &str, bullets: bool) -> Result<Option<Item>, Fail> {
+    pub(super) fn weapon(&mut self, item: &str, bullets: bool) -> Result<Option<Item>, Fail> {
         let Some(w) = self.h.cx.create_item(item)? else {
             return Ok(None);
         };
@@ -869,7 +874,7 @@ impl<'r> Run<'r, '_, '_> {
             self.range(2, 4)?
         };
         let mut all = self.zombies(n, Some("Police"), None, room)?;
-        let Some(v) = self.car_on_nearest_nav("Base.CarLightsPolice")? else {
+        let Some(v) = self.car_on_nearest_nav("Base.CarLightsPolice", None)? else {
             return Ok(());
         };
         if !dead {
@@ -1335,7 +1340,7 @@ impl<'r> Run<'r, '_, '_> {
 
     fn bandit_raid(&mut self) -> Result<(), Fail> {
         let van = if self.next(2)? == 0 {
-            self.car_on_nearest_nav("Base.VanSeats")?
+            self.car_on_nearest_nav("Base.VanSeats", None)?
         } else {
             None
         };
@@ -1556,10 +1561,11 @@ impl<'r> Run<'r, '_, '_> {
         remove(self.h.cx, at, door)
     }
 
-    /// spawnCarOnNearestNav(carName, def)
+    /// spawnCarOnNearestNav(carName, def, distribution)
     pub(super) fn car_on_nearest_nav(
         &mut self,
         script: &str,
+        distribution: Option<&'static str>,
     ) -> Result<Option<Rc<VehicleObject>>, Fail> {
         let [x1, y1, x2, y2] = self.b.bounds;
         let (cx, cy) = ((x1 + x2) / 2, (y1 + y2) / 2);
@@ -1574,8 +1580,8 @@ impl<'r> Run<'r, '_, '_> {
             let Some(at) = along.into_iter().find(free) else {
                 continue;
             };
-            // only the south of the four has the vehicle of a story
-            if i != 2 {
+            // the south, and the north with a distribution, have the vehicle of a story
+            if i != 2 && !(i == 3 && distribution.is_some()) {
                 return self.h.spawn_car(script, at, i == 3).map(Some);
             }
             let direction = self.h.cx.rand(|r| {
@@ -1587,8 +1593,8 @@ impl<'r> Run<'r, '_, '_> {
                 direction,
                 zone_name: None,
                 script_name: Some(script),
-                specific_container: None,
-                crashed: false,
+                specific_container: distribution,
+                crashed: i == 3,
                 flipped: false,
             });
         }
