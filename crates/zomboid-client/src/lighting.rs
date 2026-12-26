@@ -30,6 +30,7 @@ use zomboid_engine::zombie::iso::weather::climate_manager::{
 use zomboid_engine::zombie::iso::weather::thunder_storm::PlayerLightning;
 use zomboid_engine::zombie::sandbox_options::SandboxOptions;
 use zomboid_scene::cutaway_view::{LightMap, SquareLight};
+use zomboid_scene::scene::snow::Snow;
 use zomboid_scene::scene::{SpriteDepthKind, SpriteLight, StaticRenderInfo, StaticRenderLayer};
 use zomboid_scene::sim::GameClock;
 
@@ -44,6 +45,8 @@ pub struct ClimateLight {
     pub ambient: f32,
     /// what `LightingJNI.checkLights` reads to switch room lights and lamps on
     pub power: LightPower,
+    /// `IsoCell.getSnowTarget`, before the option EnableSnowOnGround
+    pub snow: Snow,
 }
 
 /// `IsoWorld.isHydroPowerOn()` (`SandboxOptions.doesPowerGridExist()` at the load of the world): the world age in days since
@@ -105,6 +108,10 @@ pub fn climate_light(
                 vertical: 3,
             },
             exterior_generators: true,
+        },
+        snow: Snow {
+            target: (m.snow_frac_now * 100.0) as i32,
+            winter: m.season.is_season(5) || m.force_snow,
         },
     }
 }

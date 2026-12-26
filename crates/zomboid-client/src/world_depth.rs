@@ -30,6 +30,7 @@ mod world_ground;
 pub use world_fbo::FboCacheStats;
 use world_fbo::{CutMask, FboCache, FboInput, ParentDepth, SeamDraw, SourceBindings};
 use world_fbo_seams::{seam_quad, SeamAssets, STATIC_LAYERS};
+use world_ground::Repaint;
 use zomboid_scene::cutaway_view::{CutawayFrame, CutawayView};
 
 /// zombie.iso.IsoDepthHelper.getSquareDepthData and FBORenderLevels.calculateMinLevel.
@@ -785,7 +786,7 @@ impl WorldDepth {
         let known = chunks.into_iter().filter(|k| known.contains_key(k));
         self.cut_dirty.extend(known);
     }
-    /// The option BloodDecals and the hours of the world. What they change is painted a few chunks a frame, where the
+    /// The option BloodDecals, the hours of the world and the snow of its climate. What they change is painted a few chunks a frame, where the
     /// original paints every chunk again in one frame.
     pub fn apply_ground(
         &mut self,
@@ -798,8 +799,11 @@ impl WorldDepth {
         let Some(ground) = self.ground.as_mut() else {
             return;
         };
-        if ground.update(device, queue, decals, world_age) {
-            self.ground_dirty = scene.chunks_with_blood().into_iter().collect();
+        let snow = scene.state.as_ref().map_or(Default::default(), |s| s.snow);
+        match ground.update(device, queue, (decals, world_age, snow)) {
+            Repaint::No => {}
+            Repaint::Blood => self.ground_dirty = scene.chunks_with_blood().into_iter().collect(),
+            Repaint::All => self.ground_dirty = self.chunk_usage.keys().copied().collect(),
         }
         for key in self
             .ground_dirty

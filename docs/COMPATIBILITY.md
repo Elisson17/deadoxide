@@ -5169,3 +5169,15 @@ run for it: nothing here is a claim that it behaves like the original. Each part
   (story of a new house, sandbox DisableFakeDead 1), walk 3 squares from it; sleep days with HoursForCorpseRemoval 9 and watch the stages, the skeleton and the
   removal; die infected with Reanimate = instant and stay; kill the zombie that woke and see that its items are still there; a pipe bomb among cows.
 
+### Snow on the ground
+
+- `FBORenderSnow` (already ported) now has a world: `scene/snow.rs` gives it the squares, `world_ground.rs` paints its tiles into the chunk pictures, under
+  the blood. The amount and the winter come from the live climate (`ClimateLight.snow`); the sandbox's EnableSnowOnGround takes it away.
+- Performance: a chunk is painted again only when the snow's amount changes, 4 chunks a frame; without snow the cost is one comparison a frame.
+- The snow is a road and footstep material (`gridSquareIsSnow`).
+- NOT PORTED: the winter sprites of roofs and objects (`IsoObject.isUseSnowSprite`; `ErosionIceQueen` already finds them); the map's shore zones
+  (`IsoWaterFlow.getShore`: every natural floor beside water is a shore).
+- TO RUN: `cargo test --release -p zomboid-engine fbo_render_snow`; in the window: a new game in January (StartMonth 7) with snow falling, watch the ground
+  whiten in steps, the edges beside houses and water, the sound of the steps, blood on snow, and the frame time while it changes; the same with
+  EnableSnowOnGround off.
+

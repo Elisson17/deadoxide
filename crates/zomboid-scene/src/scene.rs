@@ -62,6 +62,7 @@ mod object_picker;
 mod player_square;
 pub mod population;
 pub mod population_geometry;
+pub mod snow;
 mod vehicle_obstruction;
 mod zombie_thump;
 pub use fbo_render_info::{
@@ -1355,6 +1356,7 @@ fn load_region_from_save_internal(
         stream,
         fixed_save: save,
         vehicle_obstruction,
+        snow: Default::default(),
         vehicles,
     };
     let mut scene = Scene {
@@ -1444,6 +1446,8 @@ pub struct SceneState {
     stream: Option<WorldStreamState>,
     fixed_save: Option<SaveFiles>,
     vehicle_obstruction: vehicle_obstruction::VehicleObstruction,
+    /// The snow on the ground, of the live climate
+    pub snow: snow::Snow,
     /// Saved vehicles loaded from `<save_dir>/vehicles.db` within the loaded cell bounds.
     pub vehicles: Vec<(
         i32,
@@ -11809,6 +11813,7 @@ mod low_fence_tests {
             stream: None,
             fixed_save: None,
             vehicle_obstruction: Default::default(),
+            snow: Default::default(),
             vehicles: Vec::new(),
         };
         let mut collision = Collision::default();

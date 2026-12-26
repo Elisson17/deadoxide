@@ -3368,6 +3368,8 @@ struct LiveSky {
     lightning_serial: u64,
     /// `SandboxOptions.maxFogIntensity`, `maxRainFxIntensity`
     weather_limits: (i32, i32),
+    /// `SandboxOptions.enableSnowOnGround`
+    snow_on_ground: bool,
     /// `SandboxOptions.generatorTileRange` and `generatorVerticalPowerRange`, `allowExteriorGenerator`
     generators: (zomboid_engine::zombie::iso::iso_chunk::GeneratorRange, bool),
     /// the textures could not be read: said once
@@ -3415,6 +3417,9 @@ impl LiveSky {
             ));
             if let Some(l) = gfx.light.as_mut() {
                 (l.power.generators, l.power.exterior_generators) = self.generators;
+                if !self.snow_on_ground {
+                    l.snow = Default::default();
+                }
             }
             // the ported light replaces the global colour proxy below
             if gfx.lit {
@@ -3812,6 +3817,7 @@ impl App {
         // IsoWorld.isHydroPowerOn: decided once, when the world loads
         let weather_limits;
         let generators;
+        let snow_on_ground;
         let power_grid = {
             let mut sb = zomboid_engine::zombie::sandbox_options::SandboxOptions::new();
             if let Some(bytes) = self
@@ -3832,6 +3838,12 @@ impl App {
                         false
                     ))
                 ),
+            );
+            snow_on_ground = !matches!(
+                sb.get("EnableSnowOnGround"),
+                Some(zomboid_engine::zombie::sandbox_options::Value::Boolean(
+                    false
+                ))
             );
             weather_limits = (
                 sb.get_int("MaxFogIntensity").unwrap_or(1),
@@ -3871,6 +3883,7 @@ impl App {
             lightning: Default::default(),
             lightning_serial: 0,
             weather_limits,
+            snow_on_ground,
             generators,
             weather_failed: false,
             root: self.root.clone(),
@@ -6067,6 +6080,9 @@ impl ApplicationHandler for App {
                         }
                         l.sky
                             .light(&mut l.gfx, &mut self.cam, self.world.clock.as_ref());
+                        if let (Some(st), Some(light)) = (&mut self.scene.state, l.gfx.light) {
+                            st.snow = light.snow;
+                        }
                         if let Some(hud) = &mut l.live_hud {
                             if let Some(p) = self.real_player.as_ref() {
                                 hud.poll_player_audio(p);

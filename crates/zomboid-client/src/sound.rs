@@ -320,8 +320,8 @@ pub struct FootstepParams {
 
 impl FootstepParams {
     /// ParameterFootstepMaterial / 2 of the player on square (x, y, z) of the scene, single player (one listener,
-    /// the player alone in IsoPlayer.players). PLACEHOLDER: no snow (gridSquareIsSnow false) and no puddles (0): the
-    /// client does not compute the snow grid or IsoPuddlesCompute yet.
+    /// the player alone in IsoPlayer.players). PLACEHOLDER: no puddles (0): the client does not compute
+    /// IsoPuddlesCompute yet.
     pub fn at(
         scene: &zomboid_scene::scene::Scene,
         x: i32,
@@ -349,7 +349,7 @@ impl FootstepParams {
             &me,
             player_z,
             sq,
-            false,
+            st.grid_square_is_snow((x, y, z)),
             &st.world.sprites,
             &st.world.alias,
         );

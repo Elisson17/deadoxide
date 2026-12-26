@@ -302,7 +302,7 @@ fn source_batches(
             uv: quad.uv,
             layer: 0.,
             square: [x as f32, y as f32, z as f32],
-            mode: 1 | 8 | 64 | GROUND,
+            mode: 1 | 8 | 64 | GROUND | if quad.diamond { 512 } else { 0 },
         };
         let mut tile = FboTile::new(tile, quad.alpha, ParentDepth::default(), 0.);
         tile.col = quad.col;
