@@ -232,6 +232,10 @@ pub struct WorldLoad {
     pub map_meta: Option<MapMeta>,
     /// The save's `map_meta.bin` could not be read: GameWindow.save then leaves the file as it is.
     pub map_meta_unread: bool,
+    /// The scene's rooms and buildings the last hot save loaded into `meta_grid` (None: none since a whole save)
+    pub hot_rooms: Option<std::rc::Rc<Vec<u8>>>,
+    /// The files of this save are written by `chunk_save_worker`
+    pub hot_saving: bool,
     /// What `IsoMetaGrid.load("map_zone.bin", loadZone)` read (None: no file)
     pub map_zone: Option<MapZone>,
     /// What `IsoMetaGrid.load("map_animals.bin", loadAnimalZones)` read (None: no file)
@@ -332,6 +336,8 @@ impl Default for WorldLoad {
             systems: Default::default(),
             map_meta: None,
             map_meta_unread: false,
+            hot_rooms: None,
+            hot_saving: false,
             map_zone: None,
             map_animals: None,
             player: None,

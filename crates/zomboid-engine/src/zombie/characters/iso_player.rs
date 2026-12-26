@@ -621,6 +621,7 @@ pub mod player_db {
 
     /// zombie.savefile.PlayerDB.SQLPlayerStore.update: replace a local player's saved row and commit it.
     pub fn update_local_player(db: &Path, row: &PlayerData) -> Result<(), String> {
+        crate::zombie::iso::chunk_save_worker::finish();
         let mut conn = rusqlite::Connection::open(db).map_err(|e| e.to_string())?;
         let tx = conn.transaction().map_err(|e| e.to_string())?;
         let count = tx
@@ -647,6 +648,7 @@ pub mod player_db {
     }
 
     fn open_read_only(db: &Path) -> Result<rusqlite::Connection, String> {
+        crate::zombie::iso::chunk_save_worker::finish();
         rusqlite::Connection::open_with_flags(
             db,
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,

@@ -37,6 +37,7 @@ mod zombie_outfit_visual;
 use character_renderer::{CharacterRenderer, CharacterView};
 use desktop_player::DesktopPlayer;
 use zomboid_engine::zombie::characters::player_window::WindowMutation;
+use zomboid_engine::zombie::iso::chunk_save_worker;
 use zomboid_engine::zombie::iso::lighting_jni::VehicleFacts;
 use zomboid_engine::zombie::iso::lighting_lights::{player_torches, MovingLights};
 use zomboid_engine::zombie::iso::player_camera::{CameraVehicle, Pan};
@@ -357,8 +358,9 @@ thread_local! {
     pub(crate) static PLAYER_NOT_SAVED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The next `exiting` is a save of the game that goes on
     pub(crate) static SAVE_IN_GAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// Chunks were hot saved and the player after them: the session's files are due (`MenuSession::hot_save`)
-    pub(crate) static HOT_SAVED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Chunks were hot saved and the player after them: the session's files are due (`MenuSession::hot_save`), with these
+    /// rooms and buildings of the scene
+    pub(crate) static HOT_SAVED: std::cell::Cell<Option<Vec<u8>>> = const { std::cell::Cell::new(None) };
     /// Set by the menu's flow while it asks the world scene to save and leave for the main menu; the scene clears it
     /// once it has saved.
     pub(crate) static TO_MENU: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -3791,15 +3793,37 @@ impl App {
     }
 
     /// zombie.iso.ChunkSaveWorker.HotsaveAncilliarySystems, once the chunks are written: PlayerDB.savePlayers and
-    /// `map_meta.bin` here, the rest by the session (`HOT_SAVED`).
+    /// `map_meta.bin` here, the rest by the session (`HOT_SAVED`). The files are written by `chunk_save_worker`.
     fn save_after_hot_save(&mut self) {
+        if let (Some(_), Some(dir), Some(player), Some(state)) = (
+            self.session_ui.as_ref(),
+            self.save_dir.as_deref(),
+            self.real_player.as_ref(),
+            self.scene.state.as_ref(),
+        ) {
+            let world = &state.world;
+            if new_game_save::hot_save_player(
+                &self.root,
+                dir,
+                &world.scripts,
+                player,
+                self.new_game_save,
+            ) {
+                HOT_SAVED.set(Some(new_game_save::rooms_and_buildings(&world.meta_grid)));
+                return;
+            }
+        }
         if let Err(e) = self.persist_new_game() {
             log::error!("hot save: the player was not saved: {e}");
             return;
         }
         self.persist_continued_game();
-        if !PLAYER_NOT_SAVED.take() {
-            HOT_SAVED.set(true);
+        if PLAYER_NOT_SAVED.take() || self.session_ui.is_none() {
+            return;
+        }
+        if let Some(state) = &self.scene.state {
+            let rooms = new_game_save::rooms_and_buildings(&state.world.meta_grid);
+            HOT_SAVED.set(Some(rooms));
         }
     }
 
@@ -4347,7 +4371,9 @@ impl ApplicationHandler for App {
             self.update_input();
             self.update_zoom(self.last.elapsed().as_secs_f32());
         }
-        if std::mem::take(&mut self.stream_publication.hot_saved) {
+        // one still being written: this one waits, and takes the state of then
+        if self.stream_publication.hot_saved && !chunk_save_worker::busy() {
+            self.stream_publication.hot_saved = false;
             self.save_after_hot_save();
         }
         let Some(l) = &mut self.live else { return };

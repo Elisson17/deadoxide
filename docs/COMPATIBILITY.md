@@ -3622,6 +3622,14 @@ number the Task Manager shows; "private" also counts the video card's memory map
   250 ms later), a whole row of chunks fed to the light and drawn in one frame (now 12 and 32 a frame), and 250-300 ms at every hot save, which started a
   Lua machine to read `BodyLocations.lua` again (`player_db::human_body_locations`; 30 of 30 stalls fell on a hot save).
 - Hot saves are more frequent with 19x19 (30 in 4 minutes); in the port they run on the window's thread, in the original mostly on the World Streamer's.
+- Since `feat/perf2` (2026-12-26, compiled only, NOT RUN and NOT MEASURED) the window's thread only takes the state of a hot save; the files are read
+  and written by one thread in the order asked (`iso/chunk_save_worker.rs`): `players.db`, `map_meta.bin`, `map_animals.bin`, `map_t.bin`,
+  `map_symbols.bin`, `map_visited.bin`, `entity_data.bin`. A player that could not be written leaves the rest of that hot save out, as before. A new
+  hot save waits for the one being written; every other save, load or exit waits for it too (`chunk_save_worker::finish`). `map_meta.bin` is written
+  once, not twice, and the session reads only the cells that changed since the last hot save (the first one after a whole save reads all; what the
+  session's Lua wrote on a building of an unchanged cell now stays in the session's grid until that cell changes or the next whole save).
+  To run: the tests of engine and client, `newgamesave`, `saveplayer`, `mapmeta`, `visited`; a walk with the frame times; and a save, exit and
+  Continue where the player, the clock and the visited map are the ones left.
 - `ON_SCREEN_RADIUS` of the cutaway stays 5x5 chunks. The light at the edge of view depends on the window's width, in the original's
   DLL too: `lightingvis` with width 9 is identical to the DLL at that width and differs from width 19 at the squares 8040/8041,11549.
 - Checks: 47 oracle cases, `saveplayer` and `newgamesave` identical; tests of engine, content, scene and client pass but the two path-dependent goldens
