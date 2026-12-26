@@ -16,6 +16,7 @@ pub mod constructors;
 pub mod registry;
 pub mod story;
 pub mod vehicle_story;
+pub mod vehicle_story_bodies;
 pub mod zone_story;
 
 pub use constructors::construct;
