@@ -19,6 +19,8 @@ pub struct ZombieAttackContact {
     pub crawling: bool,
     pub inactive: bool,
     pub reaction: String,
+    /// FakeDeadAttackState's bite: `AddRandomDamageFromZombie(zombie, null, -1)` and nothing else
+    pub fake_dead: bool,
 }
 
 /// What the bite of an animation event needs of the world, beside the zombie and `Rand`.
@@ -119,6 +121,7 @@ impl IsoZombie {
                     crawling: self.crawling,
                     inactive: self.inactive,
                     reaction: phr,
+                    fake_dead: false,
                 });
             } else {
                 let p = &rd.world.player;
@@ -225,6 +228,7 @@ impl IsoZombie {
                     crawling: self.crawling,
                     inactive: self.inactive,
                     reaction,
+                    fake_dead: false,
                 });
             } else {
                 let bite =
@@ -261,7 +265,7 @@ impl IsoZombie {
         let (px, py, pz) = (p.x, p.y, p.z);
         let m = &self.character.moving;
         let (zx, zy, zz) = (m.x, m.y, m.z);
-        // IsoMovingObject.DistTo: the Manhattan distance. `isFakeDead()` is false.
+        // IsoMovingObject.DistTo: the Manhattan distance. (A fake dead zombie is never in this state.)
         let distance = (px - zx).abs() + (py - zy).abs();
         if distance > 1.0 && !self.crawling {
             return Ok(());
@@ -321,6 +325,38 @@ impl IsoZombie {
             }
         }
         // setAttackedBy(zombie): the stand-in's field, not read
+        let did = self.bite_player(rand, bite, rd, &reaction)?;
+        self.sp_set_bool("AttackDidDamage", did)?;
+        let combat = bite.combat.as_deref_mut().ok_or(NO_BODY)?;
+        combat.with_rand(rand, |c| -> Result<(), String> {
+            c.body.update_body()?;
+            for part in std::mem::take(&mut c.body.ch.bleed_blood) {
+                c.add_blood(bite.outfit, part, false, false, true);
+            }
+            Ok(())
+        })?;
+        if combat.is_dead() {
+            combat.body.ch.health = 0.0;
+            p.dead.set(true);
+            self.set_eat_body_target(rand, Some(EatTarget::Player), true);
+            self.sp.target = false;
+        }
+        Ok(())
+    }
+
+    /// zombie.characters.BodyDamage.BodyDamage.AddRandomDamageFromZombie(this, hitReaction, -1) of the player
+    pub(crate) fn bite_player(
+        &mut self,
+        rand: &mut RandAbstract<Random>,
+        bite: &mut Bite,
+        rd: &SpRead,
+        reaction: &str,
+    ) -> Result<bool, String> {
+        let p = &rd.world.player;
+        let (px, py, pz) = (p.x, p.y, p.z);
+        let (zx, zy) = (self.character.moving.x, self.character.moving.y);
+        let combat = bite.combat.as_deref_mut().ok_or(NO_BODY)?;
+        let side = combat.test_dot_side(px, py, zx, zy);
         let surrounding = self.surrounding_attacking(&rd.world.attackers, px, py, pz, false);
         // `ZombieLore.ZombiesCrawlersDragDown`
         let crawlers = combat
@@ -330,29 +366,16 @@ impl IsoZombie {
         let drag_down = self.surrounding_attacking(&rd.world.attackers, px, py, pz, crawlers);
         let strength = bite.strength;
         let outfit = &mut *bite.outfit;
-        let did = combat.with_rand(rand, |c| -> Result<bool, String> {
-            let did = c.add_random_damage_from_zombie(
+        combat.with_rand(rand, |c| -> Result<bool, String> {
+            c.add_random_damage_from_zombie(
                 self,
                 outfit,
                 strength,
-                &reaction,
+                reaction,
                 side,
                 surrounding,
                 drag_down,
-            )?;
-            c.body.update_body()?;
-            for part in std::mem::take(&mut c.body.ch.bleed_blood) {
-                c.add_blood(outfit, part, false, false, true);
-            }
-            Ok(did)
-        })?;
-        self.sp_set_bool("AttackDidDamage", did)?;
-        if combat.is_dead() {
-            combat.body.ch.health = 0.0;
-            p.dead.set(true);
-            self.set_eat_body_target(rand, Some(EatTarget::Player), true);
-            self.sp.target = false;
-        }
-        Ok(())
+            )
+        })
     }
 }

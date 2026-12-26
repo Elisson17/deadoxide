@@ -4,15 +4,20 @@
 //! foot, a corpse's `corpseLength`/`corpseSize` (large animals), the music.
 use std::rc::Rc;
 
+use super::geometry::polys_of;
 use super::update::{dot, length, normalized, scaled};
-use super::vehicle::VehicleObject;
+use super::vehicle::{VehicleObject, WheelInfo};
 use super::{BulletCall, Cx};
 use crate::org::joml::vector3f::Vector3f;
 use crate::zombie::characters::iso_zombie_ragdoll::RagdollContact;
 use crate::zombie::characters::iso_zombie_vehicle::VehicleHit;
 use crate::zombie::core::math::pz_math;
+use crate::zombie::core::physics::transform::Transform;
 use crate::zombie::iso::vector2::Vector2;
 use crate::zombie::lua::exposer::Fail;
+use crate::zombie::pathfind::collide_with_obstacles::CollidingVehicle;
+use crate::zombie::scripting::objects::vehicle_script::VehicleScript;
+use crate::zombie::vehicles::spawned_vehicle::get_world_pos;
 
 /// A zombie of the scene as the vehicles meet it.
 #[derive(Clone, Debug, PartialEq)]
@@ -51,18 +56,18 @@ pub struct Contacts {
 
 impl Contacts {
     /// zombie.vehicles.VehiclePedestrianContactTracking.isPersistentContact
-    fn is_persistent(&self, id: usize) -> bool {
+    pub fn is_persistent(&self, id: usize) -> bool {
         self.persistent.iter().any(|(k, _)| *k == id)
     }
     /// zombie.vehicles.VehiclePedestrianContactTracking.onCharacterHit
-    fn on_hit(&mut self, who: Pedestrian) {
+    pub fn on_hit(&mut self, who: Pedestrian) {
         if !self.this_frame.iter().any(|(k, _)| k.id == who.id) {
             let standing = !who.prone;
             self.this_frame.push((who, standing));
         }
     }
     /// zombie.vehicles.VehiclePedestrianContactTracking.postUpdate: gives the hits that cause damage
-    fn post_update(&mut self, seconds: f32) -> Vec<Pedestrian> {
+    pub fn post_update(&mut self, seconds: f32) -> Vec<Pedestrian> {
         self.time_now += seconds;
         let mut damaging = Vec::new();
         for (who, hurts) in &self.this_frame {
@@ -105,7 +110,170 @@ fn distance_sq_to_body([x, y]: [f32; 2], angle: f32, px: f32, py: f32) -> f32 {
     (px - near.0) * (px - near.0) + (py - near.1) * (py - near.1)
 }
 
+/// The parts of zombie.vehicles.BaseVehicle that say where it touches a character
+pub struct CarBody {
+    pub script: Rc<VehicleScript>,
+    /// getX, getY, getZ
+    pub at: [f32; 3],
+    /// jniTransform, and WorldSimulation.instance.offsetX, offsetY
+    pub transform: Transform,
+    pub offset: [f32; 2],
+    pub wheels: [WheelInfo; 4],
+    /// getCurrentAbsoluteSpeedKmHour
+    pub abs_speed_km_hour: f32,
+}
+
+impl CarBody {
+    /// The vehicle outdoors, as a character on foot meets it
+    pub fn colliding(&self) -> CollidingVehicle {
+        let p = polys_of(&self.transform, &self.script, self.offset, false, self.at[2]);
+        let [x, y, z] = self.at.map(pz_math::fastfloor);
+        CollidingVehicle {
+            chunk: (x.div_euclid(8), y.div_euclid(8)),
+            square: (x, y, z),
+            z: self.at[2],
+            poly: p.poly,
+            plus_radius: p.plus_radius,
+            shadow: p.shadow,
+        }
+    }
+
+    fn dist_to_proper(&self, at: [f32; 3]) -> f32 {
+        let (dx, dy) = (self.at[0] - at[0], self.at[1] - at[1]);
+        f64::from(dx * dx + dy * dy).sqrt() as f32
+    }
+    fn reach(&self, r: f32) -> f32 {
+        let ext = self.script.extents;
+        (ext.x / 2.0).max(ext.z / 2.0) + r + 1.0
+    }
+
+    /// zombie.vehicles.BaseVehicle.testCollisionWithCharacter of a vehicle with physics
+    pub fn test_collision_with_character(
+        &self,
+        at: [f32; 3],
+        next: [f32; 2],
+        radius: f32,
+    ) -> Option<Vector2> {
+        if self.dist_to_proper(at) > self.reach(radius) {
+            return None;
+        }
+        self.circle_against_box(next, radius)
+    }
+
+    /// The shared end of testCollisionWithObject and testCollisionWithCharacter: where a circle that touches the
+    /// vehicle's box is pushed to
+    pub fn circle_against_box(&self, at: [f32; 2], r: f32) -> Option<Vector2> {
+        let (ext, com) = (self.script.extents, self.script.center_of_mass_offset);
+        let [x, y, _] = self.at;
+        // getLocalPos
+        let to = Vector3f::new(at[0] - self.offset[0], 0.0, at[1] - self.offset[1]);
+        let c = self.transform.inverse().transform(&to);
+        let (x_min, x_max) = (com.x - ext.x / 2.0, com.x + ext.x / 2.0);
+        let (y_min, y_max) = (com.z - ext.z / 2.0, com.z + ext.z / 2.0);
+        let out = |v: Vector3f| {
+            let v = self.transform.basis.transform(&v);
+            Some(Vector2::new(v.x + x, v.z + y))
+        };
+        if c.x > x_min && c.x < x_max && c.z > y_min && c.z < y_max {
+            let (dw, de, dn, ds) = (c.x - x_min, x_max - c.x, c.z - y_min, y_max - c.z);
+            let v = if dw < de && dw < dn && dw < ds {
+                Vector3f::new(x_min - r - 0.015, 0.0, c.z)
+            } else if de < dw && de < dn && de < ds {
+                Vector3f::new(x_max + r + 0.015, 0.0, c.z)
+            } else if dn < dw && dn < de && dn < ds {
+                Vector3f::new(c.x, 0.0, y_min - r - 0.015)
+            } else if ds < dw && ds < de && ds < dn {
+                Vector3f::new(c.x, 0.0, y_max + r + 0.015)
+            } else {
+                Vector3f::new(0.0, 0.0, 0.0)
+            };
+            return out(v);
+        }
+        let near = (c.x.clamp(x_min, x_max), c.z.clamp(y_min, y_max));
+        let (dx, dy) = (c.x - near.0, c.z - near.1);
+        if dx * dx + dy * dy < r * r {
+            if dx == 0.0 && dy == 0.0 {
+                return Some(Vector2::new(-1.0, -1.0));
+            }
+            let mut v = scaled(normalized(Vector3f::new(dx, 0.0, dy)), r + 0.015);
+            v.x += near.0;
+            v.z += near.1;
+            return out(v);
+        }
+        None
+    }
+
+    /// The wheels testCollisionWithProneCharacter finds on a body that lies at `at`, and their places
+    pub fn wheels_on(&self, at: [f32; 3], angle: f32) -> Vec<(usize, Vector3f)> {
+        let mut on = Vec::new();
+        if self.dist_to_proper(at) > self.reach(0.3) || self.abs_speed_km_hour < 3.0 {
+            return on;
+        }
+        for (i, wheel) in self.script.wheels.iter().enumerate() {
+            let o = wheel.offset;
+            // shortcut: every wheel counts as shown; a wheel without a model is on the ground in the original
+            let length = self.wheels.get(i).map_or(0.0, |w| w.suspension_length);
+            let low = Vector3f::new(o.x, o.y - length, o.z);
+            if get_world_pos(&self.transform, low, self.offset).z > wheel.radius + 0.05 {
+                continue;
+            }
+            let p = get_world_pos(&self.transform, o, self.offset);
+            if distance_sq_to_body([at[0], at[1]], angle, p.x, p.y) > wheel.radius * wheel.radius {
+                continue;
+            }
+            on.push((i, p));
+        }
+        on
+    }
+}
+
+/// zombie.vehicles.BaseVehicle.hitCharacter: what `chr.onHitByVehicle` gets from a vehicle at `from` with this linear
+/// velocity; `at` is where it touches the character that stands at `chr`. `physics.clientForce` is 0 without a server.
+pub fn hit_of(
+    from: [f32; 3],
+    mut velocity: Vector3f,
+    chr: [f32; 3],
+    at: Vector2,
+    first_impact: bool,
+    driver: bool,
+) -> VehicleHit {
+    let mut hit = VehicleHit {
+        speed: None,
+        dir: Vector2::default(),
+        at,
+        first_impact,
+        driver,
+    };
+    if (chr[0] - from[0]).abs() < 0.01 || (chr[1] - from[1]).abs() < 0.01 {
+        return hit;
+    }
+    // getImpactVelocity
+    velocity.y = 0.0;
+    let speed = length(velocity).min(15.0);
+    if speed < 0.05 {
+        return hit;
+    }
+    let away = normalized(Vector3f::new(from[0] - chr[0], 0.0, from[1] - chr[1]));
+    let away = scaled(normalized(away), 3.0 * speed / 15.0);
+    hit.speed = Some(speed);
+    hit.dir = Vector2::new(-away.x, -away.z);
+    hit
+}
+
 impl VehicleObject {
+    /// The vehicle's body; None without a script
+    pub(super) fn body(&self, cx: &Cx) -> Option<CarBody> {
+        let (x, y, z) = self.xyz();
+        Some(CarBody {
+            script: self.script()?,
+            at: [x, y, z],
+            transform: self.jni_transform.get(),
+            offset: cx.world().offset.get(),
+            wheels: self.wheel_info.get(),
+            abs_speed_km_hour: self.get_current_absolute_speed_km_hour(),
+        })
+    }
+
     /// zombie.vehicles.BaseVehicle.shouldCollideWithCharacters
     pub(super) fn should_collide_with_characters(&self) -> bool {
         let by = self.towed_by.borrow().upgrade();
@@ -136,18 +304,6 @@ impl VehicleObject {
         on(at[0], x) && on(at[1], y) && pz_math::fastfloor(at[2]) == pz_math::fastfloor(z)
     }
 
-    fn dist_to_proper(&self, at: [f32; 3]) -> f32 {
-        let (x, y, _) = self.xyz();
-        let (dx, dy) = (x - at[0], y - at[1]);
-        f64::from(dx * dx + dy * dy).sqrt() as f32
-    }
-    fn reach(&self, r: f32) -> f32 {
-        let half = |s: &crate::zombie::scripting::objects::vehicle_script::VehicleScript| {
-            (s.extents.x / 2.0).max(s.extents.z / 2.0)
-        };
-        self.script().map_or(0.0, |s| half(&s)) + r + 1.0
-    }
-
     /// zombie.vehicles.BaseVehicle.testCollisionWithCharacter
     fn test_collision_with_character(
         &self,
@@ -155,10 +311,11 @@ impl VehicleObject {
         chr: &Pedestrian,
         radius: f32,
     ) -> Option<Vector2> {
-        if !self.physics.get() || self.dist_to_proper(chr.at) > self.reach(radius) {
+        if !self.physics.get() {
             return None;
         }
-        self.circle_against_box(cx, chr.next, radius)
+        self.body(cx)?
+            .test_collision_with_character(chr.at, chr.next, radius)
     }
 
     /// zombie.vehicles.BaseVehicle.testCollisionWithProneCharacter: how many wheels are on the body, and the place of
@@ -171,27 +328,12 @@ impl VehicleObject {
         do_sound: bool,
     ) -> (i32, Vector2) {
         let mut hit = (0, Vector2::default());
-        let Some(script) = self.script().filter(|_| self.physics.get()) else {
+        let Some(body) = self.body(cx).filter(|_| self.physics.get()) else {
             return hit;
         };
-        let speed = self.get_current_absolute_speed_km_hour();
-        if self.dist_to_proper(at) > self.reach(0.3) || speed < 3.0 {
-            return hit;
-        }
-        let infos = self.wheel_info.get();
+        let speed = body.abs_speed_km_hour;
         let (x, y, _) = self.xyz();
-        for (i, wheel) in script.wheels.iter().enumerate() {
-            let o = wheel.offset;
-            // shortcut: every wheel counts as shown; a wheel without a model is on the ground in the original
-            let length = infos.get(i).map_or(0.0, |w| w.suspension_length);
-            let low = self.get_world_pos(cx, Vector3f::new(o.x, o.y - length, o.z));
-            if low.z > wheel.radius + 0.05 {
-                continue;
-            }
-            let p = self.get_world_pos(cx, o);
-            if distance_sq_to_body([at[0], at[1]], angle, p.x, p.y) > wheel.radius * wheel.radius {
-                continue;
-            }
+        for (i, p) in body.wheels_on(at, angle) {
             if do_sound && speed > 10.0 {
                 self.play_sound_run_over(cx, i, at);
             }
@@ -284,30 +426,14 @@ impl VehicleObject {
 
     /// zombie.vehicles.BaseVehicle.hitCharacter up to `chr.onHitByVehicle`. `physics.clientForce` is 0 without a server.
     fn hit_character(&self, cx: &Cx, p: &Pedestrian, at: Vector2) -> VehicleHit {
-        let mut hit = VehicleHit {
-            speed: None,
-            dir: Vector2::default(),
-            at,
-            first_impact: true,
-            driver: self.get_driver().is_some(),
-        };
-        let (x, y, _) = self.xyz();
-        if (p.at[0] - x).abs() < 0.01 || (p.at[1] - y).abs() < 0.01 {
-            return hit;
-        }
-        // getImpactVelocity
-        let mut v = self.jni_linear_velocity.get();
-        v.y = 0.0;
-        let speed = length(v).min(15.0);
-        if speed < 0.05 {
+        let first = !self.contacts.borrow().is_persistent(p.id);
+        let driver = self.get_driver().is_some();
+        let (x, y, z) = self.xyz();
+        let hit = hit_of([x, y, z], self.jni_linear_velocity.get(), p.at, at, first, driver);
+        if hit.speed.is_none() {
             return hit;
         }
         self.apply_impulse_from_hit_pedestrian(p);
-        let away = normalized(Vector3f::new(x - p.at[0], 0.0, y - p.at[1]));
-        let away = scaled(normalized(away), 3.0 * speed / 15.0);
-        hit.speed = Some(speed);
-        hit.dir = Vector2::new(-away.x, -away.z);
-        hit.first_impact = !self.contacts.borrow().is_persistent(p.id);
         if !p.prone && hit.first_impact {
             self.play_sound_hit_character(cx, p.id, p.at);
         }

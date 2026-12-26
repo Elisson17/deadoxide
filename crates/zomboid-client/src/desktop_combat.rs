@@ -124,6 +124,8 @@ pub(super) struct DesktopCombat {
     pub(super) actors: Vec<Option<IsoZombie>>,
     pub(super) live: bool,
     pub(super) suspended: std::collections::HashSet<usize>,
+    /// `isCriticalHit()` of the player: the last hit
+    critical_hit: bool,
     pub(super) hours_survived: f64,
     pub(super) climate: Option<zomboid_engine::zombie::iso::weather::climate_live::LiveClimate>,
     /// `IsoWorld.isHydroPowerOn()` of the loaded world
@@ -233,7 +235,7 @@ impl DesktopPlayer {
                                 a.sp.shootable && !a.sp.population_virtualization_pending
                             }) && !self.combat.suspended.contains(&id)),
                     dead: z.combat_dead,
-                    fake_dead: false,
+                    fake_dead: actor.is_some_and(|a| a.sp.landing.fake_dead),
                     grapple_only: false,
                     lunging_at_owner: actor.is_some_and(|a| {
                         a.sp.target && a.current_state == Some(ZombieState::Lunge)
@@ -632,6 +634,8 @@ impl DesktopPlayer {
 
     /// The zombies as the vehicles meet them.
     pub(crate) fn pedestrians(&self) -> Vec<Pedestrian> {
+        let world = self.combat.world.as_ref();
+        let world = world.and_then(|w| Some((w, w.sp.as_ref()?)));
         self.live_zombie_actors()
             .filter(|(_, a)| !a.sp.died_body && a.sp.current.is_some())
             .map(|(id, a)| {
@@ -639,7 +643,7 @@ impl DesktopPlayer {
                 Pedestrian {
                     id,
                     at: [m.x, m.y, m.z],
-                    next: [a.sp.next_x, a.sp.next_y],
+                    next: world.map_or([m.x, m.y], |(w, sp)| a.next_after_step(w, &sp.player, 1.0)),
                     angle: a.anim_angle_radians(),
                     prone: a.is_prone(),
                     alive: !a.is_dead(),
@@ -665,6 +669,20 @@ impl DesktopPlayer {
             return;
         }
         self.sync_combat_world(scene, false);
+        let at = {
+            let m = &self.controller.player.base.moving;
+            (m.x.floor() as i32, m.y.floor() as i32, m.z.floor() as i32)
+        };
+        let hits = blasts
+            .iter()
+            .filter(|b| b.at == at && matches!(b.kind, BlastKind::Hit { .. }))
+            .count();
+        if self.vehicle.is_none() {
+            for _ in 0..hits {
+                self.controller
+                    .request_blast_reaction(self.combat.critical_hit);
+            }
+        }
         let (Some(st), Some(world)) = (scene.state.as_ref(), self.combat.world.as_mut()) else {
             return;
         };
@@ -898,7 +916,7 @@ impl DesktopPlayer {
             .ok_or("missing native combat world")?;
         let moving = record.path_target_x != i32::MIN;
         let mut sit = None;
-        if !moving && record.state & 2 == 0 && world.rand.next(3) == 0 {
+        if !moving && record.state & (2 | 8) == 0 && world.rand.next(3) == 0 {
             // Java scans this exact 6x6 range, in x-major order, before
             // createRealZombieAlways, requiring an outdoor, unoccupied wall.
             'candidate: for dx in -3..3 {
@@ -973,7 +991,12 @@ impl DesktopPlayer {
         } else {
             actor.place(record.x, record.y, z as f32);
         }
-        if record.state & 2 != 0 {
+        if !moving && record.state & 8 != 0 {
+            // ZombiePopulationManager.addZombieStanding
+            actor.character.health = 0.5 + world.rand.next_float(0.0, 0.3);
+            let sp = world.sp.as_ref().ok_or("missing population world")?;
+            actor.set_fake_dead(&mut world.rand, &SpRead::new(st, sp), true);
+        } else if record.state & 2 != 0 {
             actor.crawling = true;
             actor.sp.can_walk = record.state & 4 != 0;
             actor.on_floor = true;
@@ -1027,6 +1050,7 @@ impl DesktopPlayer {
         let state = 1
             | if actor.crawling { 2 } else { 0 }
             | if actor.sp.can_walk { 4 } else { 0 }
+            | if actor.sp.landing.fake_dead { 8 } else { 0 }
             | if actor.can_crawl_under_vehicle { 16 } else { 0 };
         let (path_target_x, path_target_y) = if m.z.floor() == 0.0
             && matches!(
@@ -1539,7 +1563,8 @@ impl DesktopPlayer {
                 },
             ),
         };
-        if !zombie_attack::attack_contact_admitted(&mut self.rng, facts) {
+        // FakeDeadAttackState.animEvent has only its cone and the damage
+        if !c.fake_dead && !zombie_attack::attack_contact_admitted(&mut self.rng, facts) {
             return Ok(());
         }
         let reaction = match (c.reaction.as_str(), side) {
@@ -1591,7 +1616,9 @@ impl DesktopPlayer {
             ..Default::default()
         };
         // The target's actual graph is admitted before mutating the body.
-        self.controller.request_hit_reaction(id, reaction, behind)?;
+        if !c.fake_dead {
+            self.controller.request_hit_reaction(id, reaction, behind)?;
+        }
         let wound = self.wound_facts(time);
         let p = &mut self.controller.player;
         let out = p
@@ -1602,7 +1629,8 @@ impl DesktopPlayer {
                 .tick_live_wounds(&mut p.stats, &p.moodles, &mut self.rng, wound)?;
         p.effects.reduce_infection_power = updated.reduce_infection_power;
         p.effects.pain_effect = updated.pain_effect;
-        if let Some(actor) = self.combat.actors.get_mut(id).and_then(Option::as_mut) {
+        let actor = self.combat.actors.get_mut(id).and_then(Option::as_mut);
+        if let Some(actor) = actor.filter(|_| !c.fake_dead) {
             actor.sp.attack_did_damage = out.attack_did_damage;
             actor.sp.hit_dir = zomboid_engine::zombie::iso::vector2::Vector2::new(
                 c.position[0] - pos.x,
@@ -1618,7 +1646,7 @@ impl DesktopPlayer {
             p.body_damage.overall_body_health
         );
         // AttackState.triggerPlayerReaction: a bite wakes who sleeps (forceAwake)
-        if p.asleep && !updated.dead {
+        if p.asleep && !updated.dead && !c.fake_dead {
             p.sleep.force_wake_up = true;
         }
         if updated.dead {
@@ -1647,6 +1675,7 @@ impl DesktopPlayer {
             return Ok(0.0);
         }
         self.init_combat_world(scene)?;
+        self.combat.critical_hit = critical;
         self.sync_combat_world(scene, critical);
         let st = scene.state.as_ref().ok_or("no native combat scene")?;
         let bare = st
@@ -1767,6 +1796,7 @@ impl DesktopPlayer {
             self.melee_hit_sound(scene, Some(item), floor_bone.is_some());
         }
         self.init_combat_world(scene)?;
+        self.combat.critical_hit = contact.critical;
         self.sync_combat_world(scene, contact.critical);
         let st = scene.state.as_ref().ok_or("no native combat scene")?;
         let severity = self
@@ -2001,12 +2031,13 @@ impl DesktopPlayer {
         scene: &Scene,
         zombies: &mut [Zombie],
         id: usize,
-        part: u8,
+        aimed: u8,
         shot: zomboid_engine::zombie::characters::player_firearm_hit::PistolShot,
         script: &zomboid_engine::zombie::scripting::item::Item,
         aiming_delay: f32,
     ) -> Result<bool, String> {
         use zomboid_engine::zombie::{
+            characters::iso_zombie_shot::Shot,
             characters::player_firearm_hit::{self as firearm_hit, ShotFacts},
             iso::weather::climate_manager::FLOAT_WIND_INTENSITY,
             scripting::item::Value as ItemValue,
@@ -2112,7 +2143,30 @@ impl DesktopPlayer {
             return Ok(false);
         }
         let rolled = self.rng.next_float(shot.min_damage, shot.max_damage);
-        let critical = self.rng.next(100) < chance.critical;
+        let weapon = HitWeapon::from_live_pistol(script)?;
+        let f = p.base.forward_direction;
+        self.sync_combat_world(scene, false);
+        let (part, critical) = {
+            let world = self
+                .combat
+                .world
+                .as_mut()
+                .ok_or("missing firearm combat world")?;
+            let actor = self.combat.actors[id]
+                .as_mut()
+                .ok_or("missing firearm target")?;
+            let shot = Shot {
+                part: aimed,
+                critical_chance: chance.critical,
+                forward: (f.x, f.y),
+            };
+            actor.shot_location(world, st, &weapon, shot)?
+        };
+        let actor = self.combat.actors[id]
+            .as_ref()
+            .ok_or("missing firearm target")?;
+        let p = &self.controller.player;
+        let sandbox = self.assets.inventory_sandbox();
         let defense = Self::native_target_defense(
             actor,
             &st.world.scripts,
@@ -2121,10 +2175,8 @@ impl DesktopPlayer {
             true,
         )?;
         let split = firearm_hit::location_damage(part, rolled, defense)?;
-        let weapon = HitWeapon::from_live_pistol(script)?;
-        let f = p.base.forward_direction;
         let modifiers = HitModifiers {
-            ranged_part: Some(part),
+            ranged_part: Some(aimed),
             ranged_critical_chance: chance.critical,
             ignore_damage: !hit,
             wielder: HitWielder {
@@ -2139,6 +2191,7 @@ impl DesktopPlayer {
             },
             ..Default::default()
         };
+        self.combat.critical_hit = critical;
         self.sync_combat_world(scene, critical);
         let world = self
             .combat
@@ -2774,6 +2827,7 @@ impl DesktopPlayer {
         let mut could_seen = false;
         let mut contacts = Vec::new();
         let mut defenses = Vec::new();
+        let mut frights = 0;
         let mut lunges = Vec::new();
         self.combat.sim_profile.combat_setup_ms =
             elapsed(setup_start) - self.combat.sim_profile.path_service_ms;
@@ -2999,6 +3053,7 @@ impl DesktopPlayer {
                 }
                 let marker_start = timer();
                 crate::desktop_zombies::sync_live_marker(actor, marker);
+                frights += u32::from(std::mem::take(&mut actor.sp.landing.scared_player));
                 if actor.sp.population_virtualization_pending {
                     marker.native_pushable = false;
                     continue;
@@ -3072,6 +3127,9 @@ impl DesktopPlayer {
                                 | ZombieState::VehicleCollision
                                 | ZombieState::VehicleCollisionMinorStagger
                                 | ZombieState::VehicleCollisionOnGround
+                                | ZombieState::Falling
+                                | ZombieState::FakeDead
+                                | ZombieState::FakeDeadAttack
                         )
                     )
             };
@@ -3088,6 +3146,14 @@ impl DesktopPlayer {
         let contacts_start = timer();
         for (id, c) in lunges {
             self.receive_window_lunge(id, &c)?;
+        }
+        // FakeDeadAttackState.enter
+        let p = &mut self.controller.player;
+        if !p.has_trait("Desensitized") {
+            for _ in 0..frights {
+                let fright = p.body_damage.panic_increase_value * 3.0;
+                p.stats.add(CharacterStat::Panic, fright);
+            }
         }
         for (defense, events) in [(true, defenses), (false, contacts)] {
             for (id, c) in events {

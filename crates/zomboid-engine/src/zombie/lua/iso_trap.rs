@@ -516,7 +516,7 @@ fn circle_explosion(
 pub(super) fn with_player_on(
     s: &Js,
     at: At,
-    f: impl FnOnce(&IsoPlayerObject) -> Result<(), Fail>,
+    f: impl FnOnce(&Rc<IsoPlayerObject>) -> Result<(), Fail>,
 ) -> Result<(), Fail> {
     let player = s.state.iso_players.borrow().first().cloned().flatten();
     let Some(Object::Userdata(u)) = player else {
@@ -525,13 +525,14 @@ pub(super) fn with_player_on(
     let p = u
         .as_any()
         .downcast_ref::<IsoPlayerObject>()
+        .and_then(|p| p.inventory.owner.upgrade())
         .ok_or_else(npe)?;
     let on = {
         let m = &p.player.borrow().character.moving;
         (fastfloor(m.x), fastfloor(m.y), fastfloor(m.z)) == at
     };
     if on {
-        return f(p);
+        return f(&p);
     }
     Ok(())
 }

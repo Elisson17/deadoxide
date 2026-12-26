@@ -680,7 +680,7 @@ impl IsoZombie {
         self.do_stairs(world, rd);
         self.handle_sloped_surface(rd);
         self.sp.current = self.find_current_grid_square(rd);
-        if !self.is_ragdoll() {
+        if self.should_snap_z_to_current_square(rd) {
             self.snap_z_to_current_square(rd);
         }
         // setMovingSquare(current): the moving-object lists matter to `separate`, not ported
@@ -689,7 +689,7 @@ impl IsoZombie {
             if let Some(c) = self.sp.current {
                 self.set_x(c.0 as f32 + 0.5);
                 self.set_y(c.1 as f32 + 0.5);
-                if !self.is_ragdoll() {
+                if self.should_snap_z_to_current_square(rd) {
                     self.snap_z_to_current_square(rd);
                 }
             }
@@ -784,6 +784,7 @@ impl IsoZombie {
                 Some(ZombieState::FallDown)
                     | Some(ZombieState::OnGround)
                     | Some(ZombieState::GetUp)
+                    | Some(ZombieState::FakeDead)
             )
             || (self.speed_type != 1
                 && matches!(
@@ -972,16 +973,27 @@ impl IsoZombie {
     /// IsoZombie.moveUnmodded(dirX, dirY): a sprinter in a lunging, attacking or staggering state moves no further than
     /// to its target (`dist` less both widths plus 0.1), then `IsoMovingObject.moveUnmodded` adds the move to the next
     /// position.
-    pub(crate) fn move_unmodded(&mut self, mut dir_x: f32, mut dir_y: f32, rd: &SpRead) {
+    pub(crate) fn move_unmodded(&mut self, dir_x: f32, dir_y: f32, rd: &SpRead) {
+        let (dir_x, dir_y) = self.unmodded_step(dir_x, dir_y, &rd.world.player);
+        self.sp.next_x += dir_x;
+        self.sp.next_y += dir_y;
+    }
+
+    fn unmodded_step(
+        &self,
+        mut dir_x: f32,
+        mut dir_y: f32,
+        player: &super::iso_zombie_sp::PlayerStandIn,
+    ) -> (f32, f32) {
         let lunging_or_attacking = matches!(
             self.current_state,
             Some(ZombieState::Lunge) | Some(ZombieState::Attack) | Some(ZombieState::StaggerBack)
         );
         if self.speed_type == 1 && lunging_or_attacking && self.sp.target {
-            let dx = rd.world.player.x - self.character.moving.x;
-            let dy = rd.world.player.y - self.character.moving.y;
+            let dx = player.x - self.character.moving.x;
+            let dy = player.y - self.character.moving.y;
             let mut dist = f64::from(dx * dx + dy * dy).sqrt() as f32;
-            dist -= self.character.moving.width + rd.world.player.width - 0.1f32;
+            dist -= self.character.moving.width + player.width - 0.1f32;
             dist = pz_math::max(0.0, dist);
             let dir_length = f64::from(dir_x * dir_x + dir_y * dir_y).sqrt() as f32;
             if dir_length > dist {
@@ -989,8 +1001,33 @@ impl IsoZombie {
                 dir_y = dir_y * dist / dir_length;
             }
         }
-        self.sp.next_x += dir_x;
-        self.sp.next_y += dir_y;
+        (dir_x, dir_y)
+    }
+
+    /// getNextX, getNextY after the doDeferredMovement its next update starts with: where a vehicle finds it
+    /// (`max_alpha`: of `preupdate_with_alpha`).
+    pub fn next_after_step(
+        &self,
+        world: &super::iso_zombie::ZombieWorld,
+        player: &super::iso_zombie_sp::PlayerStandIn,
+        max_alpha: f32,
+    ) -> [f32; 2] {
+        // that update asks the frame delay again
+        let updating = self.anim.as_ref().is_some_and(|a| {
+            max_alpha >= 0.03
+                || a.animation_invisible_frame_delay.clone().update(
+                    world.time_delta(),
+                    world.multiplier,
+                    1.0,
+                )
+        });
+        let (x, y) = match self.sp.anim_player.as_ref().filter(|_| updating) {
+            Some(p) => self.deferred_step(p.deferred_movement, player),
+            None => (0.0, 0.0),
+        };
+        // preupdate puts the next position back on the position
+        let m = &self.character.moving;
+        [m.x + x, m.y + y]
     }
 
     /// IsoGameCharacter.doDeferredMovement for the single-player zombie on an animation frame: the movement the animation
@@ -1006,28 +1043,41 @@ impl IsoZombie {
         let Some(player) = self.sp.anim_player.as_mut() else {
             return;
         };
-        let mut d = player.get_deferred_movement(true);
-        // IsoGameCharacter.doDeferredMovement: attached path2 is moved by
-        // PathFindBehavior2.update using the very same deferred magnitude.
+        let d = player.get_deferred_movement(true);
+        let (x, y) = self.deferred_step(d, &rd.world.player);
+        self.sp.next_x += x;
+        self.sp.next_y += y;
+        if self.path.live_enabled
+            && self.path.live_path_attached
+            && self.current_state == Some(ZombieState::WalkToward)
+        {
+            self.path.live_path_attached = false;
+        }
+    }
+
+    /// The move of doDeferredMovement
+    fn deferred_step(
+        &self,
+        mut d: Vector2,
+        player: &super::iso_zombie_sp::PlayerStandIn,
+    ) -> (f32, f32) {
+        // attached path2 is moved by PathFindBehavior2.update using the very same deferred magnitude
         if self.path.live_enabled && self.path.live_path_attached {
-            if self.current_state == Some(ZombieState::WalkToward) {
-                self.path.live_path_attached = false;
-            }
-            return;
+            return (0.0, 0.0);
         }
         // `getPath2() != null` never holds headless (no path is found); not climbing
         if self.current_state == Some(ZombieState::WalkToward) {
-            let mut target_vec = Vector2::new(
+            let target_vec = Vector2::new(
                 self.path.target_x - self.character.moving.x,
                 self.path.target_y - self.character.moving.y,
             );
             if target_vec.get_length_squared() < d.get_length_squared() {
                 d.set_length(target_vec.get_length());
             }
-            let _ = &mut target_vec;
         }
-        if self.sp.deferred_movement_enabled {
-            self.move_unmodded(d.x, d.y, rd);
+        if !self.sp.deferred_movement_enabled {
+            return (0.0, 0.0);
         }
+        self.unmodded_step(d.x, d.y, player)
     }
 }

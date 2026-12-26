@@ -387,8 +387,11 @@ impl IsoZombie {
     }
 
     /// zombie.ai.states.ZombieRagdollOnGroundState.enter
-    pub(crate) fn ragdoll_on_ground_enter(&mut self, world: &mut ZombieWorld) {
-        if !self.is_dead() && !self.sp.become_crawler {
+    pub(crate) fn ragdoll_on_ground_enter(&mut self, world: &mut ZombieWorld, rd: &SpRead) {
+        if !self.is_dead()
+            && !self.is_fake_dead(world.lore.disable_fake_dead, rd)
+            && !self.sp.become_crawler
+        {
             start_reanimate_timer(self, &mut world.rand);
             self.sp.notes.state = crate::zombie::audio::zombie_sounds::ZombieState::Idle;
         }
@@ -400,7 +403,10 @@ impl IsoZombie {
         world: &mut ZombieWorld,
         rd: &SpRead,
     ) -> Result<(), String> {
-        if !self.is_dead() && !self.sp.become_crawler {
+        if !self.is_dead()
+            && !self.is_fake_dead(world.lore.disable_fake_dead, rd)
+            && !self.sp.become_crawler
+        {
             self.sp.reanimate_timer -= world.thirty_fps_multiplier();
             if self.sp.reanimate_timer <= 2.0 && self.is_being_stepped_on(rd)? {
                 start_reanimate_timer(self, &mut world.rand);

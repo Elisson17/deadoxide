@@ -75,6 +75,23 @@ impl IsoZombie {
         self.sp.hit_reaction = "Floor".into();
     }
 
+    /// zombie.characters.IsoGameCharacter.determineHitDirEnum
+    fn determine_hit_dir_enum(&self, hit_dir: Vector2) -> &'static str {
+        let look = self.look_vector();
+        let mut dir = hit_dir;
+        dir.normalize();
+        let dot = dir.x * look.x + dir.y * look.y;
+        if dot < -0.5 {
+            "FRONT"
+        } else if dot > 0.5 {
+            "BEHIND"
+        } else if dir.x * look.y - dir.y * look.x > 0.0 {
+            "RIGHT"
+        } else {
+            "LEFT"
+        }
+    }
+
     /// zombie.characters.IsoZombie.isGettingUp
     pub fn is_getting_up(&self) -> bool {
         self.current_state == Some(ZombieState::GetUp)
@@ -114,6 +131,11 @@ impl IsoZombie {
         speed: f32,
         hit: &VehicleHit,
     ) -> Result<(), String> {
+        if (self.is_prone() || self.is_getting_up())
+            && self.is_fake_dead(world.lore.disable_fake_dead, rd)
+        {
+            self.set_fake_dead(&mut world.rand, rd, false);
+        }
         // IsoZombie.onHitByVehicleDriver
         if hit.driver {
             self.sp.target = true;
@@ -128,11 +150,12 @@ impl IsoZombie {
         }
         let f = self.character.forward_direction;
         self.sp.hit_dir = hit.dir;
+        self.sp.hit_dir_enum = self.determine_hit_dir_enum(hit.dir);
         self.sp.hit_from_behind = is_impact_from_behind((f.x, f.y), hit.dir);
         self.sp.hit_force = speed * 0.15;
         self.sp.vehicle_collision = true;
-        self.on_hit_by_vehicle_apply_damage(world, rd, speed, hit.first_impact)?;
-        if !self.is_prone() && !self.is_getting_up() && !self.is_ragdoll_simulation_active(rd) {
+        self.on_hit_by_vehicle_apply_damage(world, rd, speed, hit)?;
+        if !self.is_prone() && !self.is_getting_up() {
             self.post_hit_by_vehicle_update_stance(world, speed);
         } else {
             self.sp.hit_reaction = "Floor".into();
@@ -146,7 +169,7 @@ impl IsoZombie {
         world: &mut ZombieWorld,
         rd: &SpRead,
         speed: f32,
-        first_impact: bool,
+        hit: &VehicleHit,
     ) -> Result<(), String> {
         if self.is_dead() {
             return Ok(());
@@ -157,9 +180,9 @@ impl IsoZombie {
         } else {
             damage_from_impact(speed)
         };
-        let damage = if crushed && !first_impact {
+        let damage = if crushed && !hit.first_impact {
             from_impact * 0.2 * world.multiplier
-        } else if first_impact {
+        } else if hit.first_impact {
             from_impact
         } else {
             0.0
@@ -176,6 +199,8 @@ impl IsoZombie {
             self.character.health = 0.0;
         }
         if self.is_dead() {
+            // `attackedBy != null`: onHitByVehicleDriver has set the driver
+            self.sp.counted_kill = hit.driver;
             self.kill(world, rd, None)?;
         }
         Ok(())

@@ -4,6 +4,7 @@ use super::DesktopPlayer;
 use std::{cell::RefCell, collections::HashMap};
 use zomboid_engine::zombie::{
     characters::{
+        iso_zombie_shot::BODYPART_COUNT,
         player_ballistics::{BallisticRay, BallisticsGeometry, BodyPart},
         player_controller::{
             FirearmActionContact, FirearmActionContactKind, FirearmActionKind,
@@ -13,6 +14,7 @@ use zomboid_engine::zombie::{
         player_firearm::{self, JamContext},
         player_firearm_hit::{DetachableFirearmFamily, PistolShot},
     },
+    combat::{RangeTargetComparator, TargetCandidate},
     core::physics::{
         ballistics::{BallisticsController, BallisticsTarget, TargetPose},
         ragdoll_builder::skeleton_bones,
@@ -36,6 +38,8 @@ pub(super) enum ReloadIntent {
     InsertLoadedMagazine,
     Rack,
 }
+/// Whom a shot meets, the part of the body under the reticle and where the bullet ends
+type RayTarget = (usize, Option<BodyPart>, [f32; 3]);
 /// IsoGameCharacter.getBallisticsController of the player, getBallisticsTarget of the zombies
 struct Library {
     controller: BallisticsController,
@@ -64,6 +68,55 @@ fn script_int(script: &Item, key: &str) -> i32 {
     match script.get(key) {
         Some(ItemValue::I32(n)) => *n,
         _ => 0,
+    }
+}
+
+/// zombie.CombatManager.calculateHitListWeapon of a firearm, isHittableBallisticsTarget: who is in the range of the
+/// muzzle and near the aim (on the ground floor) or the line of fire. The threshold is
+/// CombatConfigKey.BALLISTICS_CONTROLLER_DISTANCE_THRESHOLD
+fn is_hittable(
+    start: [f32; 3],
+    direction: [f32; 3],
+    aim: [f32; 2],
+    range: f32,
+    target: [f32; 3],
+) -> bool {
+    const THRESHOLD: f32 = 2.75;
+    let distance = |from: [f32; 3]| {
+        let squared = |i: usize| f64::from(target[i] - from[i]).powi(2);
+        (squared(0) + squared(1) + squared(2)).sqrt() as f32
+    };
+    if distance(start) > range {
+        return false;
+    }
+    if distance([aim[0], aim[1], 0.0]) < THRESHOLD {
+        return true;
+    }
+    // isPointWithinDistance
+    let ab = [0, 1, 2].map(|i| start[i] + direction[i] * range - start[i]);
+    let ap = [0, 1, 2].map(|i| target[i] - start[i]);
+    let cross = [
+        ap[1] * ab[2] - ap[2] * ab[1],
+        ap[2] * ab[0] - ap[0] * ab[2],
+        ap[0] * ab[1] - ap[1] * ab[0],
+    ];
+    let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    dot(cross, cross) <= THRESHOLD * THRESHOLD * dot(ab, ab) && dot(ab, ap) > 0.0
+}
+
+/// zombie.CombatManager.filterTargetsByZ: who stands more than half a floor from the one nearest in height is out
+fn filter_targets_by_z(owner_z: f32, targets: &mut Vec<(usize, f32, TargetCandidate)>) {
+    let mut min_delta_z = f32::MAX;
+    let mut nearest = None;
+    for (id, z, _) in targets.iter() {
+        let delta_z = (z - owner_z).abs();
+        if delta_z < min_delta_z {
+            min_delta_z = delta_z;
+            nearest = Some((*id, *z));
+        }
+    }
+    if let Some((id, at)) = nearest {
+        targets.retain(|t| t.0 == id || (t.1 - at).abs() <= 0.5);
     }
 }
 
@@ -171,21 +224,24 @@ impl DesktopPlayer {
     }
 
     /// CombatManager.processBallisticsTargets: whom the shot meets and where.
-    /// NOT PORTED: a target on another floor (`lineClear` between floors, `filterTargetsByZ`), the priority rules of
-    /// RangeTargetComparator, `resolveHitReaction` of a target that is not under the reticle. `muzzle`: its place and direction;
-    /// without one, who stands under the reticle (the aim).
+    /// `muzzle`: its place and direction; without one, who stands under the reticle (the aim). The part is None for one
+    /// who is not under the reticle. Without the library the port's own geometry answers.
     fn firearm_ray_target(
         &self,
         scene: &Scene,
         zombies: &[Zombie],
         muzzle: Option<([f32; 3], [f32; 3])>,
         range: f32,
-    ) -> Result<Option<(usize, BodyPart, [f32; 3])>, String> {
+    ) -> Result<Option<RayTarget>, String> {
         let Some(geometry) = self.firearm.geometry.as_ref() else {
             return Ok(None);
         };
         let pos = self.collision.position();
-        let from = (pos.x.floor() as i32, pos.y.floor() as i32);
+        let from = (
+            pos.x.floor() as i32,
+            pos.y.floor() as i32,
+            pos.z.floor() as i32,
+        );
         let reticle = self.firearm.reticle.map(|r| [r[0], r[1]]);
         let ray = match (muzzle, reticle) {
             (Some((at, direction)), _) => {
@@ -208,19 +264,38 @@ impl DesktopPlayer {
                 || actor.sp.population_virtualization_pending
                 || !actor.sp.shootable
                 || self.combat.suspended.contains(&id)
-                || z.z != pos.z.floor() as i32
-                || (z.x - pos.x).hypot(z.y - pos.y) > range
+                || match muzzle {
+                    Some((at, direction)) => {
+                        let target = [z.x, z.y, actor.character.moving.z];
+                        let aim = reticle.unwrap_or([pos.x, pos.y]);
+                        !is_hittable(at, direction, aim, range, target)
+                    }
+                    None => (z.x - pos.x).hypot(z.y - pos.y) > range,
+                }
             {
                 continue;
             }
-            if !scene.ordinary_firearm_path(from, (z.x.floor() as i32, z.y.floor() as i32), z.z) {
+            if !scene.ordinary_firearm_path(from, (z.x.floor() as i32, z.y.floor() as i32, z.z)) {
                 continue;
             }
             let (Some(pose), Some(angle)) = (actor.live_visual_pose(), actor.live_visual_angle())
             else {
                 continue;
             };
-            candidates.push(id);
+            // the squared distance counts three tiles a floor
+            let (dx, dy) = (pos.x - z.x, pos.y - z.y);
+            let dz = (from.2 as f32 * 3.0) - (z.z as f32 * 3.0);
+            candidates.push((
+                id,
+                actor.character.moving.z,
+                TargetCandidate {
+                    dist_sq: dx * dx + dy * dy + dz * dz,
+                    is_zombie: true,
+                    prone: actor.is_prone(),
+                    getting_up: actor.is_getting_up(),
+                    crawling: actor.crawling,
+                },
+            ));
             // a target a blast left is kept by the zombie itself
             if actor.sp.ballistics_target.is_some() {
                 if let Some(l) = library.as_mut() {
@@ -266,11 +341,12 @@ impl DesktopPlayer {
                 }
             }
         }
-        let closest = closest.map(|(id, part, at, _)| (id, part, at));
+        let closest = closest.map(|(id, part, at, _)| (id, Some(part), at));
         let Some(l) = library.as_mut() else {
             return Ok(closest);
         };
-        l.targets.retain(|id, _| candidates.contains(id));
+        l.targets
+            .retain(|id, _| candidates.iter().any(|c| c.0 == *id));
         let c = &mut l.controller;
         let here = [pos.x, pos.y, pos.z];
         c.set_range(range);
@@ -290,27 +366,26 @@ impl DesktopPlayer {
         if muzzle.is_some() {
             c.get_targets(range);
             found.extend(&c.targets);
-            // the hit list is by distance, and a pistol's MaxHitCount is 1
-            // (HitInfo.distSq: to where the character stands, not to the place hit)
-            let far = |id: i32| {
-                let z = usize::try_from(id - 1).ok().and_then(|i| zombies.get(i));
-                z.map_or(f32::MAX, |z| (z.x - pos.x).hypot(z.y - pos.y))
-            };
-            found.sort_by(|a, b| far(a.id).total_cmp(&far(b.id)));
+            // the hit list: whom the library names, on the floor of the nearest in height, in the comparator's order;
+            // a pistol's MaxHitCount is 1
+            candidates.retain(|c| found.iter().any(|h| h.id == c.0 as i32 + 1));
+            filter_targets_by_z(pos.z, &mut candidates);
+            candidates.sort_by(|a, b| RangeTargetComparator.compare(&a.2, &b.2));
+            let first = candidates.first().map(|c| c.0 as i32 + 1);
+            found.retain(|h| Some(h.id) == first);
         }
         if !c.works() {
             return Ok(closest);
         }
         let hit = found.iter().find_map(|h| {
             let id = usize::try_from(h.id - 1).ok()?;
-            candidates.contains(&id).then_some((id, h))
+            candidates.iter().any(|c| c.0 == id).then_some((id, h))
         });
         Ok(hit.map(|(id, h)| {
             let named = c
                 .targeted_body_part(h.id)
                 .and_then(|n| BodyPart::ALL.get(n as usize).copied());
-            let near = closest.filter(|c| c.0 == id).map(|c| c.1);
-            (id, named.or(near).unwrap_or(BodyPart::Spine), h.at)
+            (id, named, h.at)
         }))
     }
 
@@ -893,7 +968,7 @@ impl DesktopPlayer {
                     scene,
                     zombies,
                     id,
-                    part as u8,
+                    part.map_or(BODYPART_COUNT, |p| p as u8),
                     shot,
                     script,
                     self.firearm.aiming_delay,
@@ -936,6 +1011,24 @@ mod tests {
     use zomboid_engine::zombie::iso::vector2::Vector2;
     use zomboid_engine::zombie::zomboid_file_system::ZomboidFileSystem;
     use zomboid_scene::sim::{Player, Zombie};
+
+    #[test]
+    fn who_stands_far_from_the_line_of_fire_is_not_a_target() {
+        let hit = |target| is_hittable([0.0, 0.0, 0.3], [1.0, 0.0, 0.0], [8.0, 0.0], 10.0, target);
+        assert!(hit([5.0, 2.7, 0.0]));
+        assert!(!hit([4.0, 2.8, 0.0]));
+        // behind the muzzle, past the range
+        assert!(!hit([-1.0, 0.0, 0.0]));
+        assert!(!hit([11.0, 0.0, 0.0]));
+        // off the line, near the reticle
+        assert!(is_hittable(
+            [0.0; 3],
+            [1.0, 0.0, 0.0],
+            [5.0, 5.0],
+            10.0,
+            [5.0, 6.0, 0.0]
+        ));
+    }
 
     /// Actual installed item family fixtures. Only tests use these additional kits.
     const FAMILIES: [(&str, &str, &str, bool); 6] = [
@@ -1113,7 +1206,7 @@ mod tests {
                 .round_chambered
         );
         let mut zombies = [Zombie::new(8280.5, 11670.5, 0, 0.0)];
-        assert!(scene.ordinary_firearm_path((8282, 11670), (8280, 11670), 0));
+        assert!(scene.ordinary_firearm_path((8282, 11670, 0), (8280, 11670, 0)));
         p.init_live_zombies(&scene, &mut zombies, None, None)
             .unwrap();
         p.combat.climate = None;

@@ -41,7 +41,7 @@ use crate::zombie::util::frame_delay::FrameDelay;
 use crate::zombie::util::string_utils;
 
 /// The `SandboxOptions.instance.lore` values the zombie code reads, as the integers `getValue()` returns.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Lore {
     pub speed: i32,
     pub sprinter_percentage: i32,
@@ -53,6 +53,9 @@ pub struct Lore {
     pub sight: i32,
     pub hearing: i32,
     pub active_only: i32,
+    /// `zombiesFallDamage` (a double), `disableFakeDead`
+    pub zombies_fall_damage: f32,
+    pub disable_fake_dead: i32,
 }
 
 impl Lore {
@@ -74,6 +77,11 @@ impl Lore {
             sight: get("Sight")?,
             hearing: get("Hearing")?,
             active_only: get("ActiveOnly")?,
+            zombies_fall_damage: match sandbox.get("ZombieLore.ZombiesFallDamage") {
+                Some(crate::zombie::sandbox_options::Value::Double(d)) => *d as f32,
+                _ => return Err("sandbox option ZombieLore.ZombiesFallDamage is not a double".into()),
+            },
+            disable_fake_dead: get("DisableFakeDead")?,
         })
     }
 }
@@ -121,7 +129,7 @@ pub struct ZombieAnim {
     pub animator: AdvancedAnimator,
     /// `getGameVariablesInternal()`: stays empty, `setVariable` does nothing for a zombie on a dedicated server
     pub game_variables: AnimationVariableSource,
-    animation_invisible_frame_delay: FrameDelay,
+    pub(crate) animation_invisible_frame_delay: FrameDelay,
     /// `animationTimeScale`
     pub animation_time_scale: f32,
     /// `animationUpdatingThisFrame`
@@ -308,6 +316,12 @@ pub enum ZombieState {
     VehicleCollisionMinorStagger,
     /// zombie.ai.states.VehicleCollisionOnGroundState
     VehicleCollisionOnGround,
+    /// zombie.ai.states.ZombieFallingState
+    Falling,
+    /// zombie.ai.states.FakeDeadZombieState
+    FakeDead,
+    /// zombie.ai.states.FakeDeadAttackState
+    FakeDeadAttack,
 }
 
 impl ZombieState {
@@ -339,6 +353,9 @@ impl ZombieState {
             ZombieState::VehicleCollision => "VehicleCollisionState",
             ZombieState::VehicleCollisionMinorStagger => "VehicleCollisionMinorStaggerState",
             ZombieState::VehicleCollisionOnGround => "VehicleCollisionOnGroundState",
+            ZombieState::Falling => "ZombieFallingState",
+            ZombieState::FakeDead => "FakeDeadZombieState",
+            ZombieState::FakeDeadAttack => "FakeDeadAttackState",
         }
     }
 }
@@ -440,6 +457,14 @@ pub struct SpState {
     pub unbalanced_level: f32,
     pub vehicle_collision: bool,
     pub vehicle_hit: Option<super::iso_zombie_vehicle::VehicleHit>,
+    /// Its killer's `setZombieKills(getZombieKills() + 1)`, for the host's player
+    pub counted_kill: bool,
+    /// `hitDirEnum`
+    pub hit_dir_enum: &'static str,
+    /// `isCriticalHit` of its shooter, after the last processHit
+    pub shot_critical: bool,
+    /// its fall and its fake death
+    pub landing: super::iso_zombie_landing::Landing,
     /// the world sound a hit makes (`wielder.addWorldSoundUnlessInvisible(5, 1, false)`) exists: a zombie answers it in `RespondToSound` once `timeSinceSeenFlesh > 240` (not ported)
     pub world_sound_made: bool,
     pub become_crawler: bool,
@@ -587,6 +612,10 @@ impl Default for SpState {
             unbalanced_level: 0.0,
             vehicle_collision: false,
             vehicle_hit: None,
+            counted_kill: false,
+            hit_dir_enum: "FRONT",
+            shot_critical: false,
+            landing: Default::default(),
             world_sound_made: false,
             become_crawler: false,
             reanimate: false,

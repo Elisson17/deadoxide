@@ -385,48 +385,7 @@ impl VehicleObject {
         if dx * dx + dy * dy > self_radius * self_radius {
             return None;
         }
-        self.circle_against_box(cx, at, r)
-    }
-    /// The shared end of testCollisionWithObject and testCollisionWithCharacter: where a circle that touches the
-    /// vehicle's box is pushed to
-    pub(super) fn circle_against_box(&self, cx: &Cx, at: [f32; 2], r: f32) -> Option<Vector2> {
-        let script = self.script()?;
-        let (ext, com) = (script.extents, script.center_of_mass_offset);
-        let (x, y, _) = self.xyz();
-        let c = self.get_local_pos(cx, at[0], at[1]);
-        let (x_min, x_max) = (com.x - ext.x / 2.0, com.x + ext.x / 2.0);
-        let (y_min, y_max) = (com.z - ext.z / 2.0, com.z + ext.z / 2.0);
-        let out = |v: Vector3f| {
-            let v = self.jni_transform.get().basis.transform(&v);
-            Some(Vector2::new(v.x + x, v.z + y))
-        };
-        if c.x > x_min && c.x < x_max && c.z > y_min && c.z < y_max {
-            let (dw, de, dn, ds) = (c.x - x_min, x_max - c.x, c.z - y_min, y_max - c.z);
-            let v = if dw < de && dw < dn && dw < ds {
-                Vector3f::new(x_min - r - 0.015, 0.0, c.z)
-            } else if de < dw && de < dn && de < ds {
-                Vector3f::new(x_max + r + 0.015, 0.0, c.z)
-            } else if dn < dw && dn < de && dn < ds {
-                Vector3f::new(c.x, 0.0, y_min - r - 0.015)
-            } else if ds < dw && ds < de && ds < dn {
-                Vector3f::new(c.x, 0.0, y_max + r + 0.015)
-            } else {
-                Vector3f::new(0.0, 0.0, 0.0)
-            };
-            return out(v);
-        }
-        let near = (c.x.clamp(x_min, x_max), c.z.clamp(y_min, y_max));
-        let (dx, dy) = (c.x - near.0, c.z - near.1);
-        if dx * dx + dy * dy < r * r {
-            if dx == 0.0 && dy == 0.0 {
-                return Some(Vector2::new(-1.0, -1.0));
-            }
-            let mut v = scaled(normalized(Vector3f::new(dx, 0.0, dy)), r + 0.015);
-            v.x += near.0;
-            v.z += near.1;
-            return out(v);
-        }
-        None
+        self.body(cx)?.circle_against_box(at, r)
     }
 
     /// The squares breakingObjects and damageObjects look at, with their objects

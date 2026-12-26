@@ -1,10 +1,9 @@
 //! zombie.iso.objects.IsoTrap.explosion and smoke: whom a device's blast meets. The player's wounds are dealt here; the
 //! zombies are the scene's, which takes the blasts and gives them `IsoZombie::explode_sp`.
-//! NOT PORTED: the player's own reaction (its animation is that of a player hit by another, `washitpvp`), the holes and
-//! the blood of the clothes, the blood on the floor, the sound of a hit on armour, the hits on animals.
+//! The player's reaction is `PlayerController::request_blast_reaction`, called by the client.
+//! NOT PORTED: the blood on the floor (only its draws), the hits on animals.
 use std::rc::Rc;
 
-use super::appliances::told;
 use super::exposed_methods::npe;
 use super::exposed_player::{has_trait, IsoPlayerObject};
 use super::exposer::{Fail, JavaStatics};
@@ -77,7 +76,6 @@ pub(super) fn explosion(
             let rand = &mut *client.rand_standard.borrow_mut();
             let _ = rand.next_float(power / 20.0, power / 20.0 * 2.0);
         }
-        told(s, "IsoPlayer.hitConsequences (the reaction to a blast)");
         damage_from_weapon(s, t, p, w)?;
         // processInstantExplosion: RagdollSettingsManager.usePhysicHitReaction draws for the player too
         {
@@ -95,7 +93,7 @@ pub(super) fn explosion(
 fn damage_from_weapon(
     s: &Js,
     t: &mut KahluaThread,
-    p: &IsoPlayerObject,
+    p: &Rc<IsoPlayerObject>,
     w: &BlastWeapon,
 ) -> Result<(), Fail> {
     let sandbox = {
@@ -122,9 +120,16 @@ fn damage_from_weapon(
     };
     let defense = super::exposed_body::body_part_clothing_defense(s, p, part, !blunt, false)?;
     if (next(100) as f32) < defense {
-        return Ok(());
+        super::item_garment::add_hole_from_zombie_attacks(s, t, p, part)?;
+        return super::item_garment::play_weapon_hit_armour_sound(s, p, part);
     }
-    let rand = &mut *client.rand_standard.borrow_mut();
+    super::item_garment::add_hole(s, t, p, part)?;
+    // splatBloodFloorBig
+    for _ in 0..3 {
+        next(20);
+    }
+    let standard = &client.rand_standard;
+    let rand = &mut *standard.borrow_mut();
     let severity = sandbox.injury_severity;
     let mut player = p.player.borrow_mut();
     let character = &mut player.character;
@@ -172,5 +177,6 @@ fn damage_from_weapon(
         body.initial_scratch_pain
     } * modifier;
     character.stats.add(CharacterStat::Pain, pain);
-    Ok(())
+    drop(player);
+    super::item_garment::play_weapon_hit_armour_sound(s, p, part)
 }

@@ -448,6 +448,10 @@ impl IsoGridSquare {
 /// zombie.iso.IsoGridSquare.GetSquare: how the collision code looks up other squares.
 pub trait GetSquare {
     fn get_grid_square(&self, x: i32, y: i32, z: i32) -> Option<&IsoGridSquare>;
+    /// `getGridSquare(x, y, z).chunk.getMinLevel()` of the chunk that holds the square
+    fn chunk_min_level(&self, _x: i32, _y: i32) -> i32 {
+        0
+    }
 }
 
 use IsoFlagType as F;

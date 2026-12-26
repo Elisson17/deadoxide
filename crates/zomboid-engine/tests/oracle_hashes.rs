@@ -846,6 +846,22 @@ fn ragdoll_matches_original() {
 }
 
 #[test]
+fn carhit_matches_original() {
+    // keep in step with tools/oracle.d/7650-carhit.sh; the game's own physics library runs behind tools/bullet_bridge
+    check(
+        "carhit",
+        &[
+            "zai:21:300:1.5:0:force:ragdoll=1:car=20,0.4,-6,0,10",
+            "zai:22:300:1.5:0:force:ragdoll=1:car=20,0.4,-6,0,3",
+            "zai:23:400:-6.0:0.5:force:ragdoll=1:car=20,-6,0.4,14,0",
+            "zai:24:300:1.5:0:force:ragdoll=1:car=20,0.4,-6,0,16,d",
+            "zai:25:300:1.5:0:hit10@Base.BaseballBat@0.1:ragdoll=1:car=60,0.8,-6,0,6,d",
+            "zai:26:300:1.5:0:force:car=20,0.4,-6,0,7,d",
+        ],
+    );
+}
+
+#[test]
 fn zombieai_matches_original() {
     // ZombieAiProbe's scenarios; keep in step with the `zombieai` line of tools/oracle.sh
     check(

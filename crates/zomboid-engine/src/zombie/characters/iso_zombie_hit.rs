@@ -686,6 +686,7 @@ impl IsoZombie {
         if self.is_dead() {
             // `!isOnKillDone()`: wielder.setZombieKills(+1), then `Kill(weapon, wielder)` (no server, no client)
             if !self.sp.on_kill_done {
+                self.sp.counted_kill = true;
                 self.kill(world, rd, Some(weapon))?;
             }
         } else {
@@ -703,41 +704,13 @@ impl IsoZombie {
         let mut reaction_critical = rd.world.player.critical_hit;
         if !modifiers.remote {
             if let Some(part) = modifiers.ranged_part {
-                use super::player_firearm_hit::{shot_direction, targeted_reaction};
-                // CombatManager.setUsePhysicHitReaction, RagdollSettingsManager.usePhysicHitReaction with the default
-                // `globalImpulse`/chance settings: every ranged hit
-                self.sp.use_physic_hit_reaction =
-                    if self.sp.anim_player.is_some() && self.can_ragdoll(rd) {
-                        world.rand.next_float(0.0, 100.0) <= 100.0
-                    } else {
-                        false
-                    };
-                let f = self.character.forward_direction;
-                let direction = shot_direction(
-                    [modifiers.wielder.forward.0, modifiers.wielder.forward.1],
-                    [f.x, f.y],
-                    &mut world.rand,
-                );
-                reaction_critical = world.rand.next(100) < modifiers.ranged_critical_chance;
-                let mut toward = Vector2::new(
-                    self.character.moving.x - rd.world.player.x,
-                    self.character.moving.y - rd.world.player.y,
-                );
-                toward.normalize();
-                self.sp.hit_from_behind = toward.x * f.x + toward.y * f.y > 0.5;
+                let shot = super::iso_zombie_shot::Shot {
+                    part,
+                    critical_chance: modifiers.ranged_critical_chance,
+                    forward: modifiers.wielder.forward,
+                };
                 self.sp.stagger_back = false;
-                self.sp.hit_reaction =
-                    targeted_reaction(part, direction, self.sp.hit_from_behind, &mut world.rand)?
-                        .into();
-                // createCombatData
-                if self.sp.use_physic_hit_reaction && self.can_ragdoll(rd) {
-                    let p = &rd.world.player;
-                    self.sp.combat_damage = Some(CombatDamage {
-                        body_part: part as usize,
-                        source: weapon.ammo_type.clone(),
-                        from: [p.x, p.y, p.z],
-                    });
-                }
+                reaction_critical = self.process_shot(world, rd, weapon, shot)?.1;
             } else {
                 self.process_hit(world, weapon, rd, modifiers.wielder.forward)?;
             }
@@ -1139,6 +1112,7 @@ pub enum FloorHit {
 pub struct HitModifiers {
     pub floor_stomp: Option<FloorHit>,
     pub floor_weapon_attack: bool,
+    /// `Shot.part`
     pub ranged_part: Option<u8>,
     pub ranged_critical_chance: i32,
     pub ignore_damage: bool,

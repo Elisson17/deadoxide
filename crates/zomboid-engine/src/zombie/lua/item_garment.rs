@@ -18,6 +18,7 @@ use super::new_game_player::perk_level;
 use super::world_object::{part_arg, part_byte, BLOOD_PART, BLOOD_PARTS};
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::LuaValue;
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
+use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, Userdata};
 use crate::zombie::core::immutable_color::ImmutableColor;
 use crate::zombie::core::skinnedmodel::visual::item_visual::ItemVisual;
@@ -25,7 +26,7 @@ use crate::zombie::inventory::inventory_item::{InventoryItem, ItemKind, ItemType
 use crate::zombie::inventory::item_picker_roll::{script_float, script_str};
 use crate::zombie::inventory::types::alarm_clock::AlarmClockSave;
 use crate::zombie::inventory::types::clothing::{ClothingPatch, ClothingSave};
-use crate::zombie::scripting::item::Item as ScriptItem;
+use crate::zombie::scripting::item::{Item as ScriptItem, Value as ItemValue};
 
 const PATCH: &str = "zombie.inventory.types.Clothing$ClothingPatch";
 const VISUAL: &str = "zombie.core.skinnedmodel.visual.ItemVisual";
@@ -150,6 +151,167 @@ fn cond_loss_per_hole(i: &InventoryItem, script: &ScriptItem) -> Result<f32, Fai
 
 fn fabric_type(script: &ScriptItem) -> Option<&str> {
     script_str(script, "fabricType")
+}
+
+/// zombie.inventory.types.Clothing.removePatch
+fn remove_patch(
+    s: &Rc<JavaStatics>,
+    t: &mut KahluaThread,
+    u: &Value,
+    part: usize,
+) -> Result<(), Fail> {
+    let key = part as i32;
+    let found = read_item(u, |i| {
+        let patches = clothing(i)?.patches.as_ref();
+        Ok(patches.map(|m| (m.get(&key).cloned(), i.condition)))
+    })?;
+    let Some((patch, condition)) = found else {
+        return Ok(());
+    };
+    write_visual(u, |v| {
+        clear_part(&mut v.basic_patches, part);
+        clear_part(&mut v.denim_patches, part);
+        clear_part(&mut v.leather_patches, part);
+    })?;
+    if let Some(patch) = patch.filter(|p| p.has_hole) {
+        write_visual(u, |v| set_part(&mut v.holes, part))?;
+        ops::set_condition(s, t, u, condition - patch.condition_gain, false)?;
+    }
+    ops::write(u, |i| {
+        if let ItemKind::Clothing(c, _) = &mut i.kind {
+            c.patches.as_mut().and_then(|m| m.remove(&key));
+        }
+    })
+}
+
+/// The worn items with a visual, the outermost first (IsoGameCharacter.getItemVisuals read backwards)
+fn worn_visuals(p: &Rc<IsoPlayerObject>) -> Result<Vec<Value>, Fail> {
+    let worn: Vec<usize> = {
+        let player = p.player.borrow();
+        player.worn_items.iter().rev().map(|(_, i)| *i).collect()
+    };
+    let mut out = Vec::with_capacity(worn.len());
+    for saved in worn {
+        if let Object::Userdata(u) = super::exposed_inventory_item::saved_item_object(p, saved)? {
+            if read_item(&u, |i| Ok(i.visual.is_some()))? {
+                out.push(u);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// zombie.characters.IsoGameCharacter.addHole(BloodBodyPartType), zombie.characterTextures.BloodClothingType.addHole of
+/// one layer: whether a garment got a hole
+pub(super) fn add_hole(
+    s: &Rc<JavaStatics>,
+    t: &mut KahluaThread,
+    p: &Rc<IsoPlayerObject>,
+    part: usize,
+) -> Result<bool, Fail> {
+    let mut hit = None;
+    for u in worn_visuals(p)? {
+        let found = with_script_and_all(s, &u, |i, script, _| {
+            let covers = blood_parts(script)?.is_some_and(|parts| parts.contains(&part));
+            if i.broken == Some(true) || !covers || hole(i, part) != 0.0 {
+                return Ok::<_, Fail>(None);
+            }
+            let garment = matches!(i.kind, ItemKind::Clothing(..));
+            let can = !matches!(script.get("canHaveHoles"), Some(ItemValue::Bool(false)));
+            let loss = if garment {
+                cond_loss_per_hole(i, script)?
+            } else {
+                0.0
+            };
+            Ok(Some((garment, can, loss)))
+        })??;
+        if let Some(found) = found {
+            hit = Some((u, found));
+            break;
+        }
+    }
+    let mut added = false;
+    match hit {
+        Some((u, (true, true, loss))) => {
+            write_visual(&u, |v| set_part(&mut v.holes, part))?;
+            remove_patch(s, t, &u, part)?;
+            let condition = read_item(&u, |i| Ok(i.condition))?;
+            ops::set_condition(s, t, &u, (condition as f32 - loss) as i32, false)?;
+            added = true;
+        }
+        Some((u, (true, false, _))) => {
+            if ops::next_bool(s, ops::condition_lower_chance(s, &u)?)? {
+                let condition = read_item(&u, |i| Ok(i.condition))?;
+                ops::set_condition(s, t, &u, condition - 1, false)?;
+            }
+        }
+        Some((u, (false, true, _))) => {
+            write_visual(&u, |v| set_part(&mut v.holes, part))?;
+            added = true;
+        }
+        Some((_, (false, false, _))) => {}
+        None => p.player.borrow_mut().character.visual.holes[part] = -1,
+    }
+    let env = s.env.upgrade().ok_or_else(npe)?;
+    let player = super::exposed_player::object(p);
+    s.events
+        .trigger_event("OnClothingUpdated", &env, t, &[player])
+        .map_err(Fail::Lua)?;
+    Ok(added)
+}
+
+/// zombie.characters.IsoGameCharacter.addHoleFromZombieAttacks(part, false)
+pub(super) fn add_hole_from_zombie_attacks(
+    s: &Rc<JavaStatics>,
+    t: &mut KahluaThread,
+    p: &Rc<IsoPlayerObject>,
+    part: usize,
+) -> Result<bool, Fail> {
+    let mut defense = 0.0;
+    for u in worn_visuals(p)? {
+        let found = with_script_and_all(s, &u, |i, script, _| {
+            if !blood_parts(script)?.is_some_and(|parts| parts.contains(&part)) {
+                return Ok::<_, Fail>(None);
+            }
+            if !matches!(i.kind, ItemKind::Clothing(..)) {
+                return Ok(Some(0.0));
+            }
+            let of_part = def_for_part(i, script, part, true, false)?;
+            Ok(Some(30.0f32.max(100.0 - of_part / 1.5)))
+        })??;
+        if let Some(d) = found {
+            defense = d;
+            break;
+        }
+    }
+    let client = s.state.client.borrow().clone().ok_or_else(npe)?;
+    let roll = client.rand_standard.borrow_mut().next(100);
+    if roll as f32 >= defense {
+        return Ok(false);
+    }
+    if add_hole(s, t, p, part)? {
+        super::timed_action::play_sound(s, p, "ZombieRipClothing".into())?;
+    }
+    Ok(true)
+}
+
+/// zombie.characters.IsoGameCharacter.playWeaponHitArmourSound of no bullet
+pub(super) fn play_weapon_hit_armour_sound(
+    s: &Rc<JavaStatics>,
+    p: &Rc<IsoPlayerObject>,
+    part: usize,
+) -> Result<(), Fail> {
+    for u in worn_visuals(p)? {
+        let sound = with_script_and_all(s, &u, |_, script, _| {
+            let covers = blood_parts(script)?.is_some_and(|parts| parts.contains(&part));
+            let sound = script_str(script, "weaponHitArmourSound").filter(|v| !v.is_empty());
+            Ok::<_, Fail>(sound.filter(|_| covers).map(str::to_string))
+        })??;
+        if let Some(sound) = sound {
+            return super::timed_action::play_sound(s, p, sound).map(drop);
+        }
+    }
+    Ok(())
 }
 
 /// zombie.inventory.types.Clothing.canFullyRestore
@@ -522,29 +684,7 @@ fn clothing_method(name: &str) -> Option<Imp> {
         // Clothing.removePatch(BloodBodyPartType)
         "removePatch" => |s, t, cf, n| {
             want_args(n, true, 1)?;
-            let (u, part) = (item_arg(cf, 0)?, part_arg(cf, 1)?);
-            let key = part as i32;
-            let found = read_item(&u, |i| {
-                let patches = clothing(i)?.patches.as_ref();
-                Ok(patches.map(|m| (m.get(&key).cloned(), i.condition)))
-            })?;
-            let Some((patch, condition)) = found else {
-                return Ok(0);
-            };
-            write_visual(&u, |v| {
-                clear_part(&mut v.basic_patches, part);
-                clear_part(&mut v.denim_patches, part);
-                clear_part(&mut v.leather_patches, part);
-            })?;
-            if let Some(patch) = patch.filter(|p| p.has_hole) {
-                write_visual(&u, |v| set_part(&mut v.holes, part))?;
-                ops::set_condition(s, t, &u, condition - patch.condition_gain, false)?;
-            }
-            ops::write(&u, |i| {
-                if let ItemKind::Clothing(c, _) = &mut i.kind {
-                    c.patches.as_mut().and_then(|m| m.remove(&key));
-                }
-            })?;
+            remove_patch(s, t, &item_arg(cf, 0)?, part_arg(cf, 1)?)?;
             Ok(0)
         },
         // Clothing.copyPatchesTo(Clothing). The original shares the one map between the two; here each has its own

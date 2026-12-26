@@ -16,6 +16,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::action::action_context::ActionContext;
+use super::player_landing::{FallDamage, FallSeverity};
 use super::iso_zombie::{IsoZombie, ZombieAnim, ZombieState, ZombieWorld, ANIM_EVENT_HANDLERS};
 use crate::java::{self, Random};
 use crate::zombie::ai::states::attack_state::Bite;
@@ -271,6 +272,9 @@ pub struct Sq<'a>(pub &'a dyn GetSquare);
 impl GetSquare for Sq<'_> {
     fn get_grid_square(&self, x: i32, y: i32, z: i32) -> Option<&IsoGridSquare> {
         self.0.get_grid_square(x, y, z)
+    }
+    fn chunk_min_level(&self, x: i32, y: i32) -> i32 {
+        self.0.chunk_min_level(x, y)
     }
 }
 
@@ -731,7 +735,8 @@ impl IsoZombie {
         if (p.z - self.character.moving.z).abs() >= 0.2f32 {
             return false;
         }
-        if self.crawling {
+        // `fakeDead` and a crawler ask the same
+        if self.sp.landing.fake_dead || self.crawling {
             // `!isUnderVehicle() && DistTo(target) < 1.3F`: IsoMovingObject.DistTo is the Manhattan distance
             let m = &self.character.moving;
             return !self.is_under_vehicle(rd) && (p.x - m.x).abs() + (p.y - m.y).abs() < 1.3f32;
@@ -869,6 +874,7 @@ impl IsoZombie {
             }
             "eatspeed" => f(self.sp.eat.get().speed),
             "hitforce" => f(self.sp.hit_force),
+            "hitdir" => s(self.sp.hit_dir_enum),
             "hitdir.x" => f(self.sp.hit_dir.x),
             "hitdir.y" => f(self.sp.hit_dir.y),
             "frombehind" => b(self.sp.hit_from_behind),
@@ -887,8 +893,21 @@ impl IsoZombie {
             },
             "bcrawling" => b(self.crawling),
             "bthump" => b(self.get_thump(rd)),
-            // `crawlerType`: only fall damage, fake death, Lua and the world stories write it (none ported), so 0
-            "crawlertype" => Some(SlotValue::Int(0)),
+            // Lua and the world stories also write it (not ported)
+            "crawlertype" => Some(SlotValue::Int(self.sp.landing.crawler_type)),
+            "bfakedead" => b(self.sp.landing.fake_dead),
+            "bfalling" => b(self.is_falling(rd)),
+            "falltime" => f(self.sp.landing.fall_time),
+            "fallspeedseverity" => s(&format!(
+                "{:?}",
+                FallDamage::from_speed(self.sp.landing.last_fall_speed).severity
+            )),
+            "blandlight" => b(self.sp.landing.damage.damaging),
+            "blandlightmask" => b(self.sp.landing.damage.severity == FallSeverity::Light
+                && self.sp.landing.damage.damaging),
+            "bhardfall" => b(self.sp.landing.damage.severity == FallSeverity::Hard),
+            "bhardfall2" => b(self.sp.landing.damage.is_more_than_hard()),
+            "fallimpactseverity" => s(&format!("{:?}", self.sp.landing.damage.severity)),
             "bdead" => b(self.character.health <= 0.0),
             "alerted" => b(self.sp.alerted),
             "attackdiddamage" => b(self.sp.attack_did_damage),
@@ -1497,6 +1516,7 @@ impl IsoZombie {
         self.sp.last_x = self.character.moving.x;
         self.sp.last_y = self.character.moving.y;
         self.sp.last_z = self.character.moving.z;
+        self.update_falling(world, rd)?;
         self.state_execute(world, rd)?;
         let cur = self.current_state;
         // `cur != StaggerBackState && != BurntToDeath && != FakeDeadZombieState && != ZombieFallDownState && !=
@@ -1505,6 +1525,7 @@ impl IsoZombie {
         if matches!(
             cur,
             Some(ZombieState::StaggerBack)
+                | Some(ZombieState::FakeDead)
                 | Some(ZombieState::FallDown)
                 | Some(ZombieState::OnGround)
                 | Some(ZombieState::GetUp)
@@ -1713,6 +1734,9 @@ impl IsoZombie {
             // ZombieSittingState.execute only repositions network clients.
             Some(ZombieState::Sitting) => Ok(()),
             Some(ZombieState::RagdollOnGround) => self.ragdoll_on_ground_execute(world, rd),
+            // ZombieFallingState and FakeDeadAttackState have no execute
+            Some(ZombieState::Falling | ZombieState::FakeDeadAttack) => Ok(()),
+            Some(ZombieState::FakeDead) => self.fake_dead_execute(world),
             // zombie.ai.states.VehicleCollisionState.execute is empty
             Some(ZombieState::VehicleCollision) => Ok(()),
             Some(ZombieState::VehicleCollisionMinorStagger) => {
@@ -1770,9 +1794,15 @@ impl IsoZombie {
                 Ok(())
             }
             ZombieState::RagdollOnGround => {
-                self.ragdoll_on_ground_enter(world);
+                self.ragdoll_on_ground_enter(world, rd);
                 Ok(())
             }
+            ZombieState::Falling => self.sp_clear_variable("bLandAnimFinished"),
+            ZombieState::FakeDead => {
+                self.fake_dead_enter(world, rd);
+                Ok(())
+            }
+            ZombieState::FakeDeadAttack => self.fake_dead_attack_enter(world, rd),
             // zombie.ai.states.VehicleCollisionState.enter
             ZombieState::VehicleCollision => {
                 self.character.moving.state_event_delay_timer = 0.0;
@@ -1810,7 +1840,13 @@ impl IsoZombie {
             ZombieState::Idle
             | ZombieState::Lunge
             | ZombieState::FaceTarget
+            | ZombieState::FakeDeadAttack
             | ZombieState::Sitting => Ok(()),
+            ZombieState::Falling => self.falling_exit(),
+            ZombieState::FakeDead => {
+                self.set_fake_dead(&mut world.rand, rd, false);
+                Ok(())
+            }
             ZombieState::TurnAlerted => self.turn_alerted_exit(rd),
             ZombieState::Reanimate => self.sp_clear_variable("ReanimateAnim"),
             ZombieState::Thump => {
@@ -2397,6 +2433,11 @@ impl AnimatorOwner for SpOwner<'_, '_> {
             if self.z.current_state == Some(ZombieState::Attack) {
                 self.z
                     .attack_anim_event(self.ctx, rand, self.bite.as_mut(), self.rd, event)?;
+            }
+            // ZombieFallingState has only the character's own FallOnFront
+            if self.z.current_state == Some(ZombieState::FakeDeadAttack) {
+                self.z
+                    .fake_dead_attack_anim_event(rand, self.bite.as_mut(), self.rd, event)?;
             }
             // ZombieFallDownState.animEvent: FallOnFront (as the character's listener), PlayDeathSound (a death)
             if self.z.current_state == Some(ZombieState::FallDown) {

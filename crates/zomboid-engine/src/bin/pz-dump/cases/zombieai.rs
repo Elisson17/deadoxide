@@ -6,11 +6,20 @@ use crate::common::{
 };
 use std::fmt::Write as _;
 use std::path::Path;
+use zomboid_engine::org::joml::vector3f::Vector3f;
+use zomboid_engine::zombie::characters::iso_zombie::IsoZombie;
+use zomboid_engine::zombie::characters::iso_zombie_ragdoll::RagdollContact;
+use zomboid_engine::zombie::core::physics::transform::Transform;
 use zomboid_engine::zombie::core::random::rand_abstract::RandAbstract;
 use zomboid_engine::zombie::iso::iso_chunk::IsoChunk;
 use zomboid_engine::zombie::iso::iso_grid_square::GetSquare;
 use zomboid_engine::zombie::iso::iso_grid_square::IsoGridSquare;
 use zomboid_engine::zombie::iso::iso_object::ObjectKind;
+use zomboid_engine::zombie::iso::vector2::Vector2;
+use zomboid_engine::zombie::lua::vehicles::pedestrians::{hit_of, CarBody, Contacts, Pedestrian};
+use zomboid_engine::zombie::lua::vehicles::vehicle::WheelInfo;
+use zomboid_engine::zombie::scripting::objects::vehicle_script::VehicleScript;
+use zomboid_engine::zombie::vehicles::vehicle_script_of;
 
 /// The player of a `see=1` scenario as `ZombieAiProbe.java` makes it: a newly made `IsoPlayer` outdoors on the ground
 /// floor, in the single-player game's clock and the scenario's fixed weather.
@@ -292,6 +301,10 @@ pub fn zombieai(root: &Path, scenarios: &[String]) -> Result<String, String> {
         s.contains(":hit")
             || s.contains(":shot=")
             || s.contains(":boom=")
+            || s.contains(":car=")
+            || s.contains(":rhit=")
+            || s.contains(":drop=")
+            || s.contains(":fake=")
             || s.contains(":thump=")
             || s.contains(":chunks=")
             || s.contains(":see=")
@@ -369,6 +382,97 @@ fn zombie_block(spec: &str) -> Result<Option<(i32, i32)>, String> {
         .ok_or_else(|| format!("{spec}: chunks={field}"))
 }
 
+/// The car of a `car=` scenario.
+struct Car {
+    tick: usize,
+    from: [f32; 2],
+    velocity: Vector3f,
+    driven: bool,
+    script: std::rc::Rc<VehicleScript>,
+    contacts: Contacts,
+}
+
+impl Car {
+    fn body(&self, n: usize) -> CarBody {
+        let t = 0.03f32 * (n - self.tick) as f32;
+        let at = [
+            self.from[0] + self.velocity.x * t,
+            self.from[1] + self.velocity.z * t,
+            0.0,
+        ];
+        let offset = [32.0f32 * 256.0, 45.0f32 * 256.0];
+        let transform = Transform {
+            origin: Vector3f::new(at[0] - offset[0], 0.5, at[1] - offset[1]),
+            ..Default::default()
+        };
+        let v = self.velocity;
+        CarBody {
+            script: self.script.clone(),
+            at,
+            transform,
+            offset,
+            wheels: [WheelInfo {
+                suspension_length: 0.2,
+                ..Default::default()
+            }; 4],
+            abs_speed_km_hour: (v.x.abs() + v.z.abs()) * 3.6,
+        }
+    }
+
+    /// What `lua/vehicles/pedestrians.rs` gives a zombie of the scene, for the one of the scenario
+    fn meet(
+        &mut self,
+        body: &CarBody,
+        z: &mut IsoZombie,
+        world: &mut zomboid_engine::zombie::characters::iso_zombie::ZombieWorld,
+        player: &zomboid_engine::zombie::characters::iso_zombie_sp::PlayerStandIn,
+        max_alpha: f32,
+    ) {
+        let m = &z.character.moving;
+        let (at, next) = ([m.x, m.y, m.z], z.next_after_step(world, player, max_alpha));
+        let mut touch = None;
+        if z.is_prone() {
+            if self.driven && !z.is_dead() {
+                for (_, p) in body.wheels_on(at, z.anim_angle_radians()) {
+                    if body.abs_speed_km_hour > 10.0 {
+                        // the clip of VehicleRunOverBodySounds.possiblyPlay
+                        let _ = world.rand.next(1);
+                    }
+                    touch = Some(Vector2::new(p.x, p.y));
+                }
+            }
+        } else {
+            touch = body.test_collision_with_character(at, next, 0.3);
+        }
+        z.sp.vehicle_hit = touch.map(|t| {
+            let first = !self.contacts.is_persistent(0);
+            hit_of(body.at, self.velocity, at, t, first, self.driven)
+        });
+        if let Some(hit) = z.sp.vehicle_hit.filter(|h| h.speed.is_some()) {
+            if !z.is_prone() && hit.first_impact {
+                // the clip of playSoundVehicleHitCharacter
+                let _ = world.rand.next(1);
+            }
+            self.contacts.on_hit(Pedestrian {
+                id: 0,
+                at,
+                next,
+                angle: z.anim_angle_radians(),
+                prone: z.is_prone(),
+                alive: !z.is_dead(),
+                ragdoll: z.is_ragdoll(),
+                outfit: None,
+            });
+        }
+        z.sp.ragdoll_contact = z.is_ragdoll().then(|| RagdollContact {
+            collided: body
+                .test_collision_with_character(at, next, 0.20000002)
+                .is_some_and(|at| at.x != -1.0),
+            at: body.at,
+        });
+    }
+}
+
 /// ZombieAiProbe.scenario: the zombie of a seed on the square (8280, 11670, 0) and a player stand-in (8280.5 + dx,
 /// 11670.5 + dy) in the single-player world, ticked as the world ticks its objects (`tick_sp`). `force` sets the
 /// zombie's target to the player (and `timeSinceSeenFlesh` to 0) before every tick.
@@ -397,10 +501,11 @@ fn zombie_ai_scenario(
     physics: Option<&Physics>,
 ) -> Result<(), String> {
     use zomboid_engine::java::{float_to_string as fl, Random};
-    use zomboid_engine::zombie::characters::iso_zombie::{IsoZombie, Lore, ZombieWorld};
+    use zomboid_engine::zombie::characters::iso_zombie::{Lore, ZombieWorld};
     use zomboid_engine::zombie::characters::iso_zombie_eat::EatableBody;
     use zomboid_engine::zombie::characters::iso_zombie_hit::item_model_index_count;
     use zomboid_engine::zombie::characters::iso_zombie_hit::{HitModifiers, HitWeapon};
+    use zomboid_engine::zombie::characters::iso_zombie_shot::Shot;
     use zomboid_engine::zombie::characters::iso_zombie_sp::{
         PlayerStandIn, SinglePlayerWorld, SpRead,
     };
@@ -490,6 +595,15 @@ fn zombie_ai_scenario(
     // `boom=<tick>,<body part>,<device>,<dx>,<dy>[,<power>]`: before that tick the explosion of a device lying on the
     // square (dx, dy) from the zombie's reaches it
     let mut boom = None;
+    // `car=<tick>,<dx>,<dy>,<vx>,<vy>[,d]`: from that tick a car drives with that velocity, first at (dx, dy) from the
+    // zombie's start; `d`: the player stand-in drives it with the engine on
+    let mut car = None;
+    // `rhit=<tick>,<body part>,<gun>,<crit chance>,<damage>[;...]`: before that tick a bullet of the player stand-in; body
+    // part 11: the zombie is not under the reticle
+    let mut bullets: Vec<(usize, u8, String, i32, f32)> = Vec::new();
+    // `drop=<tick>,<z>`: before that tick the zombie is at that height; `fake=<tick>`: it pretends to be dead
+    let mut dropped = None;
+    let mut fake = None;
     for field in &p[6..] {
         let (key, value) = field
             .split_once('=')
@@ -543,6 +657,19 @@ fn zombie_ai_scenario(
                 let health = if v.len() > 3 { Some(float(3)?) } else { None };
                 shot = Some((int(0)? as usize, int(1)? as usize, v[2].to_string(), health));
             }
+            "car" => {
+                let script = scripts
+                    .and_then(|m| vehicle_script_of(&m.vehicles, "Base.CarNormal"))
+                    .ok_or("zombieai: no Base.CarNormal")?;
+                car = Some(Car {
+                    tick: int(0)? as usize,
+                    from: [at.0 + float(1)?, at.1 + float(2)?],
+                    velocity: Vector3f::new(float(3)?, 0.0, float(4)?),
+                    driven: v.len() > 5,
+                    script: std::rc::Rc::new(script.clone()),
+                    contacts: Contacts::default(),
+                });
+            }
             "boom" => {
                 let power = if v.len() > 5 { Some(int(5)?) } else { None };
                 boom = Some((
@@ -554,6 +681,24 @@ fn zombie_ai_scenario(
                     power,
                 ));
             }
+            "rhit" => {
+                for b in value.split(';') {
+                    let b: Vec<&str> = b.split(',').collect();
+                    let e = || format!("{spec}: {field}");
+                    let [tick, part, gun, crit, damage] = b[..] else {
+                        return Err(e());
+                    };
+                    bullets.push((
+                        tick.parse().map_err(|_| e())?,
+                        part.parse().map_err(|_| e())?,
+                        gun.to_string(),
+                        crit.parse().map_err(|_| e())?,
+                        zomboid_engine::java::parse_float(damage).ok_or_else(e)?,
+                    ));
+                }
+            }
+            "drop" => dropped = Some((int(0)? as usize, float(1)?)),
+            "fake" => fake = Some(int(0)? as usize),
             "strength" => strength = Some(int(0)?),
             "speed" => speed = Some(int(0)?),
             // read by `zombie_block`: the scenario's own chunks
@@ -893,6 +1038,70 @@ fn zombie_ai_scenario(
                 world.rand.id()
             );
         }
+        for (_, part, gun, critical_chance, split) in bullets.iter().filter(|b| b.0 == n) {
+            let item = scripts
+                .ok_or("zombieai: the item scripts are not loaded")?
+                .items
+                .iter()
+                .find(|i| i.full_name() == *gun)
+                .ok_or_else(|| format!("{spec}: no item {gun}"))?;
+            let weapon = HitWeapon::from_live_pistol(item)?;
+            let grid = ZombieGrid::new(&chunks);
+            let forward = (-1.0, 0.0);
+            let shot = Shot {
+                part: *part,
+                critical_chance: *critical_chance,
+                forward,
+            };
+            z.add_ballistics_target(&world, &SpRead::new(&grid, &spw));
+            let (hit, critical) = z.shot_location(&mut world, &grid, &weapon, shot)?;
+            if let Some(sp) = world.sp.as_mut() {
+                sp.player.critical_hit = critical;
+            }
+            let modifiers = HitModifiers {
+                ranged_part: Some(*part),
+                ranged_critical_chance: *critical_chance,
+                ..Default::default()
+            };
+            let damage = z.hit_live_sp(&mut world, &grid, &weapon, *split, modifiers)?;
+            let _ = write!(
+                sb,
+                "RHIT T {n} part={hit} crit={} damage={} health={} reaction={} behind={} physic={} knockedDown={} staggerBack={} crawler={} draws={} blood",
+                z.sp.shot_critical,
+                fl(damage),
+                fl(z.character.health),
+                z.sp.hit_reaction,
+                z.sp.hit_from_behind,
+                z.sp.use_physic_hit_reaction,
+                z.sp.knocked_down,
+                z.sp.stagger_back,
+                z.sp.become_crawler,
+                world.rand.id()
+            );
+            for b in z.character.human_visual.blood {
+                let _ = write!(sb, " {}", b as u8);
+            }
+            sb.push('\n');
+        }
+        if let Some((_, height)) = dropped.filter(|d| d.0 == n) {
+            z.drop_from(height, &ZombieGrid::new(&chunks));
+        }
+        if fake == Some(n) {
+            let grid = ZombieGrid::new(&chunks);
+            z.set_fake_dead(&mut world.rand, &SpRead::new(&grid, &spw), true);
+        }
+        if let Some(car) = car.as_mut().filter(|c| n >= c.tick) {
+            let body = car.body(n);
+            for sp in [Some(&mut spw), world.sp.as_mut()].into_iter().flatten() {
+                sp.vehicles = [body.colliding()].into();
+            }
+            // the bones of a zombie that is drawn, and where the probe's player looks
+            if physics.is_some() {
+                z.sp.live_player_forward = Some([-1.0, 0.0]);
+            }
+            let max_alpha = if physics.is_some() { 1.0 } else { 0.0 };
+            car.meet(&body, &mut z, &mut world, &spw.player, max_alpha);
+        }
         if physics.is_some() {
             z.tick_live_visual_sp(&mut world, &ZombieGrid::new(&chunks), 1.0)?;
         } else {
@@ -964,6 +1173,43 @@ fn zombie_ai_scenario(
         if physics.is_some() {
             let _ = writeln!(sb, "RAG T {n} {}", ragdoll_state(&z, &rd));
         }
+        if dropped.is_some() || fake.is_some() {
+            let disable = world.lore.disable_fake_dead;
+            let fake_dead = z.is_fake_dead(disable, &rd);
+            let l = &z.sp.landing;
+            let _ = writeln!(
+                sb,
+                "FALL T {n} z={} falling={} time={} speed={} square={} fake={fake_dead} type={} crawling={} crawler={} panic={}",
+                fl(z.character.moving.z),
+                z.is_falling(&rd),
+                fl(l.fall_time),
+                fl(l.last_fall_speed),
+                z.sp.current.map_or("-".into(), |c| c.2.to_string()),
+                l.crawler_type,
+                z.crawling,
+                z.sp.become_crawler,
+                if l.scared_player { "21.0" } else { "0.0" }
+            );
+        }
+        if let Some(car) = car.as_mut().filter(|c| n >= c.tick) {
+            car.contacts.post_update(0.016666668);
+            let _ = writeln!(
+                sb,
+                "CAR T {n} persistent={} collision={} under={} hitDir={},{} hitForce={} behind={} unbalanced={} crawler={} kills={}",
+                car.contacts.is_persistent(0),
+                z.sp.vehicle_collision,
+                z.sp_get_variable("bUnderVehicle", &rd)
+                    .and_then(|s| s.get_value_string())
+                    .unwrap_or_default(),
+                fl(z.sp.hit_dir.x),
+                fl(z.sp.hit_dir.y),
+                fl(z.sp.hit_force),
+                z.sp.hit_from_behind,
+                fl(z.sp.unbalanced_level),
+                z.sp.become_crawler,
+                i32::from(z.sp.counted_kill)
+            );
+        }
         // the player and what the zombie eats, printed when they change
         if let Some(c) = world.player_combat.as_deref_mut() {
             let line = player_state_line(&z, c, &spw.bodies)?;
@@ -1016,7 +1262,7 @@ fn zombie_ai_scenario(
     z.release_ragdoll_controller();
     z.sp.ballistics_target = None;
     // where the outfit generator stands (the blood draws on the player and on the zombie)
-    if see {
+    if see || !bullets.is_empty() {
         let _ = writeln!(sb, "OUTFIT {}", world.outfit_rng.next(1_000_000));
     }
     let _ = writeln!(sb, "END {spec} draws={}", world.rand.id());
@@ -1132,6 +1378,12 @@ fn ragdoll_state(
 /// The squares of a scenario's own chunks, writable for the changes a thump makes.
 struct ZombieChunks<'a>(&'a mut [IsoChunk]);
 impl GetSquare for ZombieChunks<'_> {
+    fn chunk_min_level(&self, x: i32, y: i32) -> i32 {
+        self.0
+            .iter()
+            .find(|c| (c.wx, c.wy) == (x.div_euclid(8), y.div_euclid(8)))
+            .map_or(0, |c| c.get_min_level())
+    }
     fn get_grid_square(&self, x: i32, y: i32, z: i32) -> Option<&IsoGridSquare> {
         self.0
             .iter()
@@ -1292,6 +1544,9 @@ pub fn route(a: &[String]) -> Option<Result<String, String>> {
         | Some("zombieattack")
         | Some("zombieattackx")
         | Some("ragdoll")
+        | Some("carhit")
+        | Some("bullet")
+        | Some("zombiefall")
             if a.len() >= 4 =>
         {
             zombieai(Path::new(&a[2]), &a[3..])

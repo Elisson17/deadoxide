@@ -218,7 +218,7 @@ impl IsoZombie {
     }
 
     /// IsoGameCharacter.becomeCorpse: `diedBody = new IsoDeadBody(this)` unless there is one.
-    fn become_corpse(&mut self, world: &mut ZombieWorld) -> Result<(), String> {
+    pub(crate) fn become_corpse(&mut self, world: &mut ZombieWorld) -> Result<(), String> {
         if self.sp.died_body {
             return Ok(());
         }
@@ -285,7 +285,7 @@ impl IsoZombie {
             rotten_texture: None,
             skel_inv_icon: None,
             crawling: self.crawling,
-            fake_dead: false,
+            fake_dead: self.sp.landing.fake_dead,
             ragdoll_fall: self.sp.ragdoll_fall,
             died_bone_transforms: self.died_bone_transforms(),
         };
