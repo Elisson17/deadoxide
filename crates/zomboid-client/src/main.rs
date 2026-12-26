@@ -971,10 +971,9 @@ fn model_light_uniforms(
     let square = |x: i32, y: i32, z: i32| -> Option<SquareLights> {
         let l = map.get(&(x, y, z))?;
         let (outside, room) = scene.square_outside_room(x, y, z)?;
-        let n = usize::from(l.lights_count).min(4);
         Some(SquareLights {
             verts: [l.verts[0], l.verts[1], l.verts[2], l.verts[3]].map(|v| v as i32),
-            lights: l.lights[..n].to_vec(),
+            lights: l.lights.to_vec(),
             outside,
             room: room.map(|r| cutaway.room_light_ids(r)),
         })

@@ -3610,7 +3610,14 @@ number the Task Manager shows; "private" also counts the video card's memory map
   piece (`Tiles2x.pack` alone has 271 MB); a script item keeps only the fields that differ from their default (40 MB); the loot tables take the scripts
   already loaded and the menu session keeps none; the UI's images are given back once on the GPU; decoded pages while loading 128 MB, not 256; the
   process uses the Windows segment heap (`windows.manifest`).
-- What still holds it: the 361 chunks and their light, the two Lua states, the scripts, the driver's share of the video memory.
+- What still holds it: the 361 chunks and their light, the Lua state, the scripts, the driver's share of the video memory. (An earlier note said
+  "two Lua states": a game started from the menu opens no `LuaInventory`, so it has one.)
+- Written on 2026-12-26 in `feat/perf2`, compiled only, NOT RUN and NOT MEASURED: a square's light keeps only the lights that reach it (it held room
+  for four: 208 bytes a square); the string constants of the scripts are one object per text, as the original's `intern()` (`LexState.newstring`,
+  so `rawequal` of equal constants is true as there), and a file's functions share its name; a small Lua table takes room for 2 entries, not 4, and
+  grows by half; a loaded chunk gives back the unused room of its object lists; a chunk's sprites are one list per level, not one per square;
+  `PropertyContainer` is a sorted list. To run: `luavm`, `luacompile`, `luagame`, `lightingcolor`, `lightingvis`, `cellload`, the tests of engine,
+  scene and client, then the memory table above again.
 - Stalls of the larger map while walking, removed: a new light and cutaway window for each published chunk (far ones now share one, at most
   250 ms later), a whole row of chunks fed to the light and drawn in one frame (now 12 and 32 a frame), and 250-300 ms at every hot save, which started a
   Lua machine to read `BodyLocations.lua` again (`player_db::human_body_locations`; 30 of 30 stalls fell on a hot save).

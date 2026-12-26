@@ -159,7 +159,7 @@ impl CutawayFrame {
 /// What `LightingJNI.JNILighting.updateFBORenderChunk` caches per square from `getSquareLighting` (the ints of
 /// `lighting_colour::assemble`): the seen/canSee/couldSee bits, `lightInfo`, the dark multipliers, the light level and the
 /// eight vertex colours (`lightverts`, ABGR ints, alpha 255).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SquareLight {
     pub vis: u8,
     /// `lightInfo` r, g, b (`byte / 255`)
@@ -171,9 +171,9 @@ pub struct SquareLight {
     pub verts: [u32; 8],
     /// `lightsCount`: the lights that reach the square (at most 5 in the 43 ints)
     pub lights_count: u8,
-    /// `lights[0..4]` (`IsoGridSquare.ResultLight`): the first four of them, all `ModelInstance.PlayerData.updateLights`
+    /// `lights[0..lightsCount]` (`IsoGridSquare.ResultLight`): the first four of them at most, all `ModelInstance.PlayerData.updateLights`
     /// reads (the fifth light's colour is not in the 43 ints)
-    pub lights: [ResultLight; 4],
+    pub lights: Box<[ResultLight]>,
 }
 
 /// The square lights of the window by world position (x, y, level); a square the library does not know is absent.
@@ -195,24 +195,23 @@ fn square_light(o: &[i32; 43]) -> SquareLight {
         verts: std::array::from_fn(|i| o[5 + i] as u32),
         lights_count: o[13].clamp(0, 5) as u8,
         // JNILighting.updateFBORenderChunk: id, x, y, z + 32, radius, rgb | flags << 24
-        lights: std::array::from_fn(|k| {
-            let b = 14 + 6 * k;
-            if k >= o[13].clamp(0, 4) as usize {
-                return ResultLight::default();
-            }
-            let rgb = o[b + 5];
-            ResultLight {
-                id: o[b],
-                x: o[b + 1],
-                y: o[b + 2],
-                z: o[b + 3] - LEVEL_OFFSET,
-                radius: o[b + 4],
-                r: (rgb & 0xFF) as f32 / 255.0,
-                g: (rgb >> 8 & 0xFF) as f32 / 255.0,
-                b: (rgb >> 16 & 0xFF) as f32 / 255.0,
-                flags: rgb >> 24 & 0xFF,
-            }
-        }),
+        lights: (0..o[13].clamp(0, 4) as usize)
+            .map(|k| {
+                let b = 14 + 6 * k;
+                let rgb = o[b + 5];
+                ResultLight {
+                    id: o[b],
+                    x: o[b + 1],
+                    y: o[b + 2],
+                    z: o[b + 3] - LEVEL_OFFSET,
+                    radius: o[b + 4],
+                    r: (rgb & 0xFF) as f32 / 255.0,
+                    g: (rgb >> 8 & 0xFF) as f32 / 255.0,
+                    b: (rgb >> 16 & 0xFF) as f32 / 255.0,
+                    flags: rgb >> 24 & 0xFF,
+                }
+            })
+            .collect(),
     }
 }
 
@@ -411,7 +410,6 @@ fn run_light_job(
     }
     let colour = job.colour.map(|(sky, feed)| {
         let map: LightMap = colour_pass(st, &feed.lamps, &feed.rooms, &feed.torches, sky)
-            .into_iter()
             .map(|((x, y, z), o)| ((x, y, z - LEVEL_OFFSET), square_light(&o)))
             .collect();
         let changed = light_changed_chunks(prev_map.as_deref(), &map);
@@ -1150,7 +1148,6 @@ impl CutawayView {
             self.room_lights = room_light_ids(&feed);
             let feed = feed.with_moving(&self.moving, window_tiles(center, p.radius));
             let map: LightMap = colour_pass(lstate, &feed.lamps, &feed.rooms, &feed.torches, sky)
-                .into_iter()
                 .map(|((x, y, z), o)| ((x, y, z - LEVEL_OFFSET), square_light(&o)))
                 .collect();
             let changed = light_changed_chunks(self.light_map_prev.as_deref(), &map);

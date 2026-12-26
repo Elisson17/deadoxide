@@ -1098,6 +1098,7 @@ fn load_region_from_save_internal(
                     // ServerMap.ServerCell.RecalcAll2: the post-processors require loaded
                     // neighbours, and freshly created squares inherit this state.
                     ch.set_loaded();
+                    ch.shrink_squares();
                     zmin = zmin.min(ch.get_min_level());
                     zmax = zmax.max(ch.get_max_level());
                     chunks.push(ch);
@@ -1615,7 +1616,8 @@ type PlacedSprite = (Instance, (i32, i32, i32, i32), bool, SpriteDepthKind);
 
 #[derive(Clone, Default)]
 pub struct ChunkPresentation {
-    levels: BTreeMap<i32, BTreeMap<(i32, i32), Vec<PlacedSprite>>>,
+    /// Per level, the sprites of the squares in (y, x) order.
+    levels: BTreeMap<i32, Vec<PlacedSprite>>,
     collision: Collision,
     unresolved: u64,
     /// First occurrence of each atlas placement, computed once by the worker.
@@ -1628,7 +1630,6 @@ impl ChunkPresentation {
     pub fn depth_instances(&self) -> impl Iterator<Item = (&Instance, SpriteDepthKind)> + '_ {
         self.levels
             .values()
-            .flat_map(|squares| squares.values())
             .flatten()
             .map(|(instance, _, _, kind)| (instance, *kind))
     }
@@ -1647,6 +1648,14 @@ struct PresentationBand {
 }
 
 impl PresentationBand {
+    fn with_room(sprites: usize) -> Self {
+        Self {
+            instances: Vec::with_capacity(sprites),
+            meta: Vec::with_capacity(sprites),
+            floor_pass: Vec::with_capacity(sprites),
+            depth_kind: Vec::with_capacity(sprites),
+        }
+    }
     fn push(&mut self, &(sprite, location, floor, depth): &PlacedSprite) {
         self.instances.push(sprite);
         self.meta.push(location);
@@ -1702,20 +1711,18 @@ impl PresentationBands {
             chunks.sort_unstable_by_key(|&(wx, _)| wx);
             let mut levels = BTreeMap::<i32, Vec<_>>::new();
             for (_, part) in chunks {
-                for (&z, squares) in &part.levels {
-                    levels.entry(z).or_default().push(squares);
+                for (&z, sprites) in &part.levels {
+                    levels.entry(z).or_default().push(&sprites[..]);
                 }
             }
-            for (z, chunks) in levels {
-                let mut band = PresentationBand::default();
+            for (z, mut chunks) in levels {
+                let mut band = PresentationBand::with_room(chunks.iter().map(|c| c.len()).sum());
                 let y0 = wy * 8;
                 for y in y0..=y0 + 7 {
-                    for squares in &chunks {
-                        for (_, sprites) in squares.range((y, i32::MIN)..=(y, i32::MAX)) {
-                            for sprite in sprites {
-                                band.push(sprite);
-                            }
-                        }
+                    for rest in &mut chunks {
+                        let (row, after) = rest.split_at(rest.partition_point(|s| s.1 .1 <= y));
+                        row.iter().for_each(|sprite| band.push(sprite));
+                        *rest = after;
                     }
                 }
                 if band.len() != 0 {
@@ -1854,30 +1861,26 @@ fn present_chunk(
                         });
                     }
                     ordinal += 1;
-                    out.levels
-                        .entry(z)
-                        .or_default()
-                        .entry((gy, gx))
-                        .or_default()
-                        .push((
-                            Instance {
-                                rect: [x, y, sprite.w as f32, sprite.h as f32],
-                                uv: [
-                                    sprite.ax as f32 / aw,
-                                    sprite.ay as f32 / ah,
-                                    (sprite.ax as i32 + sprite.w) as f32 / aw,
-                                    (sprite.ay as i32 + sprite.h) as f32 / ah,
-                                ],
-                                layer: sprite.layer as f32,
-                            },
-                            (gx, gy, z, room),
-                            floor,
-                            kind,
-                        ));
+                    out.levels.entry(z).or_default().push((
+                        Instance {
+                            rect: [x, y, sprite.w as f32, sprite.h as f32],
+                            uv: [
+                                sprite.ax as f32 / aw,
+                                sprite.ay as f32 / ah,
+                                (sprite.ax as i32 + sprite.w) as f32 / aw,
+                                (sprite.ay as i32 + sprite.h) as f32 / ah,
+                            ],
+                            layer: sprite.layer as f32,
+                        },
+                        (gx, gy, z, room),
+                        floor,
+                        kind,
+                    ));
                 }
             }
         }
     }
+    out.levels.values_mut().for_each(Vec::shrink_to_fit);
     out.depth_usage = depth_usage.into();
     (out, matrix_updates)
 }
@@ -2123,11 +2126,9 @@ impl Scene {
             }
         }
         for (_, part) in &snapshot.presentations {
-            for (&z, squares) in &part.levels {
-                for (&(y, x), sprites) in squares {
-                    for (instance, _, _, kind) in sprites {
-                        entries.push(((z, y, x), instance, *kind));
-                    }
+            for (&z, sprites) in &part.levels {
+                for (instance, (x, y, ..), _, kind) in sprites {
+                    entries.push(((z, *y, *x), instance, *kind));
                 }
             }
         }
@@ -11903,25 +11904,20 @@ mod low_fence_tests {
     #[test]
     fn incremental_bands_preserve_painter_order_and_reuse_untouched_storage() {
         fn put(part: &mut ChunkPresentation, z: i32, x: i32, y: i32, id: f32) {
-            part.levels
-                .entry(z)
-                .or_default()
-                .entry((y, x))
-                .or_default()
-                .push((
-                    Instance {
-                        rect: [id, x as f32, y as f32, z as f32],
-                        uv: [0.0; 4],
-                        layer: id,
-                    },
-                    (x, y, z, id as i32),
-                    id as i32 % 2 == 0,
-                    if id as i32 % 2 == 0 {
-                        SpriteDepthKind::Floor
-                    } else {
-                        SpriteDepthKind::Default
-                    },
-                ));
+            part.levels.entry(z).or_default().push((
+                Instance {
+                    rect: [id, x as f32, y as f32, z as f32],
+                    uv: [0.0; 4],
+                    layer: id,
+                },
+                (x, y, z, id as i32),
+                id as i32 % 2 == 0,
+                if id as i32 % 2 == 0 {
+                    SpriteDepthKind::Floor
+                } else {
+                    SpriteDepthKind::Default
+                },
+            ));
         }
         fn assert_reference(scene: &Scene) {
             let levels = scene.state.as_ref().unwrap().levels;
@@ -11929,16 +11925,14 @@ mod low_fence_tests {
             let mut ranges = Vec::new();
             for z in levels.0..=levels.1 {
                 ranges.push(expected.len() as u32);
-                let mut squares = Vec::new();
+                let mut sprites = Vec::new();
                 for part in scene.presentations.values() {
                     if let Some(tiles) = part.levels.get(&z) {
-                        squares.extend(tiles.iter());
+                        sprites.extend_from_slice(tiles);
                     }
                 }
-                squares.sort_by_key(|&(key, _)| *key);
-                for (_, sprites) in squares {
-                    expected.extend_from_slice(sprites);
-                }
+                sprites.sort_by_key(|&(_, (x, y, ..), ..)| (y, x));
+                expected.extend(sprites);
             }
             ranges.push(expected.len() as u32);
             assert_eq!(scene.level_ranges, ranges);
@@ -11985,8 +11979,6 @@ mod low_fence_tests {
         Arc::make_mut(scene.presentations.get_mut(&(-1, -1)).unwrap())
             .levels
             .get_mut(&0)
-            .unwrap()
-            .get_mut(&(-8, -8))
             .unwrap()[0]
             .0
             .layer = 11.0;

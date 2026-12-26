@@ -181,6 +181,15 @@ impl IsoChunk {
             }
         }
     }
+    /// Not in the original: gives back the unused room of the object lists (most squares hold one or two objects
+    /// where the list took room for four). A square another copy of the chunk holds stays as it is.
+    pub fn shrink_squares(&mut self) {
+        for sq in self.squares.values_mut().flatten().flatten() {
+            if let Some(own) = Arc::get_mut(sq) {
+                own.objects.shrink_to_fit();
+            }
+        }
+    }
     /// zombie.iso.IsoChunk.isValidLevel
     pub fn is_valid_level(&self, level: i32) -> bool {
         level >= self.min_level && level <= self.max_level

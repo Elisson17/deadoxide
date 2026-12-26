@@ -5,6 +5,7 @@
 //! original compares strings by reference (`rawequal`) can too.
 use std::any::Any;
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
@@ -26,6 +27,26 @@ pub type R<T> = Result<T, Throwable>;
 /// The UTF-16 units of a Rust string, as a new `String` object.
 pub fn lstr(s: &str) -> LuaStr {
     s.encode_utf16().collect::<Vec<u16>>().into()
+}
+
+thread_local! {
+    static INTERNED: RefCell<HashSet<LuaStr>> = RefCell::new(HashSet::new());
+}
+
+/// java.lang.String.intern: one object for equal texts, dropped once nothing else holds it (the JVM's table is weak).
+pub fn intern(s: &str) -> LuaStr {
+    let units: Vec<u16> = s.encode_utf16().collect();
+    INTERNED.with_borrow_mut(|table| {
+        if let Some(known) = table.get(&units[..]) {
+            return known.clone();
+        }
+        if table.len() == table.capacity() {
+            table.retain(|s| Rc::strong_count(s) > 1);
+        }
+        let new: LuaStr = units.into();
+        table.insert(new.clone());
+        new
+    })
 }
 
 /// A Java string as Rust text (a lone surrogate becomes U+FFFD).
