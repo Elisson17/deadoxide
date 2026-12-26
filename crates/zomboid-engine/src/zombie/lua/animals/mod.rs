@@ -119,6 +119,30 @@ fn make_rand(s: &Rc<JavaStatics>) -> Result<Rand, Fail> {
     Ok(RandAbstract::new(CellularAutomatonRng::new(seed)))
 }
 
+impl AnimalSession {
+    /// The animals' generator from `seed` on, for a run that is compared with the original's
+    pub fn seed(&self, seed: [u8; 4]) {
+        *self.rand.borrow_mut() = Some(RandAbstract::new(CellularAutomatonRng::new(seed)));
+    }
+}
+
+/// What zombie.characters.animals.IsoAnimal.save writes of a live animal's Lua value
+pub fn saved_bytes(s: &Rc<JavaStatics>, animal: &Object) -> Result<Vec<u8>, String> {
+    let Object::Userdata(u) = animal else {
+        return Err("not an animal".into());
+    };
+    let a = u.as_any().downcast_ref::<animal::AnimalObject>();
+    let key = a.ok_or("not an animal")?.key;
+    let now = now_millis(s);
+    let live = s.state.live_animals.live.borrow();
+    let a = live.as_ref().and_then(|l| l.get(key));
+    let mut w = crate::java_nio::ByteBufferWriter::new();
+    a.ok_or("the animal is gone")?
+        .animal
+        .save(&mut w, true, now);
+    Ok(w.bytes().to_vec())
+}
+
 /// The clocks, the weather and the sandbox options of this moment.
 pub fn tick_of(s: &Rc<JavaStatics>, t: &mut KahluaThread) -> Result<Tick, Fail> {
     let mut v = super::vehicles::Cx { s, t };

@@ -1693,6 +1693,13 @@ fn luafood_matches_original() {
     check("luafood", &[]);
 }
 
+/// IsoAnimal, AnimalData and AnimalGene over their Lua API: every breed, its ages, the hours away, milk, wool, hunger.
+#[test]
+#[ignore = "no hash yet: run `sh tools/oracle.sh luaanimals`"]
+fn luaanimals_matches_original() {
+    check("luaanimals", &[]);
+}
+
 /// IsoWeatherFX.init and update: the clouds, the fog, the snow and the rain.
 #[test]
 #[ignore = "no hash yet: run `sh tools/oracle.sh weatherfx`"]
