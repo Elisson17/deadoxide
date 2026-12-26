@@ -7,7 +7,11 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use wgpu::util::DeviceExt;
 use zomboid_scene::scene::{SpriteLight, StaticRenderInfo, StaticRenderLayer};
 
+/// The rasters kept beyond the ones on the screen.
 const CACHE_BYTES: u64 = 256 * 1024 * 1024;
+/// The rasters on the screen. The original has one for every chunk in view, without a limit; a raster past this one is drawn
+/// again each frame.
+const VISIBLE_BYTES: u64 = 1536 * 1024 * 1024;
 const SCRATCH_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_NEW_RASTERS: usize = 8;
 type GroupKey = (i32, i32, i32); // wx,wy,even level
@@ -1016,26 +1020,31 @@ impl FboCache {
         {
             return None;
         }
-        while self.bytes + needed > CACHE_BYTES - SCRATCH_BYTES {
-            if let Some(r) = self.pool.pop() {
-                self.bytes -= bytes_for(r.size);
-                continue;
-            }
-            // Never recycle any raster selected by this frame's composition.
-            let key = self
-                .pages
-                .iter()
-                .filter(|(_, p)| p.last_used != self.tick)
-                .min_by_key(|(_, p)| p.last_used)
-                .map(|(k, _)| *k)?;
-            self.retire(key);
+        while self.bytes + needed > CACHE_BYTES - SCRATCH_BYTES && self.let_one_go() {
             if let Some(i) = self.pool.iter().position(|p| p.size == size) {
                 return Some(self.pool.swap_remove(i));
             }
         }
+        if self.bytes + needed > VISIBLE_BYTES {
+            return None;
+        }
         let raster = self.create_raster(device, size);
         self.bytes += needed;
         Some(raster)
+    }
+    /// Drop a pooled raster, else pool the page longest out of view; false when every raster is in this frame's composition.
+    fn let_one_go(&mut self) -> bool {
+        if let Some(r) = self.pool.pop() {
+            self.bytes -= bytes_for(r.size);
+            return true;
+        }
+        let key = self
+            .pages
+            .iter()
+            .filter(|(_, p)| p.last_used != self.tick)
+            .min_by_key(|(_, p)| p.last_used)
+            .map(|(k, _)| *k);
+        key.map(|k| self.retire(k)).is_some()
     }
     fn create_raster(&self, device: &wgpu::Device, size: (u32, u32)) -> Raster {
         let levels = mip_count(size);
@@ -1259,6 +1268,8 @@ impl FboCache {
             page.last_used = self.tick;
             plan.push((group, count, Some(key), rect, size, fits));
         }
+        // (after zooming in, the rasters of the wider view go)
+        while self.bytes > CACHE_BYTES - SCRATCH_BYTES && self.let_one_go() {}
         let mut clear = Some(wgpu::Color {
             r: clear[0],
             g: clear[1],

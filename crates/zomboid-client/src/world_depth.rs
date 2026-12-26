@@ -179,6 +179,8 @@ pub struct WorldDepth {
     cut_masks: wgpu::Texture,
     cut_enabled: bool,
     cut_refresh: bool,
+    /// the next `refresh_cutaway` leaves none of `cut_dirty` for later
+    cut_all: bool,
     /// The scene accepted a snapshot these buffers do not show yet (`warm_scene`, then `sync_prepared`)
     scene_pending: bool,
     cut_frame: CutawayFrame,
@@ -223,6 +225,8 @@ struct PlacementSync {
     reused: usize,
 }
 type ChunkKey = (i32, i32);
+/// The chunks a frame rebuilds for a changed light or cutaway: the light of a whole window can change at once.
+const CUT_PER_FRAME: usize = 32;
 struct PageSpriteBinding {
     handle: PageHandle,
     uv: [f32; 4],
@@ -645,6 +649,7 @@ impl WorldDepth {
             }),
             cut_enabled: false,
             cut_refresh: false,
+            cut_all: false,
             scene_pending: false,
             cut_frame: CutawayFrame::default(),
             cut_dirty: HashSet::new(),
@@ -822,13 +827,16 @@ impl WorldDepth {
         self.screen_desaturation = screen_desaturation;
         if was_lit != self.light.is_some() {
             self.cut_dirty.extend(self.chunk_usage.keys().copied());
+            self.cut_all = true;
         }
         self.cut_dirty.extend(changed.iter().copied());
     }
     /// Rebuild the chunk tiles of walls that were cut or restored. Page mode rebuilds only those chunks; the atlas mode
-    /// publishes the whole scene again (its FBO cache keeps the rasters of unchanged chunks).
+    /// publishes the whole scene again (its FBO cache keeps the rasters of unchanged chunks). Page mode takes the
+    /// `CUT_PER_FRAME` chunks nearest to `player`'s; the others wait for the next frames.
     pub fn refresh_cutaway(
         &mut self,
+        player: ChunkKey,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         color: &wgpu::Texture,
@@ -838,7 +846,17 @@ impl WorldDepth {
         if self.cut_dirty.is_empty() || self.scene_pending {
             return Ok(());
         }
+        let mut later = HashSet::new();
+        let all = std::mem::take(&mut self.cut_all);
         let done = if self.uses_gpu_pages() {
+            if !all && self.cut_dirty.len() > CUT_PER_FRAME {
+                let mut near: Vec<ChunkKey> = self.cut_dirty.drain().collect();
+                near.sort_unstable_by_key(|k| {
+                    ((k.0 - player.0).abs().max((k.1 - player.1).abs()), *k)
+                });
+                later.extend(near.drain(CUT_PER_FRAME..));
+                self.cut_dirty.extend(near);
+            }
             self.cut_refresh = true;
             let r = self.sync_page_scene(device, queue, scene);
             self.cut_refresh = false;
@@ -846,7 +864,7 @@ impl WorldDepth {
         } else {
             self.sync_prepared(device, queue, color, scene)
         };
-        self.cut_dirty.clear();
+        self.cut_dirty = later;
         done
     }
     pub(crate) fn depth_cache_stats(&self) -> [crate::byte_cache::CacheStats; 6] {
@@ -1313,7 +1331,9 @@ impl WorldDepth {
         }
         log::trace!("FBO classification squares: {hits} cached, {misses} classified");
         // chunks whose cut walls changed since their tiles were built (cutaway_view.rs): the same sprites
-        dirty.extend(self.cut_dirty.iter().copied());
+        if self.cut_refresh {
+            dirty.extend(self.cut_dirty.iter().copied());
+        }
         let classify_ms = timing.elapsed().as_secs_f64() * 1000.;
         // a cutaway or light refresh of an unchanged scene keeps every placement
         let sync = if self.cut_refresh && !scene_changed && self.placements_synced {

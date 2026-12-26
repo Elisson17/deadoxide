@@ -298,3 +298,49 @@ fn moving_lights_light_the_street_until_they_go_out() {
     assert!(beside[2] > 0.0 && beside[0] == 0.0, "{beside:?}");
     assert_eq!(light(Vec::new(), &[]), dark);
 }
+
+/// The game's window is the original's chunk map (19x19 chunks at 1920x1080 and up): it cuts the walls around the
+/// player and sees the squares as a 9x9 one does, but for a few at the edge of the view, and goes on seeing past it. The rows
+/// are walked from the window's edges to its middle, so its width changes which line of sight the cache holds there.
+#[test]
+fn a_wider_window_sees_the_same_squares() {
+    let (root, save) = paths();
+    if !save.join("map_ver.bin").is_file() || !root.join("media").is_dir() {
+        eprintln!("skipped: no game install or save");
+        return;
+    }
+    let scene = scene::load_region_from_save(&root, Some(&save), 31, 44, 31, 45).expect("scene");
+    let player = CutawayPlayer {
+        x: 8032.5,
+        y: 11551.5,
+        z: 0.0,
+        forward: (0.0, -1.0),
+    };
+    let mut views = [CutawayView::new(), CutawayView::with_radius(9)];
+    for view in &mut views {
+        view.set_sky_light(Some(0xFFFFFF));
+        view.update(&scene, player, 1_000_000);
+    }
+    let [near, wide] = &views;
+    assert_eq!(near.frame().flagged, wide.frame().flagged);
+    let (mut seen, mut other) = (0, 0);
+    for y in 11551 - 24..=11551 + 24 {
+        for x in 8032 - 24..=8032 + 24 {
+            seen += usize::from(near.is_seen(x, y, 0));
+            other += usize::from(near.is_seen(x, y, 0) != wide.is_seen(x, y, 0));
+        }
+    }
+    assert!(other * 50 < seen, "{other} of {seen}");
+    // the original's Lighting64.dll sees these two with 9x9 chunks and not with 19x19 (`lightingvis` run with both widths)
+    for x in [8040, 8041] {
+        assert!(near.is_seen(x, 11549, 0) && !wide.is_seen(x, 11549, 0));
+    }
+    let far = |v: &CutawayView| {
+        (11551 - 70..11551 - 40)
+            .flat_map(|y| (8032 - 70..8032 + 70).map(move |x| (x, y)))
+            .filter(|&(x, y)| v.is_seen(x, y, 0))
+            .count()
+    };
+    assert_eq!(far(near), 0);
+    assert!(far(wide) > 0);
+}

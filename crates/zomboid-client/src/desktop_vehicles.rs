@@ -309,7 +309,7 @@ impl DesktopVehicles {
 }
 
 /// zombie.iso.IsoChunkMap.CalcChunkWidth for the window's size
-fn chunk_grid_width((w, h): (u32, u32)) -> i32 {
+pub(crate) fn chunk_grid_width((w, h): (u32, u32)) -> i32 {
     let del = (w as f32 / 1920.0).max(h as f32 / 1080.0).min(1.0);
     let mut width = (f64::from(13.0 * del) * 1.5) as i32;
     if width / 2 * 2 == width {
@@ -338,15 +338,12 @@ impl WorldScene for crate::App {
             let p = self.real_player.as_ref()?;
             (p.position(), p.seat_clips(), p.pedestrians(), p.ragdolls())
         };
-        let size = self
-            .live
-            .as_ref()
-            .map(|l| (l.config.width, l.config.height))?;
+        self.live.as_ref()?;
         let mut st = self.scene.state.take()?;
         let mut f = VehicleFrame::default();
         let grid = &st.world.meta_grid;
         f.bounds = [grid.min_x, grid.min_y, grid.max_x, grid.max_y];
-        let width = chunk_grid_width(size);
+        let width = 2 * crate::process_stream_radius() + 1;
         let at = |v: f32| (v / 8.0).floor() as i32 - width / 2;
         f.window = [at(player.x), at(player.y), width];
         f.seat_clips = seat_clips;

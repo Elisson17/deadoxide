@@ -33,6 +33,10 @@ use zomboid_engine::{
 };
 use zomboid_scene::{scene::SceneState, sim::Zombie};
 
+/// Tiles from the player within which the loading screen makes the zombies' visuals; the farther ones are made while playing,
+/// nearest first (the original's textures and models load asynchronously too).
+const PRELOAD_TILES: f32 = 36.0;
+
 /// Zero-age spawn fixture for the controlled animation regression.
 #[cfg(test)]
 fn prepare_live_actor(
@@ -709,13 +713,14 @@ impl ZombieRenderers {
             // Prefer actors lacking a complete visual, then nearer actors,
             // with stable slot order as a tie breaker.
             let p = player.position();
+            let dist = |a: &IsoZombie| {
+                let m = &a.character.moving;
+                (m.x - p.x).powi(2) + (m.y - p.y).powi(2)
+            };
             let next = resident()
                 .filter(|(id, a)| self.actors.get(id).is_none_or(|(key, _)| !key.matches(a)))
+                .filter(|(_, a)| !blocking || dist(a) <= PRELOAD_TILES * PRELOAD_TILES)
                 .min_by(|(id, a), (other, b)| {
-                    let dist = |a: &IsoZombie| {
-                        let m = &a.character.moving;
-                        (m.x - p.x).powi(2) + (m.y - p.y).powi(2)
-                    };
                     self.actors
                         .contains_key(id)
                         .cmp(&self.actors.contains_key(other))

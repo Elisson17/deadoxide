@@ -94,16 +94,32 @@ pub(crate) fn start_phase(label: &str) {
     }
 }
 
-/// `--stream-radius`'s default: the chunk window's radius around the player.
-const DEFAULT_STREAM_RADIUS: i32 = 4;
+/// `IsoChunkMap.chunkGridWidth / 2`: the chunk window's radius around the player, which the loading of a game from the menu
+/// sets (`calc_chunk_width`). A run without the menu (captures, traces) has 9x9 chunks unless `--stream-radius` is given.
+static CHUNK_MAP_RADIUS: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(4);
 
-/// The chunk window's radius `args` ask for (`--stream-radius`).
+/// GameLoadingState.enter: `IsoChunkMap.CalcChunkWidth()` for the window's size; a game keeps it when the window is resized.
+fn calc_chunk_width(size: (u32, u32)) {
+    let radius = desktop_vehicles::chunk_grid_width(size) / 2;
+    CHUNK_MAP_RADIUS.store(radius, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The chunk window's radius: `--stream-radius` of `args`, else the chunk map's.
 fn stream_radius(args: &[String]) -> anyhow::Result<i32> {
     args.iter()
         .position(|s| s == "--stream-radius")
         .and_then(|i| args.get(i + 1))
-        .map_or(Ok(DEFAULT_STREAM_RADIUS), |s| s.parse())
+        .map_or_else(
+            || Ok(CHUNK_MAP_RADIUS.load(std::sync::atomic::Ordering::Relaxed)),
+            |s| s.parse(),
+        )
         .map_err(|e| anyhow::anyhow!("--stream-radius: {e}"))
+}
+
+/// `stream_radius` of the process' own arguments (a value that is no number is reported by the scene itself).
+fn process_stream_radius() -> i32 {
+    let radius = CHUNK_MAP_RADIUS.load(std::sync::atomic::Ordering::Relaxed);
+    stream_radius(&std::env::args().collect::<Vec<_>>()).unwrap_or(radius)
 }
 
 /// The World Streamer worker the menu's loading screen started before the click (`prefetch_world`), with what
@@ -161,9 +177,7 @@ fn prefetch_world(
     // nothing of the session rolls loot (the World Streamer's tables do): 36 MB
     menu_load.item_picker = Default::default();
     start_phase("prefetch: spawning World Streamer worker");
-    // (a value that is no number is reported by the scene itself)
-    let radius =
-        stream_radius(&std::env::args().collect::<Vec<_>>()).unwrap_or(DEFAULT_STREAM_RADIUS);
+    let radius = process_stream_radius();
     match spawn_world_streamer(
         root,
         Some(&start.save_dir),
@@ -1361,7 +1375,7 @@ impl Gfx {
 
     /// Keep the exact (z, y, x) painter order with separate GPU buffers for
     /// eight-row bands. IsoChunkMap.doLoadGridsquare only changes local squares;
-    /// wgpu likewise need not receive the entire 9x9 window for every chunk.
+    /// wgpu likewise need not receive the entire window for every chunk.
     fn set_instances(&mut self, scene: &Scene) {
         if let Some(depth) = &mut self.world_depth {
             self.depth_error = depth
@@ -1669,7 +1683,7 @@ impl Gfx {
             atlas_tex: tex,
             player_buf,
             clear: [0.0; 3],
-            cutaway: zomboid_scene::cutaway_view::CutawayView::new(),
+            cutaway: zomboid_scene::cutaway_view::CutawayView::with_radius(process_stream_radius()),
             vision_shadow: None,
             ground_items: None,
             ground_items_failed: false,
@@ -1984,7 +1998,8 @@ impl Gfx {
                     self.light.filter(|_| lit).map(|l| l.desaturation),
                     self.light.map_or(1.0, |l| l.ambient),
                 );
-                d.refresh_cutaway(&self.device, &self.queue, &self.atlas_tex, scene)?;
+                let chunk = ((p.x / 8.0).floor() as i32, (p.y / 8.0).floor() as i32);
+                d.refresh_cutaway(chunk, &self.device, &self.queue, &self.atlas_tex, scene)?;
             }
         }
         // ModelInstance.updateLights of the player's model, once per drawn frame (after the light map of this frame)

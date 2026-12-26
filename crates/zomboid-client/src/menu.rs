@@ -1467,6 +1467,9 @@ impl ApplicationHandler for Flow<'_, '_> {
                 self.prefetched = true;
                 let loaded = menu.session.world_for_scene();
                 let load = &mut menu.session.world_load;
+                if let Some(live) = &menu.live {
+                    crate::calc_chunk_width((live.config.width, live.config.height));
+                }
                 crate::prefetch_world(&self.root, &start, load, loaded, &self.cache_dir);
             }
         }

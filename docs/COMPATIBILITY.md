@@ -3216,7 +3216,7 @@ Now: `CutawayView` keeps one `LightingState` per window and only re-runs the pas
 
 - PROVEN: oracle `lightingmemory` (`tools/oracle.d/1740-lightingmemory.sh`, `tests/vision_memory_walk.txt`, nine poses with turn-aways, DLL state carried over, flags + darkMulti + target + 8 corner colours): `OK lightingmemory: 1844 lines identical`; `lightingvis` 17706, `lightingcolor` 3962, `cutaway` 2752, `cutawaymask` 195580 still identical.
 - Unit-tested only (independent values, NOT oracle-proven): the polygon geometry, the persistence of the flags (`lighting_native` tests), the depth/projection helpers. UNKNOWN: the shadow's pixels against the original.
-- PLACEHOLDER: shadow polygons use a full-resolution depth target (original: half resolution), are drawn after the translucent floors (original: inside the translucent loop of the player's level), the window is the view's 9x9 chunks (original: the chunk map), the vehicle reverse look flip and `isDirty` zoom term are not modelled, the saved `vis` byte is not flushed unless the chunk is exported for another reason.
+- PLACEHOLDER: shadow polygons use a full-resolution depth target (original: half resolution), are drawn after the translucent floors (original: inside the translucent loop of the player's level), the window is the chunk map (19x19 at 1920x1080 and up) since 2026-12-26, the vehicle reverse look flip and `isDirty` zoom term are not modelled, the saved `vis` byte is not flushed unless the chunk is exported for another reason.
 
 ## The character's model lights (ModelInstance.updateLights, main, 2026-12-19, Windows)
 
@@ -3574,9 +3574,52 @@ player stops at a wall after 8 tiles), `--mute`, RX 9070 XT (Vulkan). Two runs o
   once uploaded (`TextureID.generateHwId`). The port still has two Lua states and three worlds in game; the world draws on the
   menu's GPU device (corrected: an earlier note here said two devices).
 - About 1.2 GB of the private memory goes only with that device: taken to be video memory, not proven.
-- UNKNOWN: the original's memory on this save; long walks, vehicles, zombies, integrated GPUs, Linux; the DX12/OpenGL fallback was not run.
+- The original's memory: next section (2026-12-26). UNKNOWN: long walks, vehicles, zombies, integrated GPUs, Linux; the DX12/OpenGL fallback was not run.
 - Checks: 47 oracle cases identical; `luagame` differed once in 9 values of BootstrapConnectPopup on the Java side (the port's output
   did not change) and was identical when repeated.
+
+### The original's 19x19 map in less memory (2026-12-26, Windows, branch feat/perf)
+
+435f0b36 (9x9 chunks) against this branch (19x19, as `IsoChunkMap.CalcChunkWidth` from 1920x1080 up) and the original 42.23
+(`-Xmx3072m`, its own `java.exe`): a copy of the save Apocalypse 2026-12-26_08-47-16, 2560x1440, muted, walking D, S, A, W for 8 s
+each; Ryzen 7 5700X, 16 GB, RX 9070 XT, 60 frames a second. Two runs of each, MB. "RAM" is the private working set, the
+number the Task Manager shows; "private" also counts the video card's memory mapped into the process.
+
+| | port before | port now | original |
+|---|---|---|---|
+| map loaded | 9x9 | 19x19 | 19x19 |
+| RAM in the first menu | 554 | 432 / 451 | 690 / 621 |
+| RAM while loading, peak | 1906 / 1908 | 1473 / 1456 | 2359 / 2523 |
+| RAM in game, 3 s | 1731 / 1732 | 1571 / 1515 | 2379 / 2620 |
+| RAM in game, 20 s | 1766 / 1773 | 1600 / 1564 | 2345 / 2565 |
+| RAM in game, peak | 1807 / 1799 | 1623 / 1602 | 2517 / 2651 |
+| RAM back in the menu | 704 / 764 | 616 / 604 | UNKNOWN |
+| working set in game, peak | 1871 / 1863 | 1715 / 1667 | 5152 / 5775 |
+| private in game, peak | 3539 / 3562 | 3943 / 3871 | 8862 / 8915 |
+| load, from Continue to the first frame | 23.2 / 17.6 s | 22.9 / 20.9 s | 21 / 23.6 s |
+| time between frames: mean | 16.67 / 16.67 ms | 16.75 / 16.81 ms | UNKNOWN |
+| time between frames: p99, slowest | 27.6, 31 / 27.9, 31 ms | 29.6, 49 / 31.2, 63 ms | UNKNOWN |
+| CPU of a frame: mean | 7.8 / 7.3 ms | 11.9 / 11.9 ms | UNKNOWN |
+
+- The map has 4.5 times the chunks, so a frame costs about 4 ms more CPU; it still fits in 60 frames a second. Radius 9 with nothing else
+  changed was not kept as a row.
+- Walking 4 minutes (the build before the last fix below): 1528, 1576, 1565, 1590 and 1557 MB at 3 s, 1, 2, 3 and 4 minutes. The last build in 97 s: 1537, 1580, 1616.
+- Largest zoom out: 1485-1508 MB, 17.0 ms between frames, no grey cut at the edge (`screenshots/arvore_original_e_port.png`).
+  The port's profile allows 200% and the original's 250% (option `zoomLevels2x`); with the same option both show the same area.
+- What was saved: the squares of a chunk are shared (`Arc`) by the World Streamer's scene, the window's and the cutaway's; packs are read piece by
+  piece (`Tiles2x.pack` alone has 271 MB); a script item keeps only the fields that differ from their default (40 MB); the loot tables take the scripts
+  already loaded and the menu session keeps none; the UI's images are given back once on the GPU; decoded pages while loading 128 MB, not 256; the
+  process uses the Windows segment heap (`windows.manifest`).
+- What still holds it: the 361 chunks and their light, the two Lua states, the scripts, the driver's share of the video memory.
+- Stalls of the larger map while walking, removed: a new light and cutaway window for each published chunk (far ones now share one, at most
+  250 ms later), a whole row of chunks fed to the light and drawn in one frame (now 12 and 32 a frame), and 250-300 ms at every hot save, which started a
+  Lua machine to read `BodyLocations.lua` again (`player_db::human_body_locations`; 30 of 30 stalls fell on a hot save).
+- Hot saves are more frequent with 19x19 (30 in 4 minutes); in the port they run on the window's thread, in the original mostly on the World Streamer's.
+- `ON_SCREEN_RADIUS` of the cutaway stays 5x5 chunks. The light at the edge of view depends on the window's width, in the original's
+  DLL too: `lightingvis` with width 9 is identical to the DLL at that width and differs from width 19 at the squares 8040/8041,11549.
+- Checks: 47 oracle cases, `saveplayer` and `newgamesave` identical; tests of engine, content, scene and client pass but the two path-dependent goldens
+  (`luagame`, `msstartup`) in a worktree, whose cases are identical when run.
+- UNKNOWN: with many zombies, in a vehicle, integrated or slower video cards, Linux, the original's frame time; `--shot` was not compared before and after.
 
 ### Frame time of the client (2026-12-21, Windows, branch feat/memory)
 
