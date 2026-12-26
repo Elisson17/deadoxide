@@ -4,7 +4,16 @@ use sha2::{Digest, Sha256};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
-pub const SITE: &str = "https://deadoxide-rust.github.io/deadoxide/";
+/// The catalog, progress and patch notes, as they are on the main branch.
+pub const SITE: &str = "https://raw.githubusercontent.com/Elisson17/deadoxide/main/site/";
+/// The newest release that is not a draft or a pre-release (GitHub's API).
+pub const LATEST: &str = "https://api.github.com/repos/Elisson17/deadoxide/releases/latest";
+/// The release archive of this platform (`.github/workflows/launcher.yml`), next to its `.sha256`.
+const PACKAGE: &str = if cfg!(windows) {
+    "deadoxide-windows-x64.zip"
+} else {
+    "deadoxide-linux-x64.zip"
+};
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct Mod {
@@ -95,15 +104,21 @@ pub fn install(m: &Mod, base: &str, mods_dir: &Path) -> Result<PathBuf, String> 
     } else {
         format!("{base}{}", m.url)
     };
-    let data = get_bytes(&url)?;
+    let dest = mods_dir.join(&m.id);
+    fetch_archive(&url, &m.sha256, &dest)?;
+    Ok(dest)
+}
+
+/// Download a zip, verify its sha256, then extract it into `dest`.
+fn fetch_archive(url: &str, sha256: &str, dest: &Path) -> Result<(), String> {
+    let data = get_bytes(url)?;
     let got: String = Sha256::digest(&data)
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();
-    if !got.eq_ignore_ascii_case(&m.sha256) {
-        return Err(format!("sha256 mismatch: expected {}, got {got}", m.sha256));
+    if !got.eq_ignore_ascii_case(sha256) {
+        return Err(format!("sha256 mismatch: expected {sha256}, got {got}"));
     }
-    let dest = mods_dir.join(&m.id);
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(data)).map_err(|e| e.to_string())?;
     for i in 0..z.len() {
         let mut f = z.by_index(i).map_err(|e| e.to_string())?;
@@ -120,9 +135,126 @@ pub fn install(m: &Mod, base: &str, mods_dir: &Path) -> Result<PathBuf, String> 
             }
             let mut w = std::fs::File::create(&out).map_err(|e| e.to_string())?;
             std::io::copy(&mut f, &mut w).map_err(|e| e.to_string())?;
+            #[cfg(unix)]
+            if let Some(mode) = f.unix_mode() {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&out, PermissionsExt::from_mode(mode & 0o777))
+                    .map_err(|e| e.to_string())?;
+            }
         }
     }
-    Ok(dest)
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct Asset {
+    name: String,
+    browser_download_url: String,
+}
+#[derive(Deserialize)]
+struct Published {
+    tag_name: String,
+    assets: Vec<Asset>,
+}
+
+/// A newer release with an archive for this platform.
+#[derive(Clone, Debug)]
+pub struct Update {
+    pub version: String,
+    url: String,
+    sha256_url: String,
+}
+
+fn numbers(version: &str) -> Option<[u32; 3]> {
+    let mut n = version.trim_start_matches('v').split('.').map(str::parse);
+    let v = [n.next()?.ok()?, n.next()?.ok()?, n.next()?.ok()?];
+    n.next().is_none().then_some(v)
+}
+
+/// Ask for the newest release; `None` when `current` is not older or the release has nothing for this platform.
+pub fn check_update(latest: &str, current: &str) -> Result<Option<Update>, String> {
+    let r: Published =
+        serde_json::from_slice(&get_bytes(latest)?).map_err(|e| format!("{latest}: {e}"))?;
+    if numbers(&r.tag_name) <= numbers(current) {
+        return Ok(None);
+    }
+    let find = |name: &str| {
+        let a = r.assets.iter().find(|a| a.name == name)?;
+        Some(a.browser_download_url.clone())
+    };
+    let files = (find(PACKAGE), find(&format!("{PACKAGE}.sha256")));
+    Ok(match files {
+        (Some(url), Some(sha256_url)) => Some(Update {
+            version: r.tag_name.trim_start_matches('v').into(),
+            url,
+            sha256_url,
+        }),
+        _ => None,
+    })
+}
+
+/// The folder of a downloaded launcher (the archive ships LICENSE beside it), the only one an update may write to.
+pub fn package_dir() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    dir.join("LICENSE").is_file().then(|| dir.to_path_buf())
+}
+
+/// Download the release into `dir` and put its files in place. The replaced ones stay as `.old`, since a running
+/// program can be renamed but not deleted on Windows; on an error they come back.
+pub fn apply_update(u: &Update, dir: &Path) -> Result<(), String> {
+    let sum = String::from_utf8(get_bytes(&u.sha256_url)?).map_err(|e| e.to_string())?;
+    let new = dir.join("update");
+    if new.exists() {
+        std::fs::remove_dir_all(&new).map_err(|e| e.to_string())?;
+    }
+    fetch_archive(&u.url, sum.trim(), &new)?;
+    let files = std::fs::read_dir(&new).map_err(|e| e.to_string())?;
+    let names: Vec<_> = files.flatten().map(|f| f.file_name()).collect();
+    let mut done = vec![];
+    for name in &names {
+        let (file, old) = (dir.join(name), old_name(&dir.join(name)));
+        let r = (|| {
+            if file.exists() {
+                if old.exists() {
+                    std::fs::remove_file(&old)?;
+                }
+                std::fs::rename(&file, &old)?;
+                done.push((file.clone(), Some(old)));
+            } else {
+                done.push((file.clone(), None));
+            }
+            std::fs::rename(new.join(name), &file)
+        })();
+        if let Err(e) = r {
+            for (file, old) in done.into_iter().rev() {
+                let _ = std::fs::remove_file(&file);
+                if let Some(old) = old {
+                    let _ = std::fs::rename(old, file);
+                }
+            }
+            return Err(format!("{}: {e}", file.display()));
+        }
+    }
+    let _ = std::fs::remove_dir_all(new);
+    Ok(())
+}
+
+fn old_name(file: &Path) -> PathBuf {
+    let mut old = file.as_os_str().to_owned();
+    old.push(".old");
+    old.into()
+}
+
+/// Delete what the last update replaced.
+pub fn clean_update(dir: &Path) {
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = e.file_name();
+        let kept = name.to_str().and_then(|n| n.strip_suffix(".old"));
+        if kept.is_some_and(|n| dir.join(n).is_file()) {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
 }
 
 /// The game folder: `PZ_ROOT`, the folder the player chose, a parent of the current one, then the Steam libraries.
@@ -487,5 +619,64 @@ mod tests {
     fn the_installed_game_has_the_ports_version() {
         let game = PathBuf::from(std::env::var_os("PZ_ROOT").unwrap());
         assert_eq!(game_version(&game).as_deref(), Some(port_version()));
+    }
+
+    /// A release folder: `latest.json` and the archive, all through `file:`. Returns the install folder and the API address.
+    fn release(id: &str, tag: &str, files: &[(&str, &[u8])]) -> (PathBuf, String) {
+        let (m, tmp) = archive(id, files);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let url = |n: &str| format!("file:{}", tmp.join(n).display()).replace('\\', "/");
+        std::fs::write(tmp.join("sum"), format!("{}\r\n", m.sha256)).unwrap();
+        let assets = [
+            (PACKAGE.to_string(), m.url.replace('\\', "/")),
+            (format!("{PACKAGE}.sha256"), url("sum")),
+        ]
+        .map(|(name, u)| format!(r#"{{"name":"{name}","browser_download_url":"{u}"}}"#));
+        let json = format!(r#"{{"tag_name":"{tag}","assets":[{}]}}"#, assets.join(","));
+        std::fs::write(tmp.join("latest.json"), json).unwrap();
+        let dir = tmp.join("installed");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.exe"), "old a").unwrap();
+        std::fs::write(dir.join("b.exe"), "old b").unwrap();
+        (dir, url("latest.json"))
+    }
+
+    #[test]
+    fn an_update_replaces_the_files_and_cleans_up() {
+        let (dir, latest) = release("update", "v0.10.0", &[("a.exe", b"new a"), ("c", b"new c")]);
+        assert!(check_update(&latest, "0.10.0").unwrap().is_none());
+        assert!(check_update(&latest, "0.11.0").unwrap().is_none());
+        let u = check_update(&latest, "0.9.9").unwrap().unwrap();
+        assert_eq!(u.version, "0.10.0");
+        apply_update(&u, &dir).unwrap();
+        let read = |n: &str| std::fs::read_to_string(dir.join(n)).unwrap();
+        assert_eq!(
+            [read("a.exe"), read("b.exe"), read("c")],
+            ["new a", "old b", "new c"]
+        );
+        assert_eq!(read("a.exe.old"), "old a");
+        clean_update(&dir);
+        assert!(!dir.join("a.exe.old").exists() && !dir.join("update").exists());
+    }
+
+    #[test]
+    fn a_failed_update_leaves_the_old_files() {
+        // a folder that is not empty sits where `b.exe` would be set aside: the second swap cannot finish
+        let (dir, latest) = release(
+            "rollback",
+            "v9.0.0",
+            &[("a.exe", b"new a"), ("b.exe", b"new b")],
+        );
+        std::fs::create_dir_all(dir.join("b.exe.old/x")).unwrap();
+        let u = check_update(&latest, "0.1.0").unwrap().unwrap();
+        assert!(apply_update(&u, &dir).is_err());
+        let read = |n: &str| std::fs::read_to_string(dir.join(n)).unwrap();
+        assert_eq!([read("a.exe"), read("b.exe")], ["old a", "old b"]);
+        let bad = Update {
+            sha256_url: u.url.clone(),
+            ..u
+        };
+        assert!(apply_update(&bad, &dir).is_err());
+        assert_eq!(read("a.exe"), "old a");
     }
 }

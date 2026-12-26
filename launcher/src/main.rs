@@ -42,6 +42,8 @@ enum Msg {
     Progress(Result<Progress, String>),
     Changelog(Result<Vec<Release>, String>),
     Installed(String, Result<PathBuf, String>),
+    Update(Result<Option<Update>, String>),
+    Updated(Result<(), String>),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -73,6 +75,12 @@ struct Launcher {
     prog_err: Option<String>,
     notes: Vec<Release>,
     busy: Vec<String>,
+    /// the newer release, once found
+    update: Option<Update>,
+    update_err: Option<String>,
+    updating: bool,
+    /// this launcher's file, asked before an update renames it
+    exe: Option<PathBuf>,
     base: String,
     icon: Arc<Image>,
     shots: Vec<Arc<Image>>,
@@ -108,6 +116,10 @@ impl Launcher {
             prog_err: None,
             notes: vec![],
             busy: vec![],
+            update: None,
+            update_err: None,
+            updating: false,
+            exe: std::env::current_exe().ok(),
             base,
             icon: Arc::new(Image::from_bytes(ImageFormat::Png, ICON.to_vec())),
             shots: SHOTS
@@ -144,6 +156,11 @@ impl Launcher {
                 .and_then(|b| serde_json::from_slice::<Changelog>(&b).map_err(|e| e.to_string()))
                 .map(|c| c.releases);
             let _ = tx.send(Msg::Changelog(c));
+            if let Some(dir) = package_dir() {
+                clean_update(&dir);
+                let latest = std::env::var("DEADOXIDE_LATEST").unwrap_or_else(|_| LATEST.into());
+                let _ = tx.send(Msg::Update(check_update(&latest, VERSION)));
+            }
         });
     }
     fn poll(&mut self, cx: &mut Context<Self>) {
@@ -160,6 +177,19 @@ impl Launcher {
                 Msg::Progress(Err(e)) => self.prog_err = Some(e),
                 Msg::Changelog(Ok(v)) => self.notes = v,
                 Msg::Changelog(Err(_)) => {}
+                Msg::Update(Ok(u)) => self.update = u,
+                Msg::Update(Err(e)) => self.update_err = Some(e),
+                Msg::Updated(Ok(())) => {
+                    let started = self.exe.as_ref().map(|e| Command::new(e).spawn());
+                    match started {
+                        Some(Ok(_)) => cx.quit(),
+                        _ => self.status = "Updated: open the launcher again".into(),
+                    }
+                }
+                Msg::Updated(Err(e)) => {
+                    self.updating = false;
+                    self.status = format!("The update failed: {e}");
+                }
                 Msg::Installed(id, r) => {
                     self.busy.retain(|b| *b != id);
                     self.status = match r {
@@ -184,11 +214,24 @@ impl Launcher {
     }
     fn can_play(&self) -> bool {
         self.child.is_none()
+            && !self.updating
             && self.game.is_some()
             && match self.mode {
                 Mode::Port => self.client.is_some() && !self.other_version(),
                 Mode::Original => true,
             }
+    }
+    fn start_update(&mut self) {
+        let (Some(u), Some(dir), false) = (self.update.clone(), package_dir(), self.updating)
+        else {
+            return;
+        };
+        self.updating = true;
+        self.status = format!("Downloading {}...", u.version);
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(Msg::Updated(apply_update(&u, &dir)));
+        });
     }
     /// The game is known to be another version than the one the port reproduces.
     fn other_version(&self) -> bool {
@@ -442,19 +485,27 @@ impl Render for Launcher {
             .child(
                 div()
                     .text_color(rgb(MUTED))
-                    .child("Source: deadoxide-rust/deadoxide"),
-            )
-            .child(
-                div()
-                    .text_color(rgb(MUTED))
-                    .child("Website: deadoxide-rust.github.io/deadoxide"),
+                    .child("Source: github.com/Elisson17/deadoxide"),
             )
             .child(
                 div()
                     .text_sm()
                     .text_color(rgb(MUTED))
-                    .child(format!("Launcher {VERSION}")),
-            );
+                    .child(match &self.update_err {
+                        Some(_) => format!("Launcher {VERSION} (could not check for updates)"),
+                        None => format!("Launcher {VERSION}"),
+                    }),
+            )
+            .children(self.update.as_ref().map(|u| {
+                let ready = !self.updating && self.child.is_none();
+                let label = format!("Update to {}", u.version);
+                button("update", label, true, ready).on_click(cx.listener(|t, _, _, cx| {
+                    if t.child.is_none() {
+                        t.start_update();
+                        cx.notify();
+                    }
+                }))
+            }));
 
         // ---- top nav ----
         let nav = [
@@ -628,7 +679,7 @@ impl Render for Launcher {
                             .text_color(rgb(MUTED))
                             .child(match self.progress.as_ref() {
                                 Some(p) => format!(
-                                    "Project Zomboid in Rust. {:.1}% ported; not playable yet.",
+                                    "Project Zomboid in Rust. {:.1}% ported; an early test.",
                                     p.overall
                                 ),
                                 None => "Project Zomboid in Rust.".to_string(),

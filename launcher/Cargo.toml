@@ -1,6 +1,6 @@
 [package]
 name = "deadoxide-launcher"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "DeadOxide launcher: find Project Zomboid, start the Rust client or the original, install mods from the registry"
 
