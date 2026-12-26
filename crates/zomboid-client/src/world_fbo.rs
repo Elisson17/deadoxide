@@ -1,7 +1,7 @@
 //! Real GPU chunk color/depth raster cache, for the currently ported static
 //! object presentation. Original FBORenderChunk/Levels/Cell ordering and
 //! local depth composition. Not the unported dynamic cutaway/water renderer.
-use super::{world_fbo_seams::SeamQuad, Bounds, Tile};
+use super::{world_fbo_seams::SeamQuad, Bounds, Tile, TreeFade};
 use crate::gpu_pages::PageHandle;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use wgpu::util::DeviceExt;
@@ -100,6 +100,10 @@ impl FboTile {
         t.seam_trim = seam.quad.trim;
         t.mask_slot = seam.quad.mask_layer;
         t
+    }
+    /// The anchor mode of `SpriteDepthKind::Tree`.
+    fn is_tree(&self) -> bool {
+        self.tile.mode & 3 == 2
     }
     fn is_extra(&self) -> bool {
         self.tile.mode & 96 != 0
@@ -599,6 +603,8 @@ pub(super) struct FboCache {
     groups: BTreeMap<GroupKey, Geometry>,
     // z-order, floor pass before minus-floor, x/y chunk order.
     dynamic: BTreeMap<DynamicKey, Geometry>,
+    /// `IsoTree.fadeAlpha` of the trees below 1, by square
+    tree_alpha: HashMap<[i32; 3], f32>,
     pages: HashMap<RasterKey, CachedRaster>,
     pool: Vec<Raster>,
     scratch: Option<Raster>,
@@ -873,6 +879,7 @@ impl FboCache {
             mip_pipeline,
             groups: BTreeMap::new(),
             dynamic: BTreeMap::new(),
+            tree_alpha: HashMap::new(),
             pages: HashMap::new(),
             pool: Vec::new(),
             scratch: None,
@@ -1368,6 +1375,38 @@ impl FboCache {
         );
         Ok(())
     }
+    /// The `fadeAlpha` step of zombie.iso.objects.IsoTree.render for every tree, once per frame before `draw`. A tree whose
+    /// `renderFlag` is set, or that is still coming back, is drawn through the stencil mask: its instances carry the alpha
+    /// (`seam_x[0]`, which only seams use otherwise), 0 being a tree drawn whole.
+    pub(super) fn fade_trees(&mut self, queue: &wgpu::Queue, fade: Option<&TreeFade>) {
+        if fade.is_none() && self.tree_alpha.is_empty() {
+            return;
+        }
+        let old = std::mem::take(&mut self.tree_alpha);
+        for (key, g) in &mut self.dynamic {
+            if key.0 == 0 {
+                continue;
+            }
+            for i in 0..g.tiles.len() {
+                let t = &mut g.tiles[i];
+                if !t.is_tree() {
+                    continue;
+                }
+                let alpha = fade.map_or(0.0, |f| {
+                    let before = old.get(&t.draw_square).copied().unwrap_or(1.0);
+                    tree_fade_alpha(before, is_translucent_tree(f, t.draw_square), f.step)
+                });
+                if alpha > 0.0 {
+                    self.tree_alpha.insert(t.draw_square, alpha);
+                }
+                if t.seam_x[0] != alpha {
+                    t.seam_x[0] = alpha;
+                    let at = i * std::mem::size_of::<FboTile>();
+                    queue.write_buffer(&g.buf, at as u64, bytemuck::bytes_of(t));
+                }
+            }
+        }
+    }
     pub(super) fn draw_translucent(
         &self,
         enc: &mut wgpu::CommandEncoder,
@@ -1400,6 +1439,37 @@ impl FboCache {
             g.draw(&mut pass, bindings, g.count, false)?;
         }
         Ok(())
+    }
+}
+
+/// zombie.iso.fboRenderChunk.FBORenderCell.isTranslucentTree with zombie.iso.IsoCell.isInStencil: the tree's square is in
+/// front of the player (anywhere while aiming or driving) and its sprite can reach a stencil mask.
+fn is_translucent_tree(f: &TreeFade, [x, y, z]: [i32; 3]) -> bool {
+    if !f.everywhere && (x < f.player[0] || y < f.player[1]) {
+        return false;
+    }
+    let sx = ((x - y) * 64) as f32;
+    let sy = ((x + y) * 32 - z * 192) as f32;
+    // (centre, half the mask's side on the screen: the textures are 1024 and 512 pixels wide, drawn twice as big)
+    [Some((f.mask, 1024.0)), f.cursor.map(|c| (c, 512.0))]
+        .into_iter()
+        .flatten()
+        .any(|([cx, cy], half)| {
+            sx + 64.0 > cx - half
+                && sx - 64.0 < cx + half
+                && sy + 64.0 > cy - half
+                && sy - 192.0 < cy + half
+        })
+}
+/// `IsoTree.fadeAlpha` after a frame (IsoTree.render, the `bUseStencil` branch), or 0 when the tree needs no stencil.
+fn tree_fade_alpha(alpha: f32, translucent: bool, step: f32) -> f32 {
+    if translucent {
+        (alpha - step).max(0.05)
+    } else if alpha < 1.0 {
+        // the frame that reaches 1 is still drawn through the mask
+        (alpha + step).min(1.0)
+    } else {
+        0.0
     }
 }
 
@@ -1453,6 +1523,41 @@ mod tests {
         assert_eq!(rect, [-512., -480., 1024., 1024.]);
         assert_eq!(size, (1024, 1024));
         assert_eq!(chunk_rect((0, 0, 0), 0, 1, 2), (rect, (2048, 2048)));
+    }
+    #[test]
+    fn the_world_shader_is_valid() {
+        use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
+        let module = wgpu::naga::front::wgsl::parse_str(include_str!("world_fbo.wgsl")).unwrap();
+        Validator::new(ValidationFlags::all(), Capabilities::all())
+            .validate(&module)
+            .unwrap();
+    }
+    #[test]
+    fn trees_in_front_of_the_player_fade_and_come_back() {
+        let mut f = TreeFade {
+            player: [100, 100],
+            everywhere: false,
+            step: 0.045,
+            mask: [0.0, 6400.0],
+            cursor: None,
+        };
+        assert!(is_translucent_tree(&f, [100, 101, 0]));
+        assert!(!is_translucent_tree(&f, [99, 101, 0]));
+        assert!(!is_translucent_tree(&f, [140, 100, 0]));
+        f.everywhere = true;
+        assert!(is_translucent_tree(&f, [99, 99, 0]));
+        // 0.95 / 0.045: 22 frames at 30 a second down to 0.05, as many back, then the tree is whole
+        let steps = |mut a: f32, on: bool, end: f32| {
+            let mut n = 0;
+            while a != end {
+                a = tree_fade_alpha(a, on, f.step);
+                n += 1;
+            }
+            n
+        };
+        assert_eq!(steps(1.0, true, 0.05), 22);
+        assert_eq!(steps(0.05, false, 1.0), 22);
+        assert_eq!(tree_fade_alpha(1.0, false, f.step), 0.0);
     }
     #[test]
     fn never_admit_clipped_geometry() {

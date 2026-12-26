@@ -7,6 +7,7 @@ struct Camera {
     light: vec4<f32>,
     origin: vec2<f32>,
     _pad: vec2<f32>,
+    stencil: vec4<f32>, // centres of the player's and the cursor's mask (IsoCell.drawStencilMask), world pixels
 };
 struct Chunk {
     rect: vec4<f32>,
@@ -55,6 +56,7 @@ struct VOut {
     @location(9) @interpolate(flat) mask_layer:i32,
     // chunkShader.vert `col`: the light colour of the quad corner, interpolated across the quad
     @location(10) col:vec3<f32>,
+    @location(11) world:vec2<f32>,
 };
 fn anchor(square:vec3<f32>,mode:u32)->vec3<f32>{
     if (mode & 3u)==2u {return square+vec3<f32>(0.99,0.99,0.0);}
@@ -107,6 +109,9 @@ fn make_vertex(strip:u32,rect:vec4<f32>,uv:vec4<f32>,layer:f32,mode:u32,alpha:f3
         out.parent_uv=(vec2<f32>(parent_origin)+px)/1024.0;
         out.mask_px=vec2<f32>(f32(mask_slot)*128.0+px.x,px.y);
     }
+    // IsoTree.fadeAlpha of a tree drawn through the stencil, 0 for any other
+    if (mode&3u)==2u{out.mask_px=vec2<f32>(seam_x.x,0.0);}
+    out.world=out.pos.xy;
     return out;
 }
 @vertex
@@ -212,7 +217,49 @@ fn fragment(i:VOut,c0:vec4<f32>,light:f32)->Fragment{
     return out;
 }
 @fragment fn fs_local(i:VOut)->Fragment{return fragment(i,textureSampleLevel(atlas,samp,i.uv,i.layer,0.0),1.0);}
+// IsoCell.drawStencilMask: the mask is drawn at twice its size around `center`, linearly filtered; a pixel over 0.1 is set.
+fn in_stencil(p:vec2<f32>,center:vec2<f32>,size:i32,top:i32)->bool{
+    let q=(floor(p-center)+0.5)*0.5+vec2<f32>(f32(size)*0.5)-0.5;
+    let xy=vec2<i32>(floor(q));
+    if any(xy<vec2<i32>(0))||any(xy>=vec2<i32>(size-1)){return false;}
+    let f=fract(q);
+    let at=xy+vec2<i32>(0,top);
+    let a=textureLoad(cut_masks,at,4,0).a;
+    let b=textureLoad(cut_masks,at+vec2<i32>(1,0),4,0).a;
+    let c=textureLoad(cut_masks,at+vec2<i32>(0,1),4,0).a;
+    let d=textureLoad(cut_masks,at+vec2<i32>(1,1),4,0).a;
+    return mix(mix(a,b,f.x),mix(c,d,f.x),f.y)>0.1;
+}
+// FBORenderTrees.renderTree with useStencil: whole outside the mask; inside it at fadeAlpha, then the outline of
+// vboRenderer_Tree.frag over it. The two draws of the original are blended here into one premultiplied colour; its two
+// textures (trunk, leaves) are each finished before the next, where the original draws both and then both outlines.
+fn faded_tree(i:VOut)->Fragment{
+    let c=textureSampleLevel(atlas,samp,i.uv,i.layer,0.0);
+    var rgb=c.rgb;
+    if (i.mode&8u)==0u{rgb=c.rgb*c.a;}
+    rgb*=i.col*cam.light.x;
+    var a=c.a*i.alpha;
+    var line=0.0;
+    if in_stencil(i.world,cam.stencil.xy,1024,0)||in_stencil(i.world,cam.stencil.zw,512,1024){
+        a=c.a*min(i.alpha,i.mask_px.x);
+        let s=0.0009765625;
+        line=4.0*c.a;
+        line-=textureSampleLevel(atlas,samp,i.uv+vec2<f32>(s,0.0),i.layer,0.0).a;
+        line-=textureSampleLevel(atlas,samp,i.uv-vec2<f32>(s,0.0),i.layer,0.0).a;
+        line-=textureSampleLevel(atlas,samp,i.uv+vec2<f32>(0.0,s),i.layer,0.0).a;
+        line-=textureSampleLevel(atlas,samp,i.uv-vec2<f32>(0.0,s),i.layer,0.0).a;
+        line=clamp(line*0.8,0.0,1.0);
+        if line<0.01{line=0.0;}
+    }
+    if a<=0.0&&line<=0.0{discard;}
+    var out:Fragment;
+    // glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA) over premultiplied texels, twice
+    out.color=vec4<f32>(rgb*a*(1.0-line)+vec3<f32>(0.1*line),1.0-(1.0-a)*(1.0-line));
+    out.depth=clamp(i.bounds.y,0.0,1.0);
+    return out;
+}
 @fragment fn fs_world(i:VOut)->Fragment{
+    if (i.mode&3u)==2u&&i.mask_px.x>0.0{return faded_tree(i);}
     // TextureID.bind selects nearest magnification at min camera zoom.
     // Client zoom is reciprocal; its upper endpoint is 4 (.25 original).
     var c=textureSample(atlas,world_samp,i.uv,i.layer);

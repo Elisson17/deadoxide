@@ -15,7 +15,13 @@ use super::CutMask;
 
 pub(super) const MASK_W: u32 = 1280;
 pub(super) const MASK_H: u32 = 2048;
-pub(super) const MASK_LAYERS: u32 = 4;
+/// The four cutaway textures, then the two stencil masks of `IsoCell.drawStencilMask` (`STENCIL_MASKS`).
+pub(super) const MASK_LAYERS: u32 = 5;
+/// The stencil masks in the last layer: the file and its top row (`world_fbo.wgsl`, `in_stencil`).
+const STENCIL_MASKS: [(&str, u32); 2] = [
+    ("media/mask_transparency_player.png", 0),
+    ("media/mask_transparency_cursor.png", 1024),
+];
 
 /// The array layer of a cutaway texture (the order of `CutawayTexture`).
 pub(super) fn mask_layer(t: CutawayTexture) -> u32 {
@@ -50,6 +56,20 @@ pub(super) fn load_masks(root: &Path) -> Result<Vec<Vec<u8>>, String> {
         }
         layers.push(layer);
     }
+    let mut layer = vec![0u8; (MASK_W * MASK_H * 4) as usize];
+    for (file, top) in STENCIL_MASKS {
+        let path = root.join(file);
+        let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let (rgba, w, h) = decode_png(&bytes)?;
+        if w > MASK_W || top + h > MASK_H {
+            return Err(format!("{}: unexpected size {w}x{h}", path.display()));
+        }
+        for (y, row) in rgba.chunks_exact(w as usize * 4).enumerate() {
+            let dst = (top as usize + y) * MASK_W as usize * 4;
+            layer[dst..dst + row.len()].copy_from_slice(row);
+        }
+    }
+    layers.push(layer);
     Ok(layers)
 }
 

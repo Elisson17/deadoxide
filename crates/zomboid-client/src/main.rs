@@ -1181,6 +1181,10 @@ struct Gfx {
     model_lights:
         Option<zomboid_engine::zombie::core::skinnedmodel::model::model_instance::PlayerData>,
     model_lights_at: Option<std::time::Instant>,
+    /// `IsoCamera.getRightClickOffX/Y`, and the mouse in display pixels (`AimingReticle`): the stencil masks' places
+    right_click: [f32; 2],
+    mouse: [f32; 2],
+    tree_fade_at: Option<std::time::Instant>,
     /// `ModelInstance.playerData[0]` of each drawn zombie's model, by actor id
     zombie_model_lights: std::collections::HashMap<
         usize,
@@ -1696,6 +1700,9 @@ impl Gfx {
             light: None,
             model_lights: None,
             model_lights_at: None,
+            right_click: [0.0; 2],
+            mouse: [0.0; 2],
+            tree_fade_at: None,
             zombie_model_lights: Default::default(),
         })
     }
@@ -1813,12 +1820,10 @@ impl Gfx {
 
     /// `FPSTracking.frameStep`: `GameTime.fpsMultiplier = 60 / (1 / frame seconds)`, at most 5, then
     /// `GameTime.getMultiplier` (multiplier, bias and perObject 1). Once per drawn frame.
-    fn frame_multiplier(&mut self) -> f32 {
+    fn frame_multiplier(last: &mut Option<std::time::Instant>) -> f32 {
         let now = std::time::Instant::now();
-        let seconds = self
-            .model_lights_at
-            .map_or(1.0 / 60.0, |t| now.duration_since(t).as_secs_f64());
-        self.model_lights_at = Some(now);
+        let seconds = last.map_or(1.0 / 60.0, |t| now.duration_since(t).as_secs_f64());
+        *last = Some(now);
         zomboid_engine::zombie::game_time::GameTime {
             fps_multiplier: ((60.0 * seconds) as f32).min(5.0),
             ..Default::default()
@@ -1846,7 +1851,7 @@ impl Gfx {
             self.zombie_model_lights.clear();
             return out;
         }
-        let multiplier = self.frame_multiplier();
+        let multiplier = Self::frame_multiplier(&mut self.model_lights_at);
         let Some(map) = self.cutaway.light_map() else {
             return out;
         };
@@ -1930,6 +1935,22 @@ impl Gfx {
             self.min_level.saturating_add(cam.max_level as i32)
         };
         let center = [p.x, p.y];
+        if let Some(d) = self.world_depth.as_mut() {
+            // IsoTree.render: 0.045 a thirtieth of a second (GameTime.getThirtyFPSMultiplier), twice that in a vehicle
+            let thirty = Self::frame_multiplier(&mut self.tree_fade_at) / 1.6;
+            let aiming = player.controller.player.aiming;
+            let driving = player.vehicle.is_some();
+            d.set_tree_fade(Some(world_depth::TreeFade {
+                player: [p.x.floor() as i32, p.y.floor() as i32],
+                everywhere: aiming || driving,
+                step: if driving { 0.09 } else { 0.045 } * thirty,
+                mask: std::array::from_fn(|i| cam.center[i] - self.right_click[i].floor()),
+                cursor: aiming.then(|| {
+                    let half = [size.0 as f32 * 0.5, size.1 as f32 * 0.5];
+                    std::array::from_fn(|i| cam.center[i] + (self.mouse[i] - half[i]) / cam.zoom)
+                }),
+            }));
+        }
         // The wall cutaway of FBORenderCell.renderTilesInternal for player 0, before the chunks are drawn. The frame clock is
         // the client's own (System.currentTimeMillis of the original); the forward vector is the model's heading.
         let lit = self.lit && self.light.is_some();
@@ -5952,6 +5973,8 @@ impl ApplicationHandler for App {
                         c[0] + camera.right_click_x,
                         c[1] - elevation * LEVEL_PX as f32 - CAM_OVER_FEET + camera.right_click_y,
                     ];
+                    l.gfx.right_click = [camera.right_click_x, camera.right_click_y];
+                    l.gfx.mouse = l.cursor.map(|v| v as f32);
                     if let Some(w) = l.gfx.weather.as_mut() {
                         w.right_click = [camera.right_click_x, camera.right_click_y];
                     }

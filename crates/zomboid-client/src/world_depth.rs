@@ -64,6 +64,22 @@ struct Uniform {
     light: [f32; 4],
     origin: [f32; 2],
     pad: [f32; 2],
+    /// the centres of the two stencil masks, in world pixels: the player's (xy) and the aiming cursor's (zw)
+    stencil: [f32; 4],
+}
+
+/// What the fading of the trees over the player reads this frame (`FBORenderCell.isTranslucentTree`, `IsoTree.render`).
+#[derive(Clone, Copy, Debug)]
+pub struct TreeFade {
+    /// the player's square
+    pub player: [i32; 2],
+    /// `isAnyAimKeyDown() || getVehicle() != null`: also the trees behind the player
+    pub everywhere: bool,
+    /// the step of `fadeAlpha` this frame
+    pub step: f32,
+    /// centres of the areas of `IsoCell.drawStencilMask`, in world pixels: the player's, and the cursor's while aiming
+    pub mask: [f32; 2],
+    pub cursor: Option<[f32; 2]>,
 }
 
 struct Band {
@@ -185,6 +201,7 @@ pub struct WorldDepth {
     scene_pending: bool,
     cut_frame: CutawayFrame,
     cut_dirty: HashSet<ChunkKey>,
+    tree_fade: Option<TreeFade>,
     /// the per-square light of the chunks' sprites (lighting.rs); `None` draws every sprite unlit
     light: Option<std::sync::Arc<zomboid_scene::cutaway_view::LightMap>>,
     /// `RenderSettings.getAmbientForPlayer`: a chunk takes it when it is rebuilt, as the original's chunk textures do
@@ -653,6 +670,7 @@ impl WorldDepth {
             scene_pending: false,
             cut_frame: CutawayFrame::default(),
             cut_dirty: HashSet::new(),
+            tree_fade: None,
             light: None,
             ambient: 1.0,
             screen_desaturation: None,
@@ -795,6 +813,10 @@ impl WorldDepth {
     /// The chunk FBO path (the only one that takes per-vertex light colours) is on.
     pub fn lighting_supported(&self) -> bool {
         self.fbo_enabled
+    }
+    /// The trees that hide the player, for the next `draw`; `None` draws every tree whole.
+    pub fn set_tree_fade(&mut self, fade: Option<TreeFade>) {
+        self.tree_fade = fade.filter(|_| self.cutaway_enabled());
     }
     pub fn cutaway_enabled(&self) -> bool {
         self.cut_enabled && self.fbo_enabled
@@ -2105,11 +2127,18 @@ impl WorldDepth {
                 if cam.zoom >= 4.0 { 1.0 } else { 0.0 },
                 self.screen_desaturation.map_or(0.0, |d| 1.0 + d),
             ],
+            stencil: {
+                // no mask: a centre far from every pixel
+                let [x, y] = self.tree_fade.map_or([1e9; 2], |t| t.mask);
+                let [cx, cy] = self.tree_fade.and_then(|t| t.cursor).unwrap_or([1e9; 2]);
+                [x, y, cx, cy]
+            },
         };
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&u));
         let viewport = Bounds::viewport(cam, size);
         if self.fbo_enabled {
             let fbo = self.fbo.as_mut().ok_or("chunk FBO not synchronized")?;
+            fbo.fade_trees(queue, self.tree_fade.as_ref());
             let bindings = SourceBindings {
                 atlas: self.bind.as_ref(),
                 pages: &self.page_binds,

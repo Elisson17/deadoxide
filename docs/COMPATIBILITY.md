@@ -3733,11 +3733,24 @@ client at 1280x720 (EN, muted), one or two runs each. No oracle case covers the 
 - A crash fixed on the way: walking could stop the client (`world_depth.rs`, index out of bounds) when the cutaway hid a roof piece.
 - PLACEHOLDER: the opacity jumps to its target (no fade); barricades do not take the alpha of what they bar; client global objects
   (campfires, traps...) hold no objects; `fillContainer` and `triggerMusicIntensityEvent` do nothing in the session.
-- Open: trees in front of the character stay opaque (`IsoTree.fadeAlpha`, the stencil of `FBORenderTrees`); the inventory preload error;
+- Trees in front of the character: done on 2026-12-26 (next section). Open: the inventory preload error;
   `ErosionMain.getInstance` and `IsoSpriteManager.instance` at OnGameStart; a `BufferUnderflowException` logged once when a save the port wrote is loaded.
 - UNKNOWN: moving items in the windows, food, doors and options in this build; the opacities against a picture of the original at the same position.
 - Checks: luagame, msstartup, newgamesave, cutaway, cutawaymask, gameloading, ingame, luaboot, luaclient, menudraw, menuinput, chunkload and
   loadingqueue identical to the original; engine, scene and client tests pass but the two path-dependent goldens (`luagame`, `msstartup`) in a worktree.
+
+### Trees in front of the character (2026-12-26, Windows, branch feat/perf)
+
+`FBORenderCell.isTranslucentTree`, `IsoTree.render` (`fadeAlpha`, `renderFlag`) and `FBORenderTrees`: a tree on a square with x and y
+not smaller than the player's (any tree while aiming or driving) whose sprite touches the mask `media/mask_transparency_player.png`
+fades by 0.045 a step (0.09 in a vehicle) to 0.05 and comes back when it no longer does. Inside the mask it is drawn at that opacity
+with the outline of `vboRenderer_Tree.frag`, outside whole. Code: `world_fbo.rs` (`fade_trees`), `world_fbo.wgsl` (`faded_tree`), `world_cutaway.rs` (the masks).
+
+- Seen: the original and the port on copies of one save, 2560 wide, at zoom 250%: the tree over the character dissolves into the same specks and the
+  character shows (`screenshots/arvore_original_e_port.png`). One position; the pixels were not compared one by one.
+- Unit test: `trees_in_front_of_the_player_fade_and_come_back`. The shader is parsed and validated by `the_world_shader_is_valid`.
+- NOT PORTED: the cut trunk and treetop of the jumbo trees (`cutawayAlpha`, `IsoTreeJumbo`), the nearest sampling of whole trees, the depth trees write.
+- UNKNOWN: the mask at the cursor while aiming and the faster step in a vehicle were not looked at in either game.
 
 ### Which Java functions the game's Lua calls (2026-12-22, Windows, game 42.23)
 
