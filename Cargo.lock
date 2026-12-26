@@ -1231,6 +1231,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "ureq",
+ "windows-registry",
  "zip",
 ]
 

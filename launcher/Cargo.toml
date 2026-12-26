@@ -13,6 +13,9 @@ serde_json = "1"
 gpui = { package = "gpui-fast", version = "0.1.13" }
 gpui_platform = { package = "gpui-fast-platform", version = "0.1.13", features = ["wayland", "x11"] }
 
+[target.'cfg(windows)'.dependencies]
+windows-registry = "0.6"
+
 [lib]
 name = "deadoxide_launcher"
 path = "src/lib.rs"

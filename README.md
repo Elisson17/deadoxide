@@ -25,6 +25,8 @@ cargo build --release
 cargo run --release -p deadoxide-launcher           # launcher: play, mods, progress (GPUI)
 ```
 
+The launcher finds the game through Steam (every library, on any disk) or the folder given with "Choose game folder", and starts the port only on the game version of `reference.lock.json`. Outside a checkout the port's saves go to `%APPDATA%\DeadOxide` (Linux: `~/.local/share/DeadOxide`).
+
 The Lua harness defaults to English; set `ZOMBOID_LANG=RU` to load Russian translations over English fallback (other languages are supported experimentally). This does not yet change the client UI language.
 
 For a checkout outside the game installation, set `PZ_ROOT` to the absolute directory containing `projectzomboid.jar` and `media/`. The launcher, decompiler, shell oracle and engine oracle hash tests accept this variable. On Linux, the shell oracle also detects the bundled `jre64/bin/java` and `natives/` directory. Pass `"$PZ_ROOT"` as the root argument when running the client directly.

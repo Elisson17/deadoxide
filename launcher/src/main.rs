@@ -61,6 +61,8 @@ struct Launcher {
     page: Page,
     mode: Mode,
     game: Option<PathBuf>,
+    /// the version read from the game, when it could be read
+    version: Option<String>,
     profile: PathBuf,
     client: Option<PathBuf>,
     child: Option<Child>,
@@ -83,10 +85,8 @@ impl Launcher {
         let (tx, rx) = mpsc::channel();
         let base = std::env::var("DEADOXIDE_SITE").unwrap_or_else(|_| SITE.to_string());
         let game = find_game();
-        let profile = game
-            .as_ref()
-            .map(|g| g.join("project_zomboid_rust/profile"))
-            .unwrap_or_else(|| PathBuf::from("profile"));
+        let version = game.as_deref().and_then(game_version);
+        let profile = profile_dir(game.as_deref());
         let page = match std::env::var("DEADOXIDE_TAB").ok().as_deref() {
             Some("1") => Page::Mods,
             Some("2") => Page::Progress,
@@ -97,6 +97,7 @@ impl Launcher {
             page,
             mode: Mode::Port,
             game,
+            version,
             profile,
             client: find_client(),
             child: None,
@@ -185,9 +186,51 @@ impl Launcher {
         self.child.is_none()
             && self.game.is_some()
             && match self.mode {
-                Mode::Port => self.client.is_some(),
+                Mode::Port => self.client.is_some() && !self.other_version(),
                 Mode::Original => true,
             }
+    }
+    /// The game is known to be another version than the one the port reproduces.
+    fn other_version(&self) -> bool {
+        (self.version.as_deref()).is_some_and(|v| v != port_version())
+    }
+    fn choose_game(&mut self, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Use this folder".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let picked = picked.await;
+            let _ = this.update(cx, |t, cx| {
+                match picked {
+                    Ok(Ok(Some(dirs))) => {
+                        if let Some(dir) = dirs.first() {
+                            t.set_game(dir);
+                        }
+                    }
+                    Ok(Err(e)) => t.status = format!("Could not open the folder picker: {e}"),
+                    // cancelled
+                    _ => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    fn set_game(&mut self, dir: &std::path::Path) {
+        let Some(game) = game_in(dir) else {
+            self.status = format!("No Project Zomboid in {}", dir.display());
+            return;
+        };
+        self.status = match save_choice(&game) {
+            Ok(()) => "Game folder saved".into(),
+            Err(e) => format!("Using this folder now, but it could not be saved: {e}"),
+        };
+        self.version = game_version(&game);
+        self.profile = profile_dir(Some(&game));
+        self.game = Some(game);
     }
     fn play(&mut self) {
         if !self.can_play() {
@@ -327,6 +370,7 @@ impl Render for Launcher {
     fn render(&mut self, _w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (dot, state) = match (&self.game, &self.client) {
             (None, _) => (BAD, "Game not found"),
+            _ if self.other_version() => (BAD, "Other game version"),
             (Some(_), None) => (RUST2, "Client not built"),
             _ if self.child.is_some() => (OK, "Running"),
             _ => (OK, "Ready"),
@@ -455,12 +499,29 @@ impl Render for Launcher {
                         "Game install",
                         match &self.game {
                             Some(g) => g.display().to_string(),
-                            None => "Not found. Set PZ_ROOT to your Project Zomboid folder.".into(),
+                            None => "Not found. Use \"Choose game folder\".".into(),
                         },
                         self.game.is_some(),
                     ),
                     (
                         "02",
+                        "Game version",
+                        match (&self.version, &self.game) {
+                            (Some(v), _) if self.other_version() => format!(
+                                "Your game is {v}, the port needs {}. The original game still starts.",
+                                port_version()
+                            ),
+                            (Some(v), _) => v.clone(),
+                            (None, Some(_)) => format!(
+                                "Could not be read. The port needs {}.",
+                                port_version()
+                            ),
+                            (None, None) => format!("The port needs {}.", port_version()),
+                        },
+                        self.version.is_some() && !self.other_version(),
+                    ),
+                    (
+                        "03",
                         "Port client",
                         match &self.client {
                             Some(c) => c.display().to_string(),
@@ -471,7 +532,7 @@ impl Render for Launcher {
                         self.client.is_some(),
                     ),
                     (
-                        "03",
+                        "04",
                         "Profile",
                         format!(
                             "{} (kept apart from your own saves)",
@@ -621,6 +682,14 @@ impl Render for Launcher {
                                         self.mode,
                                         cx,
                                     )),
+                            )
+                            .child(
+                                button("choose", "Choose game folder", false, self.child.is_none())
+                                    .on_click(cx.listener(|t, _, _, cx| {
+                                        if t.child.is_none() {
+                                            t.choose_game(cx);
+                                        }
+                                    })),
                             )
                             .child(
                                 button("folder", "Open profile folder", false, true).on_click(
