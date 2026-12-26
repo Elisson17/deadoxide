@@ -1387,13 +1387,14 @@ pub(super) fn chunk_loaded(state: &super::exposed_methods::State, (wx, wy): (i32
     super::iso_trap::chunk_gone(state, (wx, wy));
     super::laundry::chunk_gone(state, (wx, wy));
     super::fire::chunk_gone(state, (wx, wy));
+    super::radio_devices::chunk_gone(state, (wx, wy));
     a.new_chunks.borrow_mut().push((wx, wy));
 }
 
 /// zombie.iso.objects.IsoStove.addToWorld of the chunk's stoves that are on. The others start with the first use: their
 /// addToWorld only makes the first maximum temperature (`stove_state`).
-fn add_to_world(s: &Js, (wx, wy): (i32, i32)) -> Result<(), Fail> {
-    let (found, generators, machines, fires, heaters, traps) =
+fn add_to_world(s: &Js, t: &mut KahluaThread, (wx, wy): (i32, i32)) -> Result<(), Fail> {
+    let (found, generators, machines, fires, heaters, traps, waves) =
         super::exposed_player::with_tables(s, |g, _| {
             use crate::zombie::iso::iso_grid_square::GetSquare;
             let mut found: Vec<(At, usize)> = Vec::new();
@@ -1402,6 +1403,7 @@ fn add_to_world(s: &Js, (wx, wy): (i32, i32)) -> Result<(), Fail> {
             let mut fires: Vec<At> = Vec::new();
             let mut heaters: Vec<At> = Vec::new();
             let mut traps: Vec<(At, usize)> = Vec::new();
+            let mut waves: Vec<(At, usize)> = Vec::new();
             for z in -32..32 {
                 for (x, y) in (0..64).map(|i| (wx * 8 + i % 8, wy * 8 + i / 8)) {
                     let Some(q) = g.get_grid_square(x, y, z) else {
@@ -1427,6 +1429,9 @@ fn add_to_world(s: &Js, (wx, wy): (i32, i32)) -> Result<(), Fail> {
                         if matches!(o.kind, ObjectKind::IsoTrap) {
                             traps.push(((x, y, z), i));
                         }
+                        if matches!(o.kind, ObjectKind::IsoRadio | ObjectKind::IsoTelevision) {
+                            waves.push(((x, y, z), i));
+                        }
                         if matches!(o.kind, ObjectKind::IsoFire) {
                             fires.push((x, y, z));
                         }
@@ -1444,7 +1449,7 @@ fn add_to_world(s: &Js, (wx, wy): (i32, i32)) -> Result<(), Fail> {
                     }
                 }
             }
-            Ok((found, generators, machines, fires, heaters, traps))
+            Ok((found, generators, machines, fires, heaters, traps, waves))
         })?;
     for (at, index) in found {
         let Object::Userdata(u) = object_at(s, at, Some(index))? else {
@@ -1460,7 +1465,8 @@ fn add_to_world(s: &Js, (wx, wy): (i32, i32)) -> Result<(), Fail> {
     super::fire::chunk_loaded(s, &fires, &heaters)?;
     super::iso_trap::chunk_loaded(s, &traps)?;
     super::laundry::add_to_world(s, &machines)?;
-    super::generator::chunk_loaded(s, (wx, wy), &generators)
+    super::generator::chunk_loaded(s, (wx, wy), &generators)?;
+    super::radio_devices::chunk_loaded(&mut super::vehicles::Cx { s, t }, &waves)
 }
 
 impl MenuSession {
@@ -1516,7 +1522,7 @@ impl MenuSession {
                 "MapObjects.loadGridSquare",
                 super::map_load::load_grid_squares(&s, t, c),
             );
-            note("IsoStove.addToWorld", add_to_world(&s, c));
+            note("IsoStove.addToWorld", add_to_world(&s, t, c));
         }
         let items = a.items.borrow().clone();
         for p in items {
@@ -1552,6 +1558,10 @@ impl MenuSession {
         }
         note("FishSchoolManager.update", super::fishing::update(&s, t));
         note("IsoTrap.update", super::iso_trap::update_all(&s, t));
+        note(
+            "IsoWaveSignal.update",
+            super::radio_devices::update_all(&mut super::vehicles::Cx { s: &s, t }),
+        );
         note("IsoGenerator.update", super::generator::update_all(&s, t));
         note("IsoFireManager.Update", super::fire::update_all(&s, t));
         note("IsoFireplace.update", super::fire::update_heaters(&s));

@@ -314,7 +314,7 @@ impl VehicleHost {
         })
     }
 
-    /// The light the vehicles throw on the world.
+    /// The light the vehicles and the televisions throw on the world.
     pub fn lights(&self, m: &mut MenuSession) -> MovingLights {
         let s = Rc::clone(&m.lm.statics);
         let cx = &Cx {
@@ -327,6 +327,8 @@ impl VehicleHost {
                 log(cx, format!("the lights of a vehicle: {e:?}"));
             }
         }
+        let televisions = crate::zombie::lua::radio_devices::lamps(&s.state);
+        out.lamps.extend(televisions);
         out
     }
 

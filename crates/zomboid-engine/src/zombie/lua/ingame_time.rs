@@ -174,22 +174,16 @@ impl MenuSession {
         if let Some(text) = text.filter(|_| self.has_save_folder()) {
             self.write_radio_save(&dir, &text);
         }
+        super::radio_devices::players_listen(&self.lm.statics);
     }
 
-    /// zombie.radio.ZomboidRadio.update in single player. NOT PORTED: DistributeTransmission (the port's radios and
-    /// televisions have no DeviceData that is switched on), and the player's own speech on a two-way radio.
+    /// zombie.radio.ZomboidRadio.update in single player
     pub(super) fn radio_update(&mut self) {
-        let multiplier = self.game_multiplier();
-        let Some(client) = self.lm.statics.state.client.borrow().clone() else {
-            return;
-        };
-        let sent = {
-            let mut r = self.lm.statics.state.radio.borrow_mut();
-            let mut rand = client.rand_standard.borrow_mut();
-            r.radio.update(multiplier, &mut rand)
-        };
-        if !sent.is_empty() {
-            self.not_ported("radio.ZomboidRadio.DistributeTransmission");
+        let s = self.lm.statics.clone();
+        let t = &mut self.lm.thread;
+        if let Err(e) = super::radio_devices::update(&mut super::vehicles::Cx { s: &s, t }) {
+            self.ingame_errors
+                .insert(format!("ZomboidRadio.update: {e:?}"));
         }
     }
 

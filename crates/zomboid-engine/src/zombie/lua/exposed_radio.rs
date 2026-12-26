@@ -1,6 +1,6 @@
 //! zombie.radio as the Lua reaches it: ZomboidRadio, RadioScriptManager and its channels, the broadcasts and lines the
 //! Lua makes, and RecordedMedia with its MediaData; and `ZomboidRadio.Init` on the session. Same conventions as
-//! `exposed_methods`. NOT PORTED: the devices (WaveSignalDevice, DeviceData), RadioScript and RadioData as Lua objects.
+//! `exposed_methods`; the devices are in `radio_devices`. NOT PORTED: RadioScript and RadioData as Lua objects.
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
@@ -255,6 +255,11 @@ fn media_object(s: &Rc<JavaStatics>, at: Option<usize>) -> Option<Rc<MediaObject
     })
 }
 
+/// The Lua value of the medium `at` of the library, nil for None
+pub(super) fn media_value(s: &Rc<JavaStatics>, at: Option<usize>) -> Object {
+    media_object(s, at).map_or(Object::Nil, ud)
+}
+
 /// RecordedMedia.getMediaData(id)
 pub(super) fn media_of_id(s: &Rc<JavaStatics>, id: &str) -> Option<Rc<dyn Userdata>> {
     let at = s.state.radio.borrow().media.get_media_data(id);
@@ -274,7 +279,7 @@ fn media<T>(
 }
 
 /// A MediaData argument (None: nil).
-fn media_arg(cf: &Frame, i: i32) -> Result<Option<usize>, Fail> {
+pub(super) fn media_arg(cf: &Frame, i: i32) -> Result<Option<usize>, Fail> {
     match cf.get(i) {
         Object::Nil => Ok(None),
         Object::Userdata(u) if u.as_any().is::<MediaObject>() => {
@@ -315,6 +320,7 @@ fn with_rand<T>(
 
 /// zombie.radio.ZomboidRadio.Reset: no instance and no script manager; the statics stay.
 pub fn reset(s: &Rc<JavaStatics>) {
+    super::radio_devices::reset(&s.state);
     let mut r = s.state.radio.borrow_mut();
     let old = std::mem::take(&mut *r);
     r.radio.post_radio_silence = old.radio.post_radio_silence;

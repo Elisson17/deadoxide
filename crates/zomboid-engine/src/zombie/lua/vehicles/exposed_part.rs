@@ -1,7 +1,7 @@
 //! zombie.vehicles.VehiclePart, VehicleDoor, VehicleWindow and VehicleLight as Lua calls them.
 use std::rc::Rc;
 
-use super::device::DeviceObject;
+use super::device::{device_arg, DeviceObject, Parent};
 use super::exposed::{item_arg, part_arg, ret_item, ret_square};
 use super::part::{PartPiece, PieceObject, VehicleLight, VehiclePartObject};
 use super::script_object::{PieceAt, ScriptPiece};
@@ -253,15 +253,14 @@ pub fn part_method(name: &str) -> Option<Imp> {
         }),
         "getDeviceData" => m!(0, |v, cx, cf| ret_opt(cf, v.get_device_data())),
         "setDeviceData" => m!(1, |v, cx, cf| {
-            let data = match cf.get(1) {
-                Object::Userdata(u) => {
-                    let d = u.as_any().downcast_ref::<DeviceObject>();
-                    Some(d.ok_or_else(npe)?.data.borrow().clone())
-                }
-                _ => None,
-            };
+            let data = device_arg(cf, 1)?;
+            if let Some(old) = v.get_device_data() {
+                old.clean_sounds_and_emitter(cx.s);
+            }
+            let d = data.unwrap_or_else(|| DeviceObject::of_part(&v, None));
+            *d.parent.borrow_mut() = Parent::Part(Rc::downgrade(&v));
             *v.saved_device.borrow_mut() = None;
-            *v.device.borrow_mut() = Some(DeviceObject::of_part(&v, data));
+            *v.device.borrow_mut() = Some(d);
             Ok(0)
         }),
         _ => return None,

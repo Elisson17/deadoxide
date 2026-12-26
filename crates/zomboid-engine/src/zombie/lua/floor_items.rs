@@ -294,6 +294,7 @@ pub(super) fn remove_from_square(
                 | "zombie.iso.objects.IsoFireplace"
                 | "zombie.iso.objects.IsoBarbecue"
                 | "zombie.iso.objects.IsoRadio"
+                | "zombie.iso.objects.IsoTelevision"
         )
     {
         return Err(not_ported(&format!(

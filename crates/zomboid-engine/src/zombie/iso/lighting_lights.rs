@@ -3,13 +3,13 @@
 //! lamps (`IsoLightSource` of light switches and of objects whose sprite has `lightR/G/B`), as the `addRoomLight` and
 //! `addLight` arguments of the library ([`RoomLight`], [`GlobalLight`]); `lighting_colour::colour_pass` consumes them.
 //! What moves is handed in by whoever holds it ([`MovingLights`]): the torches of the players and the vehicles, and the
-//! lamps of the lightbars.
+//! lamps of the lightbars and of the televisions that are on.
 //!
 //! The room-light and `addLight` conversions follow the Java text of `checkLights` (the library side is proven by the
 //! `lightingcolor` oracle). What the world feed does NOT model (PLACEHOLDER, see docs/COMPATIBILITY.md): generators
 //! (`haveElectricity` is false everywhere, so after the grid shuts off every light is out), `isFascia` squares in
 //! `IsoLightSwitch.hasFasciaAdjacentToBuildingSquare`, `isSquarePowered` of plain light objects (approximated by a grid
-//! and a building square), fire/television light sources (a fireplace that burns has its own,
+//! and a building square), fire light sources (a fireplace that burns has its own,
 //! as it was saved: nothing here burns its fuel), the order of the cell's lamppost
 //! list and of its room lights (the chunk load order), and the bulb burn-out of switches.
 use super::chunk_save::{ClassSave, LightSwitchSave};

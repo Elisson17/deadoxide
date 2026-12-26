@@ -372,6 +372,12 @@ pub(super) fn add_object(
     // `objects` first, so that the new one goes in the same list
     let list = q.objects(s)?;
     let grid = s.state.world_grid.borrow().clone().ok_or_else(npe)?;
+    if matches!(
+        object.kind,
+        ObjectKind::IsoRadio | ObjectKind::IsoTelevision
+    ) {
+        super::radio_devices::placed(&s.state, u);
+    }
     let index = with_sprites(s, |t| {
         let mut grid = grid.borrow_mut();
         let sq = grid.square_mut(at).ok_or_else(npe)?;

@@ -2,7 +2,7 @@
 //! Ownership restructured: the vehicle is a weak link, the script part an index into the vehicle's script, the
 //! installed item a Lua item value that holds itself. Every field is its own cell: the Lua functions of the parts
 //! (`Vehicles.Create.*`, `Vehicles.Update.*`) call back into the part and its vehicle.
-//! NOT PORTED: the part's own entity components (kept raw), the chat element of a radio, and network updates.
+//! NOT PORTED: the part's own entity components (kept raw) and network updates.
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
@@ -889,11 +889,7 @@ impl VehiclePartObject {
             _ => None,
         };
         // the live device, or the saved one Lua never asked for
-        let live = self
-            .device
-            .borrow()
-            .as_ref()
-            .map(|d| d.data.borrow().clone());
+        let live = self.device.borrow().as_ref().map(|d| d.snapshot());
         let engine = self.is_id("Engine").then(|| {
             let e = self.vehicle.upgrade().map(|v| v.engine.saved());
             e.unwrap_or_default()

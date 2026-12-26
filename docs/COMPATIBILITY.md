@@ -1447,7 +1447,7 @@ The Lua side is stood in for, and proved only for the game's Lua: of the `OnLoad
 
 UNKNOWN / not ported:
 - Single player and client: the harness is a dedicated server (`GameServer.server`), so `getGameMode()` is `Server`; the `SinglePlayer` and `Client` branches (device wake-up in `UpdateScripts`, the player-speech loop of `update`, `GameClient.sendRadioServerDataRequest`, `LouisvilleObfuscationCheck`, which is a no-op on a server) are not compared.
-- Devices: `DeviceData` and `WaveSignalDevice` lookups (`RegisterDevice`, `DistributeTransmission`, `DistributeToPlayer`, `doDeviceRangeDistortion`) are not ported (the server has no device; the oracle sees a transmission only through the Rand draws of its scrambling), nor `RecordedMedia.init`/`save`, `StorySoundManager`, `FreqListEntry`, and the network (`GameServer.sendIsoWaveSignal` and `sendRadioPostSilence` loop over no connection; `WriteRadioServerDataPacket`).
+- Devices: `DeviceData` and `WaveSignalDevice` lookups (`RegisterDevice`, `DistributeTransmission`, `DistributeToPlayer`, `doDeviceRangeDistortion`) are not compared (written later, see "Radios and televisions that play"; the server has no device; the oracle sees a transmission only through the Rand draws of its scrambling), nor `RecordedMedia.init`/`save`, `StorySoundManager`, `FreqListEntry`, and the network (`GameServer.sendIsoWaveSignal` and `sendRadioPostSilence` loop over no connection; `WriteRadioServerDataPacket`).
 - Mods (`RadioData.fetchRadioData` over mod folders), the community translation files of `loadRadioScripts` (language other than EN with content translations enabled; `currentTranslation` is read by `checkForTranslation`, which nothing calls, so the output would not change), `getTranslatorNames` and the order of several `media/radio/*.xml` files (the port sorts the names; the game has one file, so `File.list` order is unobserved).
 - XML decoding: only the encodings listed above; any other JDK charset name (the original accepts many) fails in the port, UNKNOWN; XML features beyond those in the crafted files (external entities, namespaces) are unmeasured.
 - The Unicode tables of `Character.isLetter` come from the JDK that runs the oracle here (`java` 27.0.1); the game's own JRE (25) may differ for characters added in Unicode 17 (UNKNOWN). `String.toLowerCase`/`toUpperCase` (full mappings) are untouched.
@@ -4206,8 +4206,8 @@ and `PlayerCraftHistory`, and the recipes' Lua-named Java functions (`recipe_cod
 - `RecordedMedia.getMediaDataFromIndex` always fails from Lua in the original ("expected argument of type short, got Double"); so does the port.
 - Items a chunk load creates now draw for the radio presets (`DeviceData.generatePresets`) with the session's channels.
 - The load writes no file: `recorded_media.bin` stays in `RadioState::media_file` until the session's `GameWindow.save`.
-- NOT PORTED: devices (`WaveSignalDevice`, `DeviceData`), `RadioScript` and `RadioData` as Lua objects, `GetChannelList` as a Lua map, the per-frame
-  `ZomboidRadio.update`. NOT WIRED: `instanceItem` still draws as with no channel registered (`instance_item.rs`).
+- NOT PORTED: `RadioScript` and `RadioData` as Lua objects, `GetChannelList` as a Lua map. The devices and the per-frame `ZomboidRadio.update`: see
+  "Radios and televisions that play". NOT WIRED: `instanceItem` still draws as with no channel registered (`instance_item.rs`).
 
 ## The chat, the animal definitions, the save and the world's shaders of a loading game (2026-12-23)
 
@@ -4641,7 +4641,7 @@ looted, dropped, moved, opened or killed there is in the save. The menu starts a
   streets, `worldOriginX/Y`, `setBoundsFromWorld`/`FromData`, `getDataFileByIndex`, the renderer's options as objects.
 - PLACEHOLDER: `getExtraItems` gives Lua a copy (`getModData` did too; see "Survival with the clock"); the break sound and the description stay on the Lua value and are not saved.
 - Not looked at: `ItemVisual.getInventoryItem` (most calls of that name are on vehicle parts), `KeyRing` (the game never makes one),
-  `ClimateFloat` (administrator and debug panels) and `DeviceData` (radios and televisions).
+  `ClimateFloat` (administrator and debug panels). `DeviceData`: see "Radios and televisions that play".
 - `node tools/measure_lua_api.mjs`, before and after (functions the Lua calls, 4649): answered in some class 2113 -> 2292, in all 1394 -> 1490;
   call sites 45852 -> 47151 of 56259. "Answered" counts names, not proven behaviour.
 
@@ -4819,8 +4819,8 @@ driven car's way; 3 s of throttle give the 35 to 39 km/h that `CarController`'s 
 - The way around a vehicle is a search over squares, not `PolygonalMap2`'s visibility graph. Zombies run `CollideWithObstacles` only near a vehicle.
 - Sounds (`sounds.rs`): the vehicle's own emitter, the loops of `VehicleSounds` and the hits on characters and bodies. The road material never tells of
   snow or puddles. The dashboard radio turns on and off, keeps channel and volume, tells `ZomboidRadio` what is listened to, drains the
-  car battery with the engine off and stops without power (`vehicle_drive`); no broadcast reaches it, and it makes no static,
-  no text and no programme: only the zap of a new channel. The music gets `VehicleHitObject`, `VehicleCrash`, `VehicleHitCharacter`, `VehicleHorn` and
+  car battery with the engine off and stops without power (`vehicle_drive`); its programmes, text and static are written and
+  compiled but have not run ("Radios and televisions that play"). The music gets `VehicleHitObject`, `VehicleCrash`, `VehicleHitCharacter`, `VehicleHorn` and
   `AlarmNearby`, `VehicleFailsToStartWithZombiesTargeting` and `VehicleStartsWithZombiesTargeting` (the client's `updateLOS`
   counts the near zombies after the player; not heard: nothing of it ran in a window).
 - Headlights and the lightbar light the world as well as the vehicle's model since 2026-12-25; nothing of it has run (next section).
@@ -5123,3 +5123,40 @@ when the chunk comes in. In the original both are one `IsoWorld`.
   once (0.045 a thirtieth of a second in the original).
 - The zombies that break in while the player sleeps never come in the original either: `SleepingEvent.zombiesInvasion` starts false and nothing in the
   jar or in `media/lua` sets it (searched 2026-12-26, class file included); `forceZombieEvent` is false in both `setPlayerFallAsleep` calls of the game's Lua.
+
+## Radios and televisions that play (branch `feat/radio`, 2026-12-26, 42.23): COMPILED, NOT RUN
+
+Read against the decompiled Java and compiled (Windows: `cargo check --release --all-targets` and `cargo clippy --release --workspace --all-targets
+-- -D warnings`, no finding). No test, oracle or window has run this code, so nothing here is a claim that it behaves like the original.
+
+Written:
+
+- `radio/zomboid_radio.rs`: `update` in steps (one channel is sent before the next one is asked), `SendTransmission`'s weather interference,
+  `doDeviceRangeDistortion`, `GetDistance`.
+- `lua/vehicles/device.rs`: `DeviceData`, `DevicePresets` and `PresetEntry` for items, furniture and vehicles: power, battery, channel, volume,
+  headphones, presets, static, recorded media (tapes and discs), the sounds and the noise that zombies hear.
+- `lua/radio_devices.rs`: `RegisterDevice`, `DistributeTransmission`, the player's speech on a two-way radio, `IsoWaveSignal`, `IsoRadio` and
+  `IsoTelevision` (`init`, `update`, screen, light, `isFacing`), the text of `VehiclePart` and `Radio`, `radioEquipedCheck`, and the media of an item
+  (`setRecordedMediaIndex`...).
+- `chat/chat_element.rs`: how far and how scrambled the player reads a device's line.
+- CORRECTED on the way, by reading: a new map radio is on with `Next(100) <= 35` (it was `Next(101)`), draws its presets again and loses battery for the
+  time passed; picking up a television was refused by `RemoveTileObject`.
+
+NOT PORTED: voice chat, `getPresetsLua`, `setMediaType`, the chat window's radio messages, the story sounds, `SendTransmission` of a `ChatMessage`, the
+vehicle or corpse a radio item lies in as the source of its sound.
+
+Known differences (`shortcut:` in the code): an item's presets are drawn when it is first asked for (PLACEHOLDER); a radio nobody holds forgets its static
+and last signal; two radios on in the hotbar are taken in the order attached; a vehicle's radio registers with its first update; a battery that only
+drains does not reach the world scene, so a save can hold it a little fuller; each new map radio or television remakes the scene's picture once as
+its chunk loads (watch the frame time when driving through a town).
+
+To test:
+
+- Unit tests written, not run: `chat_element` (1), `vehicles::device` (3), `radio_devices` (2).
+- Tests that cover changed code: `vehicle_drive`, `vehicle_resave`, `menu_session`, `oracle_hashes`.
+- Oracle cases to run again: `radio`, `radioinit`, `chatinit`, `chunksave`, `chunkload`, `gametimeupdate`, `luaapi`.
+- Oracle cases to WRITE (none exists): the devices in single player (`DistributeTransmission`, `DeviceData.update`, presets and draws of
+  `IsoWaveSignal.init`), and `ChatElement.getScrambleValue` with the scrambled line.
+- In the window: a television and a radio on in a house (text, screen, light, sound, static); from the next room and from outside; a tape and a disc; a
+  radio in the hand, on the back and in the hotbar; headphones; a two-way radio while speaking; the car's radio; pick up, place, save and continue;
+  the power cut; a deaf character.
