@@ -18,6 +18,9 @@ jobs:
   windows:
     needs: version
     runs-on: windows-latest
+    env:
+      # no vcruntime140.dll needed: a clean Windows does not have it
+      RUSTFLAGS: -C target-feature=+crt-static
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -29,6 +32,10 @@ jobs:
       - name: Package
         shell: pwsh
         run: |
+          foreach ($exe in 'deadoxide-launcher.exe', 'zomboid-client.exe') {
+            $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$PWD/target/release/$exe"))
+            if ($text -match '(?i)(vcruntime|msvcp)140\w*\.dll') { throw "$exe needs $($Matches[0])" }
+          }
           New-Item -ItemType Directory dist | Out-Null
           Copy-Item target/release/deadoxide-launcher.exe, target/release/zomboid-client.exe, LICENSE, README.md dist/
           Compress-Archive -Path dist/* -DestinationPath deadoxide-windows-x64.zip
