@@ -79,6 +79,27 @@ pub struct ReadyStory {
     pub chunk: StoryChunk,
     /// The box that has to be loaded: x1, y1, x2, y2
     pub area: [i32; 4],
+    /// Of a building story: `randomizeBuilding(def)` is to be run, and the zone is none
+    pub building: Option<StoryBuilding>,
+}
+
+/// zombie.iso.BuildingDef as a building story reads it
+#[derive(Clone, Debug, PartialEq)]
+pub struct StoryBuilding {
+    /// x, y, x2, y2
+    pub bounds: [i32; 4],
+    pub rooms: Vec<StoryRoom>,
+}
+
+/// zombie.iso.RoomDef, the same
+#[derive(Clone, Debug, PartialEq)]
+pub struct StoryRoom {
+    pub name: String,
+    pub z: i32,
+    /// x, y, x2, y2
+    pub bounds: [i32; 4],
+    /// x, y, x2, y2 of each
+    pub rects: Vec<[i32; 4]>,
 }
 
 impl ReadyStory {

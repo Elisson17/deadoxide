@@ -24,8 +24,8 @@ use crate::zombie::randomized_world::chunk_hooks::{
     add_vehicles_random_car_crashes, add_zombie_zone_story, randomize_buildings_stories,
 };
 use crate::zombie::randomized_world::vehicle_story::{
-    is_valid, zone_has_water_square, ReadyStory, RvsMap, StoryChunk, StorySquare,
-    VehicleStorySpawnData, VehicleStoryWorld,
+    is_valid, zone_has_water_square, ReadyStory, RvsMap, StoryBuilding, StoryChunk, StoryRoom,
+    StorySquare, VehicleStorySpawnData, VehicleStoryWorld,
 };
 use crate::zombie::randomized_world::zone_story::ZoneStoryWorld;
 use crate::zombie::randomized_world::{RandomizedStory, RandomizedWorldRegistry};
@@ -258,6 +258,7 @@ impl<W: LoadedChunks> ZoneStoryWorld for StoryView<'_, W> {
                 x + half.0 + 3,
                 y + half.1 + 3,
             ],
+            building: None,
         });
         Ok(())
     }
@@ -315,8 +316,37 @@ impl<W: LoadedChunks> BuildingStoryWorld for StoryView<'_, W> {
         def: BuildingRef,
     ) -> Result<(), String> {
         let d = meta.building(def);
-        let line = format!("{} {} {}", story.class_name(), d.x, d.y);
-        self.not_run.push(line);
+        let bounds = [d.x, d.y, d.x2, d.y2];
+        if story.class_name() != "RBBasic" {
+            let line = format!("{} {} {}", story.class_name(), d.x, d.y);
+            self.not_run.push(line);
+            return Ok(());
+        }
+        let rooms = d.rooms.iter().map(|r| {
+            let r = meta.room(*r);
+            let rects = r.rects.iter();
+            StoryRoom {
+                name: r.name.clone(),
+                z: r.level,
+                bounds: [r.x, r.y, r.x2, r.y2],
+                rects: rects.map(|q| [q.x, q.y, q.x + q.w, q.y + q.h]).collect(),
+            }
+        });
+        self.ready.push(ReadyStory {
+            story: story.clone(),
+            zone: Zone::new("", "", d.x, d.y, 0, d.x2 - d.x, d.y2 - d.y),
+            chunk: StoryChunk {
+                wx: d.x.div_euclid(8),
+                wy: d.y.div_euclid(8),
+                has_vehicles: false,
+                has_water_square: false,
+            },
+            area: bounds,
+            building: Some(StoryBuilding {
+                bounds,
+                rooms: rooms.collect(),
+            }),
+        });
         Ok(())
     }
     fn randomize_dead_survivor(
@@ -474,6 +504,7 @@ impl ChunkStories {
                     has_water_square: false,
                 },
                 area: [spawn.x1, spawn.y1, spawn.x2, spawn.y2],
+                building: None,
             };
             if !ready.chunks().all(|(x, y)| world.chunk(x, y).is_some()) {
                 self.vehicle_stories.insert(at, (zone_ref, spawn));

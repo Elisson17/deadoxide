@@ -285,7 +285,9 @@ impl VehicleHost {
                 cx: &mut *cx,
                 store: &mut self.store,
             };
-            let r = if s.story.zone().is_some() {
+            let r = if let Some(b) = &s.building {
+                super::basic_building::randomize_building(&mut host, b)
+            } else if s.story.zone().is_some() {
                 randomize_zone_story(&mut s.story, &mut host, &s.zone)
             } else {
                 randomize_vehicle_story(&mut s.story, &mut host, &s.zone, s.chunk)

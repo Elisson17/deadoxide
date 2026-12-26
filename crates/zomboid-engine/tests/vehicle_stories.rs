@@ -11,7 +11,9 @@ use zomboid_engine::zombie::lua::vehicles::host::{VehicleFrame, VehicleHost};
 use zomboid_engine::zombie::lua::vehicles::{Ground, GroundSquare, HitObject, NearBuilding};
 use zomboid_engine::zombie::randomized_world::registry::{RandomizedWorldRegistry, StoryList};
 use zomboid_engine::zombie::randomized_world::story::KindFields;
-use zomboid_engine::zombie::randomized_world::vehicle_story::{ReadyStory, StoryChunk};
+use zomboid_engine::zombie::randomized_world::vehicle_story::{
+    ReadyStory, StoryBuilding, StoryChunk, StoryRoom,
+};
 
 /// A street without end
 struct Street;
@@ -289,6 +291,7 @@ fn every_vehicle_story_comes_to_the_world() {
                     has_water_square: false,
                 },
                 area: [wx * 8, wy * 8, wx * 8 + 8, wy * 8 + 8],
+                building: None,
             };
             scene.story(ready);
             // a dead one is a corpse after its update, and those of a trailer go in it
@@ -415,6 +418,7 @@ fn every_zone_story_comes_to_the_world() {
                     has_water_square: false,
                 },
                 area: [x, y, x + 1, y + 1],
+                building: None,
             });
             let new = animals(&statics).difference(&before).count();
             let people = world.story_people.take();
@@ -444,4 +448,127 @@ fn every_zone_story_comes_to_the_world() {
     wrong.dedup();
     let _ = std::fs::remove_dir_all(&scene.cache);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The houses near the player of the save, as the chunks that make them tell of them
+fn buildings_near(s: &MenuSession, (cx, cy): (i32, i32)) -> Vec<StoryBuilding> {
+    let zones = s.lm.statics.state.map_zones.borrow();
+    let meta = s.world_load.meta_grid.as_ref().or(zones.grid.as_ref());
+    let meta = meta.expect("the meta grid");
+    let inside = |from: i32, to: i32, c: i32| from >= (c - 6) * 8 && to <= (c + 6) * 8;
+    let all = meta.buildings.iter().map(|b| meta.building(*b));
+    let near =
+        all.filter(|b| !b.rooms.is_empty() && inside(b.x, b.x2, cx) && inside(b.y, b.y2, cy));
+    near.map(|b| StoryBuilding {
+        bounds: [b.x, b.y, b.x2, b.y2],
+        rooms: b
+            .rooms
+            .iter()
+            .map(|r| {
+                let r = meta.room(*r);
+                let rects = r.rects.iter();
+                StoryRoom {
+                    name: r.name.clone(),
+                    z: r.level,
+                    bounds: [r.x, r.y, r.x2, r.y2],
+                    rects: rects.map(|q| [q.x, q.y, q.x + q.w, q.y + q.h]).collect(),
+                }
+            })
+            .collect(),
+    })
+    .collect()
+}
+
+const TIMES: usize = 20;
+/// One item of each of the table stories: breakfast, dinner, soup, sewing, electronics, food preparation, butcher,
+/// sandwich
+const TABLE_ITEMS: [&str; 9] = [
+    "Base.Cereal",
+    "Base.Fork",
+    "Base.SoupBowl",
+    "Base.SewingKit",
+    "Base.KnittingNeedles",
+    "Base.ElectronicsScrap",
+    "Base.BakingTray",
+    "Base.Smallbirdmeat",
+    "Base.BreadKnife",
+];
+
+#[test]
+fn the_houses_get_the_basic_story() {
+    use zomboid_engine::zombie::iso::chunk_save::ClassSave;
+    use zomboid_engine::zombie::lua::exposed_doors::WorldRequest as R;
+    let Some(mut scene) = Scene::boot("house-stories") else {
+        return;
+    };
+    let statics = Rc::clone(&scene.s.lm.statics);
+    let world = &statics.state.vehicles;
+    let mut registry = RandomizedWorldRegistry::new();
+    registry
+        .add(StoryList::Building, "RBBasic")
+        .expect("RBBasic");
+    let story = registry.randomized_building_list[0].clone();
+    let houses = buildings_near(&scene.s, scene.at);
+    assert!(!houses.is_empty(), "no house near the player");
+    let mut wrong = HashSet::new();
+    let (mut opened, mut on_furniture, mut on_floor, mut food) = (0, 0, 0, 0);
+    // what only a table story leaves
+    let mut on_tables = std::collections::BTreeMap::new();
+    for house in &houses {
+        for _ in 0..TIMES {
+            world.log.borrow_mut().clear();
+            scene.s.take_world_requests();
+            let [x, y, x2, y2] = house.bounds;
+            scene.story(ReadyStory {
+                story: story.clone(),
+                zone: Zone::new("", "", x, y, 0, x2 - x, y2 - y),
+                chunk: StoryChunk {
+                    wx: x.div_euclid(8),
+                    wy: y.div_euclid(8),
+                    has_vehicles: false,
+                    has_water_square: false,
+                },
+                area: house.bounds,
+                building: Some(house.clone()),
+            });
+            for r in &scene.s.take_world_requests() {
+                match r {
+                    R::Door { .. } => opened += 1,
+                    R::Container { .. } => food += 1,
+                    R::AddFloorItem { at, save } => {
+                        let ClassSave::WorldInventory(w) = &save.class else {
+                            panic!("not an item");
+                        };
+                        if w.zoff > 0.0 {
+                            on_furniture += 1;
+                        } else {
+                            on_floor += 1;
+                        }
+                        let item = w.item.as_ref().expect("an item").full_type.clone();
+                        if TABLE_ITEMS.contains(&item.as_str()) {
+                            *on_tables.entry(item).or_insert(0) += 1;
+                        }
+                        let (bx, by) = (x - 1..=x2, y - 1..=y2);
+                        assert!(bx.contains(&at.0) && by.contains(&at.1), "{at:?}");
+                        assert!((0.0..1.0).contains(&w.xoff) && (0.0..1.0).contains(&w.yoff));
+                    }
+                    _ => {}
+                }
+            }
+            wrong.extend(world.log.take());
+        }
+    }
+    println!(
+        "{} houses, {TIMES} times each: {opened} doors, {on_furniture} items on furniture, {on_floor} on the floor, {food} changes in ovens",
+        houses.len()
+    );
+    println!("on the tables: {on_tables:?}");
+    let _ = std::fs::remove_dir_all(&scene.cache);
+    let mut wrong: Vec<_> = wrong.into_iter().collect();
+    wrong.sort();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert!(opened > 0, "no door was opened");
+    assert!(on_tables.len() > 2, "no table story: {on_tables:?}");
+    assert!(food > 0, "no food in an oven");
+    assert!(on_furniture > 0, "nothing lies on the furniture");
 }

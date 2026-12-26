@@ -490,7 +490,7 @@ fn door<R>(
 }
 
 /// Changes a door and tells the scene.
-fn set_door(
+pub(super) fn set_door(
     s: &JavaStatics,
     o: &MapObjectObject,
     f: impl FnOnce(&mut IsoDoor),
@@ -594,6 +594,21 @@ fn set_locked_by_key(s: &JavaStatics, o: &MapObjectObject, v: bool) -> Result<()
 /// zombie.iso.objects.IsoDoor.isDoorObstructed without the vehicles.
 pub(super) fn is_obstructed(q: &IsoGridSquare) -> bool {
     q.has(F::solid) || q.has(F::solidtrans) || q.has_type(T::tree)
+}
+
+/// zombie.iso.IsoGridSquare.canStand
+pub(super) fn can_stand(
+    q: &IsoGridSquare,
+    g: &CellSquares,
+    alias: &crate::zombie::core::tile_property_alias_map::TilePropertyAliasMap,
+) -> bool {
+    if q.has(F::solid) {
+        false
+    } else if !q.has(F::solidtrans) {
+        q.treat_as_solid_floor(alias)
+    } else {
+        q.is_adjacent_to_window(g) || q.is_adjacent_to_hoppable(g)
+    }
 }
 
 /// A barricade on either side of the object's edge (isBarricaded of a door and a window).
@@ -1123,19 +1138,12 @@ fn square_method(name: &str) -> Option<Imp> {
             let v = loaded(s, (x + d.dx(), y + d.dy(), z))?;
             ret(cf, v)
         },
-        // IsoGridSquare.canStand
         "canStand" => |s, _, cf, n| {
             want_args(n, true, 0)?;
             let (x, y, z) = square_xyz(cf)?;
             let b = with_tables(s, |g, t| {
                 let q = g.get_grid_square(x, y, z).ok_or_else(npe)?;
-                Ok(if q.has(F::solid) {
-                    false
-                } else if !q.has(F::solidtrans) {
-                    q.treat_as_solid_floor(&t.alias)
-                } else {
-                    q.is_adjacent_to_window(g) || q.is_adjacent_to_hoppable(g)
-                })
+                Ok(can_stand(q, g, &t.alias))
             })?;
             ret_bool(cf, b)
         },

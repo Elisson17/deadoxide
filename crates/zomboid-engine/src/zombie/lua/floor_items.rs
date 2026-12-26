@@ -93,7 +93,18 @@ pub(super) fn add_world_inventory_item(
     s: &Rc<JavaStatics>,
     q: &GridSquareObject,
     item: &Rc<dyn Userdata>,
+    offset: (f32, f32, f32),
+) -> Result<(), Fail> {
+    add_to_ground(s, q, item, offset, false)
+}
+
+/// The same; `spawned` is what zombie.inventory.ItemSpawner.spawnItem then sets, `setIgnoreRemoveSandbox(true)`
+pub(super) fn add_to_ground(
+    s: &Rc<JavaStatics>,
+    q: &GridSquareObject,
+    item: &Rc<dyn Userdata>,
     (mut xoff, mut yoff, zoff): (f32, f32, f32),
+    spawned: bool,
 ) -> Result<(), Fail> {
     let mut before = read_item(item, |i| Ok(i.clone()))?;
     let generator = before.full_type.contains(".Generator")
@@ -159,7 +170,7 @@ pub(super) fn add_world_inventory_item(
             item: Some(now.clone()),
             raw_item,
             drop_time,
-            ignore_remove_sandbox: false,
+            ignore_remove_sandbox: spawned,
             extended_placement: false,
         })),
         ..ObjectSave::default()

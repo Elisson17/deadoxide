@@ -25,7 +25,7 @@ use crate::zombie::lua::animals::story as animals;
 use crate::zombie::lua::exposed_item_container::MapContainerObject;
 use crate::zombie::lua::exposed_player::square_object;
 use crate::zombie::lua::exposer::Fail;
-use crate::zombie::lua::floor_items::{add_world_inventory_item, with_factory};
+use crate::zombie::lua::floor_items::{add_to_ground, with_factory};
 use crate::zombie::lua::item_place::read_item;
 use crate::zombie::lua::new_game_player::add_item_type;
 use crate::zombie::randomized_world::vehicle_story_bodies::{
@@ -51,7 +51,8 @@ pub struct BagRequest {
     /// Its full type, a key of `ItemPickerJava.containers` with its short one
     pub item_type: String,
     pub at: At,
-    pub offset: [f32; 2],
+    /// On the square, and above its floor
+    pub offset: [f32; 3],
     /// How many times it is rolled
     pub times: i32,
     /// An item it gets at the end
@@ -83,8 +84,8 @@ impl BagRequest {
     }
 }
 
-/// `square.AddWorldInventoryItem(item, x, y, 0)` as ItemSpawner.spawnItem does
-pub(super) fn put_down(cx: &mut Cx, item: &Item, at: At, [x, y]: [f32; 2]) -> Result<(), Fail> {
+/// `square.AddWorldInventoryItem(item, x, y, z)` as ItemSpawner.spawnItem does
+pub(super) fn put_down(cx: &mut Cx, item: &Item, at: At, [x, y, z]: [f32; 3]) -> Result<(), Fail> {
     if cx.square(at.0, at.1, at.2).is_none() {
         return Ok(());
     }
@@ -92,7 +93,7 @@ pub(super) fn put_down(cx: &mut Cx, item: &Item, at: At, [x, y]: [f32; 2]) -> Re
         crate::zombie::lua::appliances::set_auto_age_on_ground(cx.s, item)?;
     }
     let q = square_object(&cx.s.state, at.0, at.1, at.2);
-    add_world_inventory_item(cx.s, &q, item, (x, y, 0.0))
+    add_to_ground(cx.s, &q, item, (x, y, z), true)
 }
 
 /// `new BaseVehicle(IsoWorld.instance.currentCell)`
@@ -259,6 +260,28 @@ impl SessionStoryHost<'_, '_> {
         trailer.set_xyz(v1.x, v1.y, z);
         v.add_point_constraint(self.cx, trailer, hook, hook)
     }
+}
+
+/// The list of the stories that StoryTable_Initialization.lua makes of `StoryClutter.<name>`: its `addItemToClutterTable`
+/// adds an item of the game twice, and once one that has no script
+pub(super) fn clutter_table(cx: &Cx, name: &str) -> Vec<String> {
+    let env = cx.s.env().ok();
+    let list = table(env, "StoryClutter").and_then(|t| table(t, name));
+    let Ok(Some(list)) = list else {
+        return Vec::new();
+    };
+    let items = (1..).map_while(|i| match KahluaTableImpl::rawget_int(&list, i) {
+        Ok(Object::String(s)) => Some(String::from_utf16_lossy(&s)),
+        _ => None,
+    });
+    let client = cx.s.state.client.borrow().clone();
+    let known = |i: &String| client.as_ref().is_some_and(|c| c.find_item(i).is_some());
+    items
+        .flat_map(|i| {
+            let times = 1 + usize::from(known(&i));
+            std::iter::repeat_n(i, times)
+        })
+        .collect()
 }
 
 impl StoryHost for SessionStoryHost<'_, '_> {
@@ -582,16 +605,7 @@ impl StoryHost for SessionStoryHost<'_, '_> {
             Clutter::SurvivalistCampsite => "SurvivalistCampsiteClutter",
             Clutter::VanCamp => "VanCampClutter",
         };
-        let env = self.cx.s.env().ok();
-        let list = table(env, "StoryClutter").and_then(|t| table(t, name));
-        let Ok(Some(list)) = list else {
-            return Vec::new();
-        };
-        let items = (1..).map_while(|i| match KahluaTableImpl::rawget_int(&list, i) {
-            Ok(Object::String(s)) => Some(String::from_utf16_lossy(&s)),
-            _ => None,
-        });
-        items.collect()
+        clutter_table(self.cx, name)
     }
 
     fn spawn_item(
@@ -629,13 +643,13 @@ impl StoryHost for SessionStoryHost<'_, '_> {
                 item: made,
                 item_type,
                 at: square,
-                offset,
+                offset: [offset[0], offset[1], 0.0],
                 times: if after == ItemChange::Rolled { 2 } else { 1 },
                 then: None,
             });
             return Ok(());
         }
-        put_down(self.cx, &made, square, offset)
+        put_down(self.cx, &made, square, [offset[0], offset[1], 0.0])
     }
     fn add_tile_object(&mut self, square: At, sprite: &str) -> Result<(), Fail> {
         super::object_hits::put_object(self.cx, square, sprite, -1).map(drop)

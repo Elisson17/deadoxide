@@ -1,6 +1,7 @@
 //! The vehicles of the running game as the objects Lua holds: zombie.vehicles.BaseVehicle, its parts and engine, and
 //! the vehicle part of zombie.iso.IsoCell (`vehicles`, `addVehicles`), zombie.vehicles.VehicleIDMap and
 //! zombie.core.physics.WorldSimulation.
+mod basic_building;
 pub mod car_controller;
 pub mod device;
 pub mod draw;
@@ -23,6 +24,7 @@ pub mod script_object;
 pub mod sounds;
 pub mod stats;
 mod store;
+mod table_stories;
 pub mod story_host;
 mod zone_story_host;
 pub mod towing;

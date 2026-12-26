@@ -46,7 +46,12 @@ fn call(cx: &mut Cx, f: &Object, args: &[Object]) -> Result<Object, Fail> {
 }
 
 /// A method of an item as Lua has it
-fn method(cx: &mut Cx, item: &Item, name: &str, args: &[Object]) -> Result<Object, Fail> {
+pub(super) fn method(
+    cx: &mut Cx,
+    item: &Item,
+    name: &str,
+    args: &[Object],
+) -> Result<Object, Fail> {
     let this = Object::Userdata(item.clone());
     let f =
         cx.t.tableget(&this, &Object::str(name))
@@ -319,6 +324,7 @@ impl ZoneStoryHost for SessionStoryHost<'_, '_> {
         })
     }
     fn put_down(&mut self, item: Item, at: At, offset: [f32; 2], how: PutDown) -> Result<(), Fail> {
+        let offset = [offset[0], offset[1], 0.0];
         if !read_item(&item, |i| Ok(matches!(i.kind, ItemKind::Container(_))))? {
             return put_down(self.cx, &item, at, offset);
         }

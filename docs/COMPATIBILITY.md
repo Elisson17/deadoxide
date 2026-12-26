@@ -3402,6 +3402,16 @@ NOT PORTED, and what blocks it (Rust state of each dependency at 2026-12-19):
 - UPDATE 2026-12-20: the selection now has a caller for the chunks of a new game (`iso/do_load_gridsquare.rs`, next
   section). `chunk_hooks.rs` has the three tails of doLoadGridsquare: randomizeBuildingsEtc → ChunkLoaded,
   AddZombieZoneStory → isValidForStory, AddVehicles' gate → addRandomCarCrash.
+- UPDATE 2026-12-26 (houses): `RBBasic.randomizeBuilding`, what nearly every building of a new part of the map gets, is
+  `lua/vehicles/basic_building.rs`, with the nine table stories (`table_stories.rs`), from the Java text: inside doors left
+  open, windows and curtains moved, food in the oven, things on counters, sinks, beds, desks and tables. It runs in the
+  session when the building's chunks are here (`ReadyStory.building`). Proof: `tests/vehicle_stories.rs` runs it twenty times
+  in each house near a save's player and counts doors, items and ovens; the text of RBBasic was compared by a second reader.
+  There is NO oracle against the original and none was looked at in a window. Known differences: the containers have their
+  loot before the story (after it in the original), a bag comes to the ground some frames later. NOT PORTED: the dead survivor
+  story one building in four ends with, `alarmed = false` when a window is moved, the plank stash, `randomizeFirearmAsLoot`,
+  `getOnCooked`, RemoveStoryLoot, `unsealIfNotFull`. The other building stories (`RB*`) and the dead survivors (`RDS*`) are only
+  picked, and stay in `ChunkStories.not_run`.
 - UPDATE 2026-12-26 (zone stories): the bodies of the 41 zone stories (camps, parties, dumps, the animals that got away)
   are `zone_story_bodies.rs`, from the Java text, run in the session by `lua/vehicles/zone_story_host.rs` when the chunks
   around their spot are here; their sprites then get the functions of MapObjects (`map_load.rs`, `new_and_load_square`), so a
