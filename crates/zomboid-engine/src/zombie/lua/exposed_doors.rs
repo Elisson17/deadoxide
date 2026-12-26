@@ -111,6 +111,12 @@ pub enum WorldRequest {
     },
     /// IsoGridSquare.removeCorpse of the corpse of that `place`
     RemoveCorpse { at: At, place: [f32; 4] },
+    /// IsoDeadBody.updateRotting changed the corpse of that `place`
+    AgeCorpse {
+        at: At,
+        place: [f32; 4],
+        now: crate::zombie::iso::objects::dead_body_rot::Aged,
+    },
     /// ItemPickerJava.fillContainer of that corpse's container.
     FillCorpse { at: At, place: [f32; 4] },
     /// An object a script put in the square's `objects` at `index`.

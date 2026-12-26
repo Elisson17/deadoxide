@@ -9,6 +9,7 @@ use super::floor_items::with_factory;
 use super::world_init_host::WorldStart;
 use crate::se::krka::kahlua::vm::object::Object;
 use crate::zombie::characters::iso_player::IsoPlayer;
+use crate::zombie::characters::stats::CharacterStat;
 use crate::zombie::game_states::game_loading_state::GameLoadingHost;
 use crate::zombie::iso::iso_moving_object::IsoMovingObject;
 use crate::zombie::iso::objects::iso_dead_body::{IsoDeadBody, ItemPlace};
@@ -89,8 +90,47 @@ impl MenuSession {
         Ok(Some(Respawn { start }))
     }
 
+    /// zombie.characters.IsoPlayer.becomeCorpse: `reanimateLater` with `getReanimateDelay`, if
+    /// IsoGameCharacter.shouldBecomeZombieAfterDeath; -1 if not
+    fn reanimate_time(&self, p: &IsoPlayerObject) -> f32 {
+        let state = &self.lm.statics.state;
+        let (transmission, reanimate) = {
+            let options = state.sandbox_options.borrow();
+            let get = |name: &str| options.as_ref()?.0.borrow().get_int(name);
+            (get("ZombieLore.Transmission"), get("ZombieLore.Reanimate"))
+        };
+        let becomes = match transmission {
+            Some(1 | 2) => {
+                let player = p.player.borrow();
+                let c = &player.character;
+                !c.body_damage.is_fake_infected
+                    && c.stats.get(CharacterStat::ZombieInfection) >= 0.001
+            }
+            Some(3) => true,
+            _ => false,
+        };
+        if !becomes {
+            return -1.0;
+        }
+        let (min, max) = match reanimate {
+            Some(2) => (0.0, 0.008333334),
+            Some(3) => (0.0, 0.016666668),
+            Some(4) => (0.0, 12.0),
+            Some(5) => (48.0, 72.0),
+            Some(6) => (168.0, 336.0),
+            _ => (0.0, 0.0),
+        };
+        let mut delay = min;
+        if min != max {
+            if let Some(client) = state.client.borrow().as_ref() {
+                delay = client.rand_standard.borrow_mut().next_float(min, max);
+            }
+        }
+        self.game_time().get_world_age_hours() as f32 + delay
+    }
+
     /// zombie.iso.objects.IsoDeadBody(IsoGameCharacter) of the player: what it copies off the dead character. NOT PORTED:
-    /// reanimation, blood and dirt, attached items. None without a square.
+    /// blood and dirt, attached items. None without a square.
     pub(super) fn dead_body_of(
         &self,
         p: &IsoPlayerObject,
@@ -134,7 +174,7 @@ impl MenuSession {
             worn_items: Vec::new(),
             attached_items: Vec::new(),
             death_time: self.game_time().get_world_age_hours() as f32,
-            reanimate_time: 0.0,
+            reanimate_time: self.reanimate_time(p),
             fall_on_front: false,
             killed_by_fall: false,
             was_skeleton: false,

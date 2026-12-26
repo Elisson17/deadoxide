@@ -537,6 +537,8 @@ pub struct SpState {
         Option<crate::zombie::core::skinnedmodel::population::zombie_outfits::DressedZombie>,
     /// `itemsToSpawnAtDeath`: what the corpse gets
     pub items_to_spawn_at_death: Vec<crate::zombie::inventory::inventory_item::InventoryItem>,
+    /// `getInventory().isExplored()`: of a corpse that woke, whose loot was made already
+    pub explored: bool,
     pub player_attack_contacts: Vec<crate::zombie::ai::states::attack_state::ZombieAttackContact>,
     pub player_lunge_contacts: Vec<crate::zombie::ai::states::attack_state::ZombieAttackContact>,
     pub player_defense_contacts: Vec<crate::zombie::ai::states::attack_state::ZombieAttackContact>,
@@ -665,6 +667,7 @@ impl Default for SpState {
             live_player_forward: None,
             live_outfit: None,
             items_to_spawn_at_death: Vec::new(),
+            explored: false,
             player_attack_contacts: Vec::new(),
             player_lunge_contacts: Vec::new(),
             player_defense_contacts: Vec::new(),

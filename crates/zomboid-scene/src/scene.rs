@@ -6045,6 +6045,9 @@ impl Scene {
         if let R::RemoveCorpse { at, place } = r {
             return self.remove_corpse(*at, *place);
         }
+        if let R::AgeCorpse { at, place, now } = r {
+            return self.age_corpse(*at, *place, now);
+        }
         if let R::FillCorpse { at, place } = r {
             return self.explore_corpse(*at, *place);
         }

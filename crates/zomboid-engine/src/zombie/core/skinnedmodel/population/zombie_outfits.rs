@@ -666,6 +666,23 @@ impl ZombieOutfits {
             location: link.location.clone(),
         }))
     }
+    /// The garment of an item somebody wears already, as it looks: `ItemVisual.getClothingItem`
+    pub fn garment_of(&mut self, visual: &ItemVisual, location: &str) -> Option<OutfitGarment> {
+        let name = &visual.clothing_item_name;
+        let path = format!("media/clothing/clothingItems/{name}.xml");
+        let guid = self.guids.get_guid_from_file_path(&path)?.to_owned();
+        let asset = self
+            .manager
+            .get_clothing_item(&guid, &self.guids, &self.root)
+            .filter(|a| !a.failed)?
+            .clone();
+        let link = self.links.get(name).map(|l| l.location.clone());
+        Some(OutfitGarment {
+            asset,
+            visual: visual.clone(),
+            location: link.unwrap_or_else(|| normalized(location)),
+        })
+    }
     fn insert(&self, garments: &mut Vec<OutfitGarment>, g: OutfitGarment) {
         garments.retain(|old| {
             (old.location != g.location || self.multi.contains(&g.location))

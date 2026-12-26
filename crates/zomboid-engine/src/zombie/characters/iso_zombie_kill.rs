@@ -283,6 +283,7 @@ impl IsoZombie {
             // DoZombieInventory's itemsToSpawnAtDeath. NOT PORTED: the clothes and the random loot it adds too
             container: Some(ItemContainer {
                 items: std::mem::take(&mut self.sp.items_to_spawn_at_death),
+                explored: self.sp.explored,
                 ..ItemContainer::default()
             }),
             worn_items: Vec::new(),

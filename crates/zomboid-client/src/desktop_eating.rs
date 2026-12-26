@@ -1,9 +1,10 @@
 //! The corpses the live zombies may eat (`IsoGridSquare.getDeadBody`, `IsoDeadBody.getEatingZombies`): the engine reads
 //! them from `SinglePlayerWorld.bodies`, by numbers that stay the same while a zombie points at one.
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use zomboid_engine::zombie::characters::iso_zombie::IsoZombie;
 use zomboid_engine::zombie::characters::iso_zombie_eat::EatableBody;
+use zomboid_engine::zombie::iso::objects::dead_body_rot::Resting;
 use zomboid_engine::zombie::iso::objects::iso_dead_body::IsoDeadBody;
 use zomboid_scene::scene::Scene;
 
@@ -28,6 +29,10 @@ pub(super) struct Eatables {
     free: Vec<usize>,
     /// The revision each chunk was read at
     chunks: HashMap<(i32, i32), u64>,
+    /// What `updateBodies` reads of the corpses of each chunk that has some
+    resting: HashMap<(i32, i32), Vec<Resting>>,
+    /// The last corpses it took away: their chunks may still have them
+    taken: VecDeque<[f32; 4]>,
     wait: u32,
     changed: bool,
 }
@@ -79,6 +84,22 @@ impl Eatables {
         self.slots.len() - 1
     }
 
+    /// The corpses of people on the ground; those `keep` gives false for are taken away.
+    pub(super) fn resting(&mut self, mut keep: impl FnMut(&mut Resting) -> bool) {
+        let taken = &mut self.taken;
+        for here in self.resting.values_mut() {
+            here.retain_mut(|r| {
+                let stays = keep(r);
+                if !stays {
+                    taken.push_back(r.place);
+                }
+                stays
+            });
+        }
+        let old = taken.len().saturating_sub(64);
+        taken.drain(..old);
+    }
+
     /// Reads the chunks that changed, now and then, and tells the engine; then counts who eats what.
     pub(super) fn refresh(
         &mut self,
@@ -125,6 +146,16 @@ impl Eatables {
         // what is left in `old` was unloaded
         if read.is_empty() && old.is_empty() && self.slots.iter().all(|s| s.flying == 0) {
             return;
+        }
+        for chunk in read.iter().chain(old.keys()) {
+            self.resting.remove(chunk);
+        }
+        for &chunk in &read {
+            let here = scene.corpses(chunk).filter_map(Resting::of);
+            let here: Vec<_> = here.filter(|r| !self.taken.contains(&r.place)).collect();
+            if !here.is_empty() {
+                self.resting.insert(chunk, here);
+            }
         }
         let mut there: Vec<_> = read.iter().flat_map(|&c| scene.corpses(c)).collect();
         for s in self.slots.iter_mut().filter(|s| !s.body.gone) {

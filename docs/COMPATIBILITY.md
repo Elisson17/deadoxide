@@ -4966,7 +4966,7 @@ its own uses.
 Blocked, with the reason:
 - Live animals: a trap's catch taken alive (`STrapGlobalObject:addAliveAnimal`), tracks (`IsoAnimalTrack`, `getAndFindNearestTracks`): the
   session has no animals.
-- An explosion's hits on the player and the zombies are in `lua/trap_hits.rs` (see "Ragdolls and hits"); its hits on animals are not ported.
+- An explosion's hits on the player, the zombies and the animals are in `lua/trap_hits.rs` (see "Ragdolls and hits").
 - `getLightLevel` and `getDarkMulti` are PLACEHOLDER 1: the dark does not hide a find.
 - The search mode's blur, grey and dark ring are kept as values and not drawn by the client.
 - The finds' pictures are drawn over the world, without a depth test: PLACEHOLDER. An item's model does not fade with the distance.
@@ -5152,3 +5152,20 @@ run for it: nothing here is a claim that it behaves like the original. Each part
 - TO RUN: `cargo test --release -p zomboid-engine floor_blood`, `cargo test --release -p zomboid-client world_fbo`; oracles `zombieai`, `actioncontext`,
   `zombiesense`, `storylayout` (their dumps got a field, the output should not change); in the window: kill a zombie, look at the ground, leave and come back, save
   and load, clean it with bleach and a mop, options with BloodDecals 0 and 10; the frame times with 20 kills in one place.
+
+### Corpses that wake, rot and are blown up
+
+- `iso/objects/dead_body_rot.rs`: `IsoDeadBody.updateBodies` for people (updateFakeDead, updateRotting, the removal by HoursForCorpseRemoval) and
+  `IsoDeadBody.update` (`reanimateTime`); `desktop_waking.rs`: `IsoDeadBody.reanimate`, which makes the zombie with the corpse's look, clothes and items.
+- A dead player who was infected gets `reanimateLater` (`lua/respawn.rs`, options Transmission and Reanimate) and stands up as a zombie.
+- The population's zombies that play dead (`state & 8`) are let in.
+- `IsoTrap.explosion` hurts the animals on its squares (`lua/trap_hits.rs`).
+- Each tick only the corpses that may wake are looked at, the others once a game minute (the original: all, each tick; so their draws come at other times).
+- NOT PORTED: maggots; the sound of the waking zombie; its attached items; `reanimated.bin` (a player who stood up is an ordinary zombie of the
+  population after a load); the camera that follows them; an animal's burns; the events of `IsoGameCharacter.Hit` for animals; `canRagdoll` corpses that are
+  grappled (`reanimateZombieForGrapple`).
+- In the original an animal's corpse changes the rot speed of the people after it in the list (`hoursPerRotStage` is shared): not followed, the order is unknown.
+- TO RUN: `cargo test --release -p zomboid-engine dead_body_rot`; oracle `zombieai`; in the window: a corpse that plays dead
+  (story of a new house, sandbox DisableFakeDead 1), walk 3 squares from it; sleep days with HoursForCorpseRemoval 9 and watch the stages, the skeleton and the
+  removal; die infected with Reanimate = instant and stay; kill the zombie that woke and see that its items are still there; a pipe bomb among cows.
+

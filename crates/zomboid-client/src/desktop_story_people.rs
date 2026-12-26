@@ -211,7 +211,7 @@ impl DesktopPlayer {
     }
 
     /// createRealZombieAlways(dir, false), setFemaleEtc, and dressInPersistentOutfit or dressInRandomOutfit
-    fn story_actor(
+    pub(super) fn story_actor(
         &mut self,
         scene: &Scene,
         zombies: &[Zombie],
@@ -435,7 +435,7 @@ impl DesktopPlayer {
         then(&mut corpse.body, &mut world.rand);
         let seed = i64::from(world.rand.next(i32::MAX));
         let mut drop = corpse_drop(&corpse, outfit.as_ref(), hours as f32, seed);
-        drop.carried = carried;
+        drop.carried.extend(carried);
         let number = self.combat.eatable.add(&drop.body);
         self.combat.corpses.push(drop);
         Ok(number)

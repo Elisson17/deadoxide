@@ -182,6 +182,7 @@ impl DesktopPlayer {
             | WorldRequest::Corpse { .. }
             | WorldRequest::AddCorpse { .. }
             | WorldRequest::RemoveCorpse { .. }
+            | WorldRequest::AgeCorpse { .. }
             | WorldRequest::FillCorpse { .. }
             | WorldRequest::AddObject { .. }
             | WorldRequest::SetObject { .. }

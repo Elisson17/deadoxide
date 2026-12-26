@@ -3,6 +3,8 @@
 //! retain lazy construction; the live population is still provisional.
 #[path = "desktop_story_people.rs"]
 mod story_people;
+#[path = "desktop_waking.rs"]
+mod waking;
 
 use super::DesktopPlayer;
 use std::{collections::HashMap, path::Path, rc::Rc};
@@ -166,6 +168,7 @@ pub(super) struct DesktopCombat {
     story_people: StoryPeople,
     /// The corpses a zombie may eat
     pub(super) eatable: crate::desktop_eating::Eatables,
+    waking: waking::Waking,
 }
 
 /// A corpse with what the engine's actor does not know: the outfit and the time.
@@ -176,6 +179,11 @@ fn corpse_drop(
     seed: i64,
 ) -> CorpseDrop {
     let mut body = corpse.body.clone();
+    // the clothes are made with the rest, where the save's dictionary is
+    let own = body
+        .container
+        .as_mut()
+        .map(|c| std::mem::take(&mut c.items));
     body.death_time = death_time;
     // the original gives a corpse without an ID (-1, of the type DeadBody) one when it loads it
     body.object_id = (-1, 4);
@@ -189,7 +197,7 @@ fn corpse_drop(
         at,
         body,
         garments: outfit.map_or_else(Vec::new, |o| o.garments.clone()),
-        carried: Vec::new(),
+        carried: own.unwrap_or_default(),
         seed,
     }
 }
@@ -921,9 +929,6 @@ impl DesktopPlayer {
                 "unknown native zombie state bits: {}",
                 record.state
             ));
-        }
-        if record.state & 8 != 0 {
-            return Err("native fake-dead zombie admission not ported".into());
         }
         if record.state & 32 != 0 {
             return Err("native grapple-only zombie admission not ported".into());
@@ -3232,6 +3237,7 @@ impl DesktopPlayer {
             }
             self.collect_corpses(now.get_world_age_hours() as f32);
             self.spill_blood(now.get_world_age_hours() as f32);
+            self.update_bodies(scene, now.get_world_age_hours());
         }
         self.combat.sim_profile.combat_thump_ms = elapsed(thump_start);
         Ok(())
