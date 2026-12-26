@@ -320,6 +320,20 @@ fn text_of(
     on_animal(s, key, |a| f(a))?
 }
 
+/// zombie.characters.animals.IsoAnimal.tryLure
+pub fn lure(
+    s: &Rc<JavaStatics>,
+    t: &mut KahluaThread,
+    id: Key,
+    player: &Rc<dyn Userdata>,
+    item: &Rc<dyn Userdata>,
+) -> Result<(), Fail> {
+    let all = possible_food(s, t, id, player)?;
+    let possible = all.iter().any(|u| Rc::ptr_eq(u, item));
+    with_live(s, t, |live, cx| live.try_lure(id, PLAYER, possible, cx))?;
+    Ok(())
+}
+
 /// zombie.characters.animals.IsoAnimal.getAllPossibleFoodFromInv: the items of `getAllFoodsForAnimals` it eats
 fn possible_food(
     s: &Rc<JavaStatics>,
@@ -1187,10 +1201,7 @@ fn keeping(name: &str) -> Option<Imp> {
         },
         "tryLure" => |s, t, cf, n| {
             want_args(n, true, 2)?;
-            let (id, player, item) = (key(cf)?, a_player(cf, 1)?, item_arg(cf, 2)?);
-            let all = possible_food(s, t, id, &player)?;
-            let possible = all.iter().any(|u| Rc::ptr_eq(u, &item));
-            with_live(s, t, |live, cx| live.try_lure(id, PLAYER, possible, cx))?;
+            lure(s, t, key(cf)?, &a_player(cf, 1)?, &item_arg(cf, 2)?)?;
             Ok(0)
         },
         "successLure" => |s, _, cf, n| {

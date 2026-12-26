@@ -13,6 +13,7 @@ pub mod host;
 pub mod hutch;
 pub mod inventory;
 pub mod objects;
+pub mod player;
 pub mod ranch;
 pub mod tracks;
 pub mod trailer;
@@ -23,7 +24,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::rc::{Rc, Weak};
 
 use self::ground::{text, Items, PlayerCalls, SessionGround, ZoneCopy};
-use super::exposed_methods::{npe, want_args};
+use super::exposed_methods::npe;
 use super::exposed_player::{with_tables, MapObjectObject};
 use super::exposer::{Fail, Imp, JavaStatics};
 use super::item_place::not_ported;
@@ -332,17 +333,11 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
         .or_else(|| hutch::static_method(class, name))
         .or_else(|| objects::static_method(class, name))
         .or_else(|| tracks::static_method(class, name))
+        .or_else(|| player::static_method(class, name))
 }
 
 /// The methods of the animals' classes.
 pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
-    if (class, name) == ("zombie.iso.IsoGridSquare", "getAnimals") {
-        return Some(|s, _, cf, n| {
-            want_args(n, true, 0)?;
-            let at = super::exposed_player::square_xyz(cf)?;
-            super::exposed_methods::ret(cf, objects::list(on_square(s, at)))
-        });
-    }
     corpse::instance_method(class, name)
         .or_else(|| animal::instance_method(class, name))
         .or_else(|| data::instance_method(class, name))
@@ -353,6 +348,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         .or_else(|| inventory::instance_method(class, name))
         .or_else(|| egg::instance_method(class, name))
         .or_else(|| trailer::instance_method(class, name))
+        .or_else(|| player::instance_method(class, name))
 }
 
 /// The animals among IsoGridSquare.getMovingObjects

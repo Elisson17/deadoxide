@@ -909,7 +909,7 @@ pub fn breed_sound(
     id: &str,
 ) -> Option<String> {
     let defs = s.state.animals.borrow();
-    let def = defs.animal_defs.as_ref()?.get_def(kind)?;
+    let def = defs.animal_defs.as_ref()?.get(kind)?;
     let breed = def.get_breed_by_name(breed?)?;
     breed.get_sound(Some(id))?.sound_name.clone()
 }
@@ -923,6 +923,30 @@ fn square_method(name: &str) -> Option<Imp> {
     }
     Some(match name {
         "AddWorldInventoryItem" => |s, t, cf, n| add_world_item(s, t, cf, n),
+        // tryAddCorpseToWorld(item, x, y[, isVisible]). NOT PORTED: a person's corpse, and one that is not drawn
+        "tryAddCorpseToWorld" => |s, _, cf, n| {
+            if n != 5 {
+                want_args(n, true, 3)?;
+            }
+            let Object::Userdata(u) = cf.get(1) else {
+                return Err(npe());
+            };
+            let kind = read_item(&u, |i| Ok(i.full_type.clone()))?;
+            if kind == "Base.CorpseMale" || kind == "Base.CorpseFemale" {
+                return Err(not_ported("tryAddCorpseToWorld of a person's corpse"));
+            }
+            if kind != "Base.CorpseAnimal" {
+                return ret(cf, Object::Nil);
+            }
+            let at = square_xyz(cf)?;
+            let (x, y) = (
+                at.0 as f32 + float_arg(cf, 2)?,
+                at.1 as f32 + float_arg(cf, 3)?,
+            );
+            let o = load_corpse(s, &u, [x, y, at.2 as f32])?;
+            add_to_square(s, &o)?;
+            ret(cf, Object::Userdata(o))
+        },
         // addCorpse(body[, bRemote])
         "addCorpse" => |s, _, cf, n| {
             if n != 3 {

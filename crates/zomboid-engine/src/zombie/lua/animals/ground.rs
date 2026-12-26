@@ -107,6 +107,27 @@ fn grass(q: &IsoGridSquare, t: &ChunkTables) -> Option<usize> {
     (!grazed).then_some(index)
 }
 
+/// zombie.iso.IsoGridSquare.checkHaveGrass alone: a floor without a sprite has it
+pub fn have_grass(s: &JavaStatics, at: Square) -> Result<bool, Fail> {
+    with_tables(s, |g, t| {
+        let Some((_, o)) = g
+            .get_grid_square(at.0, at.1, at.2)
+            .and_then(|q| floor(q, t))
+        else {
+            return Ok(false);
+        };
+        let grass = o.sprite.map_or(true, |sprite| {
+            let sprite = t.sprites.sprite(sprite);
+            sprite.properties.get(&t.alias, "grassFloor").is_some()
+        });
+        let grazed = o.attached_anim_sprite.iter().flatten().any(|a| {
+            let s = t.sprites.sprite(*a);
+            s.name.as_deref() == Some("blends_natural_01_87")
+        });
+        Ok(grass && !grazed)
+    })
+}
+
 impl SessionGround<'_> {
     fn sq<R>(
         &self,

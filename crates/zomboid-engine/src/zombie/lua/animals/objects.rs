@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use super::super::building::{change, save};
 use super::super::container_follow::set_overlay_sprite;
-use super::super::exposed_doors::map_object;
+use super::super::exposed_doors::{as_player, map_object, player_arg};
 use super::super::exposed_item_container::MapContainerObject;
 use super::super::exposed_methods::{
     bool_arg, float_arg, npe, ret, ret_bool, ret_float, ret_int, string_arg_nn, table_arg, this,
@@ -674,6 +674,8 @@ pub struct Hook {
     pub blood_at_start: f32,
     pub current_blood: f32,
     pub lua_hook: Option<TableRef>,
+    /// GameEntity.usingPlayer: the one player
+    pub used: bool,
 }
 
 fn hook_of(cf: &FrameRef) -> Result<Square, Fail> {
@@ -732,6 +734,25 @@ pub fn update_hooks(
                 on_animal(s, animal, |a| a.animal.attach_back_to_hook = at)?;
             }
             continue;
+        }
+        // zombie.entity.UsingPlayerUpdateSystem.update
+        let p = s.state.iso_players.borrow().first().cloned().flatten();
+        let p = match &p {
+            Some(Object::Userdata(u)) => Some(as_player(u)?),
+            _ => None,
+        };
+        let near = p.is_some_and(|p| {
+            let p = p.player.borrow();
+            let m = &p.character.moving;
+            let (x, y) = (at.0 as f32, at.1 as f32);
+            m.x >= x - 10.0
+                && m.x <= x + 10.0
+                && m.y >= y - 10.0
+                && m.y <= y + 10.0
+                && m.z == at.2 as f32
+        });
+        if !near {
+            with_hook(s, at, |h| h.used = false);
         }
         if with_hook(s, at, |h| h.removing_blood) {
             update_removing_blood(s, t, at, multiplier)?;
@@ -846,6 +867,26 @@ fn hook_method(name: &str) -> Option<Imp> {
             want_args(n, true, 0)?;
             let animal = with_hook(s, hook_of(cf)?, |h| h.animal);
             ret(cf, object_or_nil(s, animal))
+        },
+        // zombie.entity.GameEntity.getUsingPlayer, setUsingPlayer and isUsingPlayer
+        "getUsingPlayer" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let used = with_hook(s, hook_of(cf)?, |h| h.used);
+            ret(
+                cf,
+                super::animal::player_object(s, used.then_some(super::animal::PLAYER)),
+            )
+        },
+        "setUsingPlayer" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let used = player_arg(cf, 1)?.is_some();
+            with_hook(s, hook_of(cf)?, |h| h.used = used);
+            Ok(0)
+        },
+        "isUsingPlayer" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let target = player_arg(cf, 1)?.is_some();
+            ret_bool(cf, target && with_hook(s, hook_of(cf)?, |h| h.used))
         },
         "setAnimal" => |s, _, cf, n| {
             want_args(n, true, 1)?;
