@@ -1030,7 +1030,7 @@ impl LiveAnimals {
     }
 
     /// zombie.characters.animals.behavior.BaseAnimalBehavior.forceEatFromMom
-    fn force_eat_from_mom(&mut self, id: Key, cx: &mut Cx) {
+    pub fn force_eat_from_mom(&mut self, id: Key, cx: &mut Cx) {
         self.stop_all_movement_now(id, cx);
         self.try_to_eat_from_mom(id, false, cx);
         self.m(id).behavior.behavior_check_timer = 500.0;

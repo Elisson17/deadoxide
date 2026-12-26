@@ -3,9 +3,10 @@ use crate::java_nio::{
     read_string, write_string, BitHeaderRead, BitHeaderWrite, ByteBuffer, ByteBufferWriter,
     HeaderSize,
 };
+use crate::zombie::characters::animals::animal_gene::AnimalGene;
 
 /// zombie.inventory.types.Food, the fields its load resets to constants and then reads (so all of them come from the
-/// save). The milk fields are not reset; egg data (flag 134217728) is not ported.
+/// save). The milk fields are not reset.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FoodSave {
     pub age: f32,
@@ -49,6 +50,21 @@ pub struct FoodSave {
     /// (milkQty, milkType) where saved.
     pub milk: Option<(i32, String)>,
     pub stress_change: f32,
+    /// `isFertilized()`, with what a fertilized egg saves
+    pub egg: Option<Box<EggSave>>,
+}
+
+/// The fields of a zombie.inventory.types.Food that is a fertilized egg
+#[derive(Clone, Debug, PartialEq)]
+pub struct EggSave {
+    pub time_to_hatch: i32,
+    pub fertilized_time: i32,
+    /// `animalHatch` and `animalHatchBreed`
+    pub animal: String,
+    pub breed: String,
+    /// `eggGenome`, in the order of the file
+    pub genome: Vec<AnimalGene>,
+    pub mother_id: i32,
 }
 
 impl FoodSave {
@@ -236,7 +252,18 @@ impl FoodSave {
             w.put_int(*qty);
             write_string(w, Some(milk_type));
         }
-        // `isFertilized()` (flag 134217728): `load` refuses such an egg
+        if let Some(egg) = &self.egg {
+            bits.add_flags(134217728);
+            w.put_int(egg.time_to_hatch);
+            w.put_int(egg.fertilized_time);
+            write_string(w, Some(&egg.animal));
+            write_string(w, Some(&egg.breed));
+            w.put_int(egg.genome.len() as i32);
+            for gene in &egg.genome {
+                gene.save(w);
+            }
+            w.put_int(egg.mother_id);
+        }
         if self.stress_change != 0.0 {
             bits.add_flags(268435456);
             w.put_float(self.stress_change);
@@ -292,6 +319,7 @@ impl FoodSave {
             end_change: 0.0,
             milk: None,
             stress_change: 0.0,
+            egg: None,
         };
         f.age = b.get_float()?;
         f.last_aged = b.get_float()?;
@@ -394,9 +422,21 @@ impl FoodSave {
                     f.milk = Some((qty, read_string(b)?));
                 }
                 if bits.has_flags(134217728)? {
-                    return Err(super::super::inventory_item::not_ported(
-                        "Food.load: fertilized egg data",
-                    ));
+                    let (time_to_hatch, fertilized_time) = (b.get_int()?, b.get_int()?);
+                    let (animal, breed) = (read_string(b)?, read_string(b)?);
+                    let mut genome = Vec::new();
+                    // not made here: the id `new AnimalGene()` draws, which the load writes over
+                    for _ in 0..b.get_int()? {
+                        genome.push(AnimalGene::load(b)?);
+                    }
+                    f.egg = Some(Box::new(EggSave {
+                        time_to_hatch,
+                        fertilized_time,
+                        animal,
+                        breed,
+                        genome,
+                        mother_id: b.get_int()?,
+                    }));
                 }
                 if bits.has_flags(268435456)? {
                     f.stress_change = b.get_float()?;

@@ -3,10 +3,11 @@
 //! original, whose order for these small numbers is the ascending one kept here.
 use std::collections::BTreeMap;
 
-use super::ground::{Cx, Effect, ItemKey, Key, Square};
+use super::ground::{Cx, Effect, EggHatch, ItemKey, Key, Square};
 use super::LiveAnimals;
 use crate::java;
 use crate::java_nio::{write_string, ByteBufferWriter};
+use crate::zombie::characters::animals::animal_gene::check_genetic_disorder;
 use crate::zombie::characters::animals::iso_animal::IsoAnimal;
 
 /// `NestBox.maxEggs`
@@ -164,14 +165,29 @@ impl LiveAnimals {
         // NestBox.update
         for i in 0..self.hutches[&sq].nest_boxes.len() {
             for egg in self.hutches[&sq].nest_boxes[i].eggs.clone() {
-                if !cx.ground.update_egg(egg, sq)? {
-                    if let Some(h) = self.hutches.get_mut(&sq) {
-                        h.nest_boxes[i].eggs.retain(|e| *e != egg);
-                    }
+                // the shell stays in the nest and its hours start again, as in the original
+                if let Some(hatch) = cx.ground.update_egg(egg)? {
+                    let baby = self.hatch(&hatch, (0, 0, 0), cx)?;
+                    self.add_animal_inside(sq, baby, cx)?;
                 }
             }
         }
         Ok(())
+    }
+
+    /// zombie.inventory.types.Food.checkEggHatch: the baby of a fertilized egg
+    pub fn hatch(&mut self, egg: &EggHatch, at: Square, cx: &mut Cx) -> Result<Key, String> {
+        let env = cx.tick.env;
+        let (kind, breed) = (egg.animal.as_str(), Some(egg.breed.as_str()));
+        let mut baby = IsoAnimal::new_of_breed(at, kind, breed, cx.defs, &env, cx.rand)?;
+        baby.full_genome = Default::default();
+        for gene in &egg.genome {
+            let name = gene.name.clone().unwrap_or_default();
+            baby.full_genome.put(name, gene.clone());
+        }
+        baby.attach_back_to_mother = egg.mother_id;
+        check_genetic_disorder(&baby.full_genome, &mut baby.genetic_disorder);
+        Ok(self.insert(baby))
     }
 
     /// `deadBodiesInside.put(position, new IsoDeadBody(animal, false, false))`

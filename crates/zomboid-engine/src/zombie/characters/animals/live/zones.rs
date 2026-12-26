@@ -81,7 +81,7 @@ impl DesignationZoneAnimal {
     }
 
     /// The corners `isFullyStreamed` and `isStillStreamed` look at
-    fn corners(&self) -> [Square; 2] {
+    pub fn corners(&self) -> [Square; 2] {
         [
             (self.x, self.y, self.z),
             (self.x + self.w - 1, self.y + self.h - 1, self.z),

@@ -103,6 +103,9 @@ pub struct BaseVehicle {
     /// -1 when not towed.
     pub vehicle_towed_by_id: i32,
     pub attempted_key_drop: bool,
+    /// The animals of a trailer: the save's version, then their number and each `IsoAnimal.save` as bytes. The live
+    /// animals own them while the session has the vehicle.
+    pub animals: Option<(i32, Vec<u8>)>,
 }
 
 impl BaseVehicle {
@@ -217,11 +220,17 @@ impl BaseVehicle {
         let previously_entered = b.get()? != 0;
         let previously_moved = world_version >= 196 && b.get()? != 0;
         let attempted_key_drop = world_version >= 251 && b.get()? != 0;
-        if world_version >= 212 {
-            let _buffer_size = b.get_int()?;
-        }
+        let size = if world_version >= 212 {
+            b.get_int()?
+        } else {
+            0
+        };
+        let mut animals = None;
         if b.get()? != 0 {
-            return Err(not_ported("animals in vehicles (IsoAnimal.load)"));
+            let Some(size) = usize::try_from(size - 1).ok().filter(|v| *v > 0) else {
+                return Err(not_ported("animals in vehicles saved without their size"));
+            };
+            animals = Some((world_version, b.get_bytes(size)?.to_vec()));
         }
         Ok(BaseVehicle {
             moving,
@@ -267,6 +276,7 @@ impl BaseVehicle {
             vehicle_id,
             vehicle_towed_by_id,
             attempted_key_drop,
+            animals,
         })
     }
 }

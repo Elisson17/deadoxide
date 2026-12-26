@@ -173,6 +173,7 @@ impl SpawnedVehicle {
                 vehicle_id: -1,
                 vehicle_towed_by_id: -1,
                 attempted_key_drop: false,
+                animals: None,
             },
             zone: String::new(),
             vehicle_type: None,

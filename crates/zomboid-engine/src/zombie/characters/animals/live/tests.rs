@@ -185,8 +185,8 @@ impl AnimalGround for Field {
     fn egg_in_vehicle(&mut self, _egg: ItemKey, _vehicle: i32) -> Result<bool, String> {
         Ok(false)
     }
-    fn update_egg(&mut self, _egg: ItemKey, _hutch: Square) -> Result<bool, String> {
-        Ok(true)
+    fn update_egg(&mut self, _egg: ItemKey) -> Result<Option<EggHatch>, String> {
+        Ok(None)
     }
     fn vehicle_speed(&self, _vehicle: i32) -> f32 {
         0.0

@@ -180,6 +180,8 @@ impl DesktopPlayer {
             | WorldRequest::Unplugged { .. }
             | WorldRequest::Fluid { .. }
             | WorldRequest::Corpse { .. }
+            | WorldRequest::AddCorpse { .. }
+            | WorldRequest::RemoveCorpse { .. }
             | WorldRequest::FillCorpse { .. }
             | WorldRequest::AddObject { .. }
             | WorldRequest::SetObject { .. }

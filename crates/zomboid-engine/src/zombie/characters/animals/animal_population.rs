@@ -96,6 +96,11 @@ impl AnimalZoneGrid {
         z
     }
 
+    /// `animalZoneHandler`: a zone's id and the zone
+    pub fn handler(&self) -> &HashMap<(i64, i64), AnimalZoneRef> {
+        &self.handler
+    }
+
     /// `animalZoneHandler.getZone(UUID)`
     pub fn get_zone(&self, id: (i64, i64)) -> Option<AnimalZoneRef> {
         self.handler.get(&id).copied().filter(|_| id != (0, 0))

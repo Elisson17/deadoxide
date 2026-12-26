@@ -97,6 +97,13 @@ pub enum WorldRequest {
         at: At,
         body: Box<crate::zombie::iso::objects::iso_dead_body::IsoDeadBody>,
     },
+    /// IsoGridSquare.addCorpse
+    AddCorpse {
+        at: At,
+        body: Box<crate::zombie::iso::objects::iso_dead_body::IsoDeadBody>,
+    },
+    /// IsoGridSquare.removeCorpse of the corpse of that `place`
+    RemoveCorpse { at: At, place: [f32; 4] },
     /// ItemPickerJava.fillContainer of that corpse's container.
     FillCorpse { at: At, place: [f32; 4] },
     /// An object a script put in the square's `objects` at `index`.
@@ -1725,16 +1732,12 @@ fn along((x, y, z): At, north: bool, step: i32) -> At {
 
 pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     match class {
-        "zombie.iso.IsoGridSquare" => {
-            square_method(name)
-                .or_else(|| super::world_click::square_method(name))
-                .or_else(|| super::fire::square_method(name))
-        }
-        "zombie.characters.IsoPlayer" => {
-            player_method(name)
-                .or_else(|| super::world_click::player_method(name))
-                .or_else(|| super::fire::player_method(name))
-        }
+        "zombie.iso.IsoGridSquare" => square_method(name)
+            .or_else(|| super::world_click::square_method(name))
+            .or_else(|| super::fire::square_method(name)),
+        "zombie.characters.IsoPlayer" => player_method(name)
+            .or_else(|| super::world_click::player_method(name))
+            .or_else(|| super::fire::player_method(name)),
         ROOM => room_method(name),
         PATH => path_method(name),
         _ => {

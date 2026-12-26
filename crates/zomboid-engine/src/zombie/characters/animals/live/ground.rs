@@ -2,7 +2,7 @@
 //! the players through singletons; here the host (the Lua session or a test) answers them through [`AnimalGround`],
 //! and what only happens to others (blood, sounds, experience, a hurt player) leaves as an [`Effect`].
 use super::super::animal_data::AnimalEnv;
-use super::super::animal_gene::Rand;
+use super::super::animal_gene::{AnimalGene, Rand};
 use super::super::animal_zone::AnimalZone;
 use super::super::iso_animal::AnimalDefs;
 use crate::zombie::iso::iso_meta_grid::AnimalZoneRef;
@@ -315,8 +315,8 @@ pub trait AnimalGround {
     fn drop_egg(&mut self, egg: ItemKey, sq: Square, at: (f32, f32)) -> Result<(), String>;
     /// The egg goes to the vehicle's `TrailerAnimalEggs`, else its `TrailerAnimalFood`, else false
     fn egg_in_vehicle(&mut self, egg: ItemKey, vehicle: i32) -> Result<bool, String>;
-    /// Food.updateInHutch: false once the egg hatched or rotted away
-    fn update_egg(&mut self, egg: ItemKey, hutch: Square) -> Result<bool, String>;
+    /// Food.updateInHutch, its `checkEggHatch(hutch)`: what comes out of the egg now
+    fn update_egg(&mut self, egg: ItemKey) -> Result<Option<EggHatch>, String>;
 
     /// BaseVehicle.getCurrentSpeedKmHour
     fn vehicle_speed(&self, vehicle: i32) -> f32;
@@ -327,6 +327,15 @@ pub trait AnimalGround {
     fn zone_square(&self, sq: Square) -> Option<ZoneSquare>;
     /// WorldSoundManager.getSoundAnimal(animal), with its attraction
     fn sound_heard(&self, at: (f32, f32, f32), wild: bool) -> Option<HeardSound>;
+}
+
+/// What Food.checkEggHatch makes the baby of
+#[derive(Clone, Debug)]
+pub struct EggHatch {
+    pub animal: String,
+    pub breed: String,
+    pub genome: Vec<AnimalGene>,
+    pub mother_id: i32,
 }
 
 /// What an animal did that the host carries out

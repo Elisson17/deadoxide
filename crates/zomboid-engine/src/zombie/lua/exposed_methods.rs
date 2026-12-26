@@ -116,6 +116,7 @@ pub struct State {
     pub virtual_zombies: RefCell<crate::zombie::virtual_zombie_manager::VirtualZombieManager>,
     /// AnimalDefinitions' and AnimalGenomeDefinitions' statics
     pub animals: RefCell<super::exposed_animals::AnimalState>,
+    pub live_animals: super::animals::AnimalSession,
     /// The statics of zombie.chat.ChatUtility, and ChatManager's instance
     pub chat_icons: RefCell<crate::zombie::chat::chat_utility::ChatIcons>,
     pub chat_manager: RefCell<crate::zombie::chat::chat_manager::ChatManager>,
@@ -878,6 +879,9 @@ pub fn global(name: &str) -> Option<Imp> {
     if let Some(f) = super::exposed_savefile::global(name) {
         return Some(f);
     }
+    if let Some(f) = super::animals::tracks::global(name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_map_zones::global(name) {
         return Some(f);
     }
@@ -1367,6 +1371,9 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::crafting::static_method(class, name) {
         return Some(f);
     }
+    if let Some(f) = super::animals::static_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_role::static_method(class, name) {
         return Some(f);
     }
@@ -1620,6 +1627,9 @@ fn location_arg(cf: &FrameRef, i: i32) -> Object {
 }
 
 fn instance_method(class: &str, name: &str) -> Option<Imp> {
+    if let Some(f) = super::animals::instance_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::live_zones::instance_method(class, name) {
         return Some(f);
     }

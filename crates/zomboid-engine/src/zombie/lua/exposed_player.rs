@@ -335,6 +335,10 @@ impl MapObjectObject {
         }
         let t = self.with(s, |o, _| {
             let saved = match &o.kind {
+                _ if self.corpse.is_some() => {
+                    let corpse = self.corpse.as_ref();
+                    corpse.and_then(|c| c.body().moving.table.as_ref())
+                }
                 // its own `modData` hides IsoObject.table
                 crate::zombie::iso::iso_object::ObjectKind::IsoThumpable(t) => t.mod_data.as_ref(),
                 _ => o.save.as_ref().and_then(|v| v.mod_data.as_ref()),

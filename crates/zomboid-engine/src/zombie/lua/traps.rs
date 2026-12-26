@@ -31,7 +31,7 @@ fn has_hoppable_or_window_frame(g: &CellSquares, t: &ChunkTables, at: At, north:
 
 /// zombie.iso.IsoGridSquare.isHoppableTo(IsoGridSquare): of two squares on one line, the edge of the one further south
 /// or east. Each side of the original's `||` asks the same edge when the squares touch; apart, both edges count.
-fn is_hoppable_to(g: &CellSquares, t: &ChunkTables, a: At, b: At) -> bool {
+pub(super) fn is_hoppable_to(g: &CellSquares, t: &ChunkTables, a: At, b: At) -> bool {
     if a.0 != b.0 && a.1 != b.1 || a == b {
         return false;
     }

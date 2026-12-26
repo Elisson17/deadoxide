@@ -544,6 +544,16 @@ impl Live {
         self.amount
     }
 
+    /// getCapacity
+    pub(super) fn capacity(&self) -> f32 {
+        self.c.capacity
+    }
+
+    /// getRainCatcher
+    pub(super) fn rain_catcher(&self) -> f32 {
+        self.c.rain_catcher
+    }
+
     /// getPrimaryFluid's name
     pub(super) fn primary_name(&self) -> Option<&str> {
         self.primary().map(|(name, _)| name.as_str())
@@ -1107,6 +1117,27 @@ pub(super) fn add_fluid(
         let v = v.unwrap_or(c.c.capacity);
         c.add(fluid, &def, None, v)
     })
+}
+
+/// The saved form of a new FluidContainer with setCapacity, setRainCatcher and setWhitelist of these fluids
+pub(super) fn empty_container(
+    capacity: f32,
+    rain_catcher: f32,
+    fluids: &[String],
+) -> Result<Vec<u8>, String> {
+    LoadedFluid {
+        container_name: "FluidContainer".to_string(),
+        can_player_empty: true,
+        fluids: Vec::new(),
+        colors: Vec::new(),
+        capacity,
+        whitelist: Some(FluidFilter::whitelist(fluids, &[])),
+        blacklist: None,
+        input_locked: false,
+        hidden_amount: false,
+        rain_catcher,
+    }
+    .save()
 }
 
 /// FluidContainer.getFreeCapacity

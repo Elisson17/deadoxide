@@ -190,7 +190,7 @@ fn stale(f: &FoodSave) -> bool {
     f.age >= f.off_age as f32 && f.age < f.off_age_max as f32
 }
 pub(super) fn rotten(f: &FoodSave) -> bool {
-    f.age >= f.off_age_max as f32
+    f.egg.is_none() && f.age >= f.off_age_max as f32
 }
 
 /// What Food.getBoredomChange and getUnhappyChange both add.
@@ -772,7 +772,9 @@ pub(super) fn method(class: &str, name: &str) -> Option<Imp> {
             1.0 - (f.heat - 0.2) / 0.8
         }),
         "isRotten" => food!(ret_bool, rotten),
-        "isFresh" => food!(ret_bool, |f: &FoodSave| f.age < f.off_age as f32),
+        "isFresh" => food!(ret_bool, |f: &FoodSave| {
+            f.egg.is_some() || f.age < f.off_age as f32
+        }),
         "getHeat" if class == "Food" => food!(ret_float, |f: &FoodSave| f.heat),
         "isCooked" if class == "Food" => food!(ret_bool, |f: &FoodSave| f.cooked),
         "isBurnt" if class == "Food" => food!(ret_bool, |f: &FoodSave| f.burnt),
