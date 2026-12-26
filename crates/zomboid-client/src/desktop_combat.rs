@@ -497,10 +497,8 @@ impl DesktopPlayer {
                 }
                 // Streaming appends sprite handles; a stale copied registry
                 // cannot safely interpret a newly resident object's sprite.
-                if sp.sprites.named_map.len() != st.world.sprites.named_map.len()
-                    || sp.sprites.int_map.len() != st.world.sprites.int_map.len()
-                {
-                    sp.sprites = Rc::new(st.world.sprites.clone());
+                if sp.sprites.is_behind(&st.world.sprites) {
+                    Rc::make_mut(&mut sp.sprites).catch_up(&st.world.sprites);
                 }
             }
         }

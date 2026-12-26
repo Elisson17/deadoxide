@@ -6,6 +6,7 @@ use std::sync::Arc;
 use zomboid_engine::zombie::core::skinnedmodel::model::item_model_renderer::weapon_has_model;
 use zomboid_engine::zombie::iso::chunk_save::ClassSave;
 use zomboid_engine::zombie::iso::iso_object::IsoObject;
+use zomboid_engine::zombie::iso::sprite::iso_sprite::IsoSprite;
 use zomboid_engine::zombie::scripting::script_parser::{parse, Block};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -21,6 +22,24 @@ pub enum StaticRenderLayer {
 /// The chunks (wx, wy) the last update changed, and those it removed.
 pub type ChangedChunks<'a> = (&'a [(i32, i32)], &'a [(i32, i32)]);
 
+/// Where a sprite takes its light from, when its depth kind and layer alone do not say it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SpriteLight {
+    /// the shaper of its wall or floor kind, else the `lightInfo` of its square
+    #[default]
+    Square,
+    /// `IsoSprite.forceAmbient` (`IsoObject.prepareToRender`, main sprite only): the ambient light, seen or not
+    Ambient,
+    /// `IsoFlagType.unlit` (`IsoSprite.renderCurrentAnim`): full bright
+    Unlit,
+    /// `FloorShaperDiamond` (`diamondFloor` or `water` floors): the quad is the diamond itself, one light at each tip
+    Diamond,
+    /// attached to a wall: the colours of its owner's north, west or corner wall (`IsoObject.renderAttachedSprites`)
+    OnWallN,
+    OnWallW,
+    OnWallNW,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct StaticRenderInfo {
     pub layer: StaticRenderLayer,
@@ -29,7 +48,8 @@ pub struct StaticRenderInfo {
     /// Candidate from IsoSprite.getParentSpriteDepthTextureToUse. Caller
     /// must check child own map first, and require a nonempty parent map.
     pub parent_depth: Option<String>,
-    /// WallShaperWhole checks parent first (unlike ordinary setupTileDepth).
+    /// attached to a W or N wall (`WallShaperWhole`): the parent's map comes before its own (`IsoSprite.renderCurrentAnim_FBORender`);
+    /// a corner wall goes through `setupTileDepthWall`, own map first
     pub parent_depth_first: bool,
     /// IsoSprite.startTileDepthShader's z2-z for generic sprite draws.
     pub depth_z_offset: f32,
@@ -43,6 +63,44 @@ pub struct StaticRenderInfo {
     /// (0 = main sprite, then overlay, then attached): the wall cutaway replaces the draw of a cut wall object.
     pub object: u32,
     pub sprite_index: u8,
+    pub light: SpriteLight,
+}
+
+/// Whether the main sprite of an object is a west and a north wall (or door frame).
+pub(super) fn wall_sides(s: &IsoSprite) -> (bool, bool) {
+    (
+        s.cut_w || matches!(s.tile_type, IsoObjectType::doorW | IsoObjectType::doorFrW),
+        s.cut_n || matches!(s.tile_type, IsoObjectType::doorN | IsoObjectType::doorFrN),
+    )
+}
+
+/// The light source of `sprite`: the main sprite of its object, or attached to an object with a (west, north) wall sprite.
+/// PLACEHOLDER: the `* 1.2` of a snow-covered roof.
+pub(super) fn sprite_light(sprite: &IsoSprite, main: bool, on_wall: (bool, bool)) -> SpriteLight {
+    let p = &sprite.properties;
+    if main && (p.has(IsoFlagType::diamondFloor) || p.has(IsoFlagType::water)) {
+        return SpriteLight::Diamond;
+    }
+    // drawn by renderAttachedSpritesWithNoWallLighting, without the shaper
+    if !p.has(IsoFlagType::NoWallLighting) {
+        let north = p.has(IsoFlagType::attachedN) || p.has(IsoFlagType::WindowN);
+        let west = p.has(IsoFlagType::attachedW) || p.has(IsoFlagType::WindowW);
+        match on_wall {
+            (true, true) if north => return SpriteLight::OnWallN,
+            (true, true) if west => return SpriteLight::OnWallW,
+            (true, true) => return SpriteLight::OnWallNW,
+            (true, false) => return SpriteLight::OnWallW,
+            (false, true) => return SpriteLight::OnWallN,
+            _ => {}
+        }
+    }
+    if p.has(IsoFlagType::unlit) {
+        SpriteLight::Unlit
+    } else if main && sprite.force_ambient {
+        SpriteLight::Ambient
+    } else {
+        SpriteLight::Square
+    }
 }
 
 /// TileGeometryFile.Tileset.initSpriteProperties, indexed by actual sprite name.
@@ -399,6 +457,9 @@ impl Scene {
             roof_joins: Vec::new(),
             object: index as u32,
             sprite_index: 0,
+            light: object.sprite.map_or(SpriteLight::Square, |s| {
+                sprite_light(state.world.sprites.sprite(s), true, (false, false))
+            }),
         })
     }
 
@@ -756,15 +817,7 @@ impl Scene {
             let attached_start =
                 usize::from(object.sprite.is_some()) + usize::from(overlay.is_some());
             let owner_sprite = object.sprite.map(|s| state.world.sprites.sprite(s));
-            let owner_wall = owner_sprite
-                .map(|s| {
-                    let w = s.cut_w
-                        || matches!(s.tile_type, IsoObjectType::doorW | IsoObjectType::doorFrW);
-                    let n = s.cut_n
-                        || matches!(s.tile_type, IsoObjectType::doorN | IsoObjectType::doorFrN);
-                    (w, n)
-                })
-                .unwrap_or((false, false));
+            let owner_wall = owner_sprite.map_or((false, false), wall_sides);
             let mut roof_main = None;
             for (sprite_index, spr) in object
                 .sprite
@@ -788,19 +841,21 @@ impl Scene {
                     let floor = props.has(IsoFlagType::solidfloor)
                         || props.has(IsoFlagType::FloorOverlay)
                         || sprite_in_floor_pass(sprite);
-                    // IsoObject.renderAttachedSprites promotes matching
-                    // attachments on ordinary W/N walls to WallShaperWhole.
-                    // NW split-wall/cutaway shapers remain out of scope.
-                    let whole = sprite_index >= attached_start
-                        && match owner_wall {
-                            (true, false) => {
-                                props.has(IsoFlagType::attachedW) || props.has(IsoFlagType::WindowW)
-                            }
-                            (false, true) => {
-                                props.has(IsoFlagType::attachedN) || props.has(IsoFlagType::WindowN)
-                            }
-                            _ => false,
-                        };
+                    // What is attached to a wall goes through its WallShaper: setupTileDepthWall has no floor test.
+                    let main = sprite_index == 0 && object.sprite == Some(*spr);
+                    let light = sprite_light(
+                        sprite,
+                        main,
+                        if sprite_index >= attached_start {
+                            owner_wall
+                        } else {
+                            (false, false)
+                        },
+                    );
+                    let whole = matches!(
+                        light,
+                        SpriteLight::OnWallN | SpriteLight::OnWallW | SpriteLight::OnWallNW
+                    );
                     let parent_depth = if (depth_flags & 1 != 0 || wall_overlay)
                         && (!floor || whole)
                         && !matches!(
@@ -814,7 +869,6 @@ impl Scene {
                     } else {
                         None
                     };
-                    let main = sprite_index == 0 && object.sprite == Some(*spr);
                     let seams = if main {
                         dry_seam_mask(state, square, object_index, layer)
                     } else {
@@ -838,12 +892,13 @@ impl Scene {
                         alpha,
                         depth_flags,
                         parent_depth,
-                        parent_depth_first: whole,
+                        parent_depth_first: whole && owner_wall != (true, true),
                         depth_z_offset,
                         seams,
                         roof_joins: Vec::new(),
                         object: object_index as u32,
                         sprite_index: sprite_index as u8,
+                        light,
                     });
                 }
             }
@@ -1032,6 +1087,7 @@ mod tests {
             roof_joins: vec![],
             object: 0,
             sprite_index: 0,
+            light: SpriteLight::Square,
         };
         let anchor = SquareInfo {
             sprites: vec![sprite.clone()],

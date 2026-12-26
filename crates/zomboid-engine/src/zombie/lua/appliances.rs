@@ -825,6 +825,17 @@ fn food_rot_speed(s: &Js) -> Result<f32, Fail> {
     })
 }
 
+/// zombie.inventory.types.Food.setAutoAge of a food in no container: aged since the world began.
+pub(super) fn set_auto_age_on_ground(s: &Js, item: &Value) -> Result<(), Fail> {
+    let age = world_age_days_since_begin(s)? as f32 * food_rot_speed(s)?;
+    let hours = world_age_hours(s) as f32;
+    food_mut(item, |f| {
+        f.age = age;
+        f.last_aged = hours;
+        f.last_frozen_update = hours;
+    })
+}
+
 /// zombie.inventory.types.Food.setFreezingTime
 pub(super) fn set_freezing_time(f: &mut FoodSave, mut freezing_time: f32) {
     if freezing_time >= 100.0 {

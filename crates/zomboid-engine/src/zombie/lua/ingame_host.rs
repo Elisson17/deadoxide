@@ -227,8 +227,13 @@ impl IngameHost for MenuSession {
                 self.ingame_frame.world_render.push(p);
                 // IsoCell.renderInternal: DoBuilding(0, true), after the frame's player update
                 super::building::update_button(&self.lm.statics);
-                let r = super::building::do_building(&self.lm.statics, &mut self.lm.thread, true);
-                if let Err(e) = r {
+                // FBORenderCell.renderInternal: the world's own event, then DoBuilding
+                let (s, thread) = (&self.lm.statics, &mut self.lm.thread);
+                let r = [
+                    super::building::opaque_objects_event(s, thread),
+                    super::building::do_building(s, thread, true),
+                ];
+                for e in r.into_iter().filter_map(Result::err) {
                     self.ingame_errors.insert(format!("{e:?}"));
                 }
                 self.render_last_overhead();

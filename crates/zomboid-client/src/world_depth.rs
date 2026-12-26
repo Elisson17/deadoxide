@@ -185,6 +185,8 @@ pub struct WorldDepth {
     cut_dirty: HashSet<ChunkKey>,
     /// the per-square light of the chunks' sprites (lighting.rs); `None` draws every sprite unlit
     light: Option<std::sync::Arc<zomboid_scene::cutaway_view::LightMap>>,
+    /// `RenderSettings.getAmbientForPlayer`: a chunk takes it when it is rebuilt, as the original's chunk textures do
+    ambient: f32,
     /// `DesaturationVal` of the screen shader, `Some` when the screen pass of `screen.frag` is applied to the chunk composite
     screen_desaturation: Option<f32>,
     static_flags: StaticRenderFlags,
@@ -647,6 +649,7 @@ impl WorldDepth {
             cut_frame: CutawayFrame::default(),
             cut_dirty: HashSet::new(),
             light: None,
+            ambient: 1.0,
             screen_desaturation: None,
             static_flags: StaticRenderFlags::load(root)?,
             render_info_cache: StaticRenderInfoCache::default(),
@@ -805,15 +808,17 @@ impl WorldDepth {
     }
     /// Take the square lights `view` just computed (`CutawayView::light_map`); the chunks in `changed` are rebuilt by
     /// `refresh_cutaway` (the original invalidates the chunk level when a vertex light changes). `screen_desaturation` is the
-    /// `DesaturationVal` of the screen shader, `None` for no screen pass.
+    /// `DesaturationVal` of the screen shader, `None` for no screen pass; `ambient` is `RenderSettings.getAmbientForPlayer`.
     pub fn apply_lighting(
         &mut self,
         map: Option<std::sync::Arc<zomboid_scene::cutaway_view::LightMap>>,
         changed: &[(i32, i32)],
         screen_desaturation: Option<f32>,
+        ambient: f32,
     ) {
         let was_lit = self.light.is_some();
         self.light = map;
+        self.ambient = ambient;
         self.screen_desaturation = screen_desaturation;
         if was_lit != self.light.is_some() {
             self.cut_dirty.extend(self.chunk_usage.keys().copied());
@@ -1333,6 +1338,7 @@ impl WorldDepth {
         dirty.extend(roof_dirty);
         let remap = &self.page_remap;
         let light = self.light.clone();
+        let ambient = self.ambient;
         let mut dependencies = HashSet::new();
         for chunk in &chunks {
             if dirty.contains(&chunk.key) {
@@ -1439,9 +1445,11 @@ impl WorldDepth {
                     light.as_deref(),
                     (m.0, m.1, m.2),
                     *kind,
-                    info.layer,
-                    info.sprite_index,
+                    &info,
+                    ambient,
                 );
+                let halves =
+                    crate::lighting::nw_halves(light.as_deref(), (m.0, m.1, m.2), *kind, &info);
                 if let Some((cut, attached)) = cut_object(&self.cut_frame, &info, m) {
                     // DoCutawayShader draws this wall through the mask instead of the whole sprite (no seam fix)
                     for pass in &cut.passes {
@@ -1474,6 +1482,7 @@ impl WorldDepth {
                             seams: Vec::new(),
                             cut: Some(c.mask),
                             col,
+                            halves: None,
                         });
                     }
                     if tiles.len() > index && dependencies.contains(&source.identity) {
@@ -1495,6 +1504,7 @@ impl WorldDepth {
                     seams,
                     cut: None,
                     col,
+                    halves,
                 });
             }
         }
@@ -1824,6 +1834,7 @@ impl WorldDepth {
             // sprite rectangles of the cut walls only, found by atlas position
             let cut_frame = &self.cut_frame;
             let light = self.light.clone();
+            let ambient = self.ambient;
             let cut_sprites: HashMap<(u32, u32, u32), Sprite> = if cut_frame.objects.is_empty() {
                 HashMap::new()
             } else {
@@ -1860,9 +1871,11 @@ impl WorldDepth {
                         light.as_deref(),
                         (m.0, m.1, m.2),
                         *kind,
-                        info.layer,
-                        info.sprite_index,
+                        &info,
+                        ambient,
                     );
+                    let halves =
+                        crate::lighting::nw_halves(light.as_deref(), (m.0, m.1, m.2), *kind, &info);
                     if let Some((cut, attached)) = cut_object(cut_frame, &info, *m) {
                         let Some(sprite) = cut_sprites.get(&key(v)) else {
                             return Vec::new();
@@ -1889,6 +1902,7 @@ impl WorldDepth {
                                     seams: Vec::new(),
                                     cut: Some(c.mask),
                                     col,
+                                    halves: None,
                                 })
                             })
                             .collect();
@@ -1901,6 +1915,7 @@ impl WorldDepth {
                         seams: Vec::new(),
                         cut: None,
                         col,
+                        halves,
                     }]
                 });
             fbo.sync(

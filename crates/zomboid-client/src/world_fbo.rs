@@ -5,7 +5,7 @@ use super::{world_fbo_seams::SeamQuad, Bounds, Tile};
 use crate::gpu_pages::PageHandle;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use wgpu::util::DeviceExt;
-use zomboid_scene::scene::{StaticRenderInfo, StaticRenderLayer};
+use zomboid_scene::scene::{SpriteLight, StaticRenderInfo, StaticRenderLayer};
 
 const CACHE_BYTES: u64 = 256 * 1024 * 1024;
 const SCRATCH_BYTES: u64 = 32 * 1024 * 1024;
@@ -61,6 +61,8 @@ pub(super) struct FboInput {
     pub seams: Vec<SeamDraw>,
     pub cut: Option<CutMask>,
     pub col: [u32; 4],
+    /// a corner wall is drawn as its north and its west half, with these colours instead of `col`
+    pub halves: Option<([u32; 4], [u32; 4])>,
 }
 impl FboTile {
     fn new(tile: Tile, alpha: f32, parent: ParentDepth, depth_delta: f32) -> Self {
@@ -170,12 +172,16 @@ fn source_batches(
                  seams,
                  cut,
                  col,
+                 halves,
              }| {
                 if info.depth_flags & 4 != 0 {
                     tile.mode |= 4;
                 }
                 if page.is_some() {
                     tile.mode |= 8;
+                }
+                if info.light == SpriteLight::Diamond && info.layer == Floor {
+                    tile.mode |= 512;
                 }
                 if parent.is_some() {
                     tile.mode = (tile.mode & !3) | 16;
@@ -196,11 +202,25 @@ fn source_batches(
                     item.tile.seam_trim = c.origin;
                     item.tile.mask_slot = c.layer;
                 }
-                (item, info.layer, seams, info.roof_joins)
+                let west = halves.map(|(north, west)| {
+                    let mut half = item.clone();
+                    half.tile.tile.mode |= 2048;
+                    half.tile.col = west;
+                    item.tile.tile.mode |= 1024;
+                    item.tile.col = north;
+                    half
+                });
+                (item, west, info.layer, seams, info.roof_joins)
             },
         )
         .collect::<Vec<_>>();
-    for (item, layer, seams, joins) in &source {
+    for (item, west, layer, seams, joins) in &source {
+        let both = |phase| {
+            [Some(item), west.as_ref()]
+                .into_iter()
+                .flatten()
+                .map(move |t| (phase, t.clone()))
+        };
         let [x, y, z] = item.tile.draw_square;
         let key = group_key(x, y, z);
         if !selected_chunk(dirty, (key.0, key.1)) {
@@ -218,7 +238,7 @@ fn source_batches(
                 // this chunk before the anchor; preserve the source
                 // square for global/local depth interpolation.
                 for &other in joins {
-                    if let Some((joined, _, _, _)) = source.get(other) {
+                    if let Some((joined, _, _, _, _)) = source.get(other) {
                         let mut duplicate = joined.clone();
                         duplicate.tile.draw_square = item.tile.draw_square;
                         duplicate.tile.tile.mode |= 64;
@@ -235,24 +255,24 @@ fn source_batches(
                         },
                     ));
                 }
-                group.push((phase, item.clone()));
+                group.extend(both(phase));
             }
             WorldItem => dynamic
                 .entry((0, key.0, key.1, z, 0))
                 .or_default()
-                .push((0, item.clone())),
+                .extend(both(0)),
             TranslucentFloor => dynamic
                 .entry((1, z, 0, key.0, key.1))
                 .or_default()
-                .push((0, item.clone())),
+                .extend(both(0)),
             Translucent => dynamic
                 .entry((1, z, 1, key.0, key.1))
                 .or_default()
-                .push((1, item.clone())),
+                .extend(both(1)),
             TranslucentSE => dynamic
                 .entry((1, z, 1, key.0, key.1))
                 .or_default()
-                .push((2, item.clone())),
+                .extend(both(2)),
         }
     }
     let order = |phase: u8, t: &SourceTile| {
@@ -1483,12 +1503,14 @@ mod tests {
                 roof_joins: joins,
                 object: 0,
                 sprite_index: 0,
+                light: Default::default(),
             },
             page: None,
             parent: None,
             seams: Vec::new(),
             cut: None,
             col: [0xFFFF_FFFF; 4],
+            halves: None,
         }
     }
     #[test]

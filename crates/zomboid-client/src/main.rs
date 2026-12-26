@@ -1978,6 +1978,7 @@ impl Gfx {
                     self.cutaway.light_map(),
                     &self.cutaway.take_light_changed(),
                     self.light.filter(|_| lit).map(|l| l.desaturation),
+                    self.light.map_or(1.0, |l| l.ambient),
                 );
                 d.refresh_cutaway(&self.device, &self.queue, &self.atlas_tex, scene)?;
             }

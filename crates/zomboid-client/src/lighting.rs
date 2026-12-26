@@ -6,7 +6,8 @@
 //!
 //! * floor tiles: `FBORenderCell.renderFloor` hands the four corner colours to `FloorShaperDeDiamond`, which replaces the
 //!   quad colours with the corner colours rotated half a step (`FloorShaper.accept`, `FloorShaperDeDiamond.accept`);
-//!   attached sprites of the floor use `FloorShaperAttachedSprites` (the corners unrotated);
+//!   attached sprites of the floor use `FloorShaperAttachedSprites` (the corners unrotated), and `diamondFloor` tiles
+//!   `FloorShaperDiamond` (unrotated, on a quad that is the diamond itself);
 //! * walls, door frames: `IsoGridSquare.DoWallLightingN/W` (and `DoWallLightingNW`) fill `WallShaperWhole.col` from the
 //!   lower and upper vertex lights, with the 1.045 / 0.955 edge adjustment;
 //! * everything else: `IsoObject.render(..., lightInfo, ...)`, one colour for the whole sprite (`prepareToRender`).
@@ -14,9 +15,7 @@
 //! The texture is multiplied by this colour in `world_fbo.wgsl` (`chunkShader.vert` passes `vCol`, `chunkShader.frag`
 //! multiplies `texture * col`), the same texture × vertex colour the original does.
 //!
-//! PLACEHOLDER (not ported, listed in docs/COMPATIBILITY.md): the `unlit` sprite flag, `customColor`/`tintMod` of objects,
-//! `forceAmbient` sprites, the blacked-out building fade, the water shore alpha, the diamond floor shaper (water), and the
-//! split of a NW wall into its two halves (one quad gets the four outer corner colours).
+//! PLACEHOLDER (not ported, listed in docs/COMPATIBILITY.md): `customColor`/`tintMod` of objects, the blacked-out building fade and the water shore alpha.
 
 use zomboid_engine::zombie::core::opengl::render_settings::{
     sky_light_level, update_render_settings, RenderSettingsInput,
@@ -31,7 +30,7 @@ use zomboid_engine::zombie::iso::weather::climate_manager::{
 use zomboid_engine::zombie::iso::weather::thunder_storm::PlayerLightning;
 use zomboid_engine::zombie::sandbox_options::SandboxOptions;
 use zomboid_scene::cutaway_view::{LightMap, SquareLight};
-use zomboid_scene::scene::{SpriteDepthKind, StaticRenderLayer};
+use zomboid_scene::scene::{SpriteDepthKind, SpriteLight, StaticRenderInfo, StaticRenderLayer};
 use zomboid_scene::sim::GameClock;
 
 /// The climate-driven inputs of the lighting: what `RenderSettings` gives `LightingJNI.stateEndFrame` and the screen shader.
@@ -41,6 +40,8 @@ pub struct ClimateLight {
     pub sky: i32,
     /// `DesaturationVal` of `screen.frag`
     pub desaturation: f32,
+    /// `RenderSettings.getAmbientForPlayer(0)`
+    pub ambient: f32,
     /// what `LightingJNI.checkLights` reads to switch room lights and lamps on
     pub power: LightPower,
 }
@@ -93,6 +94,7 @@ pub fn climate_light(
     ClimateLight {
         sky: sky_light_level(&settings),
         desaturation: settings.desaturation,
+        ambient: settings.ambient,
         // GameTime.getNight() is ClimateManager.getNightStrength()
         power: LightPower {
             hydro: power_grid,
@@ -195,11 +197,34 @@ fn wall_w(v: &[u32; 8]) -> [u32; 4] {
     wall_blend([coll2, colu2, colu, coll])
 }
 
-/// `IsoGridSquare.DoWallLightingNW`, as one quad: the west half takes `[coll2, colu2, colu, coll]` and the north half
-/// `[colu2, colr2, colr, colu]`; a single quad has no middle column, so it gets the four outer corners (PLACEHOLDER).
+/// The four outer corners of `IsoGridSquare.DoWallLightingNW`, for the cut corner walls (`DoCutawayShader`), which are one quad
+/// here (PLACEHOLDER: the original leaves the colours of the last wall drawn). The whole ones are drawn by `nw_halves`.
 fn wall_nw(v: &[u32; 8]) -> [u32; 4] {
     let (colr, coll, colr2, coll2) = (v[1], v[3], v[5], v[7]);
     wall_blend([coll2, colr2, colr, coll])
+}
+
+/// `IsoGridSquare.DoWallLightingNW`: the colours of the north half (`WallShaperN`, `[colu2, colr2, colr, colu]`) and of the west
+/// half (`WallShaperW`, `[coll2, colu2, colu, coll]`), for a corner wall and what is attached to both its sides.
+pub fn nw_halves(
+    map: Option<&LightMap>,
+    square: (i32, i32, i32),
+    kind: SpriteDepthKind,
+    info: &StaticRenderInfo,
+) -> Option<([u32; 4], [u32; 4])> {
+    let corner = match info.light {
+        SpriteLight::OnWallNW => true,
+        SpriteLight::OnWallN | SpriteLight::OnWallW => false,
+        _ => kind == SpriteDepthKind::WallNW,
+    };
+    if !corner || info.layer == StaticRenderLayer::Floor {
+        return None;
+    }
+    let v = &map?.get(&square)?.verts;
+    Some((
+        wall_blend([v[4], v[5], v[1], v[0]]),
+        wall_blend([v[7], v[4], v[0], v[3]]),
+    ))
 }
 
 /// `IsoObject.prepareToRender` + `IsoSprite.render`: the square's `lightInfo` for the whole sprite.
@@ -208,28 +233,48 @@ fn flat(l: &SquareLight) -> [u32; 4] {
     [c; 4]
 }
 
-/// The four quad colours of one drawn sprite at `square` (x, y, level). `layer` and `kind` come from the scene's render info,
-/// `sprite_index` is 0 for the object's main sprite and above for overlays and attached sprites.
+/// The four quad colours of one drawn sprite at `square` (x, y, level); `kind` and `info` come from the scene. `ambient` colours
+/// the `forceAmbient` sprites (the roofs), whether their square was seen or not; the wall and floor shapers replace it.
 pub fn tile_colours(
     map: Option<&LightMap>,
     square: (i32, i32, i32),
     kind: SpriteDepthKind,
-    layer: StaticRenderLayer,
-    sprite_index: u8,
+    info: &StaticRenderInfo,
+    ambient: f32,
 ) -> [u32; 4] {
-    let Some(l) = map.and_then(|m| m.get(&square)) else {
+    let Some(map) = map else {
         return WHITE;
     };
     use SpriteDepthKind::*;
-    if layer == StaticRenderLayer::Floor {
-        return if sprite_index == 0 {
+    let floor = info.layer == StaticRenderLayer::Floor;
+    if !floor
+        && !matches!(
+            kind,
+            WallN | NDoorFrame | WallW | WallSE | WDoorFrame | WallNW
+        )
+    {
+        match info.light {
+            SpriteLight::Unlit => return WHITE,
+            SpriteLight::Ambient => return [to_abgr(ambient, ambient, ambient, 1.0); 4],
+            _ => {}
+        }
+    }
+    let Some(l) = map.get(&square) else {
+        return WHITE;
+    };
+    if floor {
+        return if info.sprite_index == 0 && info.light != SpriteLight::Diamond {
             floor_rotated(&l.verts)
         } else {
             floor_direct(&l.verts)
         };
     }
-    // an attached sprite of a wall takes the wall's colours in the original (`texdModifier`); the scene gives its own kind
-    // (PLACEHOLDER: it falls to the flat colour below)
+    match info.light {
+        SpriteLight::OnWallN => return wall_n(&l.verts),
+        SpriteLight::OnWallW => return wall_w(&l.verts),
+        SpriteLight::OnWallNW => return wall_nw(&l.verts),
+        _ => {}
+    }
     match kind {
         WallN | NDoorFrame => wall_n(&l.verts),
         WallW | WallSE | WDoorFrame => wall_w(&l.verts),
@@ -244,6 +289,22 @@ mod tests {
 
     fn abgr(r: u32, g: u32, b: u32) -> u32 {
         0xFF00_0000 | b << 16 | g << 8 | r
+    }
+
+    fn info(layer: StaticRenderLayer, sprite_index: u8, light: SpriteLight) -> StaticRenderInfo {
+        StaticRenderInfo {
+            layer,
+            alpha: 1.0,
+            depth_flags: 0,
+            parent_depth: None,
+            parent_depth_first: false,
+            depth_z_offset: 0.0,
+            seams: 0,
+            roof_joins: Vec::new(),
+            object: 0,
+            sprite_index,
+            light,
+        }
     }
 
     fn light(verts: [u32; 8], info: [f32; 3]) -> LightMap {
@@ -271,8 +332,8 @@ mod tests {
                 None,
                 (1, 2, 0),
                 SpriteDepthKind::Floor,
-                StaticRenderLayer::Floor,
-                0
+                &info(StaticRenderLayer::Floor, 0, SpriteLight::Square),
+                0.0,
             ),
             WHITE
         );
@@ -282,8 +343,8 @@ mod tests {
                 Some(&m),
                 (0, 0, 0),
                 SpriteDepthKind::Default,
-                StaticRenderLayer::MinusFloor,
-                0
+                &info(StaticRenderLayer::MinusFloor, 0, SpriteLight::Square),
+                0.0,
             ),
             WHITE
         );
@@ -311,8 +372,8 @@ mod tests {
             Some(&m),
             (10, 20, 0),
             SpriteDepthKind::Floor,
-            StaticRenderLayer::Floor,
-            0,
+            &info(StaticRenderLayer::Floor, 0, SpriteLight::Square),
+            0.0,
         );
         let red = |v: u32| (v & 0xFF) as i32;
         for (got, want) in [red(c[0]), red(c[1]), red(c[2]), red(c[3])]
@@ -344,8 +405,8 @@ mod tests {
             Some(&m),
             (10, 20, 0),
             SpriteDepthKind::Floor,
-            StaticRenderLayer::Floor,
-            1,
+            &info(StaticRenderLayer::Floor, 1, SpriteLight::Square),
+            0.0,
         );
         let red = |v: u32| (v & 0xFF) as i32;
         for (got, want) in [red(c[0]), red(c[1]), red(c[2]), red(c[3])]
@@ -369,8 +430,8 @@ mod tests {
             Some(&m),
             (10, 20, 0),
             SpriteDepthKind::WallN,
-            StaticRenderLayer::MinusFloor,
-            0,
+            &info(StaticRenderLayer::MinusFloor, 0, SpriteLight::Square),
+            0.0,
         );
         let red = |x: u32| (x & 0xFF) as i32;
         // col = [colu2 = 64, coll2 = 200 * 1.045 = 209, coll = 100, colu = 128 * 1.045 = 133]; byte -> float -> byte loses
@@ -394,8 +455,8 @@ mod tests {
             Some(&m),
             (10, 20, 0),
             SpriteDepthKind::WallW,
-            StaticRenderLayer::MinusFloor,
-            0,
+            &info(StaticRenderLayer::MinusFloor, 0, SpriteLight::Square),
+            0.0,
         );
         let red = |x: u32| (x & 0xFF) as i32;
         // col = [coll2 = 250 * 1.045 clamped to 255, colu2 = 128, colu = 128 * 1.045 = 133, coll = 10]
@@ -412,10 +473,56 @@ mod tests {
             Some(&m),
             (10, 20, 0),
             SpriteDepthKind::Default,
-            StaticRenderLayer::MinusFloor,
-            0,
+            &info(StaticRenderLayer::MinusFloor, 0, SpriteLight::Square),
+            0.0,
         );
         // colorToABGR: (int)(0.5 * 255) = 127, (int)(0.25 * 255) = 63, 255
         assert_eq!(c, [abgr(127, 63, 255); 4]);
+    }
+
+    #[test]
+    fn a_roof_takes_the_ambient_light_even_on_an_unseen_square() {
+        let m = light([0xFF00_0000; 8], [0.0; 3]);
+        let c = |kind, source| {
+            tile_colours(
+                Some(&m),
+                (10, 20, 0),
+                kind,
+                &info(StaticRenderLayer::MinusFloor, 0, source),
+                0.5,
+            )
+        };
+        assert_eq!(
+            c(SpriteDepthKind::Default, SpriteLight::Ambient),
+            [abgr(127, 127, 127); 4]
+        );
+        assert_eq!(c(SpriteDepthKind::Default, SpriteLight::Unlit), WHITE);
+        // the wall shaper replaces the colour of the sprite
+        assert_eq!(
+            c(SpriteDepthKind::WallN, SpriteLight::Ambient),
+            [abgr(0, 0, 0); 4]
+        );
+    }
+
+    #[test]
+    fn a_diamond_floor_and_a_corner_wall_keep_one_light_at_each_tip() {
+        let v: [u32; 8] = std::array::from_fn(|i| abgr(i as u32 * 51 % 256, 0, 0));
+        let m = light(v, [0.0; 3]);
+        let near = |got: [u32; 4], want: [usize; 4]| {
+            for (g, w) in got.iter().zip(want) {
+                assert!(((g & 0xFF) as i32 - (v[w] & 0xFF) as i32).abs() <= 1);
+            }
+        };
+        let floor = info(StaticRenderLayer::Floor, 0, SpriteLight::Diamond);
+        near(
+            tile_colours(Some(&m), (10, 20, 0), SpriteDepthKind::Floor, &floor, 0.0),
+            [0, 1, 2, 3],
+        );
+        let wall = info(StaticRenderLayer::MinusFloor, 0, SpriteLight::Square);
+        let (north, west) =
+            nw_halves(Some(&m), (10, 20, 0), SpriteDepthKind::WallNW, &wall).unwrap();
+        near(north, [4, 5, 1, 0]);
+        near(west, [7, 4, 0, 3]);
+        assert!(nw_halves(Some(&m), (10, 20, 0), SpriteDepthKind::WallN, &wall).is_none());
     }
 }

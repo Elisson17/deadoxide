@@ -64,8 +64,8 @@ pub mod population_geometry;
 mod vehicle_obstruction;
 mod zombie_thump;
 pub use fbo_render_info::{
-    FboDepthUsage, FboRenderChunk, FboRenderSprite, FboSpriteIdentity, StaticRenderFlags,
-    StaticRenderInfo, StaticRenderInfoCache, StaticRenderLayer,
+    FboDepthUsage, FboRenderChunk, FboRenderSprite, FboSpriteIdentity, SpriteLight,
+    StaticRenderFlags, StaticRenderInfo, StaticRenderInfoCache, StaticRenderLayer,
 };
 pub use native_export::NativeInteractionExport;
 pub use native_transaction::NativePlayerUpdate;
@@ -408,6 +408,32 @@ fn sprite_depth_kind(
         Some(true) => D::WallN,
         Some(false) => D::WallW,
         None => D::Default,
+    }
+}
+
+/// The depth kind of the `k`th sprite of `object` (main, overlay, attached): what is attached to a wall is drawn with the
+/// wall's shaper, so it takes the depth of the wall (`IsoSprite.setupTileDepthWall`), whatever its own flags say.
+fn drawn_depth_kind(
+    world: &IsoWorld,
+    object: &zomboid_engine::zombie::iso::iso_object::IsoObject,
+    k: usize,
+    spr: SpriteRef,
+) -> SpriteDepthKind {
+    let sprite = world.sprites.sprite(spr);
+    let own = usize::from(object.sprite.is_some()) + usize::from(overlay_sprite(object).is_some());
+    let owner = object
+        .sprite
+        .filter(|_| k >= own)
+        .map_or((false, false), |s| {
+            fbo_render_info::wall_sides(world.sprites.sprite(s))
+        });
+    match fbo_render_info::sprite_light(sprite, false, owner) {
+        SpriteLight::OnWallN if owner == (false, true) => SpriteDepthKind::WallN,
+        SpriteLight::OnWallW if owner == (true, false) => SpriteDepthKind::WallW,
+        SpriteLight::OnWallN | SpriteLight::OnWallW | SpriteLight::OnWallNW => {
+            SpriteDepthKind::WallNW
+        }
+        _ => sprite_depth_kind(sprite, &object.kind),
     }
 }
 
@@ -1811,7 +1837,7 @@ fn present_chunk(
                     let x = (px - sprite.orig_w / 2 + sprite.off_x) as f32;
                     let y = (py + TILE_H - sprite.orig_h + sprite.off_y) as f32
                         - object.render_y_offset * 2.0;
-                    let kind = sprite_depth_kind(world.sprites.sprite(*spr), &object.kind);
+                    let kind = drawn_depth_kind(world, object, k, *spr);
                     let placement = (sprite.layer, sprite.ax, sprite.ay);
                     if placements.insert(placement) {
                         depth_usage.push(FboDepthUsage {
@@ -9525,8 +9551,7 @@ impl Scene {
                                     - o.render_y_offset * 2.0;
                                 meta.push((gx, gy, z, room));
                                 floor_pass.push(floor);
-                                depth_kind
-                                    .push(sprite_depth_kind(world.sprites.sprite(*spr), &o.kind));
+                                depth_kind.push(drawn_depth_kind(world, o, k, *spr));
                                 instances.push(Instance {
                                     rect: [x, y, s.w as f32, s.h as f32],
                                     uv: [

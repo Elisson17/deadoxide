@@ -56,6 +56,20 @@ impl IsoSpriteManager {
     pub fn sprite(&self, r: SpriteRef) -> &IsoSprite {
         &self.sprites[r.0 as usize]
     }
+    /// Not in the original: whether this copy lacks sprites `live` has, the unnamed ones (`create_sprite`) included.
+    pub fn is_behind(&self, live: &Self) -> bool {
+        self.sprites.len() < live.sprites.len()
+    }
+    /// Not in the original: brings an older copy of `live` up to date (sprites are only ever appended).
+    pub fn catch_up(&mut self, live: &Self) {
+        if self.named_map.len() != live.named_map.len() || self.int_map.len() != live.int_map.len()
+        {
+            *self = live.clone();
+        } else {
+            self.sprites
+                .extend_from_slice(&live.sprites[self.sprites.len()..]);
+        }
+    }
     pub fn sprite_mut(&mut self, r: SpriteRef) -> &mut IsoSprite {
         Arc::make_mut(&mut self.sprites[r.0 as usize])
     }
@@ -134,6 +148,26 @@ impl IsoSpriteManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_older_copy_catches_up_with_named_and_unnamed_sprites() {
+        let mut live = IsoSpriteManager::new();
+        let mut copy = live.clone();
+        assert!(!copy.is_behind(&live));
+        for named in [false, true] {
+            let r = if named {
+                live.add_sprite("floors_01_0")
+            } else {
+                live.create_sprite(None)
+            };
+            live.sprite_mut(r).id = 7 + i32::from(named);
+            assert!(copy.is_behind(&live));
+            copy.catch_up(&live);
+            assert!(!copy.is_behind(&live));
+            assert_eq!(copy.sprite(r).id, 7 + i32::from(named));
+        }
+        assert_eq!(copy.named_map.len(), live.named_map.len());
+    }
 
     #[test]
     fn equal_sprites_are_shared_and_a_changed_one_stays_with_its_world() {

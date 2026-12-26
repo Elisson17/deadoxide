@@ -428,10 +428,11 @@ fn add_type(
     let Some(item) = super::new_game_player::create_item(s, t, item_type)? else {
         return ret(cf, Object::Nil);
     };
-    if auto_age && matches!(item.kind, ItemKind::Food(..)) {
-        return Err(not_ported("Food.setAutoAge"));
-    }
+    let ages = auto_age && matches!(item.kind, ItemKind::Food(..));
     let item = super::item_place::loose_item(item)?;
+    if ages {
+        super::appliances::set_auto_age_on_ground(s, &item)?;
+    }
     add_world_inventory_item(s, grid_square(&u)?, &item, offset)?;
     ret(cf, Object::Userdata(item))
 }

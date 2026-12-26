@@ -61,10 +61,22 @@ fn anchor(square:vec3<f32>,mode:u32)->vec3<f32>{
     if (mode & 3u)==3u {return square+vec3<f32>(0.25,0.25,0.0);}
     return square;
 }
-fn make_vertex(vi:u32,rect:vec4<f32>,uv:vec4<f32>,layer:f32,mode:u32,alpha:f32,
+fn make_vertex(strip:u32,rect:vec4<f32>,uv:vec4<f32>,layer:f32,mode:u32,alpha:f32,
     parent_uv:vec4<f32>,parent_layer:u32,parent_origin:vec2<u32>,
     seam_x:vec4<f32>,seam_y:vec4<f32>,seam_trim:vec2<f32>,mask_slot:u32,cols:vec4<u32>)->VOut{
-    let corner=vec2<f32>(f32(vi&1u),f32((vi>>1u)&1u));
+    // SpriteRenderer.buildDrawBuffer splits the quad along TL-BR when col0 == col2, else along TR-BL (what our strip does):
+    // swapping each pair of strip vertices moves the split to the other diagonal.
+    let vi=select(strip,strip^1u,cols[0]==cols[2]);
+    var corner=vec2<f32>(f32(vi&1u),f32((vi>>1u)&1u));
+    if (mode&512u)!=0u{
+        // DiamondShaper: the quad's vertices are the tips of the tile, one pixel outside the sprite
+        let k=select(vi,5u-vi,vi>=2u);
+        let tip=array<vec2<f32>,4>(vec2<f32>(0.0,-0.5),vec2<f32>(0.5,0.0),vec2<f32>(0.0,0.5),vec2<f32>(-0.5,0.0))[k];
+        corner=vec2<f32>(0.5)+tip*(rect.zw+vec2<f32>(2.0))/rect.zw;
+    }
+    // the two halves of a NW wall (WallShaperW, WallShaperN), each with its own four colours
+    if (mode&1024u)!=0u{corner.x=corner.x*0.5+0.5;}
+    if (mode&2048u)!=0u{corner.x=corner.x*0.5;}
     var out:VOut;
     // our strip is TL, TR, BL, BR; the four colours are TextureDraw col0..col3 = TL, TR, BR, BL
     out.col=unpack4x8unorm(cols[select(vi,5u-vi,vi>=2u)]).rgb;

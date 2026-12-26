@@ -601,6 +601,38 @@ pub(super) fn do_building(
     Ok(())
 }
 
+/// zombie.iso.fboRenderChunk.FBORenderCell.renderOpaqueObjectsEvent with the keyboard and mouse: the Lua event under
+/// which the 3D placement cursor draws its item.
+pub(super) fn opaque_objects_event(
+    s: &Rc<JavaStatics>,
+    thread: &mut KahluaThread,
+) -> Result<(), Fail> {
+    let (Some((x, y)), Some(z)) = (s.state.build.picked_tile.get(), player_z(s)) else {
+        return Ok(());
+    };
+    let at = (pz_math::fastfloor(x), pz_math::fastfloor(y), z);
+    if !valid(s, at) {
+        return Ok(());
+    }
+    let there = with_tables(s, |g, _| Ok(g.get_grid_square(at.0, at.1, at.2).is_some()))?;
+    let square = if there {
+        Object::Userdata(square_object(&s.state, at.0, at.1, at.2))
+    } else {
+        Object::Nil
+    };
+    let env = s.env()?;
+    let args = [
+        Object::Number(0.0),
+        Object::Number(f64::from(at.0)),
+        Object::Number(f64::from(at.1)),
+        Object::Number(f64::from(at.2)),
+        square,
+    ];
+    s.events
+        .trigger_event("RenderOpaqueObjectsInWorld", &env, thread, &args)?;
+    Ok(())
+}
+
 /// PZMath.fastfloor(IsoCamera.getCameraCharacterZ())
 fn player_z(s: &JavaStatics) -> Option<i32> {
     let players = s.state.iso_players.borrow();
@@ -671,17 +703,30 @@ fn ghost_tile(
     };
     let zoom = c.zoom;
     let mut renderer = s.state.sprite_renderer.borrow_mut();
-    renderer.populating.get_active_state().render(
-        Some(&tex),
-        (sx + tx) / zoom,
-        (sy + ty) / zoom,
-        w / zoom,
-        h / zoom,
-        r,
-        g,
-        b,
-        a,
-    );
+    let mut draw = |(src, dst), [r, g, b, a]: [f32; 4]| {
+        renderer.indie_gl_blend_func(src, dst);
+        renderer.populating.get_active_state().render(
+            Some(&tex),
+            (sx + tx) / zoom,
+            (sy + ty) / zoom,
+            w / zoom,
+            h / zoom,
+            r,
+            g,
+            b,
+            a,
+        );
+    };
+    // IndieGL.glDefaultBlendFunc (GL_ONE, GL_ONE_MINUS_SRC_ALPHA): `a` dims what is behind, not the tile's own colour.
+    if name.starts_with("media/") {
+        draw((1, 771), [r, g, b, a]);
+    } else {
+        // The original uploads the tile packs premultiplied, we do not: the same sum in two draws.
+        draw((770, 771), [0.0, 0.0, 0.0, a]);
+        draw((770, 1), [r, g, b, 1.0]);
+    }
+    // what the rest of our UI stream expects
+    renderer.indie_gl_blend_func(770, 771);
     Ok(())
 }
 
