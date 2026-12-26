@@ -3,9 +3,8 @@
 //! `IsoDeadBody(died)` the zombie leaves on its square).
 //!
 //! What the original does that no state of this port keeps, and so what is only reproduced as the random draws it
-//! makes: the blood splats on the walls (`IsoGridSquare.splatBlood`) and the floor (`IsoChunk.addBloodSplat`), the
-//! `IsoZombieGiblets` objects (their constructors draw `Rand.Next(4000)` twice and `Rand.Next(3)`), the sounds (a
-//! random clip of the sound script), the wielder's XP and the Lua events `OnZombieDead`, `OnCharacterDeath`,
+//! makes: the blood splats on the walls (`IsoGridSquare.splatBlood`), the sounds (a random clip of the sound
+//! script), the wielder's XP and the Lua events `OnZombieDead`, `OnCharacterDeath`,
 //! `OnContainerUpdate` and `OnDeadBodySpawn` (no handler of the game's own Lua draws or changes anything measured).
 //!
 //! NOT PORTED (UNKNOWN, each an `Err`): a
@@ -14,20 +13,19 @@
 //! wielder's attacking weapon), the radial blood splash of bare hands (`weapon == player.bareHands`: the stand-in's
 //! own bare hands are not the item a scenario makes), the blood on the corpse's `HumanVisual` (`addBlood` is not
 //! ported, so the copy is the zombie's visual as it was), `deathTime` and the corpse's save.
-use super::iso_zombie::{IsoZombie, ZombieWorld};
+use super::iso_zombie::{IsoZombie, ZombieState, ZombieWorld};
 use super::iso_zombie_hit::HitWeapon;
 use super::iso_zombie_sp::{play_sound_impl, SpRead};
 use crate::zombie::inventory::item_container::ItemContainer;
+use crate::zombie::iso::floor_blood::Giblet;
 use crate::zombie::iso::iso_moving_object::IsoMovingObject;
 use crate::zombie::iso::objects::iso_dead_body::IsoDeadBody;
 use crate::zombie::iso::vector2::Vector2;
 
-/// The `IsoZombieGiblets` constructor: `velX += Rand.Next(4000) / 10000.0F - 0.2F` for both axes, then the sprite is
-/// hidden when `Rand.Next(3) != 0`. Only the draws matter (the object is never updated or read).
-pub(crate) fn make_giblets(world: &mut ZombieWorld) {
-    let _ = world.rand.next(4000);
-    let _ = world.rand.next(4000);
-    let _ = world.rand.next(3);
+/// `new IsoZombieGiblets(type, cell, x, y, z, xvel, yvel)`; the world's owner lets it fall
+pub(crate) fn make_giblets(world: &mut ZombieWorld, at: [f32; 3], velocity: [f32; 2]) {
+    let g = Giblet::new(&mut world.rand, at, velocity);
+    world.giblets.push(g);
 }
 
 /// A corpse `new IsoDeadBody(died)` made, with what the original reads off the square it is put on.
@@ -123,7 +121,11 @@ impl IsoZombie {
             return Ok(());
         }
         let blood_level = rd.world.blood_level;
-        // the giblets' height `dz` only places them
+        let dz = if self.crawling || self.current_state == Some(ZombieState::OnGround) {
+            0.2
+        } else {
+            0.5
+        };
         if let (Some(weapon), true) = (weapon, blood_level > 1 && gory) {
             let mut spn = weapon.splat_number;
             if spn < 1 {
@@ -139,17 +141,18 @@ impl IsoZombie {
             for _ in 0..spn {
                 self.splat_blood(world, rd, 3, 0.3f32)?;
             }
-            // splatBloodFloorBig: the chunk of the zombie's square gets a floor splat of `Rand.Next(20)`
-            if self.sp.current.is_some() {
-                let _ = world.rand.next(20);
-            }
+            self.splat_blood_floor_big(world);
             // wielder.xp.AddXP(weapon, 3): the stand-in's experience
         }
         if blood_level > 1 && gory {
             // `isOnFloor() && wielder instanceof IsoPlayer && weapon == player.bareHands` (the radial splash) is not
             // the stand-in's item (see the module comment); the other branch:
             self.play_blood_splatter_sound(world, rd)?;
-            make_giblets(world);
+            let m = &self.character.moving;
+            let at = [m.x, m.y, m.z + dz];
+            let hit = self.sp.hit_dir;
+            let thrown = |by: f32| [hit.x * by, hit.y * by];
+            make_giblets(world, at, thrown(1.5));
             let (mut rand, mut rand2, mut repeat) = (3, 0, 1);
             match blood_level {
                 1 => repeat = 0,
@@ -170,19 +173,19 @@ impl IsoZombie {
             }
             // `isCloseKilled()` is false
             for _ in 0..repeat {
-                for _ in 0..4 {
+                for by in [1.5, 1.5, 1.8, 1.9] {
                     if world.rand.next(rand) == 0 {
-                        make_giblets(world);
+                        make_giblets(world, at, thrown(by));
                     }
                 }
-                for _ in 0..6 {
+                for by in [3.5, 3.8, 3.9, 1.5, 3.8, 3.9] {
                     if world.rand.next(rand2) == 0 {
-                        make_giblets(world);
+                        make_giblets(world, at, thrown(by));
                     }
                 }
                 // the eye
                 if world.rand.next(6) == 0 {
-                    make_giblets(world);
+                    make_giblets(world, at, thrown(0.8));
                 }
             }
         }

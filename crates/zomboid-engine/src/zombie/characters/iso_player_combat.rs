@@ -63,6 +63,8 @@ pub struct PlayerCombat {
     /// lets them run down is not ported: the stand-in is never updated)
     pub slow_factor: f32,
     pub slow_timer: f32,
+    /// The types of the blood spilled under the player, for the owner of the chunks to take
+    pub floor_blood: Vec<i32>,
 }
 
 impl PlayerCombat {
@@ -77,6 +79,7 @@ impl PlayerCombat {
             blood: [0; BLOOD_PARTS],
             slow_factor: 0.0,
             slow_timer: 0.0,
+            floor_blood: Vec::new(),
         }
     }
 
@@ -177,7 +180,8 @@ impl PlayerCombat {
     /// zombie.characters.IsoGameCharacter.splatBloodFloorBig: a floor splat of `Rand.Next(20)` under the player.
     fn splat_blood_floor_big(&mut self) {
         if self.body.ch.current_square.is_some() {
-            self.body.world.rand.next(20);
+            let kind = self.body.world.rand.next(20);
+            self.floor_blood.push(kind);
         }
     }
 

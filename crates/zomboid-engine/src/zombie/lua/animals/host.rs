@@ -2,8 +2,7 @@
 //! AnimalPopulationManager), IsoAnimal.update of those in the world, their effects outside the animals' own code,
 //! and what of them a save holds.
 //!
-//! NOT PORTED: the blood they leave on the ground (no script or host asks the world scene for a splat), the sound of
-//! a fence they hit, stopping a sound, their footsteps and voices (AnimalSoundState), the rats of
+//! NOT PORTED: the sound of a fence they hit, stopping a sound, their footsteps and voices (AnimalSoundState), the rats of
 //! IsoChunk.doLoadGridsquare, and on a player they hit: the hole in the clothes, the knock down and the reaction.
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -273,11 +272,19 @@ fn act(s: &Rc<JavaStatics>, t: &mut KahluaThread, effect: Effect) -> Result<(), 
         | Effect::DiedInHutch { .. }
         | Effect::Added { .. }
         | Effect::Removed { .. } => Ok(()),
+        Effect::Blood { x, y, z, kind } => {
+            super::super::floor_blood::spill(s, [x, y, z], kind);
+            Ok(())
+        }
+        // IsoGameCharacter.splatBloodFloorBig
+        Effect::BloodFloorBig { animal } => {
+            let at = on_animal(s, animal, |a| [a.animal.x, a.animal.y, a.animal.z])?;
+            let kind = super::draw(s, |r| r.next(20))?;
+            super::super::floor_blood::spill(s, at, kind);
+            Ok(())
+        }
         // NOT PORTED: see the top of the file
-        Effect::Blood { .. }
-        | Effect::BloodFloorBig { .. }
-        | Effect::StopSound { .. }
-        | Effect::ThumpSound { .. } => Ok(()),
+        Effect::StopSound { .. } | Effect::ThumpSound { .. } => Ok(()),
     }
 }
 

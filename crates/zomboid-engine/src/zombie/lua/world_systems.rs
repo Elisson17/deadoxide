@@ -203,6 +203,8 @@ impl Session<'_> {
         let mut rand = client.rand_standard.borrow_mut();
         let mut outfit_rng = state.outfit_rng.borrow_mut();
         let mut world = ZombieWorld {
+            floor_blood: Vec::new(),
+            giblets: Vec::new(),
             rand: rand.clone(),
             outfit_rng: outfit_rng.clone(),
             lore,

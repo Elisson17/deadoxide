@@ -302,6 +302,8 @@ pub struct CharCtx {
     pub god_mode: bool,
     /// the parts whose bleeding called `addBlood(part, false, false, true)` since the owner last took them
     pub bleed_blood: Vec<i32>,
+    /// the types of the blood spilled on the ground since the owner last took them
+    pub floor_blood: Vec<i32>,
     /// `Nutrition.update`'s `firstAction` modifier (`getBodyDamage().getThermoregulator()`-less: set by the caller)
     pub first_action_calories_modifier: Option<f32>,
     pub in_swipe_or_climb_state: bool,

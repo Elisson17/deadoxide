@@ -125,8 +125,13 @@ fn damage_from_weapon(
     }
     super::item_garment::add_hole(s, t, p, part)?;
     // splatBloodFloorBig
+    let at = {
+        let m = &p.player.borrow().character.moving;
+        [m.x, m.y, m.z]
+    };
     for _ in 0..3 {
-        next(20);
+        let kind = next(20);
+        super::floor_blood::spill(s, at, kind);
     }
     let standard = &client.rand_standard;
     let rand = &mut *standard.borrow_mut();

@@ -5139,3 +5139,16 @@ run for it: nothing here is a claim that it behaves like the original. Each part
 - NOT PORTED: what the heads of the files list. The Raider's shotgun is not drawn on the zombie's back.
 - TO RUN: `cargo test --release -p zomboid-engine --test vehicle_stories`; oracles `storylayout`, `zombieai`; in the window, a new game near Muldraugh with
   a survivor's shelter (loot in its containers) and a house of RDSZombiesEating (zombies kneeling at the corpse).
+
+### Blood on the ground
+
+- `iso/floor_blood.rs`: `IsoFloorBloodSplat`, `IsoChunk.addBloodSplat` and its ageing, `IsoZombieGiblets` (all its falls at once, no walls), the colours of
+  `FBORenderCell.renderOneLevel_Blood`. Hits, kills, crashes, meals, wounds that bleed, falls, traps, explosions, animals and stories spill it.
+- `haveBlood*`, `haveGrime*`, `haveStains`, `removeBlood`, `removeGrime`, `removeGraffiti`, `addBloodSplat` for the Lua (`lua/floor_blood.rs`).
+- Painted into the picture of its chunk between the floor and what stands on it (`world_ground.rs`): a frame in which no blood fell costs nothing. A splat goes
+  to both copies of the chunk by itself, without a copy of the chunk (`scene/blood.rs`).
+- NOT PORTED: the fade of the oldest splats when a chunk has over 1000; the giblets' own pictures in the air and the walls that stop them; black blood in a
+  blacked-out building; blood in a chunk drawn without a picture (`direct_fallback_groups`). A change of the option BloodDecals is painted four chunks a frame.
+- TO RUN: `cargo test --release -p zomboid-engine floor_blood`, `cargo test --release -p zomboid-client world_fbo`; oracles `zombieai`, `actioncontext`,
+  `zombiesense`, `storylayout` (their dumps got a field, the output should not change); in the window: kill a zombie, look at the ground, leave and come back, save
+  and load, clean it with bleach and a mop, options with BloodDecals 0 and 10; the frame times with 20 kills in one place.

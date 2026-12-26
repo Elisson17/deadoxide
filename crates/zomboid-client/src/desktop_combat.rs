@@ -131,6 +131,8 @@ pub(super) fn damage_asset(root: &Path, name: &str) -> Result<DamageAsset, Strin
 pub(super) struct DesktopCombat {
     population: Option<population::DesktopPopulation>,
     pub(super) world: Option<ZombieWorld>,
+    /// The types of the blood an attack made the player spill, until `spill_blood`
+    pub(super) player_blood: Vec<i32>,
     pub(super) actors: Vec<Option<IsoZombie>>,
     pub(super) live: bool,
     pub(super) suspended: std::collections::HashSet<usize>,
@@ -470,6 +472,8 @@ impl DesktopPlayer {
             // The live player controller owns body damage; do not create a
             // competing headless PlayerCombat instance in the zombie world.
             player_combat: None,
+            floor_blood: Vec::new(),
+            giblets: Vec::new(),
             rand: RandAbstract::new(Random::new(seed(0x434f4d424154))),
             outfit_rng,
             lore: Lore::from_sandbox(sandbox)?,
@@ -1657,6 +1661,8 @@ impl DesktopPlayer {
                 .tick_live_wounds(&mut p.stats, &p.moodles, &mut self.rng, wound)?;
         p.effects.reduce_infection_power = updated.reduce_infection_power;
         p.effects.pain_effect = updated.pain_effect;
+        let kinds = updated.floor_blood.into_iter().filter(|k| *k >= 0);
+        self.combat.player_blood.extend(kinds.map(i32::from));
         let actor = self.combat.actors.get_mut(id).and_then(Option::as_mut);
         if let Some(actor) = actor.filter(|_| !c.fake_dead) {
             actor.sp.attack_did_damage = out.attack_did_damage;
@@ -3225,6 +3231,7 @@ impl DesktopPlayer {
                 self.combat.thump_batch = Some(batch);
             }
             self.collect_corpses(now.get_world_age_hours() as f32);
+            self.spill_blood(now.get_world_age_hours() as f32);
         }
         self.combat.sim_profile.combat_thump_ms = elapsed(thump_start);
         Ok(())

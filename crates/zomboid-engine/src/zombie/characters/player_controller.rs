@@ -3955,6 +3955,8 @@ impl PlayerController {
                         cues.play("FirstAidFracture");
                     }
                     self.state.death_from_fall |= result.killed_by_fall;
+                    let spilled = result.blood_splats.iter().copied();
+                    self.live_body().spill_floor_blood(spilled);
                     self.state.last_landing = Some((fall, result));
                 }
             }

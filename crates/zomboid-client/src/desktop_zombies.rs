@@ -1009,6 +1009,8 @@ mod tests {
         outfit_rng.set_seed(12345);
         let mut world = ZombieWorld {
             player_combat: None,
+            floor_blood: Vec::new(),
+            giblets: Vec::new(),
             rand: RandAbstract::new(Random::new(12345)),
             outfit_rng,
             lore: Lore {

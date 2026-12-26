@@ -13,6 +13,7 @@ use crate::java::Random;
 use crate::zombie::core::math::pz_math;
 use crate::zombie::core::random::rand_abstract::RandAbstract;
 use crate::zombie::core::skinnedmodel::population::outfit_rng::OutfitRng;
+use crate::zombie::iso::floor_blood::Spill;
 use crate::zombie::iso::vector2::Vector2;
 
 /// `IsoZombie.eatBodyTarget`: the player, or one of the scenario's corpses (`SinglePlayerWorld.bodies`).
@@ -379,15 +380,20 @@ impl IsoZombie {
             self.face_this_object_player(rd)?;
         }
         if world.rand.next(adjust_for_framerate(450)) == 0 {
-            // IsoChunk.addBloodSplat(x + Rand.Next(-0.5F, 0.5F), y + Rand.Next(-0.5F, 0.5F), z, Rand.Next(8))
-            world.rand.next_float(-0.5, 0.5);
-            world.rand.next_float(-0.5, 0.5);
-            world.rand.next(8);
-            // a giblet of type B or A, its two velocities, then the constructor's draws
+            let m = &self.character.moving;
+            let x = m.x + world.rand.next_float(-0.5, 0.5);
+            let y = m.y + world.rand.next_float(-0.5, 0.5);
+            let kind = world.rand.next(8);
+            world.floor_blood.push(Spill {
+                at: [x, y, m.z],
+                kind,
+            });
+            // a giblet of type B or A
             world.rand.next(6);
-            world.rand.next_float(-0.2, 0.2);
-            world.rand.next_float(-0.2, 0.2);
-            make_giblets(world);
+            let at = [m.x, m.y, m.z + 0.3];
+            let vx = world.rand.next_float(-0.2, 0.2) * 1.5;
+            let vy = world.rand.next_float(-0.2, 0.2) * 1.5;
+            make_giblets(world, at, [vx, vy]);
             if world.rand.next(4) == 0 {
                 self.add_blood(
                     &mut world.outfit_rng,

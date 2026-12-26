@@ -933,6 +933,9 @@ pub fn global(name: &str) -> Option<Imp> {
     if let Some(f) = super::fishing::global(name) {
         return Some(f);
     }
+    if let Some(f) = super::floor_blood::global(name) {
+        return Some(f);
+    }
     if let Some(f) = super::traps::global(name) {
         return Some(f);
     }
@@ -1640,6 +1643,9 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         return Some(f);
     }
     if let Some(f) = super::fishing::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::floor_blood::instance_method(class, name) {
         return Some(f);
     }
     if let Some(f) = super::traps::instance_method(class, name) {

@@ -805,7 +805,18 @@ fn handle_command(
             true
         }
         // `run_worker` keeps the clock of the loot
-        Command::Clock { .. } => true,
+        Command::Clock { clock } => {
+            scene.set_world_age(clock.get_world_age_hours() as f32);
+            true
+        }
+        // the scene that is drawn takes the blood by itself
+        Command::Object(r @ WorldRequest::Blood { .. }) => {
+            if let Err(e) = scene.set_object_unrebuilt(&r) {
+                log::error!("blood: {e}");
+            }
+            scene.take_changed_blood();
+            true
+        }
         Command::SaveChanged { reply } => {
             let _ = reply.send(
                 scene

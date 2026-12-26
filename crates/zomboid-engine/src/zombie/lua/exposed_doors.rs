@@ -97,6 +97,13 @@ pub enum WorldRequest {
         at: At,
         body: Box<crate::zombie::iso::objects::iso_dead_body::IsoDeadBody>,
     },
+    /// `addBloodSplat` of each, at that `GameTime.getWorldAgeHours`
+    Blood {
+        spills: Vec<crate::zombie::iso::floor_blood::Spill>,
+        world_age: f32,
+    },
+    /// IsoGridSquare.removeBlood(false, onlyWall)
+    RemoveBlood { at: At, only_wall: bool },
     /// IsoGridSquare.addCorpse
     AddCorpse {
         at: At,

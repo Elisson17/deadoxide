@@ -51,6 +51,7 @@ impl<G: java::JavaRandom> PlayerBody<G> {
         };
         WoundTick {
             bleed_blood: Some(&mut self.ch.bleed_blood),
+            floor_blood: [-1; 6],
             body: &mut self.body,
             stats: &mut self.stats,
             moodles: &self.moodles,
@@ -837,11 +838,12 @@ impl<G: java::JavaRandom> PlayerBody<G> {
             return Err(not_ported("BodyDamage.Update of a god-mode player"));
         }
         let last_pain = self.stats.get(CharacterStat::Pain);
-        self.ch.bleeding_level = {
-            let mut stage = self.wound_stage();
-            stage.update_bleeding_level();
-            stage.bleeding_level
-        };
+        let mut stage = self.wound_stage();
+        stage.update_bleeding_level();
+        let (level, spilled) = (stage.bleeding_level, stage.floor_blood);
+        self.ch.bleeding_level = level;
+        let kinds = spilled.into_iter().filter(|k| *k >= 0).map(i32::from);
+        self.ch.floor_blood.extend(kinds);
         self.update_thermoregulator()?;
         self.update_dragging_corpse();
         self.update_wetness()?;
@@ -1038,8 +1040,11 @@ pub struct LiveWoundOutcome {
     pub reduce_infection_power: f32,
     pub pain_effect: f32,
     pub bleeding_level: i8,
+    /// The types of the blood spilled on the ground, -1 for none
+    pub floor_blood: [i8; 6],
 }
 struct WoundTick<'a, Rng: crate::java::JavaRandom> {
+    floor_blood: [i8; 6],
     bleed_blood: Option<&'a mut Vec<i32>>,
     body: &'a mut super::body_damage::BodyDamage,
     stats: &'a mut super::super::stats::Stats,
@@ -1475,21 +1480,27 @@ impl<Rng: crate::java::JavaRandom> WoundTick<'_, Rng> {
         Ok(())
     }
 
-    /// zombie.characters.IsoGameCharacter.splatBloodFloor: draw for splats,
-    /// which the caller's visual chunk store does not yet persist.
+    /// zombie.characters.IsoGameCharacter.splatBloodFloor; the owner puts the splats where the player is
     fn splat_blood_floor(&mut self) {
         if self.facts.current_square {
             if (self.character_health <= 0.0 || self.body.overall_body_health <= 0.0)
                 && self.rand.next(10) == 0
             {
-                self.rand.next(20);
+                self.spill(20);
             }
             if self.rand.next(14) == 0 {
-                self.rand.next(8);
+                self.spill(8);
             }
             if self.rand.next(50) == 0 {
-                self.rand.next(20);
+                self.spill(20);
             }
+        }
+    }
+    fn spill(&mut self, kinds: i32) {
+        let kind = self.rand.next(kinds) as i8;
+        // two calls of three splats at most (`update_bleeding_level`)
+        if let Some(free) = self.floor_blood.iter_mut().find(|k| **k < 0) {
+            *free = kind;
         }
     }
 
@@ -1710,6 +1721,7 @@ impl super::body_damage::BodyDamage {
         }
         let mut stage = WoundTick {
             bleed_blood: None,
+            floor_blood: [-1; 6],
             body: self,
             stats,
             moodles,
@@ -1745,6 +1757,7 @@ impl super::body_damage::BodyDamage {
             reduce_infection_power: stage.facts.reduce_infection_power,
             pain_effect: stage.facts.pain_effect,
             bleeding_level: stage.bleeding_level,
+            floor_blood: stage.floor_blood,
         })
     }
 }

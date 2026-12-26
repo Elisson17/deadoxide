@@ -2041,6 +2041,9 @@ impl Gfx {
                     self.light.filter(|_| lit).map(|l| l.desaturation),
                     self.light.map_or(1.0, |l| l.ambient),
                 );
+                let decals = view_options::get().map_or(10, |o| o.blood_decals);
+                let hours = scene.blood_age().unwrap_or(0.0);
+                d.apply_ground(&self.device, &self.queue, scene, decals, hours);
                 d.refresh_cutaway(&self.device, &self.queue, &self.atlas_tex, scene)?;
             }
         }
@@ -5734,6 +5737,7 @@ impl ApplicationHandler for App {
                     }
                     if self.world.clock.is_some() {
                         let clock = DesktopPlayer::inventory_clock(self.world.clock.as_ref());
+                        self.scene.set_world_age(clock.get_world_age_hours() as f32);
                         if let Err(e) = worker.set_clock(&clock) {
                             log::error!("stream clock: {e}");
                         }
@@ -6057,6 +6061,9 @@ impl ApplicationHandler for App {
                         // IsoWorld.setHydroPowerOn: the grid goes off while the game runs
                         if let Some(on) = self.real_player.as_ref().and_then(|p| p.power_grid()) {
                             l.sky.power_grid = on;
+                        }
+                        if let Some(d) = l.gfx.world_depth.as_mut() {
+                            d.blood_changed(self.scene.take_changed_blood());
                         }
                         l.sky
                             .light(&mut l.gfx, &mut self.cam, self.world.clock.as_ref());

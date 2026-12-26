@@ -194,6 +194,28 @@ impl DesktopPlayer {
                 Some(w) => w.set_object(r.clone()).map(|()| false),
                 None => scene.set_object(r).map(|()| true),
             },
+            // both copies of the map take the blood
+            WorldRequest::Blood { .. } => {
+                if let Some(w) = worker {
+                    w.set_object(r.clone())?;
+                }
+                scene.set_object_unrebuilt(r).map(|()| false)
+            }
+            WorldRequest::RemoveBlood { at, .. } => match worker {
+                Some(w) => {
+                    if !matches!(
+                        r,
+                        WorldRequest::RemoveBlood {
+                            only_wall: true,
+                            ..
+                        }
+                    ) {
+                        scene.remove_floor_blood(*at);
+                    }
+                    w.set_object(r.clone()).map(|()| false)
+                }
+                None => scene.set_object(r).map(|()| true),
+            },
             // the lights are computed from this scene's rooms, the switch is saved by the worker's
             WorldRequest::Light { .. } | WorldRequest::GeneratorPower { .. } => {
                 if let Some(w) = worker {

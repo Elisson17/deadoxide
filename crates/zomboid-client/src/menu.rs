@@ -336,6 +336,7 @@ impl App {
         }
         let (lock_fps, uncapped) = self.session.frame_rate();
         crate::view_options::set(crate::view_options::ViewOptions {
+            blood_decals: self.session.core_option_int("optionBloodDecals"),
             zoom: self.session.core_option_bool("optionZoom"),
             zoom_levels: self.session.core_option_text("optionZoomLevels2x"),
             auto_zoom: self
@@ -370,6 +371,7 @@ impl App {
         self.session.follow_doors(&crate::session_ui::take_doors());
         self.session
             .follow_corpses(crate::session_ui::take_corpses());
+        self.session.follow_blood(&crate::session_ui::take_blood());
         if let Some((under, seen)) = crate::session_ui::take_pick() {
             self.session.follow_pick(under, seen);
         }

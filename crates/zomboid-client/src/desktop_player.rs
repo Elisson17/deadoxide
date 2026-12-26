@@ -67,6 +67,8 @@ use zomboid_engine::{
 };
 #[path = "ambience.rs"]
 pub(crate) mod ambience;
+#[path = "desktop_blood.rs"]
+mod blood;
 #[path = "desktop_body.rs"]
 mod body;
 #[path = "desktop_metal_context.rs"]

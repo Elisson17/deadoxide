@@ -57,8 +57,7 @@ pub struct FloorBloodSplat {
     pub y: f32,
     pub z: f32,
     pub r#type: i32,
-    /// As saved. The original clamps it to the current world age and drops splats older than the sandbox's
-    /// `BloodSplatLifespanDays`; neither is applied here.
+    /// As saved; `IsoChunk::age_blood` clamps it to the world age.
     pub world_age: f32,
     pub index: i32,
 }

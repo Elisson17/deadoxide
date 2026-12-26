@@ -46,6 +46,7 @@ use zomboid_engine::zombie::radio::media::recorded_media::RecordedMedia;
 use zomboid_engine::zombie::sandbox_options::SandboxOptions;
 use zomboid_engine::zombie::scripting::script_manager::ScriptManager;
 use zomboid_engine::zombie::world::dictionary_data::DictionaryData;
+pub mod blood;
 mod construction_zones;
 mod context_path;
 pub mod corpses;
@@ -125,6 +126,7 @@ pub struct Scene {
     /// Only these chunks can differ after the last completed WorldStreamer job.
     stream_touched: HashSet<(i32, i32)>,
     interaction_dirty: HashSet<(i32, i32)>,
+    blood: blood::Blood,
     /// IsoRegions.regionWorker with the save's regions (read at the first change), and its files not written yet
     iso_regions: Option<IsoRegionWorker>,
     iso_region_files: BTreeMap<String, Vec<u8>>,
@@ -1289,6 +1291,7 @@ fn load_region_from_save_internal(
         save: save.take(),
         rand,
         locked_houses: sandbox.get_int("LockedHouses").unwrap_or(6),
+        blood_lifespan: sandbox.get_int("BloodSplatLifespanDays").unwrap_or(0),
         window,
         persist_worldgen,
         zones: special_zones,
@@ -1372,6 +1375,7 @@ fn load_region_from_save_internal(
         presentation_bands: PresentationBands::default(),
         stream_touched: HashSet::new(),
         interaction_dirty: HashSet::new(),
+        blood: blood::Blood::default(),
         iso_regions: None,
         iso_region_files: BTreeMap::new(),
         pending_atlas_delta: AtlasDelta::default(),
@@ -1455,6 +1459,8 @@ struct WorldStreamState {
     save: Option<SaveFiles>,
     rand: RandAbstract<java::Random>,
     locked_houses: i32,
+    /// The sandbox's BloodSplatLifespanDays
+    blood_lifespan: i32,
     window: ChunkWindow,
     persist_worldgen: bool,
     zones: Vec<WorldGenZone>,
@@ -2609,6 +2615,8 @@ impl Scene {
             snapshot.chunks.iter().map(|ch| (ch.wx, ch.wy)).collect();
         for chunk in snapshot.chunks {
             if let Some(&index) = existing.get(&(chunk.wx, chunk.wy)) {
+                let mut chunk = chunk;
+                blood::keep(&mut state.chunks[index], &mut chunk);
                 state.chunks[index] = chunk;
             } else {
                 state.chunks.push(chunk);
@@ -2809,6 +2817,7 @@ impl Scene {
         if budget == 0 {
             return Ok(None);
         }
+        let world_age = self.blood_age();
         let Some(mut state) = self.state.take() else {
             return Ok(None);
         };
@@ -2926,6 +2935,10 @@ impl Scene {
                     });
                     let mut chunk = if let Some(saved) = from_save {
                         restored += 1;
+                        let mut saved = saved;
+                        if let Some(hours) = world_age {
+                            saved.age_blood(stream.blood_lifespan, hours);
+                        }
                         if let Some(runtime) = state.worldgen.as_mut() {
                             runtime.register_saved_chunk(&saved);
                         }
@@ -5970,6 +5983,13 @@ impl Scene {
         }
         if let R::AddObject { at, .. } | R::SetObject { at, .. } | R::RemoveObject { at, .. } = r {
             return self.change_built_object(*at, r);
+        }
+        if let R::Blood { spills, world_age } = r {
+            self.spill_blood(spills, *world_age);
+            return Ok(());
+        }
+        if let R::RemoveBlood { at, only_wall } = r {
+            return self.remove_blood(*at, *only_wall);
         }
         if let R::HaveConstruction { at } = r {
             let st = self.state.as_mut().ok_or("player world unavailable")?;
@@ -10501,6 +10521,7 @@ mod world_stream_unit_tests {
             save: None,
             rand: RandAbstract::new(java::Random::new(1)),
             locked_houses: 6,
+            blood_lifespan: 0,
             window: ChunkWindow {
                 cx: 0,
                 cy: 0,
@@ -11819,6 +11840,7 @@ mod low_fence_tests {
             presentation_bands: PresentationBands::default(),
             stream_touched: HashSet::new(),
             interaction_dirty: HashSet::new(),
+            blood: blood::Blood::default(),
             iso_regions: None,
             iso_region_files: BTreeMap::new(),
             fbo_revision_clock: 0,
@@ -12669,6 +12691,7 @@ mod low_fence_tests {
             save: None,
             rand: RandAbstract::new(java::Random::new(1)),
             locked_houses: 6,
+            blood_lifespan: 0,
             window: ChunkWindow {
                 cx: 0,
                 cy: 0,

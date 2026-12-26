@@ -7,6 +7,8 @@ use zomboid_engine::zombie::iso::player_camera::PlayerCamera;
 
 #[derive(Clone)]
 pub struct ViewOptions {
+    /// `Core.getOptionBloodDecals`: 0, none, to 10, all
+    pub blood_decals: i32,
     /// `getOptionZoom`, `getOptionZoomLevels2x`, `getAutoZoom(0)`
     pub zoom: bool,
     pub zoom_levels: String,
@@ -120,6 +122,7 @@ mod tests {
 
     fn options(vsync: bool, lock_fps: i32, uncapped: bool) -> ViewOptions {
         ViewOptions {
+            blood_decals: 10,
             zoom: true,
             zoom_levels: String::new(),
             auto_zoom: false,

@@ -109,6 +109,10 @@ pub struct ZombieWorld<R: JavaRandom = Random> {
     pub sp: Option<super::iso_zombie_sp::SinglePlayerWorld>,
     /// the body of the player of `sp`, which a bite damages; `None`: no bite can be made
     pub player_combat: Option<Box<super::iso_player_combat::PlayerCombat>>,
+    /// The blood spilled on the ground (`IsoChunk.addBloodSplat`), for the owner of the chunks to take
+    pub floor_blood: Vec<crate::zombie::iso::floor_blood::Spill>,
+    /// The bits of flesh thrown, for the same owner to let fall
+    pub giblets: Vec<crate::zombie::iso::floor_blood::Giblet>,
 }
 
 /// What `ActionGroup.getActionGroup("zombie")`, `AnimationSet.GetAnimationSet("zombie")` and the skeleton's animation

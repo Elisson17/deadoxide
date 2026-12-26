@@ -1,7 +1,7 @@
 //! The running game as the world of the zone stories (`randomized_world::zone_story_bodies::ZoneStoryHost`): the squares
 //! that are cleaned, the dirt, the tents and the fires, and the items made before they are put down.
 //!
-//! NOT PORTED: `removeBlood` (no blood on the ground to take away); the two `randomizeCondition` of the clothing of
+//! NOT PORTED: the two `randomizeCondition` of the clothing of
 //! RZSMurderScene. A bag comes to the ground when its loot is ready, some frames after the rest of the story: a square
 //! cleaned after it does not lose it, as in the original, where ground items stay.
 use std::rc::Rc;
@@ -172,6 +172,9 @@ impl ZoneStoryHost for SessionStoryHost<'_, '_> {
     }
 
     fn clean_square(&mut self, at: At, vegetation: bool) -> Result<(), Fail> {
+        if self.cx.square(at.0, at.1, at.2).is_some() {
+            super::super::floor_blood::remove_blood(self.cx.s, at, false);
+        }
         // the objects that go: an unnamed sprite is a ground item's
         let gone = with_tables(self.cx.s, |g, t| {
             let Some(q) = g.get_grid_square(at.0, at.1, at.2) else {

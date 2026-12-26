@@ -839,6 +839,8 @@ fn zombie_ai_scenario(
     outfit_rng.set_seed(seed);
     let mut world = ZombieWorld {
         player_combat: None,
+        floor_blood: Vec::new(),
+        giblets: Vec::new(),
         rand: RandAbstract::new(Random::new(seed)),
         outfit_rng,
         lore,

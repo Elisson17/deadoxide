@@ -2,7 +2,7 @@
 //! vehicles, items and animals are made here, the zombies and the corpses by the host that has the scene
 //! (`VehicleWorld.story_people`), the loot of the bags by its tables (`VehicleWorld.bags`).
 //!
-//! NOT PORTED: the blood on the ground and the giblets (the scene draws neither); the bandages of a zombie.
+//! NOT PORTED: the picture of the giblets, of which only the blood falls; the bandages of a zombie.
 use std::rc::Rc;
 
 use super::exposed::get_vehicle_container;
@@ -25,6 +25,7 @@ use crate::zombie::lua::animals::story as animals;
 use crate::zombie::lua::exposed_item_container::MapContainerObject;
 use crate::zombie::lua::exposed_player::square_object;
 use crate::zombie::lua::exposer::Fail;
+use crate::zombie::lua::floor_blood;
 use crate::zombie::lua::floor_items::{add_to_ground, with_factory};
 use crate::zombie::lua::item_place::read_item;
 use crate::zombie::lua::new_game_player::add_item_type;
@@ -640,8 +641,14 @@ impl StoryHost for SessionStoryHost<'_, '_> {
         let mut people = self.cx.world().story_people.borrow_mut();
         people.corpses.push((c, Vec::new()));
     }
-    fn add_giblet(&mut self, _at: [f32; 3], _velocity: [f32; 2]) {}
-    fn add_blood_splat(&mut self, _at: [f32; 3], _kind: i32) {}
+    fn add_giblet(&mut self, at: [f32; 3], velocity: [f32; 2]) {
+        let s = self.cx.s;
+        // the generator is there: the velocity came from it
+        let _ = self.cx.rand(|r| floor_blood::throw(s, r, at, velocity));
+    }
+    fn add_blood_splat(&mut self, at: [f32; 3], kind: i32) {
+        floor_blood::spill(self.cx.s, at, kind);
+    }
 
     fn clutter(&self, list: Clutter) -> Vec<String> {
         let name = match list {

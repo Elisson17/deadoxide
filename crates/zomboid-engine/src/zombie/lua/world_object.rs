@@ -2072,14 +2072,6 @@ pub(super) fn square_method(name: &str) -> Option<Imp> {
                 "constructedobjects_signs_01_4"
             ]
         )),
-        // IsoGridSquare.haveStains: haveBlood() || haveGrime(). NOT PORTED: the blood splats of the floor
-        "haveStains" => square_is!(|q, t| {
-            let blood = |o: &IsoObject| {
-                let v = o.save.as_ref();
-                v.is_some_and(|v| !v.wall_blood_splats.is_empty())
-            };
-            q.objects.iter().any(blood) || attached_name(q, t, &["overlay_grime"])
-        }),
         // IsoGridSquare.isCanSee: `lighting[playerIndex].bCanSee()`. PLACEHOLDER: seen once, not now (the scene hands
         // only the seen squares to the session)
         "isCanSee" => |s, _, cf, n| {
