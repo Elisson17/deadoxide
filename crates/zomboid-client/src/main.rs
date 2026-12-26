@@ -3658,6 +3658,7 @@ impl App {
             at,
             body,
             garments: Vec::new(),
+            carried: Vec::new(),
             seed: 0,
         };
         let added = match &self.async_stream {

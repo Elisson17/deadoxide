@@ -42,7 +42,8 @@ type At = (i32, i32, i32);
 pub struct StoryPeople {
     /// With what `addItemToSpawnAtDeath` gave each
     pub zombies: Vec<(StoryZombie, Vec<InventoryItem>)>,
-    pub corpses: Vec<StoryCorpse>,
+    /// With what is put in the container of each
+    pub corpses: Vec<(StoryCorpse, Vec<InventoryItem>)>,
 }
 
 /// A bag to be filled by ItemPickerJava.rollContainerItem before it is put on the ground.
@@ -232,6 +233,52 @@ impl SessionStoryHost<'_, '_> {
     fn enter(&mut self, v: &VehicleObject, crashed: bool) -> Result<(), Fail> {
         enter_world(self.cx, v, crashed)?;
         self.store.update(self.cx, v)
+    }
+
+    /// addItemToSpawnAtDeath
+    pub(super) fn give_zombie(&mut self, zombie: usize, item: &Item) -> Result<(), Fail> {
+        let item = read_item(item, |i| Ok(i.clone()))?;
+        let mut people = self.cx.world().story_people.borrow_mut();
+        people.zombies[zombie].1.push(item);
+        Ok(())
+    }
+    /// The number of the corpse the story made last
+    pub(super) fn last_corpse(&self) -> usize {
+        self.cx.world().story_people.borrow().corpses.len() - 1
+    }
+    pub(super) fn human_corpse(&mut self, corpse: usize) {
+        let mut people = self.cx.world().story_people.borrow_mut();
+        people.corpses[corpse].0.human = true;
+    }
+    /// `body.getContainer().AddItem(item)`
+    pub(super) fn give_corpse(&mut self, corpse: usize, item: &Item) -> Result<(), Fail> {
+        let item = read_item(item, |i| Ok(i.clone()))?;
+        let mut people = self.cx.world().story_people.borrow_mut();
+        people.corpses[corpse].1.push(item);
+        Ok(())
+    }
+    /// RandomizedWorldBase.spawnCar
+    pub(super) fn spawn_car(
+        &mut self,
+        script: &str,
+        (x, y, _): At,
+        crashed: bool,
+    ) -> Result<Rc<VehicleObject>, Fail> {
+        let v = new_vehicle(self.cx)?;
+        v.set_script(self.cx, script)?;
+        v.set_xyz(x as f32 + 0.5, y as f32 + 0.5, 0.0);
+        let angle = self
+            .cx
+            .rand(|r| r.next_float(0.0, std::f32::consts::PI * 2.0))?;
+        let mut q = Quaternionf::default();
+        q.set_angle_axis(angle, 0.0, 1.0, 0.0);
+        set_rotation(&v, q);
+        if fits(self.cx, &v) {
+            v.key_spawned.set(1);
+            self.enter(&v, crashed)?;
+        }
+        v.set_general_part_condition(self.cx, 0.3, 70.0)?;
+        Ok(v)
     }
 
     /// zombie.vehicles.BaseVehicle.positionTrailer; one of the two that is not in the world is left as it is
@@ -584,7 +631,7 @@ impl StoryHost for SessionStoryHost<'_, '_> {
     }
     fn add_corpse(&mut self, c: StoryCorpse) {
         let mut people = self.cx.world().story_people.borrow_mut();
-        people.corpses.push(c);
+        people.corpses.push((c, Vec::new()));
     }
     fn add_giblet(&mut self, _at: [f32; 3], _velocity: [f32; 2]) {}
     fn add_blood_splat(&mut self, _at: [f32; 3], _kind: i32) {}

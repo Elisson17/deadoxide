@@ -439,7 +439,7 @@ fn add_debris(cx: &mut Cx, u: &Held, l: &Look, dir: D) -> Result<(), Fail> {
 }
 
 /// `square.AddWorldInventoryItem(CreateItem(type), Rand.Next(0, 0.5), Rand.Next(0, 0.5), 0)`
-fn drop_near(cx: &mut Cx, at: At, item: &str) -> Result<(), Fail> {
+pub(super) fn drop_near(cx: &mut Cx, at: At, item: &str) -> Result<(), Fail> {
     let Some(item) = cx.create_item(item)? else {
         return Ok(());
     };

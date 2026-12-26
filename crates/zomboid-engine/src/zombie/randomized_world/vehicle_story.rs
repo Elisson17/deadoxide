@@ -12,6 +12,7 @@ use super::story::RandomizedStory;
 use crate::java::JavaRandom;
 use crate::zombie::core::math::pz_math;
 use crate::zombie::core::random::rand_abstract::RandAbstract;
+use crate::zombie::iso::iso_meta_grid::BuildingRef;
 use crate::zombie::iso::vector2::Vector2;
 use crate::zombie::iso::zones::zone::Zone;
 
@@ -86,6 +87,15 @@ pub struct ReadyStory {
 /// zombie.iso.BuildingDef as a building story reads it
 #[derive(Clone, Debug, PartialEq)]
 pub struct StoryBuilding {
+    pub def: BuildingRef,
+    /// The chunk that completed the building
+    pub completed_by: (i32, i32),
+    /// SandboxOptions.getCurrentLootedChance()
+    pub looted: i32,
+    /// SpawnPoints.isSpawnBuilding
+    pub spawn: bool,
+    /// SandboxOptions.getCurrentRatIndex
+    pub rats: i32,
     /// x, y, x2, y2
     pub bounds: [i32; 4],
     pub rooms: Vec<StoryRoom>,
@@ -100,6 +110,20 @@ pub struct StoryRoom {
     pub bounds: [i32; 4],
     /// x, y, x2, y2 of each
     pub rects: Vec<[i32; 4]>,
+}
+
+impl StoryRoom {
+    /// `RoomDef.area`
+    pub fn area(&self) -> i32 {
+        self.rects
+            .iter()
+            .map(|[x1, y1, x2, y2]| (x2 - x1) * (y2 - y1))
+            .sum()
+    }
+    pub fn holds(&self, (x, y, z): (i32, i32, i32)) -> bool {
+        let holds = |r: &[i32; 4]| r[0] <= x && x < r[2] && r[1] <= y && y < r[3];
+        self.z == z && self.rects.iter().any(holds)
+    }
 }
 
 impl ReadyStory {

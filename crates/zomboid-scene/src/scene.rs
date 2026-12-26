@@ -6018,6 +6018,7 @@ impl Scene {
                 at: *at,
                 body: (**body).clone(),
                 garments: Vec::new(),
+                carried: Vec::new(),
                 seed: 0,
             });
         }

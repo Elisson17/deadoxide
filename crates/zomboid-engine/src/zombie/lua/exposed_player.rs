@@ -1875,7 +1875,7 @@ pub(super) fn with_tables<R>(
     f(&CellSquares(&cell.chunk_map[0], &g.chunks), t)
 }
 
-fn square_is_outside(s: &JavaStatics, (x, y, z): (i32, i32, i32)) -> Result<bool, Fail> {
+pub(super) fn square_is_outside(s: &JavaStatics, (x, y, z): (i32, i32, i32)) -> Result<bool, Fail> {
     use crate::zombie::iso::sprite_details::iso_flag_type::IsoFlagType;
     with_world(s, |g, _| {
         let sq = g.get_grid_square(x, y, z).ok_or_else(npe)?;

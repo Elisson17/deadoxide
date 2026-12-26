@@ -137,8 +137,13 @@ pub(in crate::zombie::lua) fn set_sharpness_from(u: &Value, other: &Value) -> Re
     Ok(())
 }
 
+/// InventoryItem.getHeadConditionMax
+pub(in crate::zombie::lua) fn head_condition_max(u: &Value) -> Result<i32, Fail> {
+    read_item(u, |i| Ok(Attributes::of(i).head_condition_max(i)))
+}
+
 /// InventoryItem.setHeadCondition
-pub(super) fn set_head_condition(
+pub(in crate::zombie::lua) fn set_head_condition(
     s: &Js,
     t: &mut KahluaThread,
     u: &Value,

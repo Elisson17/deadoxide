@@ -909,6 +909,7 @@ impl<H: ZoneStoryHost> Run<'_, H> {
             outfit: outfit.map(str::to_string),
             female,
             skeleton: false,
+            human: false,
         });
         Ok(true)
     }
@@ -1602,6 +1603,7 @@ impl<H: ZoneStoryHost> Run<'_, H> {
             outfit: None,
             female: None,
             skeleton: true,
+            human: false,
         });
         blood_splat(self.h, at, 20)
     }

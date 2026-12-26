@@ -3408,10 +3408,25 @@ NOT PORTED, and what blocks it (Rust state of each dependency at 2026-12-19):
   session when the building's chunks are here (`ReadyStory.building`). Proof: `tests/vehicle_stories.rs` runs it twenty times
   in each house near a save's player and counts doors, items and ovens; the text of RBBasic was compared by a second reader.
   There is NO oracle against the original and none was looked at in a window. Known differences: the containers have their
-  loot before the story (after it in the original), a bag comes to the ground some frames later. NOT PORTED: the dead survivor
-  story one building in four ends with, `alarmed = false` when a window is moved, the plank stash, `randomizeFirearmAsLoot`,
-  `getOnCooked`, RemoveStoryLoot, `unsealIfNotFull`. The other building stories (`RB*`) and the dead survivors (`RDS*`) are only
-  picked, and stay in `ChunkStories.not_run`.
+  loot before the story (after it in the original), a bag comes to the ground some frames later. NOT PORTED: `alarmed = false` when a window is moved, the plank stash, `randomizeFirearmAsLoot`,
+  `getOnCooked`, RemoveStoryLoot, `unsealIfNotFull`. The other building stories (`RB*`): see "places" below.
+- UPDATE 2026-12-26 (dead survivors): the story one building in four ends with is drawn after RBBasic is picked
+  (`ChunkStories.rds`), and its body is `lua/vehicles/dead_survivor_stories.rs`: 32 of the 33 classes `RDS*`, from the Java text.
+  The building is then explored and without an alarm (`desktop_vehicles.rs`). What a corpse carries goes in its container
+  (`CorpseDrop.carried`). Proof: `tests/vehicle_stories.rs` runs each in the houses near a save's player and counts what it
+  leaves; NO oracle against the original, none looked at in a window. NOT PORTED: RDSResourceGarage (`spawnRandomWorkstation`),
+  and what the head of the file lists (blood, zombies that eat, the weapon in the
+  corpse's hand, the loot of a band's garage and of a profession's corpse). DEVIATION: RDSBanditRaid in a building of 50 rooms
+  never ends in the original (its two loops share a counter); here it stops after the rounds it means to do.
+- UPDATE 2026-12-26 (places): `lua/vehicles/place_stories.rs` has the body of 31 classes `RB*` (three burnt houses; with
+  `boarded_stories.rs` the police and the gun store sieges and Jackie Jaye's studio, with `trashed_stories.rs` RBTrashed and
+  RBSafehouse; cafe, office, hair salon, pizza,
+  crepes, Spiffo's, clinic, barn, bar, dorm, school, bank robbery, strip club, looted house, looted shop, RBOther and the seven
+  people with a name), from the Java text. Proof: `tests/vehicle_stories.rs` runs them in the houses near a save's player with
+  the living room and the kitchen renamed, and counts what each leaves; NO oracle, none looked at in a
+  window. Still only picked (`ChunkStories.not_run`): RBKateAndBaldspot and RBSWATStation. NOT PORTED: what the heads of
+  the three files list (the loot lists `SafehouseLoot*`, the sleeping bag of Jackie Jaye, names and skins, clothes' dirt).
+- A door can be taken off its square (`IsoGridSquare.RemoveTileObject`), for the stories and for the Lua.
 - UPDATE 2026-12-26 (zone stories): the bodies of the 41 zone stories (camps, parties, dumps, the animals that got away)
   are `zone_story_bodies.rs`, from the Java text, run in the session by `lua/vehicles/zone_story_host.rs` when the chunks
   around their spot are here; their sprites then get the functions of MapObjects (`map_load.rs`, `new_and_load_square`), so a

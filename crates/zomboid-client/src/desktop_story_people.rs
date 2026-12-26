@@ -118,9 +118,9 @@ impl DesktopPlayer {
                 Err(e) => log::warn!("the zombie of a story at {at:?}: {e}"),
             }
         }
-        for c in people.corpses {
+        for (c, carried) in people.corpses {
             let at = c.at;
-            if let Err(e) = self.story_corpse(scene, zombies, c, hours) {
+            if let Err(e) = self.story_corpse(scene, zombies, c, carried, hours) {
                 log::warn!("the corpse of a story at {at:?}: {e}");
             }
         }
@@ -198,7 +198,7 @@ impl DesktopPlayer {
         if crawler {
             self.play_dead(scene, &mut actor)?;
         }
-        self.drop_story_corpse(actor, hours, |body, _| {
+        self.drop_story_corpse(actor, Vec::new(), hours, |body, _| {
             body.was_skeleton = skeleton;
             if skeleton {
                 body.human_visual.hair_model = Some(String::new());
@@ -225,6 +225,7 @@ impl DesktopPlayer {
         scene: &Scene,
         zombies: &[Zombie],
         c: StoryCorpse,
+        carried: Vec<InventoryItem>,
         hours: f64,
     ) -> Result<(), String> {
         let [x, y, z] = c.at;
@@ -247,7 +248,7 @@ impl DesktopPlayer {
             let world = self.combat.world.as_mut().ok_or("no combat world")?;
             align_corpse_to_square(st, at, &mut world.rand, &mut actor)?;
         }
-        self.drop_story_corpse(actor, hours, |body, rand| {
+        self.drop_story_corpse(actor, carried, hours, |body, rand| {
             if c.skeleton {
                 body.was_skeleton = true;
                 rand.next_range(1, 3);
@@ -256,7 +257,7 @@ impl DesktopPlayer {
                 body.human_visual.beard_model = Some(String::new());
                 return;
             }
-            if !body.fake_dead && !body.was_skeleton && rand.next(20) == 0 {
+            if !c.human && !body.fake_dead && !body.was_skeleton && rand.next(20) == 0 {
                 body.fake_dead = true;
                 if rand.next(5) == 0 {
                     body.crawling = true;
@@ -269,6 +270,7 @@ impl DesktopPlayer {
     fn drop_story_corpse(
         &mut self,
         actor: IsoZombie,
+        carried: Vec<InventoryItem>,
         hours: f64,
         then: impl FnOnce(&mut IsoDeadBody, &mut RandAbstract<Random>),
     ) -> Result<(), String> {
@@ -277,7 +279,8 @@ impl DesktopPlayer {
         let mut corpse: Corpse = actor.into_dead_body(world)?;
         then(&mut corpse.body, &mut world.rand);
         let seed = i64::from(world.rand.next(i32::MAX));
-        let drop = corpse_drop(&corpse, outfit.as_ref(), hours as f32, seed);
+        let mut drop = corpse_drop(&corpse, outfit.as_ref(), hours as f32, seed);
+        drop.carried = carried;
         self.combat.corpses.push(drop);
         Ok(())
     }

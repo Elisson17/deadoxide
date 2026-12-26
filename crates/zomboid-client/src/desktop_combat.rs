@@ -183,6 +183,7 @@ fn corpse_drop(
         at,
         body,
         garments: outfit.map_or_else(Vec::new, |o| o.garments.clone()),
+        carried: Vec::new(),
         seed,
     }
 }

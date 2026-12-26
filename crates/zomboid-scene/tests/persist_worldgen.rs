@@ -440,6 +440,7 @@ fn a_looted_corpse_is_saved() {
             at: square,
             body: dead(i),
             garments: Vec::new(),
+            carried: Vec::new(),
             seed: 1,
         };
         scene.add_corpse_unrebuilt(&drop).expect("a corpse");
@@ -598,6 +599,7 @@ fn a_continued_game_gives_a_corpse_its_loot() {
                 at: square,
                 body,
                 garments: Vec::new(),
+                carried: Vec::new(),
                 seed: 1,
             })
             .expect("a corpse");

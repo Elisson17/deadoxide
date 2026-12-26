@@ -287,6 +287,7 @@ pub(super) fn remove_from_square(
         && !matches!(
             obj.class().name,
             "zombie.iso.IsoObject"
+                | "zombie.iso.objects.IsoDoor"
                 | "zombie.iso.objects.IsoThumpable"
                 | "zombie.iso.objects.IsoTree"
                 | "zombie.iso.objects.IsoTrap"

@@ -3,6 +3,7 @@ use super::{InventoryItemFactory, Scene};
 use zomboid_engine::zombie::core::skinnedmodel::population::{
     clothing_decals::ClothingDecals, zombie_outfits::OutfitGarment,
 };
+use zomboid_engine::zombie::inventory::inventory_item::InventoryItem;
 use zomboid_engine::zombie::inventory::runtime::{corpse_inventory::dress_corpse, Scripts};
 use zomboid_engine::zombie::iso::objects::iso_dead_body::IsoDeadBody;
 
@@ -13,6 +14,8 @@ pub struct CorpseDrop {
     pub body: IsoDeadBody,
     /// What the zombie wore: made into items here, where the save's dictionary is.
     pub garments: Vec<OutfitGarment>,
+    /// What it has besides, in its container
+    pub carried: Vec<InventoryItem>,
     pub seed: i64,
 }
 
@@ -182,6 +185,16 @@ impl Scene {
                 drop.seed,
             )? {
                 log::warn!("a corpse without {e}");
+            }
+            if let Some(mut c) = body.container.clone().filter(|_| !drop.carried.is_empty()) {
+                c.items.extend(drop.carried.iter().cloned());
+                let worn = body.places(&body.worn_items);
+                let attached = body.places(&body.attached_items);
+                let mut not_written = Vec::new();
+                body.set_container(&c, &worn, &attached, &factory, &mut not_written)?;
+                for e in not_written {
+                    log::warn!("a corpse without {e}");
+                }
             }
         }
         let chunk = match st.chunk_index.get(&key) {

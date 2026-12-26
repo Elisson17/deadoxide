@@ -75,7 +75,7 @@ fn read<R>(cx: &Cx, (x, y, z): At, f: impl FnOnce(&IsoGridSquare) -> R) -> Optio
 
 /// zombie.iso.IsoGridSquare.RemoveTileObject(obj), with the parts of an object on several squares
 /// (IsoObjectUtils.getSpriteGridMultiTileObjects: none is removed when one is missing)
-fn remove(cx: &mut Cx, at: At, u: &Held) -> Result<(), Fail> {
+pub(super) fn remove(cx: &mut Cx, at: At, u: &Held) -> Result<(), Fail> {
     if !is_multi_square(cx.s, u)? {
         let q = square_object(&cx.s.state, at.0, at.1, at.2);
         return remove_tile_object(cx.s, cx.t, &q, u).map(drop);
@@ -204,7 +204,7 @@ impl ZoneStoryHost for SessionStoryHost<'_, '_> {
         }
         let there = |[x, y, z]: [f32; 3]| (x as i32, y as i32, z as i32) == at;
         let mut people = self.cx.world().story_people.borrow_mut();
-        people.corpses.retain(|c| !there(c.at));
+        people.corpses.retain(|(c, _)| !there(c.at));
         drop(people);
         for body in on_square(self.cx.s, at) {
             take_away(self.cx.s, self.cx.t, &Object::Userdata(body))?;

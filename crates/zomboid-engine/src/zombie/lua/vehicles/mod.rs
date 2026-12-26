@@ -2,6 +2,8 @@
 //! the vehicle part of zombie.iso.IsoCell (`vehicles`, `addVehicles`), zombie.vehicles.VehicleIDMap and
 //! zombie.core.physics.WorldSimulation.
 mod basic_building;
+mod boarded_stories;
+mod dead_survivor_stories;
 pub mod car_controller;
 pub mod device;
 pub mod draw;
@@ -17,6 +19,7 @@ pub mod keys;
 pub mod lights;
 pub mod object_hits;
 pub mod part;
+pub(crate) mod place_stories;
 pub mod path;
 pub mod pedestrians;
 mod player;
@@ -26,6 +29,7 @@ pub mod stats;
 mod store;
 mod table_stories;
 pub mod story_host;
+mod trashed_stories;
 mod zone_story_host;
 pub mod towing;
 pub mod update;

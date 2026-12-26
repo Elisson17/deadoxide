@@ -422,12 +422,50 @@ impl WorldScene for crate::App {
             }
             if !c.ready_stories.is_empty() {
                 let new = std::mem::take(&mut c.ready_stories).into_iter();
+                let grid = &mut st.world.meta_grid;
                 f.stories.extend(new.filter(|s| {
-                    let class = s.story.class_name().to_string();
+                    let class = s.story.class_name();
                     // a chunk can have the corners of two buildings
                     let of = s.building.as_ref().map(|b| (b.bounds[0], b.bounds[1]));
                     let (x, y) = of.unwrap_or((s.chunk.wx, s.chunk.wy));
-                    seen.stories.insert((class, x, y))
+                    let def = s.building.as_ref().map(|b| b.def);
+                    let new = seen.stories.insert((class.to_string(), x, y));
+                    if let Some(def) = def.filter(|_| new) {
+                        let b = &mut grid.building_defs[def.0 as usize];
+                        // def.alarmed = false, def.setHasBeenVisited(true), def.setAllExplored(true) of the story, or of
+                        // RBBasic after the story of the dead survivor
+                        let explored = class.starts_with("RDS")
+                            || [
+                                "RBOther",
+                                "RBTrashed",
+                                "RBSafehouse",
+                                "RBLooted",
+                                "RBStripclub",
+                                "RBShopLooted",
+                                "RBBurnt",
+                                "RBBurntCorpse",
+                                "RBBurntFireman",
+                            ]
+                            .contains(&class);
+                        if explored
+                            || ["RBHeatBreakAfternoon", "RBPoliceSiege", "RBGunstoreSiege"]
+                                .contains(&class)
+                        {
+                            b.alarmed = false;
+                        }
+                        if ["RBOther", "RBStripclub", "RBSafehouse"].contains(&class)
+                            || class.starts_with("RBBurnt")
+                        {
+                            b.has_been_visited = true;
+                        }
+                        if !explored {
+                            return new;
+                        }
+                        for r in &b.rooms {
+                            grid.room_defs[r.0 as usize].explored = true;
+                        }
+                    }
+                    new
                 }));
             }
             let revision = self.scene.fbo_chunk_revision(at.0, at.1);

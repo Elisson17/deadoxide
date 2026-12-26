@@ -162,7 +162,7 @@ const HIDING_PLACES: [&str; 13] = [
 ];
 
 /// zombie.iso.areas.IsoRoom.isShop: `ItemPickerJava.rooms.get(name).isShop`, read from the table it is made of
-fn is_shop_room(cx: &Cx, name: &str) -> bool {
+pub(super) fn is_shop_room(cx: &Cx, name: &str) -> bool {
     let field = |t: &TableRef, key: &str| {
         KahluaTableImpl::rawget(t, &Object::str(key)).unwrap_or(Object::Nil)
     };

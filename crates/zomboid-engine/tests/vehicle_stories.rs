@@ -456,10 +456,15 @@ fn buildings_near(s: &MenuSession, (cx, cy): (i32, i32)) -> Vec<StoryBuilding> {
     let meta = s.world_load.meta_grid.as_ref().or(zones.grid.as_ref());
     let meta = meta.expect("the meta grid");
     let inside = |from: i32, to: i32, c: i32| from >= (c - 6) * 8 && to <= (c + 6) * 8;
-    let all = meta.buildings.iter().map(|b| meta.building(*b));
+    let all = meta.buildings.iter().map(|b| (*b, meta.building(*b)));
     let near =
-        all.filter(|b| !b.rooms.is_empty() && inside(b.x, b.x2, cx) && inside(b.y, b.y2, cy));
-    near.map(|b| StoryBuilding {
+        all.filter(|(_, b)| !b.rooms.is_empty() && inside(b.x, b.x2, cx) && inside(b.y, b.y2, cy));
+    near.map(|(def, b)| StoryBuilding {
+        def,
+        completed_by: (i32::MIN, 0),
+        spawn: false,
+        looted: 50,
+        rats: 50,
         bounds: [b.x, b.y, b.x2, b.y2],
         rooms: b
             .rooms
@@ -571,4 +576,200 @@ fn the_houses_get_the_basic_story() {
     assert!(on_tables.len() > 2, "no table story: {on_tables:?}");
     assert!(food > 0, "no food in an oven");
     assert!(on_furniture > 0, "nothing lies on the furniture");
+}
+
+/// The dead survivor stories and what the original leaves in a house that has their rooms: zombies, corpses, items on
+/// the ground or bags, animals (each at least so many)
+const DEAD_SURVIVORS: [Case; 29] = [
+    ("RDSBandPractice", "garagestorage", [2, 0, 0, 0]),
+    ("RDSBanditRaid", "livingroom", [2, 2, 1, 0]),
+    ("RDSBathroomZed", "bathroom", [1, 0, 2, 0]),
+    ("RDSBedroomZed", "bedroom", [2, 0, 3, 0]),
+    ("RDSBleach", "livingroom", [0, 1, 1, 0]),
+    ("RDSCorpsePsycho", "kitchen", [1, 1, 1, 0]),
+    ("RDSDeadDrunk", "livingroom", [0, 1, 2, 0]),
+    ("RDSDevouredByRats", "livingroom", [0, 1, 1, 1]),
+    ("RDSFootballNight", "livingroom", [3, 0, 5, 0]),
+    ("RDSGrouchos", "livingroom", [4, 0, 0, 0]),
+    ("RDSGunmanInBathroom", "bathroom", [0, 0, 0, 0]),
+    ("RDSGunslinger", "bedroom", [0, 0, 0, 0]),
+    ("RDSHenDo", "livingroom", [6, 0, 5, 0]),
+    ("RDSHockeyPsycho", "livingroom", [1, 1, 0, 0]),
+    ("RDSHouseParty", "livingroom", [5, 0, 4, 0]),
+    ("RDSPokerNight", "kitchen", [1, 0, 8, 0]),
+    ("RDSPoliceAtHouse", "livingroom", [3, 0, 0, 0]),
+    ("RDSPrisonEscape", "livingroom", [2, 0, 0, 0]),
+    ("RDSPrisonEscapeWithPolice", "livingroom", [4, 0, 0, 0]),
+    ("RDSRPGNight", "livingroom", [4, 0, 20, 0]),
+    ("RDSRatInfested", "livingroom", [0, 0, 1, 0]),
+    ("RDSRatKing", "livingroom", [0, 0, 1, 0]),
+    ("RDSSkeletonPsycho", "bedroom", [1, 1, 1, 0]),
+    ("RDSSpecificProfession", "livingroom", [0, 1, 0, 0]),
+    ("RDSStagDo", "livingroom", [6, 0, 5, 0]),
+    ("RDSStudentNight", "livingroom", [2, 0, 0, 0]),
+    ("RDSSuicidePact", "livingroom", [0, 1, 0, 0]),
+    ("RDSTinFoilHat", "livingroom", [2, 0, 0, 0]),
+    ("RDSZombiesEating", "livingroom", [1, 1, 0, 0]),
+];
+
+type Case = (&'static str, &'static str, [usize; 4]);
+
+/// The stories of a kind of place, in a house whose living room and kitchen have the name of a room of that place
+const PLACES: [Case; 31] = [
+    // these want a table with nothing on it: before the others leave their things
+    ("RBDorm", "livingroom", [0, 0, 1, 0]),
+    ("RBOffice", "office", [0, 0, 1, 0]),
+    ("RBBarn", "barn", [0, 0, 1, 0]),
+    ("RBBar", "bar", [0, 0, 1, 0]),
+    ("RBCafe", "cafe", [0, 0, 1, 0]),
+    ("RBClinic", "clinic", [0, 0, 1, 0]),
+    ("RBHairSalon", "aesthetic", [0, 0, 1, 0]),
+    ("RBHeatBreakAfternoon", "bank", [5, 0, 1, 0]),
+    ("RBJoanHartford", "joanstudio", [1, 0, 0, 0]),
+    ("RBJudge", "judgematthassset", [1, 0, 1, 0]),
+    ("RBMayorWestPoint", "mayorwestpointoffice", [1, 0, 0, 0]),
+    ("RBNolans", "nolansoffice", [1, 0, 1, 0]),
+    ("RBPileOCrepe", "pileocrepe", [0, 0, 1, 0]),
+    ("RBPizzaWhirled", "pizzawhirled", [0, 0, 1, 0]),
+    ("RBReverend", "church", [1, 0, 1, 0]),
+    ("RBSchool", "classroom", [0, 0, 1, 0]),
+    ("RBShopLooted", "grocery", [5, 3, 0, 0]),
+    ("RBSpiffo", "spiffo_dining", [0, 0, 1, 0]),
+    ("RBStripclub", "stripclub", [15, 0, 0, 0]),
+    ("RBTwiggy", "barcountertwiggy", [1, 0, 1, 0]),
+    ("RBWoodcraft", "woodcraftset", [1, 0, 1, 0]),
+    // it takes the doors and the loot away
+    ("RBLooted", "livingroom", [0, 0, 1, 0]),
+    ("RBOther", "livingroom", [0, 0, 0, 0]),
+    ("RBSafehouse", "livingroom", [2, 1, 0, 0]),
+    ("RBTrashed", "livingroom", [0, 0, 3, 0]),
+    ("RBJackieJaye", "jackiejayestudio", [1, 0, 3, 0]),
+    ("RBPoliceSiege", "livingroom", [1, 0, 1, 0]),
+    ("RBGunstoreSiege", "livingroom", [1, 0, 1, 0]),
+    ("RBBurntFireman", "livingroom", [1, 0, 0, 0]),
+    ("RBBurntCorpse", "livingroom", [3, 0, 0, 0]),
+    ("RBBurnt", "livingroom", [0, 0, 0, 0]),
+];
+
+/// Runs each story four times in each house near the player that has its room, and says what is wrong
+fn run_cases(scene: &mut Scene, cases: &[Case], rename: bool) -> Vec<String> {
+    use zomboid_engine::zombie::lua::exposed_doors::WorldRequest as R;
+    use zomboid_engine::zombie::randomized_world::constructors::construct;
+    let statics = Rc::clone(&scene.s.lm.statics);
+    let world = &statics.state.vehicles;
+    let houses = buildings_near(&scene.s, scene.at);
+    let grid = statics.state.world_grid.borrow().clone().expect("the map");
+    let old: Vec<String> = grid.borrow().rooms.iter().map(|r| r.name.clone()).collect();
+    let mut wrong = HashSet::new();
+    for (name, room, least) in cases {
+        let story = construct(name).unwrap_or_else(|| panic!("no {name}"));
+        let called = |n: &str| {
+            let other = rename && ["livingroom", "kitchen"].contains(&n);
+            if other { room } else { n }.to_string()
+        };
+        for (r, old) in grid.borrow_mut().rooms.iter_mut().zip(&old) {
+            r.name = called(old);
+        }
+        // the best of all the houses: one can have no room for two or three
+        let mut most = [0; 4];
+        let (mut armed, mut ran) = (0, 0);
+        for house in &houses {
+            let mut house = house.clone();
+            for r in &mut house.rooms {
+                r.name = called(&r.name);
+            }
+            if !house.rooms.iter().any(|r| r.name == *room) {
+                continue;
+            }
+            for _ in 0..4 {
+                ran += 1;
+                world.log.borrow_mut().clear();
+                scene.s.take_world_requests();
+                let before = animals(&statics);
+                let [x, y, x2, y2] = house.bounds;
+                scene.story(ReadyStory {
+                    story: story.clone(),
+                    zone: Zone::new("", "", x, y, 0, x2 - x, y2 - y),
+                    chunk: StoryChunk {
+                        wx: x.div_euclid(8),
+                        wy: y.div_euclid(8),
+                        has_vehicles: false,
+                        has_water_square: false,
+                    },
+                    area: house.bounds,
+                    building: Some(house.clone()),
+                });
+                let people = world.story_people.take();
+                let requests = scene.s.take_world_requests();
+                let items = requests
+                    .iter()
+                    .filter(|r| matches!(r, R::AddFloorItem { .. }))
+                    .count();
+                let zombies = people.zombies.iter().filter(|z| !z.1.is_empty()).count();
+                armed += people.corpses.iter().filter(|c| !c.1.is_empty()).count() + zombies;
+                let count = [
+                    people.zombies.len(),
+                    people.corpses.len(),
+                    items + world.bags.take().len(),
+                    animals(&statics).difference(&before).count(),
+                ];
+                for (m, c) in most.iter_mut().zip(count) {
+                    *m = (*m).max(c);
+                }
+                let log = world
+                    .log
+                    .take()
+                    .into_iter()
+                    .chain(statics.state.live_animals.trouble.take());
+                wrong.extend(log.map(|l| format!("{name}: {l}")));
+                scene.remove_cars();
+            }
+        }
+        println!("{name}: {ran} times, at most [zombies, corpses, items, animals] {most:?}, {armed} people with things");
+        if ran > 0 && most.iter().zip(least).any(|(n, least)| n < least) {
+            wrong.insert(format!("{name}: {most:?}, not {least:?}"));
+        }
+        let with_things = [
+            "RDSDeadDrunk",
+            "RDSSuicidePact",
+            "RDSBleach",
+            "RBReverend",
+            "RBJudge",
+            "RBTwiggy",
+            "RBWoodcraft",
+            "RBJoanHartford",
+        ];
+        if ran > 0 && armed == 0 && with_things.contains(name) {
+            wrong.insert(format!("{name}: the people have nothing"));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&scene.cache);
+    let mut wrong: Vec<_> = wrong.into_iter().collect();
+    wrong.sort();
+    wrong
+}
+
+#[test]
+fn the_dead_survivors_come_to_the_houses() {
+    let Some(mut scene) = Scene::boot("dead-survivors") else {
+        return;
+    };
+    let locked = ("RDSZombieLockedBathroom", "bathroom", [0, 0, 0, 0]);
+    // the raid takes the doors and the loot away: it comes last
+    let (raid, mut cases): (Vec<_>, Vec<_>) = DEAD_SURVIVORS
+        .into_iter()
+        .chain([locked])
+        .partition(|s| s.0 == "RDSBanditRaid");
+    cases.extend(raid);
+    let wrong = run_cases(&mut scene, &cases, false);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn the_places_get_their_stories() {
+    let Some(mut scene) = Scene::boot("places") else {
+        return;
+    };
+    let wrong = run_cases(&mut scene, &PLACES, true);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

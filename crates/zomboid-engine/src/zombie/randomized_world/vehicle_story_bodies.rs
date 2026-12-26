@@ -138,6 +138,8 @@ pub struct StoryCorpse {
     pub female: Option<bool>,
     /// `IsoGridSquare.createCorpse(true)`, then `setSkinTextureIndex(2)`
     pub skeleton: bool,
+    /// RandomizedWorldBase.createBodyFromZombie: a dead person, who never gets up
+    pub human: bool,
 }
 
 /// A zombie of `addZombiesOnSquare`.
@@ -314,7 +316,11 @@ fn vector(dir: IsoDirections) -> Vector2 {
 }
 
 /// `v = dir.ToVector(); v.rotate(Rand.Next(-angle, angle)); v.getDirection()`
-fn turned<R: JavaRandom>(dir: IsoDirections, angle: f32, rand: &mut RandAbstract<R>) -> f32 {
+pub(crate) fn turned<R: JavaRandom>(
+    dir: IsoDirections,
+    angle: f32,
+    rand: &mut RandAbstract<R>,
+) -> f32 {
     let mut v = vector(dir);
     v.rotate(rand.next_float(-angle, angle));
     v.get_direction()
@@ -1084,6 +1090,7 @@ impl<H: StoryHost> Run<'_, H> {
                 outfit: None,
                 female: None,
                 skeleton: false,
+                human: false,
             });
         }
         Ok(())
@@ -1332,7 +1339,7 @@ pub(super) fn zombies_on_vehicle<H: StoryHost>(
 }
 
 /// RandomizedWorldBase.addZombiesOnSquare, one zombie
-pub(super) fn zombie_on_square<H: StoryHost>(
+pub(crate) fn zombie_on_square<H: StoryHost>(
     host: &mut H,
     square: (i32, i32, i32),
     outfit: Option<&str>,
@@ -1357,7 +1364,7 @@ pub(super) fn zombie_on_square<H: StoryHost>(
 }
 
 /// RandomizedWorldBase.addBloodSplat
-pub(super) fn blood_splat<H: StoryHost>(
+pub(crate) fn blood_splat<H: StoryHost>(
     host: &mut H,
     sq: (i32, i32, i32),
     count: i32,

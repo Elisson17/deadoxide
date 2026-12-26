@@ -19,7 +19,10 @@ use crate::zombie::core::random::rand_abstract::RandAbstract;
 use crate::zombie::core::stash::stash_system::StashSystem;
 use crate::zombie::core::tile_property_alias_map::TilePropertyAliasMap;
 use crate::zombie::load_gridsquare_performance_workaround::LoadedSquares;
-use crate::zombie::randomized_world::building_story::{BuildingStoryCtx, BuildingStoryWorld};
+use crate::zombie::lua::vehicles::place_stories::is_place_story;
+use crate::zombie::randomized_world::building_story::{
+    add_random_dead_survivor_story, BuildingStoryCtx, BuildingStoryWorld, RdsMap,
+};
 use crate::zombie::randomized_world::chunk_hooks::{
     add_vehicles_random_car_crashes, add_zombie_zone_story, randomize_buildings_stories,
 };
@@ -92,6 +95,8 @@ impl LoadedChunks for ChunkList<'_> {
 pub struct ChunkStories {
     pub registry: RandomizedWorldRegistry,
     pub rvs: RvsMap,
+    /// `RBBasic.rdsMap`
+    pub rds: RdsMap,
     pub stash: StashSystem,
     /// `SpawnPoints.spawnBuildings`
     pub spawn_buildings: HashSet<BuildingRef>,
@@ -113,6 +118,8 @@ pub struct ChunkStories {
 
 /// The loaded world as the story selection reads it (a single player game).
 struct StoryView<'a, W> {
+    /// The chunk that came
+    at: (i32, i32),
     world: &'a W,
     sprites: &'a IsoSpriteManager,
     alias: &'a TilePropertyAliasMap,
@@ -126,8 +133,10 @@ struct StoryView<'a, W> {
     /// around the chunk (a vehicle story looks 150 squares around its "Nav" zone).
     zones: &'a [Zone],
     not_run: Vec<String>,
-    /// The zone stories to run
+    /// The zone and building stories to run
     ready: Vec<ReadyStory>,
+    /// The buildings RBBasic was picked for
+    basic: Vec<BuildingRef>,
 }
 
 impl<W: LoadedChunks> StoryView<'_, W> {
@@ -317,7 +326,12 @@ impl<W: LoadedChunks> BuildingStoryWorld for StoryView<'_, W> {
     ) -> Result<(), String> {
         let d = meta.building(def);
         let bounds = [d.x, d.y, d.x2, d.y2];
-        if story.class_name() != "RBBasic" {
+        let class = story.class_name();
+        if class == "RBBasic" {
+            self.basic.push(def);
+        } else if !is_place_story(class)
+            && (!class.starts_with("RDS") || class == "RDSResourceGarage")
+        {
             let line = format!("{} {} {}", story.class_name(), d.x, d.y);
             self.not_run.push(line);
             return Ok(());
@@ -343,6 +357,11 @@ impl<W: LoadedChunks> BuildingStoryWorld for StoryView<'_, W> {
             },
             area: bounds,
             building: Some(StoryBuilding {
+                def,
+                completed_by: self.at,
+                looted: self.sandbox.get_current_looted_chance(self.days),
+                spawn: self.spawn_buildings.contains(&def),
+                rats: self.sandbox.get_current_rat_index(self.days),
                 bounds,
                 rooms: rooms.collect(),
             }),
@@ -401,6 +420,7 @@ impl ChunkStories {
             zones.clone()
         };
         let mut view = StoryView {
+            at,
             world,
             sprites,
             alias,
@@ -413,6 +433,7 @@ impl ChunkStories {
             zones: &around,
             not_run: Vec::new(),
             ready: Vec::new(),
+            basic: Vec::new(),
         };
         if chunk.population_new {
             let story_chunk = StoryChunk {
@@ -466,6 +487,12 @@ impl ChunkStories {
             rand,
         };
         randomize_buildings_stories(&mut self.registry, &mut ctx, &buildings)?;
+        // the end of RBBasic.randomizeBuilding; `setAllExplored(true)` and `alarmed = false` follow where the story runs
+        for def in std::mem::take(&mut ctx.world.basic) {
+            if ctx.rand.next(100) < 25 {
+                add_random_dead_survivor_story(&mut self.registry, &mut ctx, &mut self.rds, def)?;
+            }
+        }
         self.not_run.append(&mut view.not_run);
         self.ready_stories.append(&mut view.ready);
         self.update_vehicle_stories(world, sprites, alias, meta, sandbox, days);
@@ -512,6 +539,7 @@ impl ChunkStories {
             }
             let around = zones_around(meta, at);
             let view = StoryView {
+                at,
                 world,
                 sprites,
                 alias,
@@ -524,6 +552,7 @@ impl ChunkStories {
                 zones: &around,
                 not_run: Vec::new(),
                 ready: Vec::new(),
+                basic: Vec::new(),
             };
             ready.chunk.has_water_square = view.has_water_square(chunk);
             if !zone_has_water_square(&view, &ready.zone)

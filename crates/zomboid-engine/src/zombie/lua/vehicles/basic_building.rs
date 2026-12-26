@@ -5,15 +5,16 @@
 //! The containers have their loot already (the original fills them after its stories): the microwave with the coffee is
 //! emptied, the oven's food is added to what is in it.
 //!
-//! NOT PORTED: the dead survivor stories at the end (with their draw), `alarmed = false` of a building with a window moved,
+//! NOT PORTED: `alarmed = false` of a building with a window moved,
 //! the plank stash (one building in a hundred, on a few floors), `randomizeFirearmAsLoot`, `getOnCooked` of a cooked food,
 //! `unsealIfNotFull`, the sandbox's RemoveStoryLoot.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use super::keys::on_item;
 use super::object_hits::objects_of;
 use super::part::Item;
+use super::place_stories::is_place_story;
 use super::story_host::{clutter_table, put_down, BagRequest, SessionStoryHost};
 use super::zone_story_host::method;
 use crate::se::krka::kahlua::vm::object::{Object, Userdata};
@@ -33,32 +34,34 @@ use crate::zombie::lua::exposed_player::with_tables;
 use crate::zombie::lua::exposer::Fail;
 use crate::zombie::lua::item_place::read_item;
 use crate::zombie::randomized_world::registry::MAXIMUM_ROOM_COUNT;
-use crate::zombie::randomized_world::vehicle_story::StoryBuilding;
+use crate::zombie::randomized_world::vehicle_story::{StoryBuilding, StoryRoom};
 use crate::zombie::randomized_world::vehicle_story_bodies::{ItemChange, StoryHost};
 use crate::zombie::randomized_world::zone_story_bodies::ZoneStoryHost;
 
 /// What the story reads of an object of a square
 pub(super) struct Seen {
     pub index: usize,
-    door: bool,
-    window: bool,
+    pub door: bool,
+    pub window: bool,
     radio: bool,
     television: bool,
     stove: bool,
     /// The name of its sprite
-    name: Option<String>,
+    pub name: Option<String>,
     /// getSurfaceOffsetNoTable
-    surface: f32,
+    pub surface: f32,
     /// isTableSurface
     pub table: bool,
     /// It has a `BedType`
-    bed: bool,
+    pub bed: bool,
     /// The type of its container
     pub container: Option<String>,
-    facing: Option<D>,
+    pub facing: Option<D>,
     /// getSpriteGridPosX / Y
     pub grid: Option<(i32, i32)>,
-    many_squares_door: bool,
+    pub many_squares_door: bool,
+    pub garage_door: bool,
+    pub trash_can: bool,
     toilet: bool,
 }
 
@@ -76,7 +79,9 @@ impl Seen {
 
 pub(super) struct Run<'r, 'a, 'c> {
     pub h: &'r mut SessionStoryHost<'a, 'c>,
-    b: &'r StoryBuilding,
+    pub b: &'r StoryBuilding,
+    /// The containers without loot the rats were in
+    pub emptied: HashSet<(At, usize)>,
     lists: HashMap<&'static str, Rc<Vec<String>>>,
     /// `doneTable`: the building has its table story
     table_done: bool,
@@ -99,18 +104,25 @@ fn is_kids_tile(name: &str) -> bool {
     })
 }
 
+/// `randomizeBuilding(def)` of RBBasic, or `randomizeDeadSurvivor(def)` of a class of dead survivor story
 pub(super) fn randomize_building(
     h: &mut SessionStoryHost<'_, '_>,
+    class: &str,
     b: &StoryBuilding,
 ) -> Result<(), Fail> {
     let lists = HashMap::new();
-    Run {
+    let mut run = Run {
         h,
         b,
+        emptied: HashSet::new(),
         lists,
         table_done: false,
+    };
+    match class {
+        "RBBasic" => run.basic(),
+        _ if is_place_story(class) => run.place_story(class),
+        _ => run.dead_survivor(class),
     }
-    .basic()
 }
 
 impl Run<'_, '_, '_> {
@@ -123,10 +135,10 @@ impl Run<'_, '_, '_> {
     pub(super) fn chance(&mut self, one_in: i32) -> Result<bool, Fail> {
         self.h.cx.rand(|r| r.next_bool(one_in))
     }
-    fn float(&mut self, from: f32, to: f32) -> Result<f32, Fail> {
+    pub(super) fn float(&mut self, from: f32, to: f32) -> Result<f32, Fail> {
         self.h.cx.rand(|r| r.next_float(from, to))
     }
-    fn list(&mut self, name: &'static str) -> Rc<Vec<String>> {
+    pub(super) fn list(&mut self, name: &'static str) -> Rc<Vec<String>> {
         if let Some(l) = self.lists.get(name) {
             return l.clone();
         }
@@ -135,7 +147,7 @@ impl Run<'_, '_, '_> {
         l
     }
     /// getClutterItem
-    fn pick(&mut self, name: &'static str) -> Result<Option<String>, Fail> {
+    pub(super) fn pick(&mut self, name: &'static str) -> Result<Option<String>, Fail> {
         let list = self.list(name);
         if list.is_empty() {
             return Ok(None);
@@ -152,6 +164,11 @@ impl Run<'_, '_, '_> {
         self.pick("KidClutter")
     }
 
+    /// The containers here have no loot yet in the original: it fills the part of the map that completes the building
+    /// after the story, but for what the story marked as explored
+    pub(super) fn not_filled(&self, (x, y, _): At) -> bool {
+        self.b.completed_by == (x.div_euclid(8), y.div_euclid(8))
+    }
     pub(super) fn look(&mut self, (x, y, z): At) -> Result<Vec<Seen>, Fail> {
         with_tables(self.h.cx.s, |g, t| {
             let Some(q) = g.get_grid_square(x, y, z) else {
@@ -190,6 +207,8 @@ impl Run<'_, '_, '_> {
                         Some((g.get_sprite_grid_pos_x(r), g.get_sprite_grid_pos_y(r)))
                     }),
                     many_squares_door: has("DoubleDoor") || has("GarageDoor"),
+                    garage_door: has("GarageDoor"),
+                    trash_can: has("IsTrashCan"),
                     toilet: get("CustomName").is_some_and(|n| n.contains("Toilet")),
                 }
             });
@@ -198,15 +217,25 @@ impl Run<'_, '_, '_> {
     }
 
     /// `square.getRoom()`: its number and its name
-    fn room(&mut self, (x, y, z): At) -> Result<Option<(usize, String)>, Fail> {
+    pub(super) fn room(&mut self, (x, y, z): At) -> Result<Option<(usize, String)>, Fail> {
         let i = with_tables(self.h.cx.s, |g, _| {
             Ok(g.get_grid_square(x, y, z).and_then(room_index))
         })?;
         let grid = self.h.cx.s.state.world_grid.borrow().clone();
         Ok(i.and_then(|i| Some((i, grid?.borrow().rooms.get(i)?.name.clone()))))
     }
+    /// `square.hasWater() || object.hasFluid()`
+    pub(super) fn wet(&mut self, at: At, o: &Seen) -> Result<bool, Fail> {
+        for (i, u) in objects_of(self.h.cx, at)?.into_iter().enumerate() {
+            let asks = if i == o.index { "hasFluid" } else { "hasWater" };
+            if matches!(method(self.h.cx, &u, asks, &[])?, Object::Boolean(true)) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
     /// zombie.iso.IsoGridSquare.hasAdjacentCanStandSquare
-    fn can_stand_beside(&mut self, (x, y, z): At) -> Result<bool, Fail> {
+    pub(super) fn can_stand_beside(&mut self, (x, y, z): At) -> Result<bool, Fail> {
         with_tables(self.h.cx.s, |g, t| {
             let beside = (0..8).map(D::from_index);
             let mut squares = beside.filter_map(|d| g.get_grid_square(x + d.dx(), y + d.dy(), z));
@@ -321,7 +350,12 @@ impl Run<'_, '_, '_> {
         self.add_world_item(item, at, place, rotation)
     }
     /// trySpawnStoryItem(type, object, true): IsoObject.addItemToObjectSurface
-    fn on_surface(&mut self, item: Option<String>, at: At, o: &Seen) -> Result<(), Fail> {
+    pub(super) fn on_surface(
+        &mut self,
+        item: Option<String>,
+        at: At,
+        o: &Seen,
+    ) -> Result<(), Fail> {
         let Some(item) = item else { return Ok(()) };
         let (x, y) = match o.facing {
             Some(D::E) => (self.float(0.4, 0.42)?, self.float(0.19, 0.34)?),
@@ -395,12 +429,12 @@ impl Run<'_, '_, '_> {
                 }
             }
         }
-        // the dead survivor story: `Rand.Next(100) < 25`, NOT PORTED
+        // the dead survivor story is drawn with the building's (`ChunkStories::dead_survivors`)
         Ok(())
     }
 
     /// addItemOnGround(square, type)
-    fn on_ground(&mut self, at: At, item: &str) -> Result<(), Fail> {
+    pub(super) fn on_ground(&mut self, at: At, item: &str) -> Result<(), Fail> {
         // the place is drawn before the item is made
         let place = [self.float(0.2, 0.8)?, self.float(0.2, 0.8)?];
         self.h
@@ -410,9 +444,7 @@ impl Run<'_, '_, '_> {
     /// The dish of a cat or a dog, and one of its things
     fn pet_dish(&mut self) -> Result<(), Fail> {
         let room = |name: &str| {
-            let of = |r: &crate::zombie::randomized_world::vehicle_story::StoryRoom| {
-                r.name.eq_ignore_ascii_case(name)
-            };
+            let of = |r: &StoryRoom| r.name.eq_ignore_ascii_case(name);
             self.b.rooms.iter().find(|r| of(r))
         };
         let (kitchen, hall) = (room("kitchen"), room("hall"));
@@ -443,21 +475,21 @@ impl Run<'_, '_, '_> {
         }
         Ok(())
     }
+    /// zombie.iso.IsoGridSquare.isExtraFreeSquare
+    pub(super) fn is_extra_free(&self, at: At) -> bool {
+        self.h.has_square(at)
+            && self.h.is_free_square(at, false)
+            && self.h.object_count(at) < 2
+            && self.h.floor_without_stairs(at)
+    }
     /// zombie.iso.RoomDef.getExtraFreeSquare
-    fn extra_free(
-        &mut self,
-        room: &crate::zombie::randomized_world::vehicle_story::StoryRoom,
-    ) -> Result<Option<At>, Fail> {
+    pub(super) fn extra_free(&mut self, room: &StoryRoom) -> Result<Option<At>, Fail> {
         let mut choices = Vec::new();
         for [x1, y1, x2, y2] in &room.rects {
             for x in *x1..*x2 {
                 for y in *y1..*y2 {
                     let at = (x, y, room.z);
-                    if self.h.has_square(at)
-                        && self.h.is_free_square(at, false)
-                        && self.h.object_count(at) < 2
-                        && self.h.floor_without_stairs(at)
-                    {
+                    if self.is_extra_free(at) {
                         choices.push(at);
                     }
                 }
@@ -471,15 +503,21 @@ impl Run<'_, '_, '_> {
     }
     /// zombie.iso.RoomDef.isKidsRoom of the room the square is in
     fn is_kids_room(&mut self, (x, y, z): At) -> Result<bool, Fail> {
+        let mut rooms = self.b.rooms.iter();
+        match rooms.find(|r| r.holds((x, y, z))) {
+            Some(room) => self.kids(room),
+            None => Ok(false),
+        }
+    }
+    /// zombie.iso.RoomDef.isKidsRoom
+    pub(super) fn kids(&mut self, room: &StoryRoom) -> Result<bool, Fail> {
+        if room.name == "kidsbedroom" {
+            return Ok(true);
+        }
         if self.b.rooms.len() as i32 > MAXIMUM_ROOM_COUNT {
             return Ok(false);
         }
-        let holds = |r: &[i32; 4]| r[0] <= x && x < r[2] && r[1] <= y && y < r[3];
-        let mut rooms = self.b.rooms.iter();
-        let Some(room) = rooms.find(|r| r.z == z && r.rects.iter().any(holds)) else {
-            return Ok(false);
-        };
-        let [x1, y1, x2, y2] = room.bounds;
+        let ([x1, y1, x2, y2], z) = (room.bounds, room.z);
         for x in x1..x2 {
             for y in y1..y2 {
                 let objects = self.look((x, y, z))?;
@@ -621,7 +659,7 @@ impl Run<'_, '_, '_> {
         }
     }
     /// doTwiggyStuff, doJudgeStuff, doNolansOfficeStuff, doWoodcraftStuff: one thing, then `more` others
-    fn desks(
+    pub(super) fn desks(
         &mut self,
         at: At,
         list: &'static str,
@@ -644,7 +682,7 @@ impl Run<'_, '_, '_> {
         }
         Ok(())
     }
-    fn office(&mut self, at: At) -> Result<(), Fail> {
+    pub(super) fn office(&mut self, at: At) -> Result<(), Fail> {
         for o in self.look(at)? {
             if o.table
                 && self.chance(2)?
@@ -666,7 +704,7 @@ impl Run<'_, '_, '_> {
         }
         Ok(())
     }
-    fn cafe(&mut self, at: At) -> Result<(), Fail> {
+    pub(super) fn cafe(&mut self, at: At) -> Result<(), Fail> {
         for o in self.look(at)? {
             if !o.table {
                 continue;
