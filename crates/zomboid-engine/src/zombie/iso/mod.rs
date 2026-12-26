@@ -31,6 +31,7 @@ pub mod iso_object;
 pub mod iso_object_picker;
 pub mod iso_puddles;
 pub mod iso_puddles_compute;
+pub mod iso_tree_jumbo;
 pub mod iso_water;
 pub mod iso_water_flow;
 pub mod iso_world;

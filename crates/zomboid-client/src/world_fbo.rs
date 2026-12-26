@@ -67,6 +67,7 @@ pub(super) struct FboInput {
     pub col: [u32; 4],
     /// a corner wall is drawn as its north and its west half, with these colours instead of `col`
     pub halves: Option<([u32; 4], [u32; 4])>,
+    pub tree: TreeRole,
 }
 impl FboTile {
     fn new(tile: Tile, alpha: f32, parent: ParentDepth, depth_delta: f32) -> Self {
@@ -104,6 +105,9 @@ impl FboTile {
     /// The anchor mode of `SpriteDepthKind::Tree`.
     fn is_tree(&self) -> bool {
         self.tile.mode & 3 == 2
+    }
+    fn tree_role(&self) -> f32 {
+        self.seam_x[3]
     }
     fn is_extra(&self) -> bool {
         self.tile.mode & 96 != 0
@@ -181,6 +185,7 @@ fn source_batches(
                  cut,
                  col,
                  halves,
+                 tree,
              }| {
                 if info.depth_flags & 4 != 0 {
                     tile.mode |= 4;
@@ -205,6 +210,10 @@ fn source_batches(
                     page,
                 };
                 item.tile.col = col;
+                if item.tile.is_tree() {
+                    let [a, b, c] = TreeDraw::default().instance(tree);
+                    item.tile.seam_x = [a, b, c, f32::from(tree as u8)];
+                }
                 if let Some(c) = cut {
                     item.tile.tile.mode |= if c.attached { 128 | 256 } else { 128 };
                     item.tile.seam_trim = c.origin;
@@ -603,8 +612,10 @@ pub(super) struct FboCache {
     groups: BTreeMap<GroupKey, Geometry>,
     // z-order, floor pass before minus-floor, x/y chunk order.
     dynamic: BTreeMap<DynamicKey, Geometry>,
-    /// `IsoTree.fadeAlpha` of the trees below 1, by square
-    tree_alpha: HashMap<[i32; 3], f32>,
+    /// the trees that were on the screen, by square
+    tree_alpha: HashMap<[i32; 3], TreeAlpha>,
+    /// `CellLoader.isoTreeCache.size()`, as far as the trees above went into it
+    tree_pool: usize,
     pages: HashMap<RasterKey, CachedRaster>,
     pool: Vec<Raster>,
     scratch: Option<Raster>,
@@ -880,6 +891,7 @@ impl FboCache {
             groups: BTreeMap::new(),
             dynamic: BTreeMap::new(),
             tree_alpha: HashMap::new(),
+            tree_pool: 0,
             pages: HashMap::new(),
             pool: Vec::new(),
             scratch: None,
@@ -1009,6 +1021,7 @@ impl FboCache {
                 self.dynamic.insert(key, Geometry::new(device, tiles));
             }
         }
+        self.forget_trees(dirty);
     }
     fn retire(&mut self, key: RasterKey) {
         if let Some(page) = self.pages.remove(&key) {
@@ -1375,37 +1388,84 @@ impl FboCache {
         );
         Ok(())
     }
-    /// The `fadeAlpha` step of zombie.iso.objects.IsoTree.render for every tree, once per frame before `draw`. A tree whose
-    /// `renderFlag` is set, or that is still coming back, is drawn through the stencil mask: its instances carry the alpha
-    /// (`seam_x[0]`, which only seams use otherwise), 0 being a tree drawn whole.
-    pub(super) fn fade_trees(&mut self, queue: &wgpu::Queue, fade: Option<&TreeFade>) {
+    /// The `fadeAlpha` and `cutawayAlpha` steps of zombie.iso.objects.IsoTree.render, once per frame before `draw`, for the
+    /// trees in view: the others keep theirs, as the original renders only what is on the screen. The instances carry what
+    /// `faded_tree` and the vertex shader read in `seam_x`, which only seams use otherwise: the alpha inside the stencil mask
+    /// (0: no mask), the alpha of a `transparent` tree (0: not transparent), and 1 for a sprite that is not drawn.
+    pub(super) fn fade_trees(
+        &mut self,
+        queue: &wgpu::Queue,
+        fade: Option<&TreeFade>,
+        can_see: &dyn Fn(i32, i32, i32) -> bool,
+        view: Bounds,
+        max_z: i32,
+    ) {
         if fade.is_none() && self.tree_alpha.is_empty() {
             return;
         }
-        let old = std::mem::take(&mut self.tree_alpha);
+        if fade.is_none() {
+            self.tree_alpha.clear();
+        }
         for (key, g) in &mut self.dynamic {
-            if key.0 == 0 {
+            // without a player every tree goes back to whole, in view or not
+            if key.0 == 0 || fade.is_some() && (key.1 > max_z || !g.bounds.visible(view)) {
                 continue;
             }
-            for i in 0..g.tiles.len() {
-                let t = &mut g.tiles[i];
+            let mut tree: Option<([i32; 3], TreeDraw)> = None;
+            let mut changed: Option<(usize, usize)> = None;
+            for (i, t) in g.tiles.iter_mut().enumerate() {
                 if !t.is_tree() {
                     continue;
                 }
-                let alpha = fade.map_or(0.0, |f| {
-                    let before = old.get(&t.draw_square).copied().unwrap_or(1.0);
-                    tree_fade_alpha(before, is_translucent_tree(f, t.draw_square), f.step)
-                });
-                if alpha > 0.0 {
-                    self.tree_alpha.insert(t.draw_square, alpha);
-                }
-                if t.seam_x[0] != alpha {
-                    t.seam_x[0] = alpha;
-                    let at = i * std::mem::size_of::<FboTile>();
-                    queue.write_buffer(&g.buf, at as u64, bytemuck::bytes_of(t));
+                let square = t.draw_square;
+                // the sprites of one tree follow each other; the first is the whole tree's, never the trunk or treetop
+                let draw = match (tree, fade) {
+                    (Some((at, draw)), _) if at == square => draw,
+                    (_, None) => TreeDraw::default(),
+                    (_, Some(f)) => {
+                        let pool = &mut self.tree_pool;
+                        let alpha = self.tree_alpha.entry(square).or_insert_with(|| {
+                            // IsoTree.getNew: one that was used before has 1 (reset), a new one the 0 of a Java field
+                            let reused = *pool > 0;
+                            *pool -= usize::from(reused);
+                            TreeAlpha {
+                                fade: 1.0,
+                                cutaway: if reused { 1.0 } else { 0.0 },
+                            }
+                        });
+                        alpha.step(f, square, TreeRole::of(t.tree_role()), can_see)
+                    }
+                };
+                tree = Some((square, draw));
+                let shown = draw.instance(TreeRole::of(t.tree_role()));
+                if t.seam_x[..3] != shown {
+                    t.seam_x[..3].copy_from_slice(&shown);
+                    changed = Some((changed.map_or(i, |c| c.0), i + 1));
                 }
             }
+            if let Some((from, to)) = changed {
+                let at = from * std::mem::size_of::<FboTile>();
+                queue.write_buffer(&g.buf, at as u64, bytemuck::cast_slice(&g.tiles[from..to]));
+            }
         }
+    }
+    /// Forgets the trees that left the selected chunks. The original resets them into `CellLoader.isoTreeCache`.
+    fn forget_trees(&mut self, dirty: Option<&HashSet<(i32, i32)>>) {
+        if self.tree_alpha.is_empty() {
+            return;
+        }
+        let trees: HashSet<[i32; 3]> = (self.dynamic.iter())
+            .filter(|(key, _)| key.0 != 0 && selected_chunk(dirty, dynamic_chunk(**key)))
+            .flat_map(|(_, g)| &g.tiles)
+            .filter(|t| t.is_tree())
+            .map(|t| t.draw_square)
+            .collect();
+        let before = self.tree_alpha.len();
+        self.tree_alpha.retain(|square, _| {
+            let chunk = (square[0].div_euclid(8), square[1].div_euclid(8));
+            !selected_chunk(dirty, chunk) || trees.contains(square)
+        });
+        self.tree_pool += before - self.tree_alpha.len();
     }
     pub(super) fn draw_translucent(
         &self,
@@ -1460,6 +1520,129 @@ fn is_translucent_tree(f: &TreeFade, [x, y, z]: [i32; 3]) -> bool {
                 && sy + 64.0 > cy - half
                 && sy - 192.0 < cy + half
         })
+}
+/// Which sprite of a tree an instance is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum TreeRole {
+    /// not a tree, or one of the smaller ones, which are never cut
+    #[default]
+    Plain,
+    /// a giant tree without cut sprites: it fades out whole
+    Giant,
+    /// the whole sprite of a giant tree with cut ones
+    Whole,
+    Trunk,
+    Treetop,
+}
+impl TreeRole {
+    const ALL: [Self; 5] = [
+        Self::Plain,
+        Self::Giant,
+        Self::Whole,
+        Self::Trunk,
+        Self::Treetop,
+    ];
+    fn of(number: f32) -> Self {
+        Self::ALL[(number as usize).min(4)]
+    }
+}
+/// `IsoTree.fadeAlpha` and `cutawayAlpha`
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct TreeAlpha {
+    fade: f32,
+    cutaway: f32,
+}
+/// How a tree is drawn this frame.
+#[derive(Clone, Copy, Debug, Default)]
+struct TreeDraw {
+    /// `fadeAlpha` when drawn through the stencil mask, else 0
+    stencil: f32,
+    /// `min(cutawayAlpha, fadeAlpha)` when `cutawayAlpha != 1`
+    transparent: Option<f32>,
+    /// the trunk and the treetop stand for the whole tree
+    cut: bool,
+}
+impl TreeAlpha {
+    /// The alpha steps of zombie.iso.objects.IsoTree.render, and which sprites it adds to FBORenderTrees.
+    fn step(
+        &mut self,
+        f: &TreeFade,
+        square: [i32; 3],
+        role: TreeRole,
+        can_see: &dyn Fn(i32, i32, i32) -> bool,
+    ) -> TreeDraw {
+        let stencil = tree_fade_alpha(self.fade, is_translucent_tree(f, square), f.step);
+        if stencil > 0.0 {
+            self.fade = stencil;
+        }
+        let transparent = role != TreeRole::Plain && is_cut_tree(f, square, can_see);
+        self.cutaway = if transparent {
+            (self.cutaway - f.step).max(0.0)
+        } else {
+            (self.cutaway + f.step).min(1.0)
+        };
+        TreeDraw {
+            stencil,
+            transparent: (self.cutaway != 1.0).then(|| self.cutaway.min(self.fade)),
+            cut: transparent && self.cutaway != 1.0 && role == TreeRole::Whole,
+        }
+    }
+}
+impl TreeDraw {
+    /// `seam_x` of an instance (`fade_trees`).
+    fn instance(&self, role: TreeRole) -> [f32; 3] {
+        const HIDDEN: [f32; 3] = [0.0, 0.0, 1.0];
+        let whole = !matches!(role, TreeRole::Trunk | TreeRole::Treetop);
+        if whole == self.cut {
+            return HIDDEN;
+        }
+        match self.transparent {
+            // the trunk is not `transparent`
+            Some(_) if role == TreeRole::Trunk => [self.stencil, 0.0, 0.0],
+            Some(alpha) if alpha <= 0.0 => HIDDEN,
+            Some(alpha) => [self.stencil, alpha, 0.0],
+            None => [self.stencil, 0.0, 0.0],
+        }
+    }
+}
+/// `transparent` of zombie.iso.objects.IsoTree.render, for a tree whose sprite's name contains "XL".
+fn is_cut_tree(f: &TreeFade, [x, y, z]: [i32; 3], can_see: &dyn Fn(i32, i32, i32) -> bool) -> bool {
+    let c = &f.cut;
+    let (fx, fy) = (x as f32, y as f32);
+    let (dx, dy) = (fx - c.at[0], fy - c.at[1]);
+    // isWithinDistanceSquared
+    let within = |distance: f32| dx * dx + dy * dy <= distance * distance;
+    if c.aiming {
+        // countObscuredSeenSquaresOriginal: the eight squares around
+        let around = || {
+            (-1..=1)
+                .flat_map(|oy| (-1..=1).map(move |ox| (ox, oy)))
+                .filter(|&(ox, oy)| (ox, oy) != (0, 0) && can_see(x + ox, y + oy, z))
+                .count()
+        };
+        if can_see(x, y, z) || around() >= 4 {
+            return true;
+        }
+    }
+    // isPlayerInsideARoom
+    if let Some([rx, ry, w, h]) = c.room {
+        if x >= rx && y >= ry && (x <= rx + w + 8 && y <= ry + h + 8 || within(24.0)) {
+            return true;
+        }
+    }
+    // isPlayerCloseToARoom
+    if c.near_room && within(9.0) {
+        return true;
+    }
+    c.driving.is_some_and(|[lx, ly]| {
+        let distance = dx * dx + dy * dy;
+        // Vector2.angleBetween; a NaN (the tree's corner is where the player is) fails both comparisons
+        let length = |x: f32, y: f32| (x * x + y * y).sqrt();
+        let dot = (lx * dx + ly * dy) / (length(lx, ly) * length(dx, dy));
+        let angle = f64::from(dot.clamp(-1.0, 1.0)).acos() as f32;
+        distance < 484.0 && angle <= 100f64.to_radians() as f32
+            || distance < 4096.0 && angle <= 30f64.to_radians() as f32
+    })
 }
 /// `IsoTree.fadeAlpha` after a frame (IsoTree.render, the `bUseStencil` branch), or 0 when the tree needs no stencil.
 fn tree_fade_alpha(alpha: f32, translucent: bool, step: f32) -> f32 {
@@ -1540,6 +1723,7 @@ mod tests {
             step: 0.045,
             mask: [0.0, 6400.0],
             cursor: None,
+            cut: Default::default(),
         };
         assert!(is_translucent_tree(&f, [100, 101, 0]));
         assert!(!is_translucent_tree(&f, [99, 101, 0]));
@@ -1558,6 +1742,43 @@ mod tests {
         assert_eq!(steps(1.0, true, 0.05), 22);
         assert_eq!(steps(0.05, false, 1.0), 22);
         assert_eq!(tree_fade_alpha(1.0, false, f.step), 0.0);
+    }
+    #[test]
+    fn a_giant_tree_near_the_players_room_is_cut_to_its_trunk() {
+        let mut f = TreeFade {
+            player: [100, 100],
+            everywhere: false,
+            step: 0.045,
+            mask: [1e9; 2],
+            cursor: None,
+            cut: super::super::TreeCut {
+                at: [100.5, 100.5],
+                room: Some([98, 98, 5, 5]),
+                ..Default::default()
+            },
+        };
+        let blind = |_, _, _| false;
+        // eight squares past the room's far side, and not before its near side
+        assert!(is_cut_tree(&f, [111, 111, 0], &blind));
+        assert!(!is_cut_tree(&f, [97, 100, 0], &blind));
+        let mut a = TreeAlpha {
+            fade: 1.0,
+            cutaway: 1.0,
+        };
+        let square = [105, 105, 0];
+        let d = a.step(&f, square, TreeRole::Whole, &blind);
+        assert_eq!(d.instance(TreeRole::Whole), [0.0, 0.0, 1.0]);
+        assert_eq!(d.instance(TreeRole::Trunk), [0.0, 0.0, 0.0]);
+        assert_eq!(d.instance(TreeRole::Treetop), [0.0, 1.0 - 0.045, 0.0]);
+        // out of the room: the whole tree comes back
+        f.cut.room = None;
+        let d = a.step(&f, square, TreeRole::Whole, &blind);
+        assert_eq!(d.instance(TreeRole::Whole), [0.0; 3]);
+        assert_eq!(d.instance(TreeRole::Trunk), [0.0, 0.0, 1.0]);
+        // driving: far ahead but not far aside
+        f.cut.driving = Some([1.0, 0.0]);
+        assert!(is_cut_tree(&f, [150, 101, 0], &blind));
+        assert!(!is_cut_tree(&f, [101, 150, 0], &blind));
     }
     #[test]
     fn never_admit_clipped_geometry() {
@@ -1627,6 +1848,7 @@ mod tests {
             cut: None,
             col: [0xFFFF_FFFF; 4],
             halves: None,
+            tree: TreeRole::Plain,
         }
     }
     #[test]

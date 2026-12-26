@@ -3749,7 +3749,15 @@ with the outline of `vboRenderer_Tree.frag`, outside whole. Code: `world_fbo.rs`
 - Seen: the original and the port on copies of one save, 2560 wide, at zoom 250%: the tree over the character dissolves into the same specks and the
   character shows (`screenshots/arvore_original_e_port.png`). One position; the pixels were not compared one by one.
 - Unit test: `trees_in_front_of_the_player_fade_and_come_back`. The shader is parsed and validated by `the_world_shader_is_valid`.
-- NOT PORTED: the cut trunk and treetop of the jumbo trees (`cutawayAlpha`, `IsoTreeJumbo`), the nearest sampling of whole trees, the depth trees write.
+- Giant trees (`JUMBOXL`, `JUMBOXXL`; branch feat/perf2, WRITTEN FROM THE JAVA, NOT RUN: it only compiles): `IsoTree.render`'s `transparent`
+  (aiming with the tree or four squares around it in sight, the player in a room or within 9 squares of one, the cones in front of a vehicle)
+  puts the trunk and the treetop of `IsoTreeJumbo` in place of the whole tree, and the treetop goes by `cutawayAlpha`. Code: `iso_tree_jumbo.rs`,
+  `world_fbo.rs` (`TreeAlpha`, `is_cut_tree`), `world_depth.rs` (`TreeCut`), `main.rs` (`tree_cut`).
+- A tree new on the screen fades in from 0, as `cutawayAlpha` of a new `IsoTree` is 0 (one reused by `isoTreeCache` starts at 1); the first frame
+  of the window draws them as they end up, for `--shot`.
+- UNKNOWN: how it looks beside the original; the video memory of the cut sprites, which are now asked for with every giant tree on the map.
+- NOT PORTED: the stump a felled giant tree leaves (`toppleTree`), a room the player built (`isInARoom`), the nearest sampling of whole trees,
+  the depth trees write.
 - UNKNOWN: the mask at the cursor while aiming and the faster step in a vehicle were not looked at in either game.
 
 ### Which Java functions the game's Lua calls (2026-12-22, Windows, game 42.23)

@@ -1185,6 +1185,8 @@ struct Gfx {
     right_click: [f32; 2],
     mouse: [f32; 2],
     tree_fade_at: Option<std::time::Instant>,
+    /// `IsoPlayer.checkNearbyRooms` and `numNearbyBuildingsRooms != 0`
+    nearby_rooms: (f32, bool),
     /// `ModelInstance.playerData[0]` of each drawn zombie's model, by actor id
     zombie_model_lights: std::collections::HashMap<
         usize,
@@ -1199,6 +1201,61 @@ struct GpuInstanceBand {
     start: usize,
     /// CPU shadow: do not upload untouched bands after a new chunk is integrated.
     bytes: Vec<u8>,
+}
+
+/// What `IsoTree.render` asks about the player at `at` to cut the giant trees. `nearby` is `IsoPlayer.updateSoundListener`'s
+/// count of the rooms around, taken again every 30 steps of 1/30 s. NOT PORTED: a room the player built counts as a room in
+/// `IsoGridSquare.isInARoom`.
+fn tree_cut(
+    scene: &Scene,
+    player: &DesktopPlayer,
+    at: [f32; 3],
+    thirty: f32,
+    nearby: &mut (f32, bool),
+) -> world_depth::TreeCut {
+    use zomboid_engine::zombie::iso::iso_grid_square::GetSquare;
+    let [x, y, z] = at.map(|v| v.floor() as i32);
+    let state = scene.state.as_ref();
+    nearby.0 -= thirty;
+    if nearby.0 <= 0.0 {
+        *nearby = (
+            30.0,
+            // IsoMetaGrid.countNearbyBuildingsRooms: only "none or some" is asked, and a building is in the list for a room
+            state.is_some_and(|s| {
+                let grid = &s.world.meta_grid;
+                !(grid.get_buildings_intersecting(x - 20, y - 20, 40, 40)).is_empty()
+            }),
+        );
+    }
+    // IsoRoom.getRectsBounds
+    let room = state.and_then(|s| {
+        let grid = &s.world.meta_grid;
+        let room = s.get_grid_square(x, y, z)?.room?;
+        let rects = &grid.room(grid.iso_rooms.get(room)?.def).rects;
+        let x1 = rects.iter().map(|r| r.x).min()?;
+        let y1 = rects.iter().map(|r| r.y).min()?;
+        let x2 = rects.iter().map(|r| r.get_x2()).max()?;
+        let y2 = rects.iter().map(|r| r.get_y2()).max()?;
+        Some([x1, y1, x2 - x1, y2 - y1])
+    });
+    let c = &player.controller.player;
+    world_depth::TreeCut {
+        at: [at[0], at[1]],
+        aiming: c.aiming,
+        near_room: nearby.1 && room.is_none(),
+        room,
+        driving: player.vehicle.map(|v| {
+            let f = c.base.forward_direction;
+            let [sx, sy] = v.velocity;
+            let back =
+                (sx * sx + sy * sy).sqrt() > 1.0 && v.forward.x * sx + v.forward.z * sy < 0.0;
+            if back {
+                [-f.x, -f.y]
+            } else {
+                [f.x, f.y]
+            }
+        }),
+    }
 }
 
 impl Gfx {
@@ -1703,6 +1760,7 @@ impl Gfx {
             right_click: [0.0; 2],
             mouse: [0.0; 2],
             tree_fade_at: None,
+            nearby_rooms: (0.0, false),
             zombie_model_lights: Default::default(),
         })
     }
@@ -1937,13 +1995,26 @@ impl Gfx {
         let center = [p.x, p.y];
         if let Some(d) = self.world_depth.as_mut() {
             // IsoTree.render: 0.045 a thirtieth of a second (GameTime.getThirtyFPSMultiplier), twice that in a vehicle
+            // (the first frame draws the trees as they end up: `--shot` has no other)
+            let first = self.tree_fade_at.is_none();
             let thirty = Self::frame_multiplier(&mut self.tree_fade_at) / 1.6;
             let aiming = player.controller.player.aiming;
             let driving = player.vehicle.is_some();
             d.set_tree_fade(Some(world_depth::TreeFade {
                 player: [p.x.floor() as i32, p.y.floor() as i32],
                 everywhere: aiming || driving,
-                step: if driving { 0.09 } else { 0.045 } * thirty,
+                step: match (first, driving) {
+                    (true, _) => 1.0,
+                    (_, true) => 0.09 * thirty,
+                    _ => 0.045 * thirty,
+                },
+                cut: tree_cut(
+                    scene,
+                    player,
+                    [p.x, p.y, p.z],
+                    thirty,
+                    &mut self.nearby_rooms,
+                ),
                 mask: std::array::from_fn(|i| cam.center[i] - self.right_click[i].floor()),
                 cursor: aiming.then(|| {
                     let half = [size.0 as f32 * 0.5, size.1 as f32 * 0.5];

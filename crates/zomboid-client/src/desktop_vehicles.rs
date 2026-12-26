@@ -79,6 +79,8 @@ pub struct SeatView {
     /// BaseVehicle.getForwardVector, getCurrentSpeedKmHour
     pub forward: Vector3f,
     pub speed_km_hour: f32,
+    /// IsoGameCharacter.calcCarSpeedVector
+    pub velocity: [f32; 2],
     /// IsoCamera.FrameState.calculateCameraZ: `jniTransform.origin.y / 2.44949`
     pub camera_z: f32,
     /// What the lighting asks of the vehicle; the player's aiming is the scene's
@@ -255,6 +257,10 @@ impl DesktopVehicles {
                 },
                 forward: v.get_forward_vector(),
                 speed_km_hour: v.get_current_speed_km_hour(),
+                velocity: {
+                    let v = v.jni_linear_velocity.get();
+                    [v.x, v.z]
+                },
                 camera_z: v.jni_transform.get().origin.y / 2.44949,
                 sight: VehicleFacts {
                     is_driver: v.get_driver().is_some(),

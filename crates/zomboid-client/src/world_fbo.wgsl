@@ -79,6 +79,8 @@ fn make_vertex(strip:u32,rect:vec4<f32>,uv:vec4<f32>,layer:f32,mode:u32,alpha:f3
     // the two halves of a NW wall (WallShaperW, WallShaperN), each with its own four colours
     if (mode&1024u)!=0u{corner.x=corner.x*0.5+0.5;}
     if (mode&2048u)!=0u{corner.x=corner.x*0.5;}
+    // the sprites of a giant tree that are not drawn now (whole, or cut trunk and treetop): an empty quad
+    if (mode&3u)==2u&&seam_x.z>0.0{corner=vec2<f32>(0.0);}
     var out:VOut;
     // our strip is TL, TR, BL, BR; the four colours are TextureDraw col0..col3 = TL, TR, BR, BL
     out.col=unpack4x8unorm(cols[select(vi,5u-vi,vi>=2u)]).rgb;
@@ -109,8 +111,9 @@ fn make_vertex(strip:u32,rect:vec4<f32>,uv:vec4<f32>,layer:f32,mode:u32,alpha:f3
         out.parent_uv=(vec2<f32>(parent_origin)+px)/1024.0;
         out.mask_px=vec2<f32>(f32(mask_slot)*128.0+px.x,px.y);
     }
-    // IsoTree.fadeAlpha of a tree drawn through the stencil, 0 for any other
-    if (mode&3u)==2u{out.mask_px=vec2<f32>(seam_x.x,0.0);}
+    // a tree: fadeAlpha when it is drawn through the stencil, and FBORenderTrees.renderTree's `tree.a` when it is
+    // `transparent`; 0 when it is not
+    if (mode&3u)==2u{out.mask_px=seam_x.xy;}
     out.world=out.pos.xy;
     return out;
 }
@@ -233,14 +236,18 @@ fn in_stencil(p:vec2<f32>,center:vec2<f32>,size:i32,top:i32)->bool{
 // FBORenderTrees.renderTree with useStencil: whole outside the mask; inside it at fadeAlpha, then the outline of
 // vboRenderer_Tree.frag over it. The two draws of the original are blended here into one premultiplied colour; its two
 // textures (trunk, leaves) are each finished before the next, where the original draws both and then both outlines.
+// A `transparent` tree (cutawayAlpha) has no outline: the original draws it plain where the outline would be.
 fn faded_tree(i:VOut)->Fragment{
     let c=textureSampleLevel(atlas,samp,i.uv,i.layer,0.0);
     var rgb=c.rgb;
     if (i.mode&8u)==0u{rgb=c.rgb*c.a;}
     rgb*=i.col*cam.light.x;
-    var a=c.a*i.alpha;
+    let plain=i.mask_px.y>0.0;
+    var a=c.a*select(i.alpha,i.mask_px.y,plain);
     var line=0.0;
-    if in_stencil(i.world,cam.stencil.xy,1024,0)||in_stencil(i.world,cam.stencil.zw,512,1024){
+    let masked=i.mask_px.x>0.0&&(in_stencil(i.world,cam.stencil.xy,1024,0)||in_stencil(i.world,cam.stencil.zw,512,1024));
+    if masked&&plain{a=1.0-(1.0-a)*(1.0-a);}
+    if masked&&!plain{
         a=c.a*min(i.alpha,i.mask_px.x);
         let s=0.0009765625;
         line=4.0*c.a;
@@ -259,7 +266,7 @@ fn faded_tree(i:VOut)->Fragment{
     return out;
 }
 @fragment fn fs_world(i:VOut)->Fragment{
-    if (i.mode&3u)==2u&&i.mask_px.x>0.0{return faded_tree(i);}
+    if (i.mode&3u)==2u&&(i.mask_px.x>0.0||i.mask_px.y>0.0){return faded_tree(i);}
     // TextureID.bind selects nearest magnification at min camera zoom.
     // Client zoom is reciprocal; its upper endpoint is 4 (.25 original).
     var c=textureSample(atlas,world_samp,i.uv,i.layer);
