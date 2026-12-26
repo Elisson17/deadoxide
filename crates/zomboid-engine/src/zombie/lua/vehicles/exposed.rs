@@ -1351,7 +1351,7 @@ fn container_method(name: &str) -> Option<Imp> {
     })
 }
 
-fn choosen_method(name: &str) -> Option<Imp> {
+pub(in crate::zombie::lua) fn choosen_method(name: &str) -> Option<Imp> {
     fn parts(cf: &FrameRef) -> Option<Rc<VehicleObject>> {
         let Object::Userdata(u) = cf.get(0) else {
             return None;

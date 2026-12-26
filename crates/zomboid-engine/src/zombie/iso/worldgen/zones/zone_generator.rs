@@ -181,7 +181,11 @@ fn one_path(
             || i == points_count - 2 && count == 0
             || i == points_count - 1 && count == 1
         {
-            let action = if count % 2 == 0 { "Eat" } else { "Sleep" };
+            let action = if count.is_multiple_of(2) {
+                "Eat"
+            } else {
+                "Sleep"
+            };
             let end = extension_end((x, y), extension_range, rnd, ground);
             extensions.push(two_points(vec![x, y, end.0, end.1], action, None));
         }

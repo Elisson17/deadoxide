@@ -48,6 +48,10 @@ public final class LuaAnimalsProbe {
         AnimalDefinitions.Reset();
         AnimalDefinitions.getAnimalDefs();
 
+        // the seconds of the calendar are those of its creation (updateCalendar sets the year to the minute)
+        long millis = zombie.GameTime.getInstance().getCalender().getTimeInMillis();
+        zombie.GameTime.getInstance().getCalender().setTimeInMillis(millis - millis % 60000L);
+
         StringBuilder out = new StringBuilder();
         LuaManager.env.rawset("emit", (se.krka.kahlua.vm.JavaFunction) (frame, n) -> {
             out.append(frame.get(0)).append('\n');

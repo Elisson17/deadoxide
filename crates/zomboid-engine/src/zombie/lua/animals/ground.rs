@@ -116,7 +116,7 @@ pub fn have_grass(s: &JavaStatics, at: Square) -> Result<bool, Fail> {
         else {
             return Ok(false);
         };
-        let grass = o.sprite.map_or(true, |sprite| {
+        let grass = o.sprite.is_none_or(|sprite| {
             let sprite = t.sprites.sprite(sprite);
             sprite.properties.get(&t.alias, "grassFloor").is_some()
         });
@@ -629,7 +629,7 @@ impl AnimalGround for SessionGround<'_> {
             }
             None => None,
         };
-        let mut done = || -> Result<(), Fail> {
+        let done = || -> Result<(), Fail> {
             let mut t = self.t.borrow_mut();
             if on_ground {
                 let w = self.world_item(&u).ok_or_else(npe)?;

@@ -689,11 +689,8 @@ impl InventoryItem {
         world_version: i32,
         factory: &dyn ItemFactory,
     ) -> Result<(), String> {
-        match self.item_type {
-            ItemType::KeyRing => {
-                return Err(not_ported("Item.InstanceItem for KeyRing (no class)"))
-            }
-            _ => {}
+        if self.item_type == ItemType::KeyRing {
+            return Err(not_ported("Item.InstanceItem for KeyRing (no class)"));
         }
         self.load_base(b, world_version, factory)?;
         self.kind = match self.item_type {

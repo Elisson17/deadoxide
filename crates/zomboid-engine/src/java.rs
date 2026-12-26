@@ -359,7 +359,7 @@ impl<V> JavaIntHashMap<V> {
 
 /// java.util.HashMap<String, V> filled by `put` only (no removals): `get`, `len`, and iteration in Java's order (see
 /// `hash_map_order`; a `put` over an existing key keeps its position).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct JavaHashMap<V> {
     keys: Vec<String>,
     values: Vec<V>,

@@ -393,7 +393,13 @@ fn milk_capacity(
 ) -> Result<f32, Fail> {
     let class = player.class().name;
     let me = Object::Userdata(player.clone());
-    let free = call(s, t, class, "getFreeInventoryCapacity", &[me.clone()])?;
+    let free = call(
+        s,
+        t,
+        class,
+        "getFreeInventoryCapacity",
+        std::slice::from_ref(&me),
+    )?;
     let Object::Number(free) = free else {
         return Err(npe());
     };
@@ -404,7 +410,7 @@ fn milk_capacity(
         t,
         bucket.class().name,
         "isEquipped",
-        &[item.clone()],
+        std::slice::from_ref(&item),
     )?) || is(call(s, t, class, "isEquippedClothing", &[me, item])?);
     if !worn {
         return Ok(free as f32);
@@ -696,7 +702,7 @@ fn others(name: &str) -> Option<Imp> {
             let id = on_animal(s, key(cf)?, |a| a.vehicle)?;
             let id = id.and_then(|i| i16::try_from(i).ok());
             let v = id.and_then(|i| s.state.vehicles.by_id(i));
-            ret(cf, v.map_or(Object::Nil, |v| ud(v)))
+            ret(cf, v.map_or(Object::Nil, ud))
         },
         "getHutch" => |s, _, cf, n| {
             want_args(n, true, 0)?;
@@ -1005,7 +1011,7 @@ fn actions(name: &str) -> Option<Imp> {
             let kind = kind.ok_or_else(npe)?;
             let v = on_animal(s, key(cf)?, |a| {
                 let all = a.animal.adef.hutches.as_ref();
-                all.is_some_and(|all| all.iter().any(|h| *h == kind))
+                all.is_some_and(|all| all.contains(&kind))
             })?;
             ret_bool(cf, v)
         },
@@ -1264,12 +1270,24 @@ fn keeping(name: &str) -> Option<Imp> {
             let (id, shear) = (key(cf)?, item_arg(cf, 2)?);
             let me = Object::Userdata(shear.clone());
             let class = shear.class().name;
-            let lower = call(s, t, class, "getConditionLowerNormal", &[me.clone()])?;
+            let lower = call(
+                s,
+                t,
+                class,
+                "getConditionLowerNormal",
+                std::slice::from_ref(&me),
+            )?;
             let Object::Number(lower) = lower else {
                 return Err(npe());
             };
             let uses = if class.ends_with(".DrainableComboItem") {
-                match call(s, t, class, "getCurrentUsesFloat", &[me.clone()])? {
+                match call(
+                    s,
+                    t,
+                    class,
+                    "getCurrentUsesFloat",
+                    std::slice::from_ref(&me),
+                )? {
                     Object::Number(v) => Some(v as f32),
                     _ => None,
                 }
@@ -1370,7 +1388,10 @@ fn new_animal(
     let id = with_live(s, t, |live, cx| {
         let def = cx.defs.get_def(&kind);
         let def = def.ok_or_else(|| format!("java.lang.NullPointerException: no animal {kind}"))?;
-        let breed = name.as_deref().and_then(|n| def.get_breed_by_name(n));
+        let breed = name
+            .as_deref()
+            .and_then(|n| def.get_breed_by_name(n))
+            .cloned();
         let env: AnimalEnv = cx.tick.env;
         let a = IsoAnimal::new(at, &kind, breed, skeleton, cx.defs, &env, cx.rand)?;
         let id = live.insert(a);

@@ -596,8 +596,12 @@ pub(super) fn do_building(
         Object::Number(f64::from(at.2)),
         square,
     ];
-    s.events
+    let called = s
+        .events
         .trigger_event("OnDoTileBuilding_Keyboard", &env, thread, &args)?;
+    for (_, r) in &called {
+        super::exposed_ui::report_failure(r);
+    }
     Ok(())
 }
 
@@ -628,8 +632,12 @@ pub(super) fn opaque_objects_event(
         Object::Number(f64::from(at.2)),
         square,
     ];
-    s.events
+    let called = s
+        .events
         .trigger_event("RenderOpaqueObjectsInWorld", &env, thread, &args)?;
+    for (_, r) in &called {
+        super::exposed_ui::report_failure(r);
+    }
     Ok(())
 }
 

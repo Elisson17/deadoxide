@@ -64,7 +64,7 @@ fn look_of_live(a: &IsoAnimal) -> Option<(String, String)> {
             skin.clone_from(&def.texture_skinned);
         }
         let fleece = def.body_model_fleece_str.as_ref();
-        let grown = || a.data.wool_qty >= a.data.get_max_wool() / 2.0;
+        let grown = || a.data.wool_qty >= a.get_max_wool() / 2.0;
         match &def.body_model_headless_str {
             Some(model) if headless => Some(model),
             _ if some(&a.data.breed.wool_type).is_none() => def.body_model_str.as_ref(),
@@ -98,7 +98,7 @@ fn look_of_corpse(
     // IsoDeadBody.isSkeleton of an animal
     let skeleton = match &body.moving.table {
         Some(t) => match t.rawget(&LuaValue::String("skeleton".into())) {
-            Some(LuaValue::String(v)) => crate::java::equals_ignore_case("true", &v),
+            Some(LuaValue::String(v)) => crate::java::equals_ignore_case("true", v),
             _ => false,
         },
         None => false,
@@ -142,7 +142,7 @@ fn look_of_corpse(
 }
 
 /// The `mesh` of a model script
-fn mesh_of(s: &JavaStatics, model: &str) -> Option<String> {
+fn mesh_of(s: &Rc<JavaStatics>, model: &str) -> Option<String> {
     let client = new_game_player::client(s).ok()?;
     let shared = new_game_player::shared(&client).ok()?;
     let script = shared.scripts.get_model_script(model)?;

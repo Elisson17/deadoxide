@@ -1242,6 +1242,37 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             let outside = at.map_or(Ok(false), |at| square_is_outside(s, at))?;
             ret_bool(cf, outside)
         },
+        // getXi / getYi / getZi: PZMath.fastfloor of the position
+        "getXi" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, {
+                let v = p.player.borrow().character.moving.x;
+                super::exposed_methods::ret_int(
+                    cf,
+                    crate::zombie::core::math::pz_math::fastfloor(v),
+                )
+            })
+        },
+        "getYi" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, {
+                let v = p.player.borrow().character.moving.y;
+                super::exposed_methods::ret_int(
+                    cf,
+                    crate::zombie::core::math::pz_math::fastfloor(v),
+                )
+            })
+        },
+        "getZi" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, {
+                let v = p.player.borrow().character.moving.z;
+                super::exposed_methods::ret_int(
+                    cf,
+                    crate::zombie::core::math::pz_math::fastfloor(v),
+                )
+            })
+        },
         // IsoMovingObject.getX / getY / getZ
         "getX" => |_, _, cf, n| {
             want_args(n, true, 0)?;
@@ -1712,6 +1743,32 @@ fn inventory_method(name: &str) -> Option<Imp> {
     })
 }
 
+/// zombie.iso.IsoCell.getGridSquare (double, double, double): the square of the three arguments from `first` on
+pub(super) fn grid_square(s: &Rc<JavaStatics>, cf: &FrameRef, first: i32) -> Result<Object, Fail> {
+    let mut at = [0; 3];
+    for (v, k) in at.iter_mut().zip(first..) {
+        *v = match cf.get(k) {
+            Object::Number(d) => crate::zombie::core::math::pz_math::fastfloor_f64(d),
+            o => return Err(super::exposed_methods::type_error("double", &o)),
+        };
+    }
+    let [x, y, z] = at;
+    let grid = s.state.world_grid.borrow().clone().ok_or_else(npe)?;
+    let found = {
+        let g = grid.borrow();
+        let cell = g.cell.as_ref().ok_or_else(npe)?;
+        cell.chunk_map[0]
+            .cell_grid_square(&g.chunks, x, y, z)
+            .map_err(|e| Fail::Lua(Throwable::runtime(e)))?
+            .is_some()
+    };
+    Ok(if found {
+        Object::Userdata(square_object(&s.state, x, y, z))
+    } else {
+        Object::Nil
+    })
+}
+
 /// The Lua object of a new IsoCell.
 fn cell_method(name: &str) -> Option<Imp> {
     Some(match name {
@@ -1719,27 +1776,7 @@ fn cell_method(name: &str) -> Option<Imp> {
         // through the chunk maps (the int overload truncates instead: the same for the map's positive x and y)
         "getGridSquare" => |s, _, cf, n| {
             want_args(n, true, 3)?;
-            let mut at = [0; 3];
-            for (k, v) in at.iter_mut().enumerate() {
-                *v = match cf.get(k as i32 + 1) {
-                    Object::Number(d) => crate::zombie::core::math::pz_math::fastfloor_f64(d),
-                    o => return Err(super::exposed_methods::type_error("double", &o)),
-                };
-            }
-            let [x, y, z] = at;
-            let found = {
-                let grid = s.state.world_grid.borrow().clone().ok_or_else(npe)?;
-                let g = grid.borrow();
-                let cell = g.cell.as_ref().ok_or_else(npe)?;
-                cell.chunk_map[0]
-                    .cell_grid_square(&g.chunks, x, y, z)
-                    .map_err(|e| Fail::Lua(Throwable::runtime(e)))?
-                    .is_some()
-            };
-            if !found {
-                return ret(cf, Object::Nil);
-            }
-            ret(cf, Object::Userdata(square_object(&s.state, x, y, z)))
+            ret(cf, grid_square(s, cf, 1)?)
         },
         // IsoCell.getDrag: `drag[player]`, null outside 0..4
         "getDrag" => |s, _, cf, n| {

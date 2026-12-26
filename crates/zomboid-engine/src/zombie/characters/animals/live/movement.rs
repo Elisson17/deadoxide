@@ -91,6 +91,7 @@ impl LiveAnimals {
             matches!(w, Who::Player(_))
                 && (cx.ground.person(w)).is_some_and(|p| distance_manhatten((p.x, p.y), at) < 60.0)
         });
+        #[allow(clippy::type_complexity)]
         let mut others: Vec<(Square, (f32, f32), f32, f32, bool)> = Vec::new();
         for (k, o) in self.iter() {
             if let Some(sq) = o.current.filter(|_| k != id && !o.on_floor) {

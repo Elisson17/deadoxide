@@ -2867,7 +2867,7 @@ pub mod save_dump {
         );
         let mut x = String::from("J");
         match &it.kind {
-            ItemKind::Plain => {}
+            ItemKind::Plain | ItemKind::Animal(_) => {}
             ItemKind::Key(k) => {
                 let _ = write!(x, "\t{}", k.number_of_key);
             }

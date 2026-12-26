@@ -491,7 +491,10 @@ pub fn animal_of(s: &Rc<JavaStatics>, t: &mut KahluaThread, body: &Object) -> Re
     let id = with_live(s, t, |live, cx| {
         let def = cx.defs.get_def(&kind);
         let def = def.ok_or_else(|| format!("java.lang.NullPointerException: no animal {kind}"))?;
-        let breed = breed.as_deref().and_then(|n| def.get_breed_by_name(n));
+        let breed = breed
+            .as_deref()
+            .and_then(|n| def.get_breed_by_name(n))
+            .cloned();
         let env = cx.tick.env;
         let mut a = IsoAnimal::new(at, &kind, breed, false, cx.defs, &env, cx.rand)?;
         a.custom_name = from.custom_name;
@@ -748,7 +751,7 @@ fn body_method(name: &str) -> Option<Imp> {
     Some(match name {
         "isAnimal" => |_, _, cf, n| {
             want_args(n, true, 0)?;
-            ret_bool(cf, is_animal(&receiver(cf)?))
+            ret_bool(cf, is_animal(&*receiver(cf)?))
         },
         "isSkeleton" => |s, _, cf, n| {
             want_args(n, true, 0)?;
@@ -767,7 +770,7 @@ fn body_method(name: &str) -> Option<Imp> {
         },
         "isAnimalSkeleton" => |s, _, cf, n| {
             want_args(n, true, 0)?;
-            ret_bool(cf, is_animal_skeleton(s, &receiver(cf)?)?)
+            ret_bool(cf, is_animal_skeleton(s, &*receiver(cf)?)?)
         },
         "hasAnimalParts" => |s, _, cf, n| {
             want_args(n, true, 0)?;
@@ -807,13 +810,13 @@ fn body_method(name: &str) -> Option<Imp> {
         },
         "getAnimalGenome" => |_, _, cf, n| {
             want_args(n, true, 0)?;
-            let genes = with_animal(&receiver(cf)?, |a| a.genome.clone())?;
+            let genes = with_animal(&*receiver(cf)?, |a| a.genome.clone())?;
             let all = genes.into_iter().map(super::data::GeneObject::own);
             ret(cf, list(all.map(|g| ud(Rc::new(g))).collect()))
         },
         "getAnimalGeneticDisorder" => |_, _, cf, n| {
             want_args(n, true, 0)?;
-            let all = with_animal(&receiver(cf)?, |a| a.genetic_disorder.clone())?;
+            let all = with_animal(&*receiver(cf)?, |a| a.genetic_disorder.clone())?;
             ret(cf, list(all.iter().map(|d| Object::str(d)).collect()))
         },
         "getAnimalVisual" => |_, _, cf, n| {
@@ -826,7 +829,7 @@ fn body_method(name: &str) -> Option<Imp> {
         },
         "getBreed" => |s, _, cf, n| {
             want_args(n, true, 0)?;
-            ret_str(cf, breed_of(s, &receiver(cf)?)?.as_deref())
+            ret_str(cf, breed_of(s, &*receiver(cf)?)?.as_deref())
         },
         "getCarcassName" => |s, _, cf, n| {
             want_args(n, true, 0)?;
@@ -872,7 +875,7 @@ fn body_method(name: &str) -> Option<Imp> {
         },
         "getDeathTime" => |_, _, cf, n| {
             want_args(n, true, 0)?;
-            ret_float(cf, fields(&receiver(cf)?)?.death_time.get())
+            ret_float(cf, fields(&*receiver(cf)?)?.death_time.get())
         },
         "setDeathTime" => |s, _, cf, n| {
             want_args(n, true, 1)?;
@@ -883,18 +886,18 @@ fn body_method(name: &str) -> Option<Imp> {
         },
         "isOnHook" => |_, _, cf, n| {
             want_args(n, true, 0)?;
-            ret_bool(cf, fields(&receiver(cf)?)?.on_hook.get())
+            ret_bool(cf, fields(&*receiver(cf)?)?.on_hook.get())
         },
         "setOnHook" => |_, _, cf, n| {
             want_args(n, true, 1)?;
             let v = super::super::exposed_methods::bool_arg(cf, 1)?;
-            fields(&receiver(cf)?)?.on_hook.set(v);
+            fields(&*receiver(cf)?)?.on_hook.set(v);
             Ok(0)
         },
         // the drawing follows the corpse's own state here
         "invalidateCorpse" => |s, _, cf, n| {
             want_args(n, true, 0)?;
-            tell(s, &receiver(cf)?)?;
+            tell(s, &*receiver(cf)?)?;
             Ok(0)
         },
         _ => return None,
@@ -959,7 +962,7 @@ fn square_method(name: &str) -> Option<Imp> {
         "removeCorpse" => |s, t, cf, n| {
             want_args(n, true, 2)?;
             square_xyz(cf)?;
-            remove_from_square(s, &body_arg(cf)?);
+            remove_from_square(s, &*body_arg(cf)?);
             vehicles::Cx { s, t }.trigger("OnContainerUpdate", &[cf.get(0)])?;
             Ok(0)
         },

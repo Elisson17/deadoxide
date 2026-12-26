@@ -1766,7 +1766,6 @@ fn luafood_matches_original() {
 
 /// IsoAnimal, AnimalData and AnimalGene over their Lua API: every breed, its ages, the hours away, milk, wool, hunger.
 #[test]
-#[ignore = "no hash yet: run `sh tools/oracle.sh luaanimals`"]
 fn luaanimals_matches_original() {
     check("luaanimals", &[]);
 }

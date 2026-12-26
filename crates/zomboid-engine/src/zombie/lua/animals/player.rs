@@ -477,7 +477,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         (HOOK, "updateAnimalModel") => Some(|s, t, cf, n| {
             want_args(n, true, 0)?;
             let me = cf.get(0);
-            let animal = call(s, t, HOOK, "getAnimal", &[me.clone()])?;
+            let animal = call(s, t, HOOK, "getAnimal", std::slice::from_ref(&me))?;
             if matches!(animal, Object::Nil) {
                 return Err(npe());
             }

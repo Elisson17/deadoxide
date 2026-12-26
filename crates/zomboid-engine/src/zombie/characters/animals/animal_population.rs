@@ -588,7 +588,7 @@ impl AnimalPopulation {
     ) -> Result<(), String> {
         zone.get_direction_on_polyline(t, &mut animal.forward_direction);
         if !animal.move_forward_on_zone {
-            animal.forward_direction = animal.forward_direction.map(|v| v * -1.0);
+            animal.forward_direction = animal.forward_direction.map(|v: f32| -v);
         }
         let Some(def) = animal
             .migration_group
@@ -1127,7 +1127,7 @@ impl AnimalPopulation {
             let a = &mut *a;
             zone.get_direction_on_polyline(t2, &mut a.forward_direction);
             if !a.move_forward_on_zone {
-                a.forward_direction = a.forward_direction.map(|v| v * -1.0);
+                a.forward_direction = a.forward_direction.map(|v: f32| -v);
             }
             for iso in &mut a.animals {
                 iso.animal_zone_id = zone.zone.id.unwrap_or_default();
@@ -1190,6 +1190,7 @@ impl AnimalPopulation {
 
     /// zombie.characters.animals.AnimalManagerWorker.saveRealAnimals: each real animal's state, forward direction and
     /// `getLastCellSavedTo`; gives back the cell each was saved to (its new `lastCellSavedTo`)
+    #[allow(clippy::type_complexity)]
     pub fn save_real_animals(
         &mut self,
         animals: Vec<(IsoAnimal, [f32; 2], Option<(i32, i32)>)>,

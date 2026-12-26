@@ -348,13 +348,13 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     Some(match name {
         "getAnimals" => |s, t, cf, n| {
             want_args(n, true, 0)?;
-            let all = animals(s, t, &vehicle(cf)?)?;
+            let all = animals(s, t, &*vehicle(cf)?)?;
             ret(cf, list(all.into_iter().map(|k| object(s, k)).collect()))
         },
         "getAnimalById" => |s, t, cf, n| {
             want_args(n, true, 1)?;
             let id = int_arg(cf, 1)?;
-            for key in animals(s, t, &vehicle(cf)?)? {
+            for key in animals(s, t, &*vehicle(cf)?)? {
                 if on_animal(s, key, |a| a.animal.animal_id)? == id {
                     return ret(cf, object(s, key));
                 }
@@ -363,7 +363,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         },
         "getCurrentTotalAnimalSize" => |s, t, cf, n| {
             want_args(n, true, 0)?;
-            let size = total_size(s, t, &vehicle(cf)?)?;
+            let size = total_size(s, t, &*vehicle(cf)?)?;
             ret_float(cf, size)
         },
         // the sum is taken from the animals each time

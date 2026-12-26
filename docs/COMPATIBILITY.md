@@ -5004,3 +5004,18 @@ Not as the original, or left out:
 - Eggs in a hutch do not age by themselves; hutches of world versions below 212 are not read.
 - Drawing: no blood or dirt, shadow, rope, corpse atlas or fading of what the player does not see; an animal shows up once a loader thread has
   read its model, one at a time.
+
+## The two windows side by side (2026-12-26, 42.23, Windows, zoom 1:1, the kitchen of the Rosewood save at (8036, 11561, 0))
+
+The same staged script in both windows (world, items on the ground, 3D placement cursor, 23:30, torch), one shot of each. Looked at, not hashed.
+
+- Fixed from it: the roofs of the houses below had no ambient; a floor's light is a gradient over a diamond, not over its rectangle; the diagonal of
+  a quad is the one of `buildDrawBuffer`; attached sprites on walls (cracks, grime) take the parent's depth map first with `WallShaperWhole`, and
+  their own first on a north-west corner (`IsoSprite.renderCurrentAnim_FBORender`); a north-west wall is two halves; a ghost tile
+  (`RenderGhostTileColor`) blends `GL_ONE, GL_ONE_MINUS_SRC_ALPHA`, so its own colour is not dimmed by its alpha.
+- Fixed from it, a crash: the zombies' copy of the sprite list was refreshed only when a NAMED sprite was added; an unnamed one (`create_sprite`)
+  streamed in after 15 to 20 s ended the program (`index out of bounds` in `IsoSpriteManager::sprite`).
+- UNKNOWN: a crack is darker in the original, as if its alpha multiplied its colour a second time (0.48 -> 0.41, 0.63 -> 0.55, 0.83 -> 0.76 measured
+  on `walls_house_clapboard_01_MIRRORED_4`); no code path was found that does it.
+- Differs, not explained: the wall behind the kitchen at (8034, 11557, 0) is lit in the original and black in the port; one wall vertex at
+  (8037, 11559); the bars of the windows are softer in the original.

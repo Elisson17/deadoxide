@@ -94,13 +94,16 @@ pub struct IsoAnimal {
     pub animal_rot_stage: i32,
 }
 
-/// The draws of the constructors every animal goes through: `new SurvivorDesc()` (doStats) and `patience` of
-/// IsoGameCharacter; no animal reads what they give.
+/// The draws of the constructors every animal goes through: `new SurvivorDesc()` (doStats), `patience` of
+/// IsoGameCharacter and the bare hands of IsoLivingCharacter (the outfit seed of Item.InstanceItem and the id of the item);
+/// no animal reads what they give.
 fn constructor_draws(rand: &mut Rand) {
     for _ in 0..6 {
         rand.next(2);
     }
     rand.next_range(20, 150);
+    rand.next(i32::MAX);
+    rand.next(2_146_250_223);
 }
 
 /// `adef.breeds.get(Rand.Next(0, adef.breeds.size() + 1))`: one past the end is an exception, as in the original
@@ -378,6 +381,7 @@ impl IsoAnimal {
     }
 
     /// zombie.characters.animals.IsoAnimal.setHealth: nothing takes the health of an invincible animal
+    #[allow(clippy::neg_cmp_op_on_partial_ord)] // a NaN passes, as in the original
     pub fn set_health(&mut self, health: f32) {
         if !self.invincible || !(health < self.health) {
             self.health = health;

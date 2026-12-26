@@ -169,7 +169,7 @@ fn hit_player(
     let laceration = on_animal(s, animal, |a| a.animal.adef.can_do_laceration)?;
     let yes = Object::Boolean(true);
     if laceration && super::draw(s, |r| r.next_bool(6))? {
-        call(s, t, PART, "generateDeepWound", &[part.clone()])?;
+        call(s, t, PART, "generateDeepWound", std::slice::from_ref(&part))?;
     } else if laceration && super::draw(s, |r| r.next_bool(3))? {
         call(s, t, PART, "setCut", &[part.clone(), yes])?;
     } else if super::draw(s, |r| r.next_bool(2))? {

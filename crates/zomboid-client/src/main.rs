@@ -1136,8 +1136,6 @@ struct Gfx {
     vehicles: Option<(vehicle_renderer::VehicleRenderer, Vec<VehicleDraw>)>,
     /// and the light they throw
     vehicle_lights: MovingLights,
-    /// The animals of a game started from the menu
-    animals: Option<desktop_animals::AnimalRenderers>,
     depth_error: Option<String>,
     min_level: i32,
     atlas_tex: wgpu::Texture,
@@ -1664,7 +1662,6 @@ impl Gfx {
             world_depth,
             vehicles: None,
             vehicle_lights: MovingLights::default(),
-            animals: None,
             depth_error: None,
             min_level: 0,
             atlas_tex: tex,
@@ -1794,7 +1791,7 @@ impl Gfx {
         renderer: &mut CharacterRenderer,
     ) -> Result<(), String> {
         self.draw_player_sample(
-            target, size, cam, _scene, markers, player, renderer, None, None,
+            target, size, cam, _scene, markers, player, renderer, None, None, None,
         )
     }
 
@@ -1896,6 +1893,7 @@ impl Gfx {
         renderer: &mut CharacterRenderer,
         sample: Option<&visual_interpolation::VisualSample>,
         mut zombie_renderers: Option<&mut desktop_zombies::ZombieRenderers>,
+        animals: Option<&mut desktop_animals::AnimalRenderers>,
     ) -> Result<(), String> {
         if let Some(e) = &self.depth_error {
             return Err(e.clone());
@@ -2026,15 +2024,10 @@ impl Gfx {
                 let forward = [c.angle.cos(), c.angle.sin()];
                 (c.id, input(c.position, corpse_rendered_angle(c), forward))
             }))
-            .chain(
-                self.animals
-                    .iter()
-                    .flat_map(|a| &a.draws)
-                    .filter_map(|(id, d)| {
-                        let seen = model_in_view(d.at, scene, max_z, cam, size);
-                        seen.then(|| (*id, input(d.at, d.angle, d.forward)))
-                    }),
-            )
+            .chain(animals.iter().flat_map(|a| &a.draws).filter_map(|(id, d)| {
+                let seen = model_in_view(d.at, scene, max_z, cam, size);
+                seen.then(|| (*id, input(d.at, d.angle, d.forward)))
+            }))
             .collect();
         let mut model_lights =
             self.update_model_lights(scene, player, [p.x, p.y, p.z], rendered_angle, &lit_models);
@@ -2160,7 +2153,7 @@ impl Gfx {
                 skin,
             )?;
         }
-        if let Some(animals) = &mut self.animals {
+        if let Some(animals) = animals {
             let seen = |at| model_in_view(at, scene, max_z, cam, size);
             animals.prepare(&self.device, &self.queue, renderer, seen)?;
             for i in 0..animals.draws.len() {
@@ -2448,6 +2441,7 @@ fn screenshot(
             &mut renderer,
             None,
             zombie_renderers.as_mut(),
+            None,
         )
         .map_err(anyhow::Error::msg)?;
         if hud.enabled {
@@ -2675,6 +2669,8 @@ struct Live {
     gfx: Gfx,
     character_renderer: Option<CharacterRenderer>,
     zombie_renderers: Option<desktop_zombies::ZombieRenderers>,
+    /// The animals of a game started from the menu
+    animals: Option<desktop_animals::AnimalRenderers>,
     inventory_panel: Option<inventory_panel::InventoryPanel>,
     lua_inventory: Option<lua_inventory::LuaInventory>,
     lua_ui_renderer: Option<lua_ui_renderer::LuaUiRenderer>,
@@ -3979,6 +3975,7 @@ impl App {
                         renderer,
                         None,
                         parts.zombie_renderers.as_mut(),
+                        None,
                     )
                     .map_err(|e| format!("startup render warmup: {e}"))?;
                 } else {
@@ -4180,6 +4177,7 @@ impl ApplicationHandler for App {
             gfx,
             character_renderer,
             zombie_renderers,
+            animals: None,
             inventory_panel,
             lua_inventory,
             lua_ui_renderer,
@@ -5944,6 +5942,7 @@ impl ApplicationHandler for App {
                                 renderer,
                                 visual_sample.as_ref(),
                                 l.zombie_renderers.as_mut(),
+                                l.animals.as_mut(),
                             ) {
                                 log::error!("Human render: {e}");
                                 el.exit();

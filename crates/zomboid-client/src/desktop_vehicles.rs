@@ -427,14 +427,13 @@ impl WorldScene for crate::App {
         let Some(live) = &mut self.live else {
             return;
         };
-        let gfx = &mut live.gfx;
-        if gfx.animals.is_none() && !draws.is_empty() {
+        if live.animals.is_none() && !draws.is_empty() {
             match AnimalRenderers::new(&self.root) {
-                Ok(animals) => gfx.animals = Some(animals),
+                Ok(animals) => live.animals = Some(animals),
                 Err(e) => log::error!("{e}"),
             }
         }
-        if let Some(animals) = &mut gfx.animals {
+        if let Some(animals) = &mut live.animals {
             animals.show(draws);
         }
     }

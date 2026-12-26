@@ -59,6 +59,37 @@ fn iso_line(s: &JavaStatics, from: [f32; 3], to: [f32; 3], thickness: i32, [r, g
     );
 }
 
+/// LuaManager.GlobalObject.renderIsoRect. Literal: an end of a line takes its x and its y of the screen from two
+/// different points of the world.
+fn iso_rect(
+    s: &JavaStatics,
+    [x, y, z, r]: [f32; 4],
+    thickness: i32,
+    [red, green, blue, a]: [f32; 4],
+) {
+    let camera = s.state.camera.borrow();
+    let Some(c) = &*camera else { return };
+    let (x, y) = (x - 1.0, y - 1.0);
+    let at = |(x0, y0): (f32, f32), (x1, y1): (f32, f32)| {
+        (c.iso_to_screen_x(x0, y0), c.iso_to_screen_y(x1, y1, z))
+    };
+    let low = (x, y + r);
+    let (near, far) = (at((x, y), (x, y)), at((x + r, y + r), (x + r, y + r)));
+    let (right, left) = (at((x + r, y), low), at((x - r, y), low));
+    let mut renderer = s.state.sprite_renderer.borrow_mut();
+    for ((x0, y0), (x1, y1)) in [(near, right), (near, left), (far, left), (far, right)] {
+        renderer.populating.get_active_state().renderline(
+            None,
+            [x0, y0, x1, y1],
+            red,
+            green,
+            blue,
+            a,
+            thickness as f32 / c.zoom,
+        );
+    }
+}
+
 fn floats<const N: usize>(cf: &FrameRef, first: i32) -> Result<[f32; N], Fail> {
     let mut v = [0.0; N];
     for (v, i) in v.iter_mut().zip(first..) {
@@ -79,6 +110,11 @@ pub fn global(name: &str) -> Option<Imp> {
             render_3d_item(s, cf)?;
             Ok(0)
         },
+        // LuaManager.GlobalObject.getSquare: `IsoCell.getInstance().getGridSquare(x, y, z)`
+        "getSquare" => |s, _, cf, n| {
+            static_args(n, 3)?;
+            super::exposed_methods::ret(cf, super::exposed_player::grid_square(s, cf, 0)?)
+        },
         // (x, y, z, tx, ty, tz, thickness, r, g, b, a)
         "renderIsoLine" => |s, _, cf, n| {
             static_args(n, 11)?;
@@ -89,6 +125,12 @@ pub fn global(name: &str) -> Option<Imp> {
                 int_arg(cf, 6)?,
                 floats(cf, 7)?,
             );
+            Ok(0)
+        },
+        // (x, y, z, radius, r, g, b, a, thickness)
+        "renderIsoRect" => |s, _, cf, n| {
+            static_args(n, 9)?;
+            iso_rect(s, floats(cf, 0)?, int_arg(cf, 8)?, floats(cf, 4)?);
             Ok(0)
         },
         // (x, y, z, radius, segments, thickness, r, g, b, a)

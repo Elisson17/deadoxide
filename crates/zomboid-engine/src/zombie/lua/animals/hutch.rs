@@ -770,7 +770,12 @@ fn inside_method(name: &str) -> Option<Imp> {
             want_args(n, true, 0)?;
             ret_bool(cf, keys(s, cf)?.is_empty())
         },
-        "get" => |s, _, cf, n| {
+        "get" => |s, t, cf, n| {
+            // BaseVehicle.choosenParts is a HashMap too
+            if this::<InsideObject>(cf).is_err() {
+                let get = super::super::vehicles::exposed::choosen_method("get").ok_or_else(npe)?;
+                return get(s, t, cf, n);
+            }
             want_args(n, true, 1)?;
             let i = int_arg(cf, 1)?;
             let k = keys(s, cf)?.into_iter().find(|(p, _)| *p == i);

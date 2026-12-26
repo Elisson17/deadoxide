@@ -533,6 +533,7 @@ impl LiveAnimals {
         /// The side of the wall, then for both ways: the direction, the square that must be free, where to go; last
         /// the way back
         type Way = (D, (i32, i32), (i32, i32));
+        #[allow(clippy::type_complexity)]
         const SIDES: [(D, (i32, i32), Way, Way, (i32, i32)); 4] = [
             (
                 D::N,
@@ -753,7 +754,7 @@ impl LiveAnimals {
         a.next = (pos[0], pos[1]);
         zone.get_direction_on_polyline(t2, &mut pos);
         if !a.animal.move_forward_on_zone {
-            pos = pos.map(|v| v * -1.0);
+            pos = pos.map(|v: f32| -v);
         }
         a.set_forward(pos[0], pos[1]);
         a.animal.animal_zone_id = zone.zone.id.unwrap_or_default();

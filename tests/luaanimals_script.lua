@@ -30,7 +30,7 @@ local DATA = { "getMilkQuantity", "getWoolQuantity", "getSize", "getOriginalSize
     "getMaxMilk", "getMinMilk", "getMaxMilkActual", "getMaxWool", "getMaxAgeGeriatric", "getGeriatricPercentage",
     "getPregnancyTime", "getFertilizedTime", "getDaysSurvived", "getClutchSize", "getAge", "isPregnant", "isFertilized",
     "canHaveMilk", "canHaveBaby", "getMilkInc", "getWoolInc", "getPregnantPeriod", "getTimeBeforeNextPregnancy",
-    "canBePregnant", "haveLayingEggPeriod", "isInLayingEggPeriod" }
+    "haveLayingEggPeriod", "isInLayingEggPeriod" }
 local ALLELE = { "getCurrentValue", "getTrueRatioValue", "isDominant", "isUsed", "getGeneticDisorder" }
 local function dump(title, a)
     read(title, a, ANIMAL)
