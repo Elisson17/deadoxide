@@ -406,9 +406,20 @@ pub(super) fn character_appearance(
 
 /// Run the installed OnInitWorld event after the player chose a region and pressed Play.
 pub(super) fn init_world(session: &mut MenuSession) -> Result<(), String> {
+    use crate::zombie::game_states::game_loading_state::GameLoadingHost;
+    // a new character is made for a world just created, or for a saved one whose player died
+    let players =
+        std::path::PathBuf::from(GameLoadingHost::current_save_dir(session)).join("players.db");
+    let died = players.is_file()
+        && crate::zombie::characters::iso_player::player_db::load_everything_except_bytes(
+            &players, 1,
+        )
+        .is_ok_and(|p| p.is_some_and(|p| p.is_dead));
     let state = &session.lm.statics.state;
     let pending = &state.character_spawn;
-    if pending.borrow().world.as_deref() != Some(state.game.borrow().game_save_world.as_str()) {
+    let created =
+        pending.borrow().world.as_deref() == Some(state.game.borrow().game_save_world.as_str());
+    if !created && !died {
         return Ok(());
     }
     {

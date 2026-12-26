@@ -2291,12 +2291,11 @@ fn player_method(name: &str) -> Option<Imp> {
             })?;
             give(s, cf, found)
         },
-        // IsoGameCharacter.getHoursSurvived: GameTime.getWorldAgeHours()
-        "getHoursSurvived" => |s, _, cf, n| {
+        // IsoPlayer.getHoursSurvived: `hoursSurvived`
+        "getHoursSurvived" => |_, _, cf, n| {
             want_args(n, true, 0)?;
-            this::<IsoPlayerObject>(cf)?;
-            let mut hours = 0.0;
-            super::exposed_game_time::with_game_time(s, |g| hours = g.get_world_age_hours());
+            let u = this::<IsoPlayerObject>(cf)?;
+            let hours = as_player(&u)?.player.borrow().hours_survived;
             ret(cf, Object::Number(hours))
         },
         // IsoGameCharacter.hasFullInventory: `inventory.isFull(this)`, no free capacity left

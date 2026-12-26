@@ -33,7 +33,13 @@ pub fn write_initial(
     game_time: &GameTime,
     sandbox_bin: Option<&[u8]>,
 ) -> Result<(), String> {
-    if save_dir.join("players.db").is_file() {
+    let db = save_dir.join("players.db");
+    if db.is_file() {
+        // continuing where the player had died: the world stays, the new character takes the dead one's row
+        let rows = player_db::load_local_players(&db)?;
+        if rows.iter().any(|r| r.sql_id == 1 && r.is_dead) {
+            return write_respawned_player(save_dir, selected, position);
+        }
         return Ok(());
     }
     std::fs::create_dir_all(save_dir).map_err(|e| e.to_string())?;
@@ -237,13 +243,11 @@ pub fn write_continued_player(
     if !(249..=WORLD_VERSION).contains(&row.world_version) {
         return Err(format!("the save is of version {}", row.world_version));
     }
-    if live.controller.player.is_dead() {
-        return Err("saving a dead player is not ported".into());
-    }
     let mut player = player_db::load_saved_player(root, &db, 1, scripts)?;
     copy_live_state(&mut player, live);
     player.leave_legacy_version();
     row.world_version = WORLD_VERSION;
+    row.is_dead = live.controller.player.is_dead();
     let dictionary = DictionaryData::load_from_byte_buffer(
         &std::fs::read(save_dir.join("WorldDictionary.bin")).map_err(|e| e.to_string())?,
     )?;
@@ -274,6 +278,7 @@ pub fn write_player(
     let mut player = player_db::load_saved_player(root, &db, 1, scripts)?;
     drop_misfiled_clothes(&mut player.character.visual);
     copy_live_state(&mut player, live);
+    row.is_dead = live.controller.player.is_dead();
     let dictionary = DictionaryData::load_from_byte_buffer(
         &std::fs::read(save_dir.join("WorldDictionary.bin")).map_err(|e| e.to_string())?,
     )?;
@@ -284,15 +289,9 @@ pub fn write_player(
         return save_meta_grid(save_dir, meta_grid);
     }
     // The inventory: the outfit Dressup made, then the live starting items and whatever was done with them.
-    // Item registry ids come from the scripts' new-world numbering, which must be the one the dictionary holds.
-    let runtime_scripts = Scripts::new_with_clothing(scripts, root)?;
-    for (full_type, id) in &dictionary.item_types {
-        if runtime_scripts.registry_id(full_type) != *id {
-            return Err(format!(
-                "item registry id of {full_type} differs from the saved dictionary"
-            ));
-        }
-    }
+    // The registry ids are the save's own: a world made by an older game numbers the items otherwise.
+    let mut runtime_scripts = Scripts::new_with_clothing(scripts, root)?;
+    runtime_scripts.use_dictionary(&dictionary);
     let mut outfit = live.new_outfit.clone();
     let mut inventory = live.controller.player.inventory.clone();
     let blob = player_inventory_blob(

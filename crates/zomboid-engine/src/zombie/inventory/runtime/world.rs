@@ -418,6 +418,13 @@ impl<'a> World<'a> {
         self.create_item_inner(item_type, true, None)
     }
 
+    /// `InventoryItem.registryId` of every item by these scripts' dictionary: items made before the save's was known.
+    pub fn use_registry_ids(&mut self) {
+        for item in &mut self.items {
+            item.registry_id = self.scripts.registry_id(&item.full_type);
+        }
+    }
+
     fn create_item_inner(
         &mut self,
         item_type: &str,

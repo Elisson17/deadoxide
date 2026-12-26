@@ -119,23 +119,15 @@ fn game_time_survived(s: &Rc<JavaStatics>, hours: f64) -> Result<String, Fail> {
     Ok(format!("{minutes} {m}, {seconds} {sec}"))
 }
 
-/// zombie.characters.IsoPlayer.getTimeSurvived: by `getHoursSurvived()`; under one hour, the minutes of the field
-/// `hoursSurvived`
-fn player_time_survived(s: &Rc<JavaStatics>, hours: f64, field: f64) -> Result<String, Fail> {
+/// zombie.characters.IsoPlayer.getTimeSurvived: by `hoursSurvived`; under one hour, its minutes
+fn player_time_survived(s: &Rc<JavaStatics>, hours: f64) -> Result<String, Fail> {
     let total = join_time(s, split_hours(hours as i32))?;
     if !total.is_empty() {
         return Ok(total);
     }
-    let minutes = (field * 60.0) as i32;
+    let minutes = (hours * 60.0) as i32;
     let m = translator_get_text(s, "IGUI_Gametime_minutes", &[])?;
     Ok(format!("{minutes} {m}"))
-}
-
-/// IsoGameCharacter.getHoursSurvived: `GameTime.instance.getWorldAgeHours()`
-fn hours_survived(s: &Rc<JavaStatics>) -> f64 {
-    let mut hours = 0.0;
-    with_game_time(s, |g| hours = g.get_world_age_hours());
-    hours
 }
 
 /// The IsoPlayer argument `i`.
@@ -383,15 +375,15 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         },
         (GAME_TIME, "getTimeSurvived") => |s, _, cf, n| {
             want_args(n, true, 1)?;
-            player_arg(cf, 1)?;
-            let t = game_time_survived(s, hours_survived(s))?;
+            let hours = player_arg(cf, 1)?.player.borrow().hours_survived;
+            let t = game_time_survived(s, hours)?;
             ret_str(cf, Some(&t))
         },
         // GameTime.getDeathString(IsoPlayer)
         (GAME_TIME, "getDeathString") => |s, _, cf, n| {
             want_args(n, true, 1)?;
-            player_arg(cf, 1)?;
-            let t = game_time_survived(s, hours_survived(s))?;
+            let hours = player_arg(cf, 1)?.player.borrow().hours_survived;
+            let t = game_time_survived(s, hours)?;
             let t = translator_get_text(s, "IGUI_Gametime_SurvivedFor", &[FormatArg::Str(t)])?;
             ret_str(cf, Some(&t))
         },
@@ -497,7 +489,7 @@ fn player_method(name: &str) -> Option<Imp> {
         "getTimeSurvived" => |s, _, cf, n| {
             want_args(n, true, 0)?;
             let field = player(cf)?.player.borrow().hours_survived;
-            let t = player_time_survived(s, hours_survived(s), field)?;
+            let t = player_time_survived(s, field)?;
             ret_str(cf, Some(&t))
         },
         // IsoPlayer.setBlockMovement: `blockMovement`, the simulated player's

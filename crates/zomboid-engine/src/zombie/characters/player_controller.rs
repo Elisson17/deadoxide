@@ -3335,6 +3335,7 @@ impl PlayerController {
         if self.player.is_dead() && !self.state.death_from_fall {
             // IsoPlayer.OnDeath; its fade is the session's
             self.player.asleep = false;
+            self.live_body.update_moodles_of_dead(&mut self.player)?;
             self.validate_input(&input, rates)?;
             self.stop_fatal_input();
             self.body_step = BodyStep::Wait;

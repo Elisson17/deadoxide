@@ -211,6 +211,7 @@ pub fn player_inventory_blob<'a>(
     if let Some((arena, slots)) = outfit {
         let root = arena.root;
         arena.with_world(scripts, sandbox, game_time, equipped_multiplier, |w| {
+            w.use_registry_ids();
             let items = w.containers[root].items.clone();
             outfit_items = items.len();
             outfit_groups = w.saved_groups(&items)?;
@@ -237,6 +238,7 @@ pub fn player_inventory_blob<'a>(
         game_time,
         equipped_multiplier,
         |w, equipment| {
+            w.use_registry_ids();
             let items = w.containers[root].items.clone();
             live_groups = w.saved_groups(&items)?;
             let c = &w.containers[root];

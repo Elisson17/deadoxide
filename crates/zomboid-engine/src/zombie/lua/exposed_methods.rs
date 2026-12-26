@@ -879,6 +879,9 @@ pub fn global(name: &str) -> Option<Imp> {
     if let Some(f) = super::exposed_savefile::global(name) {
         return Some(f);
     }
+    if let Some(f) = super::animals::animal::global(name) {
+        return Some(f);
+    }
     if let Some(f) = super::animals::tracks::global(name) {
         return Some(f);
     }

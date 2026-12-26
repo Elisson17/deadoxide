@@ -390,6 +390,16 @@ impl LiveBody {
         Ok(())
     }
 
+    /// zombie.characters.IsoPlayer.OnDeath's `getMoodles().Update()`: only the dead moodle stays.
+    pub fn update_moodles_of_dead(&mut self, p: &mut LocalPlayer) -> Result<(), String> {
+        let mut rand = self.body.world.rand.clone();
+        self.exchange(p, &mut rand);
+        self.body.ch.health = p.base.health;
+        let done = self.body.update_moodles();
+        self.exchange(p, &mut rand);
+        done
+    }
+
     /// zombie.characters.IsoPlayer.updateTemperatureCheck: freezing or overheating wakes the player up.
     fn update_temperature_check(&mut self, p: &mut LocalPlayer) {
         let moodles = [MoodleType::Hypothermia, MoodleType::Hyperthermia];

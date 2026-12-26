@@ -536,6 +536,17 @@ fn continue_reads_a_save_the_game_wrote() {
                         let mut own = item.raw.clone();
                         own[7..11].copy_from_slice(&item.id.to_be_bytes());
                         let mut same = item.save_changed(&factory).expect("as read");
+                        if same != own && !own.windows(10).any(|w| w == b"customName") {
+                            // InventoryItem.load's setCustomName gives every item the mod data, which an item the game
+                            // wrote before ever loading it has not: only that entry may be new
+                            use zomboid_engine::se::krka::kahlua::j2se::kahlua_table_impl::LuaValue;
+                            let added = LuaValue::String("customName".into());
+                            let mut plain = item.clone();
+                            if let Some(t) = &mut plain.table {
+                                t.entries.retain(|(k, _)| *k != added);
+                            }
+                            same = plain.save_changed(&factory).expect("as read");
+                        }
                         if [item.color_red, item.color_green, item.color_blue] != [1.0; 3]
                             && same.len() == own.len() + 4
                         {

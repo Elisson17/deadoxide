@@ -1403,6 +1403,11 @@ fn new_animal(
     ret(cf, object(s, id))
 }
 
+/// zombie.Lua.LuaManager.GlobalObject.addAnimal: `new IsoAnimal` of its arguments
+pub fn global(name: &str) -> Option<Imp> {
+    (name == "addAnimal").then_some(new_animal)
+}
+
 pub fn static_method(class: &str, name: &str) -> Option<Imp> {
     Some(match (class, name) {
         (ANIMAL, "new") => |s, t, cf, n| new_animal(s, t, cf, n),

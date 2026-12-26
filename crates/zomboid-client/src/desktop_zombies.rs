@@ -504,10 +504,23 @@ impl VisualKey {
         body: &zomboid_engine::zombie::iso::objects::iso_dead_body::IsoDeadBody,
         items: Vec<ItemVisual>,
     ) -> Self {
+        let mut human = body.human_visual.clone();
+        // HumanVisual.getSkinTexture: a survivor's skin has no name of its own, only its place in PopTemplateManager's
+        // maleSkins / femaleSkins (five each); a man with body hair has the "a" texture
+        if human.skin_texture_name.is_none() && !body.was_zombie && human.skin_texture >= 0 {
+            let sex = if body.female { "Female" } else { "Male" };
+            let hair = if !body.female && human.body_hair >= 0 {
+                "a"
+            } else {
+                ""
+            };
+            let skin = human.skin_texture.min(4) + 1;
+            human.skin_texture_name = Some(format!("{sex}Body0{skin}{hair}"));
+        }
         Self {
             generation: 0,
             female: body.female,
-            human: body.human_visual.clone(),
+            human,
             items,
         }
     }

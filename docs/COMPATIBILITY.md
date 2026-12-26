@@ -4709,7 +4709,7 @@ except `mapclipper` (below). The code and its tests compile on Windows
 | HUD, tooltips, inventory menu | `item_menu.rs`, `item_tooltip.rs`, `window_items.rs`; vehicles' containers and seats (`vehicles/exposed.rs`); `getFreezerPosition` from the sprite; `doesVehicleDoorNeedOpening` | ammo per shot (PLACEHOLDER: `getAmmoPerShoot` stays 1, a burst spends one round) |
 | Item on the ground with the 3D cursor | `placement.rs`: offsets, extended placement, lines, circles; `Render3DItem`: the item of the cursor drawn with its model by the items-on-ground renderer (NOT seen in a window); `disableErosion` | the gizmos of `ISExtendedPlacementUI` |
 | Pause, load screen | `deleteSave`, `renameSavefile`, `manipulateSavefile`, `setSavefilePlayer1`, `loadCurrentGameBinFile` | `Core.ResetLua`, mods |
-| Death | `player_death.rs`: the events, what the hands drop, the music, `ISPostDeathUI`; `respawn.rs`: the new character of `ISPostDeathUI` in the same world (`setPlayerMouse(nil)`): the corpse with its inventory at the moment of death (the living model is no longer drawn), the new spawn's room and building explored, players.db row 1 replaced, the world scene made again at the new spawn | a second player; no fall animation; no reanimation. RAN: `menu_session` `the_map_opens_and_a_dead_player_gets_the_death_screen` (headless, needs a save in `profile/Saves/Sandbox`); NOT RUN: the corpse or the scene made again in a window |
+| Death | `player_death.rs`: the events, what the hands drop, the music, `ISPostDeathUI`; `respawn.rs`: the new character of `ISPostDeathUI` in the same world (`setPlayerMouse(nil)`): the corpse with its inventory at the moment of death (the living model is no longer drawn), the new spawn's room and building explored, players.db row 1 replaced, the world scene made again at the new spawn | a second player; no fall animation; no reanimation; blood and hair of the corpse. RAN in both windows on 2026-12-26 (see "The two windows side by side") |
 | Firearm radial | the menu; `firearm.rs`: jams, spent rounds, fire mode, `ReloadSpeed`; `setAimingDelay` reaches the scene's shot and `getAimingDelay` reads it back | the shot `ISReloadWeaponAction` starts itself (`Hook.Attack`, `DoAttack`, `startAttackLoopSound`): the scene's `desktop_firearm.rs` shoots and spends the round itself, so firing the Lua hook too would shoot twice |
 | Moving furniture | `moveables.rs`: pick up, place, rotate, scrap; radio devices; the info window's text; the generator (`generator.rs`) and tree constructors; a placed or removed object relights at once; a smashed window sounds; `removeBrokenGlass`/`setGlassRemoved`; `addFloor`'s roof check and the squares below; `haveRoofFull`; a mannequin item of an earlier session (read from the item's saved bytes, NOT RUN) | `IsoBrokenGlass.new` (no `media/lua` calls it), the feeding trough (animal troughs: no object kind, no save writer), entity components of placed furniture, the regions of `addFloor` (branch `integra/lua-saves`), squares made below it, `DesignationZoneAnimal`; a smashed window's alarm and zombie noise; UNKNOWN: whether a placed window reroutes the scene's collision (not measured) |
 
@@ -4883,8 +4883,16 @@ Left out, or not as the original:
 
 ## Traps, fishing and foraging (feat/rest-activities, 2026-12-25, 42.23, Windows)
 
-RUNS IN THE PORT ONLY. Nothing here was compared with the original: the scripts are ready for it (`tests/luatraps_script.lua`,
+Compared with the original's own window on 2026-12-26 (the same script as a mod on a copy of the same save, `tests/luatraps_script.lua`,
 `tests/luafishing_script.lua`, `tests/luaforaging_script.lua`; `ZombRand`/`ZombRandFloat` are replaced on both sides by one fixed sequence).
+No golden: each run differs in the clock (frames) and in the draws of the Java `Rand`.
+
+- Traps: 199 lines, identical but for `lastUpdate` (1.5e-4 h, the clock) and what two broken traps left on the ground with the fixed sequence's
+  position after it (`Base.Wire`, a second `Base.Nails`): a draw of the Java `Rand`, not checked further.
+- Fishing: 96 lines, identical but for the frame of the bite (625 against 624) and what follows from it in the 4th digit. Found by it and fixed:
+  `instanceItem("Base.WaterBottleEmpty")` made a full bottle (InventoryItemFactory empties the container of a type found without its `Empty`).
+- Foraging: the 78 lines captured (the original's file was cut there) agree in kinds, counts, sizes, times and experience; the squares of the finds
+  differ (drawn by the Java `Rand`) and with them `valid`; the vision's 7th factor is 0.9977 against 0.9978 (the light of the moment).
 
 Run on 2026-12-25 with `pz-dump luaticks`: the three scripts reach their end with no Lua error and no missing Java function. Traps: placing,
 bait, a catch, emptying, taking back, destroying, the menu, the noise makers. Fishing: rod, cast, bite, reeling, a fish in the inventory with its
@@ -4970,10 +4978,16 @@ The bodies are the game's own `PZBullet64.dll` behind `tools/bullet_bridge`; the
   script or Lua of the game places, have parts that are not `static` with `*_closing` clips. The port keeps the clip's name (`play_part_anim`) and
   does not draw it.
 
-## Live animals (branch `feat/animals`, 2026-12-25, 42.23): written, never compiled nor run
+## Live animals (branch `feat/animals`, 2026-12-25, merged 2026-12-26, 42.23, Windows)
 
-Nothing in this section is measured. The code went through `rustfmt` only (syntax); no `cargo`, test, oracle or window. Every line below
-is UNKNOWN until `cargo check`, the tests and the oracle say otherwise.
+MEASURED: `luaanimals`, 2463 lines identical: every type and breed made by `new IsoAnimal` (genes, disorders, size, stress, looks, the bytes of
+`IsoAnimal.save`), ages, hours away (`updateStatsAway`), milk, wool, hunger, health, the texts of the animal window. The probe runs in UTC with
+the calendar's seconds at 0 (`GameTime.calendar_millis` is in UTC, the original's in the computer's zone). Its first run found that every living
+character's bare hands take two draws (`IsoLivingCharacter`: the outfit seed and the id of the item), missing here.
+LOOKED AT in both windows (2026-12-26, `addAnimal` of a cow, a ewe, a hen and a sow in the yard, about 40 s): the cow and the hen are drawn with the
+same model, skin and place. The original does not draw an animal the player does not see (`IsoGameCharacter.updateSeenVisibility`); the port draws
+it, and zombies too. `IsoAnimal.die` and `getCurrentStateName` are missing in Lua.
+NOT MEASURED: behaviour, walking, hutches, trailers, corpses.
 
 Written, from the decompiled Java:
 
@@ -4986,10 +5000,6 @@ Written, from the decompiled Java:
   the tracks of foraging.
 - Drawing (`lua/animals/draw.rs`, `zomboid-client/src/desktop_animals.rs`): model, skin, size and pose of animals and their corpses with
   the characters' renderer.
-
-To run first: `cargo test -q --release -p zomboid-engine animals`, `cargo test -q --release -p zomboid-client desktop_animals`,
-`sh tools/oracle.sh luaanimals` (new; no hash yet), then the cases whose code was touched: `animalzones loaddefs luaexpose chunksave
-luafood luaitems itemtooltip searchmode vehicles` (one at a time). `luaexpose` may count more classes than its hash.
 
 Not as the original, or left out:
 
@@ -5019,3 +5029,26 @@ The same staged script in both windows (world, items on the ground, 3D placement
   on `walls_house_clapboard_01_MIRRORED_4`); no code path was found that does it.
 - Differs, not explained: the wall behind the kitchen at (8034, 11557, 0) is lit in the original and black in the port; one wall vertex at
   (8037, 11559); the bars of the windows are softer in the original.
+- The 3D placement cursor (an axe, the mouse at (750, 350)): the white diamond, the axe, its place and turn are the same. The Lua global
+  `getSquare` was missing (114 uses in the game's Lua), so the axe was not drawn before.
+- The picture was taken 5 s after each stage began: with other programs running it can fall into the next stage (it did once).
+- Death (`ReduceGeneralHealth(200)`), fixed from it: the player's corpse was not drawn (a survivor's skin has no name of its own, only an index into
+  `PopTemplateManager.femaleSkins` / `maleSkins`); the dead moodle was missing (`IsoPlayer.OnDeath` updates the moodles once more); the texts and
+  `getHoursSurvived` gave the world's age instead of `IsoPlayer.hoursSurvived`.
+- Death, not as the original: the corpse has no hair and no blood, there is no blood on the floor, it lies in another direction (no fall, no ragdoll),
+  the camera ends about 24 px away, and the counter near the body does not turn transparent.
+- Death, saved (port only, `target/compare/die.sh`, 3 runs in a row): the row of `players.db` gets `isDead` = 1; Continue then opens the spawn screen and
+  the new character starts in the same world, dressed, in the dead one's row; loaded again it has the same 7 items. Before, the row kept the player
+  alive, `OnInitWorld` ran for new worlds only, and a dictionary numbered by another version made the first save fail, which lost the clothes.
+
+## The full battery of 2026-12-26 (42.23, Windows)
+
+- `cargo clippy --workspace --all-targets -- -D warnings`: nothing. Tests, 1002 in the last full run: all pass (two of `menu_session` only after a fix, rerun by themselves) but `luagame` and `msstartup` of `oracle_hashes`, whose
+  text holds the repo's path (they pass in the main folder only).
+- Oracle, 255 cases: every case with a hash is identical but `fdlibm` (last digit of some functions), `luagame` (path), `mapstreets` (last digit) and
+  `luabuild` (two runs of the original differ too).
+  Not compared: `luaexpose` (measures only), `menucharacter` (diagnostic), `corpsesave` (needs `PZ_CORPSE_SAVE`).
+- Ignored tests with `PZ_ROOT` and `DEADOXIDE_GAME_ROOT`: scene 26 of 33, client 34 of 46, engine 48 of 52, content 1 of 4; the failures miss an
+  old save, a probe's file or a variable. `population_soak` was not run.
+- NOT LOOKED AT in a window: ragdolls (`addZombiesInOutfit` of 6 arguments is not exposed to Lua).
+- Fixed from it: `getDropSound` of a plain item; `customName` of the items in saved vehicles; zones of version 253; `Base.WaterBottleEmpty`.
