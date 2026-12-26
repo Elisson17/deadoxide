@@ -16,6 +16,7 @@ use zomboid_engine::zombie::iso::lighting_jni::VehicleFacts;
 use zomboid_engine::zombie::iso::lighting_lights::{LightItem, MovingLights};
 use zomboid_engine::zombie::iso::objects::iso_dead_body::IsoDeadBody;
 use zomboid_engine::zombie::iso::vector2::Vector2;
+use zomboid_engine::zombie::lua::animals::draw::AnimalDraw;
 use zomboid_engine::zombie::lua::client_boot::MenuSession;
 use zomboid_engine::zombie::lua::vehicles::car_controller::DrivingKeys;
 use zomboid_engine::zombie::lua::vehicles::draw::VehicleDraw;
@@ -29,6 +30,7 @@ use zomboid_scene::new_chunk_loot::vehicles::{FilledContainers, VehicleLoot};
 use zomboid_scene::scene::SceneState;
 use zomboid_scene::vehicle_ground::SceneGround;
 
+use crate::desktop_animals::{AnimalCorpses, AnimalRenderers};
 use crate::session_ui::SessionInput;
 use crate::vehicle_renderer::VehicleRenderer;
 
@@ -42,6 +44,8 @@ pub trait WorldScene: ApplicationHandler {
     fn vehicle_loot(&mut self, loot: VehicleLoot) -> Option<Receiver<FilledContainers>>;
     /// The chunks come back, with what the vehicles did.
     fn give_back(&mut self, state: SceneState, did: Option<VehicleNews>);
+    /// The animals and their corpses as the frame draws them.
+    fn show_animals(&mut self, draws: Vec<AnimalDraw>);
     /// The player died: the corpse goes on its square and the player is drawn no more.
     fn add_player_corpse(&mut self, at: (i32, i32, i32), body: IsoDeadBody);
     /// The scene is left for the death screen's new character: the world is written without that player.
@@ -119,6 +123,7 @@ pub struct DesktopVehicles {
     waiting: Vec<(LootRequest, Option<Receiver<FilledContainers>>)>,
     /// The host's lines already printed
     printed: usize,
+    animal_corpses: AnimalCorpses,
 }
 
 impl DesktopVehicles {
@@ -215,6 +220,8 @@ impl DesktopVehicles {
         let Some(state) = state else {
             return;
         };
+        let corpses = &mut self.animal_corpses;
+        w.show_animals(corpses.draws(session, &state, &self.seen.revisions));
         let statics = Rc::clone(&session.lm.statics);
         let world = &statics.state.vehicles;
         let vehicle = world.player_vehicle.borrow().clone();
@@ -394,6 +401,22 @@ impl WorldScene for crate::App {
     fn vehicle_loot(&mut self, loot: VehicleLoot) -> Option<Receiver<FilledContainers>> {
         let answer = self.async_stream.as_ref()?.vehicle_loot(loot);
         answer.inspect_err(|e| log::error!("{e}")).ok()
+    }
+
+    fn show_animals(&mut self, draws: Vec<AnimalDraw>) {
+        let Some(live) = &mut self.live else {
+            return;
+        };
+        let gfx = &mut live.gfx;
+        if gfx.animals.is_none() && !draws.is_empty() {
+            match AnimalRenderers::new(&self.root) {
+                Ok(animals) => gfx.animals = Some(animals),
+                Err(e) => log::error!("{e}"),
+            }
+        }
+        if let Some(animals) = &mut gfx.animals {
+            animals.show(draws);
+        }
     }
 
     fn give_back(&mut self, state: SceneState, did: Option<VehicleNews>) {

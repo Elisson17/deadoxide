@@ -7,6 +7,7 @@
 pub mod animal;
 pub mod corpse;
 pub mod data;
+pub mod draw;
 pub mod egg;
 pub mod ground;
 pub mod host;
@@ -39,6 +40,10 @@ use crate::zombie::characters::animals::live::anim::AnimalAnimAssets;
 use crate::zombie::characters::animals::live::ground::{Cx, Key, Square, Tick};
 use crate::zombie::characters::animals::live::{LiveAnimal, LiveAnimals};
 use crate::zombie::core::random::rand_abstract::RandAbstract;
+use crate::zombie::core::skinnedmodel::animation::animation_clips::AnimationClips;
+use crate::zombie::core::skinnedmodel::animation::pose::SkeletonPose;
+
+type DeadPose = Option<(Rc<SkeletonPose>, Rc<AnimationClips>)>;
 
 /// What the session keeps of the animals
 #[derive(Default)]
@@ -57,6 +62,8 @@ pub struct AnimalSession {
     pub in_items: RefCell<HashMap<i32, inventory::Held>>,
     /// `AnimSets` the host loaded, by `AnimalDefinitions.animset`; None for one that does not load
     pub anim_assets: RefCell<HashMap<String, Option<AnimalAnimAssets>>>,
+    /// The pose of a corpse of an `animset`, and the skeleton it is of
+    pub dead_poses: RefCell<HashMap<String, DeadPose>>,
     pub tracks: RefCell<tracks::Tracks>,
     pub zone_objects: RefCell<zones::ZoneObjects>,
     /// What failed since the host asked

@@ -70,6 +70,7 @@ impl AnimalSession {
             hooks,
             in_items,
             anim_assets,
+            dead_poses: _,
             tracks,
             zone_objects,
             trouble,
@@ -432,21 +433,30 @@ fn give_animations(s: &Rc<JavaStatics>) -> Result<(), Fail> {
         .collect()
     })?;
     for (key, set, model) in without {
-        let known = s.state.live_animals.anim_assets.borrow().contains_key(&set);
-        if !known {
-            let assets = load_assets(s, &set, model.as_deref())?;
-            let mut all = s.state.live_animals.anim_assets.borrow_mut();
-            all.insert(set.clone(), assets);
-        }
-        let all = s.state.live_animals.anim_assets.borrow();
-        let Some(Some(assets)) = all.get(&set) else {
+        let Some(assets) = assets_of(s, &set, model.as_deref())? else {
             continue;
         };
         let seed = super::draw(s, |r| i64::from(r.next(i32::MAX)))?;
-        let anim = AnimalAnim::new(assets, seed);
+        let anim = AnimalAnim::new(&assets, seed);
         on_animal(s, key, |a| a.anim = Some(anim))?;
     }
     Ok(())
+}
+
+/// The assets of an `animset`, loaded by the first that asks
+pub(super) fn assets_of(
+    s: &Rc<JavaStatics>,
+    set: &str,
+    model: Option<&str>,
+) -> Result<Option<AnimalAnimAssets>, Fail> {
+    let known = s.state.live_animals.anim_assets.borrow().get(set).cloned();
+    if let Some(known) = known {
+        return Ok(known);
+    }
+    let assets = load_assets(s, set, model)?;
+    let mut all = s.state.live_animals.anim_assets.borrow_mut();
+    all.insert(set.to_string(), assets.clone());
+    Ok(assets)
 }
 
 /// ActionGroup.getActionGroup and AnimationSet.GetAnimationSet of an `animset`, with the clips of the model's

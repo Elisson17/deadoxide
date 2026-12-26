@@ -198,6 +198,10 @@ impl AnimalAnim {
         &self.clips
     }
 
+    pub fn shared_clips(&self) -> Rc<AnimationClips> {
+        self.clips.clone()
+    }
+
     fn target_twist(&self) -> f32 {
         pz_math::rad_to_deg(self.player.target_twist_angle)
     }

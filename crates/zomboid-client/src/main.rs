@@ -4,6 +4,7 @@
 mod character_renderer;
 mod clock_overlay;
 mod cursor;
+mod desktop_animals;
 mod desktop_climate;
 mod desktop_corpses;
 mod desktop_inventory;
@@ -1135,6 +1136,8 @@ struct Gfx {
     vehicles: Option<(vehicle_renderer::VehicleRenderer, Vec<VehicleDraw>)>,
     /// and the light they throw
     vehicle_lights: MovingLights,
+    /// The animals of a game started from the menu
+    animals: Option<desktop_animals::AnimalRenderers>,
     depth_error: Option<String>,
     min_level: i32,
     atlas_tex: wgpu::Texture,
@@ -1661,6 +1664,7 @@ impl Gfx {
             world_depth,
             vehicles: None,
             vehicle_lights: MovingLights::default(),
+            animals: None,
             depth_error: None,
             min_level: 0,
             atlas_tex: tex,
@@ -2021,6 +2025,15 @@ impl Gfx {
                 let forward = [c.angle.cos(), c.angle.sin()];
                 (c.id, input(c.position, corpse_rendered_angle(c), forward))
             }))
+            .chain(
+                self.animals
+                    .iter()
+                    .flat_map(|a| &a.draws)
+                    .filter_map(|(id, d)| {
+                        let seen = model_in_view(d.at, scene, max_z, cam, size);
+                        seen.then(|| (*id, input(d.at, d.angle, d.forward)))
+                    }),
+            )
             .collect();
         let mut model_lights =
             self.update_model_lights(scene, player, [p.x, p.y, p.z], rendered_angle, &lit_models);
@@ -2145,6 +2158,29 @@ impl Gfx {
                 pose,
                 skin,
             )?;
+        }
+        if let Some(animals) = &mut self.animals {
+            let seen = |at| model_in_view(at, scene, max_z, cam, size);
+            animals.prepare(&self.device, &self.queue, renderer, seen)?;
+            for i in 0..animals.draws.len() {
+                let (id, d) = &animals.draws[i];
+                if !seen(d.at) {
+                    continue;
+                }
+                let view = CharacterView {
+                    position: d.at,
+                    rendered_angle: d.angle,
+                    camera_center: cam.center,
+                    zoom: cam.zoom,
+                    viewport: size,
+                    ambient: cam.ambient,
+                    lights: model_lights.zombies.remove(id),
+                    square_depth: Some(world_depth::square_depth(center, d.at)),
+                    ui_camera: None,
+                };
+                let (device, queue) = (&self.device, &self.queue);
+                animals.draw(device, queue, &mut enc, target, depth, i, view)?;
+            }
         }
         if let Some(renderers) = zombie_renderers {
             renderers.prepare(
