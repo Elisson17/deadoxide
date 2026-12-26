@@ -25,6 +25,8 @@ pub struct Header {
     pub room_def_list: Vec<RoomDef>,
     /// Buildings; their room handles index `room_def_list`.
     pub building_def_list: Vec<BuildingDef>,
+    /// Where the offsets of the file's 8x8 chunks start
+    pub chunk_table_position: usize,
 }
 
 /// zombie.iso.NewMapBinaryFile.loadHeaderInternal: `Err` is the IOException (or other exception) of the original.
@@ -68,7 +70,8 @@ pub fn load_header(data: &[u8]) -> Result<Header, String> {
                 iso_lot::read_int(&mut input)?;
             }
         }
-        // The original draws Rand.Next(2) for lightsActive here; this header copy is never placed in the world.
+        // The original draws Rand.Next(2) for lightsActive here: NewMapBinaryFile.SpawnBasementInChunk's reader draws it
+        // (`new_map_binary_file`); before the world loads the draw is missing.
         header.room_def_list.push(room_def);
     }
     let num_buildings = iso_lot::read_int(&mut input)?;
@@ -93,6 +96,7 @@ pub fn load_header(data: &[u8]) -> Result<Header, String> {
         building_def.calculate_bounds(&header.room_def_list);
         header.building_def_list.push(building_def);
     }
+    header.chunk_table_position = input.p;
     Ok(header)
 }
 
@@ -435,12 +439,10 @@ impl Basements {
         Ok(b)
     }
 
-    /// zombie.basements.Basements.loadSavefile(File, DataInputStream): magic "BSMT", version, a second int, the
-    /// placements (x, y, z, short w, short h, UTF name), then per basement building its rooms (UTF name, byte level,
-    /// short rects). Building ids are list positions, room ids positions in their building; every room goes to `rooms`
-    /// (the file has no empty-outside rooms). The `Rand` draw of each `new BuildingDef()` (its key id) is not modelled.
-    /// The whole file is read before the grid is touched, so an error leaves `grid` unchanged.
-    fn load_savefile(&mut self, grid: &mut IsoMetaGrid, data: &[u8]) -> Result<(), String> {
+    /// The placements at the head of `map_basements.bin` (Basements.loadSavefile) and the rest of the file
+    fn read_placements(
+        data: &[u8],
+    ) -> Result<(Vec<BasementPlacement>, crate::java_nio::ByteBuffer<'_>), String> {
         use crate::java_nio::{read_utf, ByteBuffer};
         if data.len() < 4 || &data[..4] != b"BSMT" {
             return Err("java.io.IOException: does not appear to be map_basements.bin".into());
@@ -462,6 +464,22 @@ impl Basements {
                 h,
             });
         }
+        Ok((placements, r))
+    }
+
+    /// zombie.basements.Basements.basementPlacements of a saved world, from its `map_basements.bin`
+    pub fn saved_placements(data: &[u8]) -> Result<Vec<BasementPlacement>, String> {
+        Ok(Self::read_placements(data)?.0)
+    }
+
+    /// zombie.basements.Basements.loadSavefile(File, DataInputStream): magic "BSMT", version, a second int, the
+    /// placements (x, y, z, short w, short h, UTF name), then per basement building its rooms (UTF name, byte level,
+    /// short rects). Building ids are list positions, room ids positions in their building; every room goes to `rooms`
+    /// (the file has no empty-outside rooms). The `Rand` draw of each `new BuildingDef()` (its key id) is not modelled.
+    /// The whole file is read before the grid is touched, so an error leaves `grid` unchanged.
+    fn load_savefile(&mut self, grid: &mut IsoMetaGrid, data: &[u8]) -> Result<(), String> {
+        use crate::java_nio::read_utf;
+        let (placements, mut r) = Self::read_placements(data)?;
         let mut buildings: Vec<Vec<(String, i32, Vec<RoomRect>)>> = Vec::new();
         for _ in 0..r.get_int()? {
             let mut rooms = Vec::new();

@@ -565,7 +565,7 @@ the pick from the end) and `DoChunkAlways` (`world_streamer.rs`). The calls out 
   `vehload`. (Corrected: this bullet listed all of them as NOT PORTED.)
 - NOT PORTED: in a chunk load, `WorldGenChunk.generateChunks` and `ZoneGenerator.genForaging` for brand-new chunks
   (so `chunkload-edge`, 117 brand-new chunks, differs from its first line: trees and blending flags),
-  `NewMapBinaryFile.SpawnBasementInChunk`, `IsoChunk.BackupBlam`, the `BaseVehicle` made from a vehicle row
+  `IsoChunk.BackupBlam`, the `BaseVehicle` made from a vehicle row
   (`vehicleLoaded` from `new BaseVehicle` on: the session reports it), the Lua `OnCreate` and `ItemConfigurator`;
   outside it, the `OnPostMapLoad` Lua event, `doLoadGridsquare`, `ConnectMultitileObjects` over a non-empty object list (the new cell has none),
   `WorldReuserThread`, `IsoChunk.resetForStore` (a job whose chunk lost its maps: an error), a client's
@@ -1857,7 +1857,9 @@ UNKNOWN:
 `sh tools/oracle.sh chunksave` → `OK   chunksave: 86830 lines identical`: all 380 chunks of the isolated profile's save (`profile/Saves/Sandbox/2026-11-07_22-34-13`, world version 249) read by the original server's own `IsoChunk.LoadFromDiskOrBuffer` and by the port give the same chunk state, 28,642 squares (room ids, erosion, flags, modData), 43,263 objects (class, sprites, names, flags, attached sprites, wall blood splats, overlay, components, modData and the class fields of doors, windows, curtains, frames, trees, light switches, barbecues, fireplaces, stoves, washers/dryers, radios/TVs, mannequins, floor items), 651 containers with their item registry types and ids, and the one corpse (descriptor, visual, container). `sh tools/oracle.sh worlddictionary` → `OK   worlddictionary: 5584 lines identical` for that save's `WorldDictionary.bin`. Item contents are compared since E21 (section above); component contents and the other exclusions are listed under E20 in `docs/PORT.md`; the port does not write saves; the window client loads them since E22 (section above).
 
 ## Procedural basements by direct port (2026-11-13)
-`sh tools/oracle.sh basements` → `OK   basements: 5098 lines identical`: with the same seed the port chooses the same 785 basement layouts and ends with the same rooms, buildings, ids and room lookups as the live server world in the 25 cells checked. Room ids of the port now match a real new world for that seed. Basement squares are not generated yet.
+`sh tools/oracle.sh basements` → `OK   basements: 5098 lines identical`: with the same seed the port chooses the same 785 basement layouts and ends with the same rooms, buildings, ids and room lookups as the live server world in the 25 cells checked. Room ids of the port now match a real new world for that seed. (Corrected 2026-12-26: this said the squares are not generated.)
+
+`Basements.onNewChunkLoaded` → `NewMapBinaryFile.SpawnBasementInChunk` builds them into a brand-new chunk (`iso/new_map_binary_file.rs`): `sh tools/oracle.sh basementchunk` → `OK   basementchunk: 86733 lines identical`. Covered: the chunks of the first placement of every layout the world of seed DeadOxideOracle chose (395 chunks: tiles, rooms, doors, windows, tints and the next draw of `Rand`). Left out: chunk (1038, 1445), where the difference is a water dispenser of the ordinary map: the original draws its fluid amount (`FluidContainerScript.getInitialAmount`, two draws) when the tile loads, the port does not. Not covered: `SpawnBasement` into loaded chunks (a debug command), the room lights. Chunks a save already holds keep what they have, as in the original.
 
 ## Square collision matrices and entity sprite marks by direct port (2026-11-13)
 `ItemsProbe` runs inside the booted original (`ServerHarness`) and prints every item script (`ScriptManager.getAllItems`, sorted by full name) with 340 fields read by reflection (floats as bits); `pz-dump items .. <field list>` prints the same from the port. `sh tools/oracle.sh items` → `OK   items: 5092 lines identical` (display names from EN `ItemName.json`, resolved model names included). `aimingMod` is not compared (rewritten at run time by item instancing from Lua); what else is out is listed under E19 in `docs/PORT.md`.
@@ -2614,7 +2616,7 @@ the window). (Corrected: this said 167 of 169, the two others holding an `IsoCom
 UNKNOWN: the real game's `Rand` state when the first chunk loads (draws of room/building creation and brand-new tints are
 made in the original order, from the session's RandStandard); no oracle diff of the whole Continue's chunks.
 NOT PORTED (reported): `WorldGenChunk.generateChunks` (`doWorldgen`), `ZoneGenerator.genForaging` (`doForaging`),
-`NewMapBinaryFile.SpawnBasementInChunk`, `IsoChunk.BackupBlam` (never writes into the save), the chunk save's own gaps
+`IsoChunk.BackupBlam` (never writes into the save), the chunk save's own gaps
 (saved vehicles and a few object classes: the chunk is then logged, blammed and made brand new, as an exception would),
 `HasLightOnSprite` (no texture lookup when the session loads the tile definitions). An exception in the middle of a chunk
 file leaves the chunk empty before `Blam` (the original keeps the squares read so far).
@@ -4422,7 +4424,7 @@ Still printed, or a gap without a line of its own:
   emitters, `checkTriggers`, `ZombieGroupManager.preupdate`.
 - World: items that age or run by themselves (`ItemContainer.addItemsToProcessItems`); `Meta.update` (hours since a zone was seen);
   `WorldSoundManager.update`; `GameEntityManager.Update`; `ObjectIDManager` (its file is not read);
-  `WorldGenChunk.generateChunks`, `ZoneGenerator.genForaging`, `SpawnBasementInChunk`, `RDSTableStory.init`; `map_animals.bin` and `metagrid`
+  `WorldGenChunk.generateChunks`, `ZoneGenerator.genForaging`, `RDSTableStory.init`; `map_animals.bin` and `metagrid`
   are not written (what a save holds: last section); `FliesSound` and `CorpseFlies`.
 - Losing strength and fitness by laziness: the timers run; at 20000 (about 14 days) `IsoGameCharacter.getPerkInfo` and `LoseLevel` are missing.
 - Vehicles and physics: `Bullet` (meshes and `WorldSimulation.create`), `VehiclesDB2.loadVehiclesInMeta`, `IsoCell.putInVehicle`: no driving.

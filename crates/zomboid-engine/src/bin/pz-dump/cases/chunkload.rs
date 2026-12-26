@@ -46,6 +46,7 @@ struct World<'a> {
     meta_grid: &'a mut IsoMetaGrid,
     rand: &'a mut RandAbstract<java::Random>,
     /// Basements.basementPlacements of the oracle server's world (seed DeadOxideOracle)
+    media: &'a Path,
     basement_placements: &'a [BasementPlacement],
     lotpack_cache: Option<(PathBuf, Vec<u8>)>,
     logged: Vec<String>,
@@ -144,6 +145,7 @@ impl ChunkLoadHost for Host<'_> {
             add_zombie_on_cell_load: true,
             do_worldgen: true,
             do_foraging: true,
+            media: w.media,
             basement_placements: w.basement_placements,
             lotpack_cache: &mut w.lotpack_cache,
             missing_tiles: Vec::new(),
@@ -277,7 +279,10 @@ pub fn build(root: &Path, save: &Path, args: &[String]) -> Result<Built, String>
     let mut dictionary = DictionaryData::load_from_byte_buffer(
         &std::fs::read(&dict_path).map_err(|e| format!("{}: {e}", dict_path.display()))?,
     )?;
-    zomboid_engine::zombie::world::world_dictionary::register_vanilla_items(&mut dictionary, &scripts)?;
+    zomboid_engine::zombie::world::world_dictionary::register_vanilla_items(
+        &mut dictionary,
+        &scripts,
+    )?;
     let media_path = save.join("recorded_media.bin");
     let recorded_media = RecordedMedia::load(
         &std::fs::read(&media_path).map_err(|e| format!("{}: {e}", media_path.display()))?,
@@ -313,6 +318,7 @@ pub fn build(root: &Path, save: &Path, args: &[String]) -> Result<Built, String>
             items: &factory,
             meta_grid: &mut g,
             rand: &mut rand,
+            media: &media,
             basement_placements: &basements.basement_placements,
             lotpack_cache: None,
             logged: Vec::new(),
@@ -430,7 +436,10 @@ pub fn itemcreate(root: &Path, save: &Path) -> Result<String, String> {
     let mut dictionary = DictionaryData::load_from_byte_buffer(
         &std::fs::read(&dict_path).map_err(|e| format!("{}: {e}", dict_path.display()))?,
     )?;
-    zomboid_engine::zombie::world::world_dictionary::register_vanilla_items(&mut dictionary, &scripts)?;
+    zomboid_engine::zombie::world::world_dictionary::register_vanilla_items(
+        &mut dictionary,
+        &scripts,
+    )?;
     let media_path = save.join("recorded_media.bin");
     let recorded_media = RecordedMedia::load(
         &std::fs::read(&media_path).map_err(|e| format!("{}: {e}", media_path.display()))?,

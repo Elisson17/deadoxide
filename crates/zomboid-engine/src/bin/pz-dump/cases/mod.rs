@@ -24,6 +24,7 @@ cases! {
     animalzones,
     animatedtexture,
     animsets,
+    basementchunk,
     basements,
     bink,
     body,

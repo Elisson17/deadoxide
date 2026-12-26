@@ -486,6 +486,12 @@ fn worlditem_matches_original() {
     check("worlditem", &[&format!("{tests}/world_item_cases.txt")]);
 }
 
+/// Basements.onNewChunkLoaded (tools/oracle.d/7680-basementchunk.sh).
+#[test]
+fn basementchunk_matches_original() {
+    check("basementchunk", &[]);
+}
+
 #[test]
 fn chunkobjects_match_original() {
     check("chunkobjects", &["1036", "1460", "1039", "1463"]);

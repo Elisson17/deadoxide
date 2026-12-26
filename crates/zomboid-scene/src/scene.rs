@@ -859,10 +859,17 @@ fn load_region_from_save_internal(
     // zones and metacells to its grid. A save without `map_basements.bin` (a new world) gets them from the seed here,
     // which the menu's load does not port: then the scene makes its own.
     let menu = menu.filter(|_| saved_basements.is_some());
+    let menu_basements = saved_basements.as_deref().filter(|_| menu.is_some());
+    let menu_basements = menu_basements
+        .map(zomboid_engine::zombie::basements::Basements::saved_placements)
+        .transpose()
+        .map_err(|e| anyhow!(e))?;
     let from_menu = menu.is_some();
     let mut world = if let Some(m) = menu {
-        IsoWorld::from_loaded(root, Some(scripts), m.meta_grid, &|_| true)
-            .map_err(|e| anyhow!(e))?
+        let mut world = IsoWorld::from_loaded(root, Some(scripts), m.meta_grid, &|_| true)
+            .map_err(|e| anyhow!(e))?;
+        world.basement_placements = menu_basements.unwrap_or_default();
+        world
     } else {
         IsoWorld::init_with_worldgen_bounds(
             root,
@@ -907,6 +914,7 @@ fn load_region_from_save_internal(
             Basements::before_load_meta_grid_from_save(&media, &mut world.meta_grid, &dirs, &bytes)
                 .map_err(|e| anyhow!(e))?;
         world.log.extend(b.log);
+        world.basement_placements = b.basement_placements;
     }
     if let Some(saved) = save.as_ref().filter(|_| !from_menu) {
         let path = saved.dir.join("map_meta.bin");
@@ -953,6 +961,7 @@ fn load_region_from_save_internal(
         alias,
         tile_definitions,
         meta_grid,
+        basement_placements,
         ..
     } = &mut world;
     let mut ctx = LoadContext {
@@ -1069,6 +1078,12 @@ fn load_region_from_save_internal(
                                     ch
                                 }
                             };
+                            errors.extend(zomboid_engine::zombie::iso::new_map_binary_file::on_new_chunk_loaded(
+                                &mut ctx,
+                                &root.join("media"),
+                                basement_placements,
+                                &mut ch,
+                            ));
                             for e in errors {
                                 log::warn!("chunk {wx},{wy}: {e}");
                             }
@@ -2940,6 +2955,14 @@ impl Scene {
                                 ))
                             }
                         };
+                        errors.extend(
+                            zomboid_engine::zombie::iso::new_map_binary_file::on_new_chunk_loaded(
+                                &mut ctx,
+                                &stream.root.join("media"),
+                                &state.world.basement_placements,
+                                &mut generated_chunk,
+                            ),
+                        );
                         for e in errors {
                             log::warn!("stream chunk {wx},{wy}: {e}");
                         }
@@ -11748,6 +11771,7 @@ mod low_fence_tests {
                 tile_definitions: Default::default(),
                 meta_grid: Default::default(),
                 scripts: Default::default(),
+                basement_placements: Vec::new(),
                 log: Vec::new(),
             },
             chunks: vec![chunk],

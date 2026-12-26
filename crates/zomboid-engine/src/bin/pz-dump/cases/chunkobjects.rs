@@ -13,6 +13,115 @@ use zomboid_engine::zombie::iso::iso_object::ObjectKind;
 use zomboid_engine::zombie::iso::sprite_details::iso_flag_type::IsoFlagType;
 use crate::common::{load_tile_definitions};
 
+/// ChunkObjectsProbe.dump: the chunk's squares and objects, then the next draw of Rand
+pub fn dump(sb: &mut String, ctx: &mut LoadContext<java::Random>, ch: &IsoChunk, ok: bool) {
+    let b = |v: bool| if v { 1 } else { 0 };
+    let mut taint = false;
+    for z in ch.get_min_level()..=ch.get_max_level() {
+        for i in 0..64 {
+            if let Some(sq) = ch.get_grid_square(i % 8, i / 8, z) {
+                taint |= sq.objects.iter().any(|o| {
+                    matches!(o.kind, ObjectKind::IsoRadio | ObjectKind::IsoTelevision)
+                });
+            }
+        }
+    }
+    let _ = writeln!(
+        sb,
+        "C {} {} {ok} {} {}",
+        ch.wx,
+        ch.wy,
+        ch.get_min_level(),
+        ch.get_max_level()
+    );
+    for z in ch.get_min_level()..=ch.get_max_level() {
+        for y in 0..8 {
+            for x in 0..8 {
+                let Some(sq) = ch.get_grid_square(x, y, z) else {
+                    continue;
+                };
+                let _ = write!(sb, "S {x} {y} {z} {}", sq.room_id);
+                let name = |s: Option<_>| {
+                    s.and_then(|s| ctx.sprites.sprite(s).name.clone())
+                        .unwrap_or_else(|| "null".to_string())
+                };
+                for o in &sq.objects {
+                    let _ = write!(sb, " {}:{}", o.kind.class_name(), name(o.sprite));
+                    for at in o.attached_anim_sprite.iter().flatten() {
+                        let _ = write!(sb, "+{}", name(Some(*at)));
+                    }
+                    if o.special {
+                        sb.push('*');
+                    }
+                    if o.render_y_offset != 0.0 {
+                        let _ = write!(sb, "@{:x}", o.render_y_offset.to_bits());
+                    }
+                    match &o.kind {
+                        ObjectKind::IsoDoor(d) if taint => {
+                            let _ = write!(sb, "{{o{}n{}?}}", b(d.open), b(d.north));
+                        }
+                        ObjectKind::IsoDoor(d) => {
+                            let _ = write!(
+                                sb,
+                                "{{o{}n{}l{}k{}}}",
+                                b(d.open),
+                                b(d.north),
+                                b(d.locked),
+                                b(d.locked_by_key)
+                            );
+                        }
+                        ObjectKind::IsoWindow(w) if taint => {
+                            let _ = write!(
+                                sb,
+                                "{{n{}?p{}s{}}}",
+                                b(w.north),
+                                b(w.perma_locked),
+                                b(w.smashed)
+                            );
+                        }
+                        ObjectKind::IsoWindow(w) => {
+                            let _ = write!(
+                                sb,
+                                "{{n{}l{}p{}s{}}}",
+                                b(w.north),
+                                b(w.locked),
+                                b(w.perma_locked),
+                                b(w.smashed)
+                            );
+                        }
+                        ObjectKind::IsoTree(t) => {
+                            let _ = write!(sb, "{{s{}}}", t.size);
+                        }
+                        _ => {}
+                    }
+                    if o.sprite.is_some_and(|s| {
+                        ctx.sprites
+                            .sprite(s)
+                            .properties
+                            .has(IsoFlagType::vegitation)
+                    }) {
+                        if taint {
+                            sb.push_str("{t?}");
+                        } else {
+                            let _ = write!(
+                                sb,
+                                "{{t{:x},{:x},{:x}}}",
+                                o.tintr.to_bits(),
+                                o.tintg.to_bits(),
+                                o.tintb.to_bits()
+                            );
+                        }
+                    }
+                }
+                sb.push('\n');
+            }
+        }
+    }
+    if !taint {
+        let _ = writeln!(sb, "X {}", ctx.rand.next(1000000));
+    }
+}
+
 /// Squares and objects of a chunk range through the port of CellLoader.LoadCellBinaryChunk; pairs with
 /// ChunkObjectsProbe.java (run inside the booted original).
 pub fn chunkobjects(root: &Path, range: &[String]) -> Result<String, String> {
@@ -52,7 +161,6 @@ pub fn chunkobjects(root: &Path, range: &[String]) -> Result<String, String> {
     };
     let mut sb = String::new();
     let _ = writeln!(sb, "O lockedHouses={}", ctx.locked_houses);
-    let b = |v: bool| if v { 1 } else { 0 };
     for wx in r[0]..=r[2] {
         for wy in r[1]..=r[3] {
             *ctx.rand = RandAbstract::new(java::Random::new(12345));
@@ -62,108 +170,7 @@ pub fn chunkobjects(root: &Path, range: &[String]) -> Result<String, String> {
             for e in errors {
                 eprintln!("chunk {wx},{wy}: {e}");
             }
-            let mut taint = false;
-            for z in ch.get_min_level()..=ch.get_max_level() {
-                for i in 0..64 {
-                    if let Some(sq) = ch.get_grid_square(i % 8, i / 8, z) {
-                        taint |= sq.objects.iter().any(|o| {
-                            matches!(o.kind, ObjectKind::IsoRadio | ObjectKind::IsoTelevision)
-                        });
-                    }
-                }
-            }
-            let _ = writeln!(
-                sb,
-                "C {wx} {wy} {ok} {} {}",
-                ch.get_min_level(),
-                ch.get_max_level()
-            );
-            for z in ch.get_min_level()..=ch.get_max_level() {
-                for y in 0..8 {
-                    for x in 0..8 {
-                        let Some(sq) = ch.get_grid_square(x, y, z) else {
-                            continue;
-                        };
-                        let _ = write!(sb, "S {x} {y} {z} {}", sq.room_id);
-                        let name = |s: Option<_>| {
-                            s.and_then(|s| ctx.sprites.sprite(s).name.clone())
-                                .unwrap_or_else(|| "null".to_string())
-                        };
-                        for o in &sq.objects {
-                            let _ = write!(sb, " {}:{}", o.kind.class_name(), name(o.sprite));
-                            for at in o.attached_anim_sprite.iter().flatten() {
-                                let _ = write!(sb, "+{}", name(Some(*at)));
-                            }
-                            if o.special {
-                                sb.push('*');
-                            }
-                            if o.render_y_offset != 0.0 {
-                                let _ = write!(sb, "@{:x}", o.render_y_offset.to_bits());
-                            }
-                            match &o.kind {
-                                ObjectKind::IsoDoor(d) if taint => {
-                                    let _ = write!(sb, "{{o{}n{}?}}", b(d.open), b(d.north));
-                                }
-                                ObjectKind::IsoDoor(d) => {
-                                    let _ = write!(
-                                        sb,
-                                        "{{o{}n{}l{}k{}}}",
-                                        b(d.open),
-                                        b(d.north),
-                                        b(d.locked),
-                                        b(d.locked_by_key)
-                                    );
-                                }
-                                ObjectKind::IsoWindow(w) if taint => {
-                                    let _ = write!(
-                                        sb,
-                                        "{{n{}?p{}s{}}}",
-                                        b(w.north),
-                                        b(w.perma_locked),
-                                        b(w.smashed)
-                                    );
-                                }
-                                ObjectKind::IsoWindow(w) => {
-                                    let _ = write!(
-                                        sb,
-                                        "{{n{}l{}p{}s{}}}",
-                                        b(w.north),
-                                        b(w.locked),
-                                        b(w.perma_locked),
-                                        b(w.smashed)
-                                    );
-                                }
-                                ObjectKind::IsoTree(t) => {
-                                    let _ = write!(sb, "{{s{}}}", t.size);
-                                }
-                                _ => {}
-                            }
-                            if o.sprite.is_some_and(|s| {
-                                ctx.sprites
-                                    .sprite(s)
-                                    .properties
-                                    .has(IsoFlagType::vegitation)
-                            }) {
-                                if taint {
-                                    sb.push_str("{t?}");
-                                } else {
-                                    let _ = write!(
-                                        sb,
-                                        "{{t{:x},{:x},{:x}}}",
-                                        o.tintr.to_bits(),
-                                        o.tintg.to_bits(),
-                                        o.tintb.to_bits()
-                                    );
-                                }
-                            }
-                        }
-                        sb.push('\n');
-                    }
-                }
-            }
-            if !taint {
-                let _ = writeln!(sb, "X {}", ctx.rand.next(1000000));
-            }
+            dump(&mut sb, &mut ctx, &ch, ok);
         }
     }
     for t in &ctx.missing_tiles {

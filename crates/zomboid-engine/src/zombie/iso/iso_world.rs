@@ -1064,6 +1064,8 @@ pub struct IsoWorld {
     pub meta_grid: crate::zombie::iso::iso_meta_grid::IsoMetaGrid,
     /// ScriptManager.instance, never changed after `ScriptManager.Load`.
     pub scripts: Arc<crate::zombie::scripting::script_manager::ScriptManager>,
+    /// Basements.getInstance().basementPlacements: what the chunks made from now on are built with
+    pub basement_placements: Vec<crate::zombie::basements::BasementPlacement>,
     /// Problems the original would log and continue past.
     pub log: Vec<String>,
 }
@@ -1193,6 +1195,7 @@ impl IsoWorld {
             tile_definitions: Arc::new(tile_definitions),
             meta_grid,
             scripts,
+            basement_placements: Vec::new(),
             log,
         })
     }
@@ -1254,6 +1257,7 @@ impl IsoWorld {
             cell.borrow_mut().next_range(a, b)
         });
         // Basements.beforeLoadMetaGrid (new world: no map_basements.bin yet).
+        let mut basement_placements = Vec::new();
         if let Some(seed) = world_seed {
             let b = crate::zombie::basements::Basements::before_load_meta_grid(
                 &media,
@@ -1262,6 +1266,7 @@ impl IsoWorld {
                 seed,
             )?;
             log.extend(b.log);
+            basement_placements = b.basement_placements;
         }
         Ok(IsoWorld {
             sprites,
@@ -1269,6 +1274,7 @@ impl IsoWorld {
             tile_definitions: Arc::new(tile_definitions),
             meta_grid,
             scripts,
+            basement_placements,
             log,
         })
     }
@@ -1300,6 +1306,7 @@ mod shared_metadata_tests {
             tile_definitions: Arc::new(definitions),
             meta_grid: grid,
             scripts: Default::default(),
+            basement_placements: Vec::new(),
             log: Vec::new(),
         }
     }

@@ -10,7 +10,6 @@
 //!
 //! NOT PORTED (reported in `ChunkLoadContext::not_ported`): `WorldGenChunk.generateChunks` (`IsoChunk.doWorldgen`,
 //! true unless a server's config turns it off), `ZoneGenerator.genForaging` (`IsoChunk.doForaging`, likewise),
-//! `NewMapBinaryFile.SpawnBasementInChunk` (only when a basement placement overlaps a brand-new chunk),
 //! `IsoChunk.BackupBlam` (a copy of the broken file into the save's `blam` folder: never written here, the
 //! player's save is not touched) and the chunk save's own gaps (`chunk_save` answers "... is not ported").
 use std::collections::{HashMap, VecDeque};
@@ -21,6 +20,7 @@ use super::chunk_save::SaveLoadContext;
 use super::iso_chunk::IsoChunk;
 use super::iso_chunk_map::ChunkStatics;
 use super::iso_meta_grid::IsoMetaGrid;
+use super::new_map_binary_file;
 use super::sprite::iso_sprite_manager::{IsoSpriteManager, SpriteRef};
 use crate::java::JavaRandom;
 use crate::zombie::basements::BasementPlacement;
@@ -131,6 +131,8 @@ pub struct ChunkLoadContext<'a, R: JavaRandom> {
     /// `IsoChunk.doWorldgen` / `IsoChunk.doForaging` (static, true; only GameServer turns them off)
     pub do_worldgen: bool,
     pub do_foraging: bool,
+    /// The game's `media` folder (the basement layouts)
+    pub media: &'a Path,
     /// `Basements.getInstance().basementPlacements`
     pub basement_placements: &'a [BasementPlacement],
     /// The lotpack CellLoader read last (kept between chunks, as the original keeps the file open)
@@ -347,6 +349,18 @@ fn load_cell_binary_chunk<R: JavaRandom>(
     wy: i32,
     chunk: &mut IsoChunk,
 ) {
+    let mut errors = Vec::new();
+    with_cell_loader(ctx, |lctx| {
+        cell_loader::load_cell_binary_chunk(lctx, wx, wy, chunk, &mut errors)
+    });
+    ctx.logged.extend(errors);
+}
+
+/// `f` over CellLoader's view of the same globals
+fn with_cell_loader<R: JavaRandom, T>(
+    ctx: &mut ChunkLoadContext<'_, R>,
+    f: impl FnOnce(&mut LoadContext<'_, R>) -> T,
+) -> T {
     let mut lctx = LoadContext {
         sprites: &mut *ctx.sprites,
         alias: ctx.alias,
@@ -358,33 +372,22 @@ fn load_cell_binary_chunk<R: JavaRandom>(
         missing_tiles: std::mem::take(&mut ctx.missing_tiles),
         lotpack_cache: ctx.lotpack_cache.take(),
     };
-    let mut errors = Vec::new();
-    cell_loader::load_cell_binary_chunk(&mut lctx, wx, wy, chunk, &mut errors);
+    let r = f(&mut lctx);
     ctx.missing_tiles = std::mem::take(&mut lctx.missing_tiles);
     *ctx.lotpack_cache = lctx.lotpack_cache.take();
-    ctx.logged.extend(errors);
+    r
 }
 
-/// zombie.basements.Basements.onNewChunkLoaded: each placement whose rectangle (`w + 1` by `h + 1`) overlaps the
-/// chunk spawns its basement into it (`NewMapBinaryFile.SpawnBasementInChunk`, NOT PORTED: reported).
+/// zombie.basements.Basements.onNewChunkLoaded (`new_map_binary_file::on_new_chunk_loaded`)
 fn basements_on_new_chunk_loaded<R: JavaRandom>(
     ctx: &mut ChunkLoadContext<'_, R>,
-    chunk: &IsoChunk,
+    chunk: &mut IsoChunk,
 ) {
-    let overlaps = ctx
-        .basement_placements
-        .iter()
-        .any(|p| chunk_overlaps(chunk, p.x, p.y, p.w + 1, p.h + 1));
-    if overlaps {
-        ctx.not_ported("iso.NewMapBinaryFile.SpawnBasementInChunk");
-    }
-}
-
-/// zombie.basements.Basements.chunkOverlaps
-fn chunk_overlaps(chunk: &IsoChunk, x: i32, y: i32, w: i32, h: i32) -> bool {
-    let cx = chunk.wx * 8;
-    let cy = chunk.wy * 8;
-    x + w > cx && x < cx + 8 && y + h > cy && y < cy + 8
+    let (media, placements) = (ctx.media, ctx.basement_placements);
+    let errors = with_cell_loader(ctx, |lctx| {
+        new_map_binary_file::on_new_chunk_loaded(lctx, media, placements, chunk)
+    });
+    ctx.logged.extend(errors);
 }
 
 #[cfg(test)]

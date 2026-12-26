@@ -396,6 +396,7 @@ struct ChunkData<'a> {
     logged: &'a mut Vec<String>,
     gaps: &'a mut Vec<String>,
     lotpack_cache: &'a mut Option<(std::path::PathBuf, Vec<u8>)>,
+    media: std::path::PathBuf,
     basement_placements: &'a [BasementPlacement],
     locked_houses: i32,
     add_zombie_on_cell_load: bool,
@@ -454,6 +455,7 @@ impl ChunkLoadHost for ChunkHost<'_> {
             add_zombie_on_cell_load: d.add_zombie_on_cell_load,
             do_worldgen: true,
             do_foraging: true,
+            media: &d.media,
             basement_placements: d.basement_placements,
             lotpack_cache: &mut *d.lotpack_cache,
             // CellLoader's missing tile names are not kept
@@ -1653,6 +1655,7 @@ impl Session<'_> {
             return Ok(());
         }
         self.ensure_chunk_tables();
+        let media = self.media();
         // SandboxOptions.instance.lockedHouses (default 4)
         let locked_houses = self
             .sandbox()?
@@ -1715,6 +1718,7 @@ impl Session<'_> {
                     logged: &mut load.logged,
                     gaps: &mut load.chunk_gaps,
                     lotpack_cache,
+                    media,
                     basement_placements: &load.basement_placements,
                     locked_houses,
                     add_zombie_on_cell_load,

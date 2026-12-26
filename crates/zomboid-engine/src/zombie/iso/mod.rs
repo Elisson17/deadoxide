@@ -44,6 +44,7 @@ pub mod map_animals;
 pub mod map_files;
 pub mod map_meta;
 pub mod map_zone;
+pub mod new_map_binary_file;
 pub mod meta_object;
 pub mod meta_tracker;
 pub mod objects;
