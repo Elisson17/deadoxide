@@ -13,6 +13,7 @@
 //! sight (`canSeeTarget` is false: the squares' `couldSee` is never computed headless; a scenario can force it with
 //! `SinglePlayerWorld.could_see`), vehicles.
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::action::action_context::ActionContext;
@@ -511,6 +512,15 @@ const SETTABLE_VARIABLES: [&str; 52] = [
     "attackoutcome",
 ];
 
+/// The first row of `REGISTERED` with a key.
+fn registered(key: &str) -> Option<usize> {
+    static ROWS: std::sync::LazyLock<HashMap<&str, usize>> = std::sync::LazyLock::new(|| {
+        let rows = REGISTERED.iter().enumerate().rev();
+        rows.map(|(i, r)| (r.0, i)).collect()
+    });
+    ROWS.get(key).copied()
+}
+
 /// The two registered variables that are plain slots (`this.setVariable("bGetUpFromKnees", false)`), not callbacks.
 const PLAIN_REGISTERED: [&str; 2] = ["bgetupfromknees", "bgetupfromprone"];
 
@@ -986,7 +996,7 @@ impl IsoZombie {
     /// `None`.
     pub fn sp_get_variable(&self, key: &str, rd: &SpRead) -> Option<AnimationVariableSlot> {
         let lower = java::case_insensitive_key(java::trim(key));
-        let Some(idx) = REGISTERED.iter().position(|r| r.0 == lower) else {
+        let Some(idx) = registered(&lower) else {
             return self.sp.plain.get_variable(key).cloned();
         };
         if PLAIN_REGISTERED.contains(&lower.as_str()) {
@@ -1075,7 +1085,7 @@ impl IsoZombie {
     pub fn sp_set_bool(&mut self, key: &str, v: bool) -> Result<(), String> {
         let lower = java::case_insensitive_key(java::trim(key));
         let registered =
-            REGISTERED.iter().any(|r| r.0 == lower) && !PLAIN_REGISTERED.contains(&lower.as_str());
+            registered(&lower).is_some() && !PLAIN_REGISTERED.contains(&lower.as_str());
         if registered {
             match lower.as_str() {
                 "bmoving" => self.sp.is_moving = v,
@@ -1108,7 +1118,7 @@ impl IsoZombie {
     pub fn sp_set_string(&mut self, key: &str, v: &str) -> Result<(), String> {
         let lower = java::case_insensitive_key(java::trim(key));
         let registered =
-            REGISTERED.iter().any(|r| r.0 == lower) && !PLAIN_REGISTERED.contains(&lower.as_str());
+            registered(&lower).is_some() && !PLAIN_REGISTERED.contains(&lower.as_str());
         if registered {
             match lower.as_str() {
                 "attackoutcome" => self.sp.attack_outcome = v.to_string(),
@@ -1150,7 +1160,7 @@ impl IsoZombie {
     pub fn sp_clear_variable(&mut self, key: &str) -> Result<(), String> {
         let lower = java::case_insensitive_key(java::trim(key));
         let registered =
-            REGISTERED.iter().any(|r| r.0 == lower) && !PLAIN_REGISTERED.contains(&lower.as_str());
+            registered(&lower).is_some() && !PLAIN_REGISTERED.contains(&lower.as_str());
         if registered {
             match lower.as_str() {
                 "attackdiddamage" => self.sp.attack_did_damage = false,

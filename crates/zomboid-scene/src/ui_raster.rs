@@ -64,7 +64,7 @@ impl ImageCache {
         let version = self.versions;
         let im = self.images.entry(path.to_string()).or_insert(None);
         match im {
-            Some(i) if i.w == w && i.h == h => {
+            Some(i) if i.w == w && i.h == h && !i.rgba.is_empty() => {
                 i.rgba.copy_from_slice(&rgba[..w * h * 4]);
                 i.version = version;
             }
@@ -93,6 +93,20 @@ impl ImageCache {
         })
     }
 
+    /// The version of an image loaded before, also when its pixels were given back.
+    pub fn version(&self, path: &str) -> Option<u64> {
+        self.images.get(path)?.as_ref().map(|i| i.version)
+    }
+
+    /// Gives back the pixels of an image read from a file, once they are on the GPU: `image` reads them again.
+    pub fn release_pixels(&mut self, path: &str) {
+        if let Some(Some(i)) = self.images.get_mut(path) {
+            if i.version == 0 {
+                i.rgba = Vec::new();
+            }
+        }
+    }
+
     /// The PNG bytes of a TextureID path: the file, or the page inside its pack.
     fn png_bytes(root: &std::path::Path, path: &str) -> Option<Vec<u8>> {
         if path.starts_with("@zip@/") {
@@ -102,16 +116,16 @@ impl ImageCache {
             return std::fs::read(path).ok();
         };
         let (pack, page) = rest.split_once('/')?;
-        let file =
-            std::fs::read(root.join("media/texturepacks").join(format!("{pack}.pack"))).ok()?;
-        let pages = zomboid_content::pack::parse_pack(&file).ok()?;
-        let p = pages.into_iter().find(|p| p.name == page)?;
-        file.get(p.png).map(<[u8]>::to_vec)
+        let path = root.join("media/texturepacks").join(format!("{pack}.pack"));
+        let mut file = zomboid_content::pack::PackFile::open(&path).ok()?;
+        let p = file.pages().ok()?.into_iter().find(|p| p.name == page)?;
+        file.read(p.png).ok()
     }
 
     fn get(&mut self, path: &str) -> Option<&Image> {
         let root = &self.root;
-        if !self.images.contains_key(path) {
+        let released = |i: &Option<Image>| i.as_ref().is_some_and(|i| i.rgba.is_empty());
+        if self.images.get(path).is_none_or(released) {
             let load = || {
                 let bytes = Self::png_bytes(root, path)?;
                 let (px, w, h) = zomboid_content::atlas::decode_png(&bytes).ok()?;

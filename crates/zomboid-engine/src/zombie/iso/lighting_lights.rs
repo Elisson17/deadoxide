@@ -24,6 +24,7 @@ use super::sprite::iso_sprite_manager::IsoSpriteManager;
 use crate::zombie::core::properties::iso_property_type as pt;
 use crate::zombie::core::properties::property_container::PropertyContainer;
 use crate::zombie::core::tile_property_alias_map::TilePropertyAliasMap;
+use std::collections::HashSet;
 
 /// The power inputs of `checkLights`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -269,7 +270,7 @@ pub fn check_lights(
     let mut feed = LightFeed::default();
     let mut lamps: Vec<Lamp> = Vec::new();
     // rooms that have a light switch: IsoRoom.hasLightSwitches (a loaded switch of the room, or a MetaObject of type 7)
-    let mut with_switch: Vec<usize> = Vec::new();
+    let mut with_switch: HashSet<usize> = HashSet::new();
     // the rooms with a switch a generator gives electricity to, asked without grid power
     let mut generated_rooms: Vec<usize> = Vec::new();
     if !power.hydro {
@@ -316,7 +317,7 @@ pub fn check_lights(
                     if let Some(r) = sq.room {
                         let def = meta.room(meta.iso_rooms[r].def);
                         if def.objects.iter().any(|m| m.r#type == 7) {
-                            with_switch.push(r);
+                            with_switch.insert(r);
                         }
                         if !chunk_rooms.contains(&r) {
                             chunk_rooms.push(r);
@@ -371,17 +372,21 @@ fn collect_object(
     chunks: &[&IsoChunk],
     rooms_active: &dyn Fn(usize) -> bool,
     lamps: &mut Vec<Lamp>,
-    with_switch: &mut Vec<usize>,
+    with_switch: &mut HashSet<usize>,
 ) {
     let Some(sprite) = o.sprite else { return };
     let props = &sm.sprite(sprite).properties;
-    let has_rgb = props.has_str(alias, pt::RED_LIGHT)
-        && props.has_str(alias, pt::GREEN_LIGHT)
-        && props.has_str(alias, pt::BLUE_LIGHT);
-    let radius_prop = props
-        .get(alias, pt::LIGHT_RADIUS)
-        .and_then(crate::java::parse_int)
-        .filter(|r| *r > 0);
+    let has_rgb = || {
+        props.has_str(alias, pt::RED_LIGHT)
+            && props.has_str(alias, pt::GREEN_LIGHT)
+            && props.has_str(alias, pt::BLUE_LIGHT)
+    };
+    let radius_prop = || {
+        props
+            .get(alias, pt::LIGHT_RADIUS)
+            .and_then(crate::java::parse_int)
+            .filter(|r| *r > 0)
+    };
     let rgb = |p: &PropertyContainer| {
         [
             channel(p, alias, pt::RED_LIGHT),
@@ -394,12 +399,12 @@ fn collect_object(
             let s = switch_of(o, sq, sm, alias, rooms_active);
             if s.light_room {
                 if let Some(r) = sq.room {
-                    with_switch.push(r);
+                    with_switch.insert(r);
                 }
                 return;
             }
             // the lamp: CellLoader (radius 10) or IsoLightSwitch.createLightSource (radius 8)
-            let radius = radius_prop.unwrap_or(if s.saved { 8 } else { 10 });
+            let radius = radius_prop().unwrap_or(if s.saved { 8 } else { 10 });
             let colour = if s.can_be_modified {
                 s.primary
             } else {
@@ -485,7 +490,7 @@ fn collect_object(
                 }
             }
         }
-        ObjectKind::IsoObject | ObjectKind::IsoThumpable(_) if has_rgb => {
+        ObjectKind::IsoObject | ObjectKind::IsoThumpable(_) if has_rgb() => {
             // IsoObject.addLightSourceToWorld: not hydro powered; active = checkObjectPowered (PLACEHOLDER below)
             let street = props.has_str(alias, pt::STREETLIGHT);
             let active = if street {
@@ -498,7 +503,7 @@ fn collect_object(
                 y: sq.y,
                 z: sq.z,
                 rgb: rgb(props),
-                radius: radius_prop.unwrap_or(10),
+                radius: radius_prop().unwrap_or(10),
                 active,
             });
         }

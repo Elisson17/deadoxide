@@ -154,7 +154,7 @@ pub fn loot(root: &Path, cache_dir: &str, scenarios: &[String]) -> Result<String
         sandbox: so,
         stash,
         ..
-    } = LootTables::load(root, cache_dir)?;
+    } = LootTables::load(root, cache_dir, None)?;
 
     let mut out = String::new();
     let m = &picker.modifiers;

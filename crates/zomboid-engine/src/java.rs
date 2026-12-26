@@ -56,6 +56,9 @@ pub fn string_compare_to(a: &str, b: &str) -> std::cmp::Ordering {
 /// The key under which `String.CASE_INSENSITIVE_ORDER` sees two strings as equal: each char upper-cased, then
 /// lower-cased (two strings compare as 0 exactly when these keys are equal).
 pub fn case_insensitive_key(s: &str) -> String {
+    if s.is_ascii() {
+        return s.to_ascii_lowercase();
+    }
     s.chars().map(|c| lower(upper(c))).collect()
 }
 

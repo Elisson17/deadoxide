@@ -468,6 +468,10 @@ impl UiGpu {
         cache: &mut ImageCache,
         path: &str,
     ) -> bool {
+        let loaded = cache.version(path);
+        if loaded.is_some() && self.textures.get(path).map(|t| t.version) == loaded {
+            return true;
+        }
         let Some(im) = cache.image(path) else {
             return false;
         };
@@ -484,7 +488,6 @@ impl UiGpu {
             return false;
         }
         match self.textures.get(path) {
-            Some(t) if t.version == im.version => {}
             Some(t) if t.size == (im.w, im.h) && im.whw == im.w && im.hhw == im.h => {
                 Self::write(queue, &t._tex, im.rgba, im.w, im.h);
                 if let Some(t) = self.textures.get_mut(path) {
@@ -507,6 +510,7 @@ impl UiGpu {
                 self.insert_texture(path, t);
             }
         }
+        cache.release_pixels(path);
         true
     }
 

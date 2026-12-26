@@ -4,7 +4,7 @@ use crate::java;
 use crate::zombie::core::math::pz_math;
 
 /// zombie.iso.RoomDef.RoomRect
-#[derive(Clone, Copy, Debug, PartialEq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Default, Hash)]
 pub struct RoomRect {
     pub x: i32,
     pub y: i32,
@@ -113,7 +113,7 @@ fn closest_point_on_edge(
 }
 
 /// zombie.iso.RoomDef: a room as the map files define it. `building` is a handle into `IsoMetaGrid::building_defs`.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 pub struct RoomDef {
     pub explored: bool,
     pub done_spawn: bool,

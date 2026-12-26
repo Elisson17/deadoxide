@@ -126,7 +126,7 @@ thread_local! {
 
 /// The decoded texture pages kept while the world loads (the World Streamer's atlas and the GPU pages read the same
 /// ones), and once it is on screen (a chunk's new pages, of 8 to 16 MiB each, are read twice within moments).
-const DECODED_PAGES_LOADING: usize = 256 << 20;
+const DECODED_PAGES_LOADING: usize = 128 << 20;
 const DECODED_PAGES_IN_GAME: usize = 64 << 20;
 
 /// GameLoadingState's world load runs on its own thread in the original, so the world's chunks are being streamed
@@ -158,6 +158,8 @@ fn prefetch_world(
     }
     // the menu session keeps its world under the scene's: they share the map headers and the sprites
     world_metadata.offer_menu(menu_load);
+    // nothing of the session rolls loot (the World Streamer's tables do): 36 MB
+    menu_load.item_picker = Default::default();
     start_phase("prefetch: spawning World Streamer worker");
     // (a value that is no number is reported by the scene itself)
     let radius =
@@ -2640,6 +2642,29 @@ impl WorldAttackInput {
     }
 }
 
+/// `--hold-keys`, a diagnostic of the moving scene as `--capture-frames`: `WD` holds those keys all the time (R: Shift),
+/// `D:20,S:9.5` each step's keys for its seconds, then again from the first.
+fn walk_script(script: &str) -> Vec<(std::collections::HashSet<KeyCode>, f32)> {
+    script
+        .split(',')
+        .map(|step| {
+            let (keys, seconds) = step.split_once(':').unwrap_or((step, "1"));
+            let keys = keys
+                .chars()
+                .filter_map(|c| match c.to_ascii_uppercase() {
+                    'W' => Some(KeyCode::KeyW),
+                    'A' => Some(KeyCode::KeyA),
+                    'S' => Some(KeyCode::KeyS),
+                    'D' => Some(KeyCode::KeyD),
+                    'R' => Some(KeyCode::ShiftLeft),
+                    _ => None,
+                })
+                .collect();
+            (keys, seconds.parse().unwrap_or(1.0_f32).max(0.01))
+        })
+        .collect()
+}
+
 /// The key codes held (GameKeyboard's), a modifier also when only the window's modifier state tells of it.
 fn held_codes(
     keys: &std::collections::HashSet<KeyCode>,
@@ -3101,6 +3126,9 @@ struct App {
     context_error: Option<String>,
     acc: f32,
     keys: std::collections::HashSet<KeyCode>,
+    /// `--hold-keys` (`walk_script`) and when its first frame was
+    walk: Vec<(std::collections::HashSet<KeyCode>, f32)>,
+    walk_start: Option<std::time::Instant>,
     drag: Option<(f64, f64)>,
     last: std::time::Instant,
     /// Continuous height of the player (fractional on stairs); `None` until the first move.
@@ -3422,6 +3450,18 @@ impl App {
     fn update_input(&mut self) {
         use zomboid_engine::zombie::characters::character_input::InputKeys;
         let Some(l) = &self.live else { return };
+        if !self.walk.is_empty() {
+            let start = *self.walk_start.get_or_insert_with(std::time::Instant::now);
+            let round: f32 = self.walk.iter().map(|step| step.1).sum();
+            let mut at = start.elapsed().as_secs_f32() % round;
+            for (keys, seconds) in &self.walk {
+                if at < *seconds {
+                    self.keys.clone_from(keys);
+                    break;
+                }
+                at -= seconds;
+            }
+        }
         let options = view_options::get();
         let session = options.as_ref().filter(|o| o.keys.has_binding("Forward"));
         let default = session.is_none().then(view_options::default_keys);
@@ -9794,23 +9834,14 @@ fn run_main_with_character(
         diagnostic_inventory: a.iter().any(|s| s == "--diagnostic-inventory"),
         context_error: None,
         acc: 0.0,
-        // `--hold-keys WD`: those keys held from the start (a diagnostic of the moving scene, as `--capture-frames`)
-        keys: a
+        keys: Default::default(),
+        walk: a
             .iter()
             .position(|s| s == "--hold-keys")
             .and_then(|i| a.get(i + 1))
-            .map(|k| {
-                k.chars()
-                    .filter_map(|c| match c.to_ascii_uppercase() {
-                        'W' => Some(KeyCode::KeyW),
-                        'A' => Some(KeyCode::KeyA),
-                        'S' => Some(KeyCode::KeyS),
-                        'D' => Some(KeyCode::KeyD),
-                        _ => None,
-                    })
-                    .collect()
-            })
+            .map(|k| walk_script(k))
             .unwrap_or_default(),
+        walk_start: None,
         drag: None,
         last: std::time::Instant::now(),
         height: None,

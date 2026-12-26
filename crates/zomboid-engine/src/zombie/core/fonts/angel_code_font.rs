@@ -63,8 +63,8 @@ impl CharDef {
 /// zombie.core.fonts.AngelCodeFont, without its textures.
 #[derive(Clone, Debug, Default)]
 pub struct AngelCodeFont {
-    /// AngelCodeFont.chars: indexed by character id, `maxChar + 1` long.
-    pub chars: Vec<Option<CharDef>>,
+    /// AngelCodeFont.chars: indexed by character id, `maxChar + 1` long; references as in the original, most are null.
+    pub chars: Vec<Option<Box<CharDef>>>,
     line_height: i32,
     /// The `imgFile` the constructor asks `Texture.getSharedTexture` for (the font image), when it is not blank.
     pub font_image: Option<String>,
@@ -333,7 +333,7 @@ impl AngelCodeFont {
         self.chars = vec![None; max_char as usize + 1];
         for def in char_defs {
             let id = def.id as usize;
-            self.chars[id] = Some(def);
+            self.chars[id] = Some(Box::new(def));
         }
         // TShortObjectHashMap.forEachEntry: each entry is independent; only which failure comes first could differ.
         for key in kerning_order {

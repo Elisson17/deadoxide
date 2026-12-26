@@ -438,8 +438,12 @@ pub fn load_rand() -> RandAbstract<crate::java::Random> {
 #[cfg(not(target_arch = "wasm32"))]
 pub mod player_db {
     use super::{load_rand, IsoPlayer, PlayerData};
+    use crate::zombie::characters::worn_items::body_locations::BodyLocationGroup;
+    use crate::zombie::lua::lua_manager::{run_lua, LuaManager};
     use crate::zombie::scripting::script_manager::ScriptManager;
-    use std::path::Path;
+    use std::cell::RefCell;
+    use std::path::{Path, PathBuf};
+    use std::rc::Rc;
 
     /// zombie.savefile.PlayerDB.loadPlayer: load the selected row with this save's dictionary and
     /// sandbox, resolving worn inventory references against the Human group initialized by Lua.
@@ -452,7 +456,6 @@ pub mod player_db {
         use crate::java_nio::ByteBuffer;
         use crate::zombie::characters::body_damage::body_part::BodySandbox;
         use crate::zombie::inventory::inventory_item_factory::InventoryItemFactory;
-        use crate::zombie::lua::lua_manager::{run_lua, LuaManager};
         use crate::zombie::radio::media::recorded_media::RecordedMedia;
         use crate::zombie::sandbox_options::SandboxOptions;
         use crate::zombie::world::dictionary_data::DictionaryData;
@@ -495,6 +498,25 @@ pub mod player_db {
         if row.is_dead {
             player.character.body_damage.overall_body_health = 0.0;
         }
+        let group = human_body_locations(game)?;
+        player.resolve_worn_items(&group)?;
+        Ok(player)
+    }
+
+    /// zombie.characters.WornItems.BodyLocations.getGroup("Human") as `BodyLocations.lua` fills it. The game's file does
+    /// not change while it runs, and each hot save reads the player again: a Lua is started for it once per thread.
+    fn human_body_locations(game: &Path) -> Result<Rc<BodyLocationGroup>, String> {
+        thread_local! {
+            static HUMAN: RefCell<Option<(PathBuf, Rc<BodyLocationGroup>)>> = const { RefCell::new(None) };
+        }
+        let known = HUMAN.with_borrow(|h| {
+            h.as_ref()
+                .filter(|(g, _)| g.as_path() == game)
+                .map(|h| h.1.clone())
+        });
+        if let Some(group) = known {
+            return Ok(group);
+        }
         let mut lua = LuaManager::init(game).map_err(|e| format!("{e:?}"))?;
         let filename = lua
             .loader
@@ -521,8 +543,8 @@ pub mod player_db {
             .get_group("Human")
             .map_err(|e| format!("{e:?}"))?;
         lua.release();
-        player.resolve_worn_items(&group)?;
-        Ok(player)
+        HUMAN.set(Some((game.to_path_buf(), group.clone())));
+        Ok(group)
     }
 
     /// zombie.savefile.PlayerDB.SQLPlayerStore: the ids of `localPlayers` (`SELECT id FROM localPlayers`) and each row
