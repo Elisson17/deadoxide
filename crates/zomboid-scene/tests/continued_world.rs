@@ -417,3 +417,52 @@ fn a_chunk_the_port_cannot_write_back_keeps_its_file() {
     assert_eq!(differ.iter().map(|d| *d.0).collect::<Vec<_>>(), [own]);
     remove(&save);
 }
+
+/// The session's Lua names the plants of farms that are further away than the scene's chunks.
+#[test]
+fn a_change_of_a_far_object_waits_for_its_chunk() {
+    let save = temporary("waits");
+    let Some(root) = continued(&save) else {
+        return;
+    };
+    let mut scene = load(&root, &save);
+    let near = (PLAYER.0 as f32 + 0.5, PLAYER.1 as f32 + 0.5);
+    let far = (near.0 + 48.0, near.1);
+    fn go(scene: &mut Scene, (x, y): (f32, f32)) {
+        while scene.stream_around(x, y).expect("streamed").is_some() {}
+    }
+    go(&mut scene, far);
+    let wanted = chunk_of((far.0 as i32, far.1 as i32, 0));
+    let sprites = &scene.state.as_ref().expect("state").world.sprites;
+    let (at, object) = squares(&scene)
+        .filter(|q| chunk_of((q.x, q.y, q.z)) == wanted)
+        .find_map(|q| {
+            let o = q.objects.first()?;
+            let mut o = o.clone();
+            o.name = Some("a plant".into());
+            let sprite = sprites.sprite(o.sprite?).name.clone();
+            let object = PlacedObject {
+                object: o,
+                sprite,
+                others: Vec::new(),
+            };
+            Some(((q.x, q.y, q.z), object))
+        })
+        .expect("an object");
+    go(&mut scene, near);
+    let change = R::SetObject {
+        at,
+        index: 0,
+        object: Box::new(object),
+    };
+    scene.set_object(&change).expect("kept for later");
+    let named = |scene: &Scene| {
+        let mut all = squares(scene);
+        all.any(|q| (q.x, q.y, q.z) == at && q.objects[0].name.as_deref() == Some("a plant"))
+    };
+    assert!(!named(&scene));
+    go(&mut scene, far);
+    assert!(named(&scene));
+    drop(scene);
+    std::fs::remove_dir_all(&save).expect("removed");
+}

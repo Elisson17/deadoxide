@@ -5052,3 +5052,14 @@ The same staged script in both windows (world, items on the ground, 3D placement
   old save, a probe's file or a variable. `population_soak` was not run.
 - NOT LOOKED AT in a window: ragdolls (`addZombiesInOutfit` of 6 arguments is not exposed to Lua).
 - Fixed from it: `getDropSound` of a plain item; `customName` of the items in saved vehicles; zones of version 253; `Base.WaterBottleEmpty`.
+
+## Farm plants outside the drawn chunks (2026-12-26, 42.23, Windows)
+
+Seen in a player's log of a new game in Rosewood: 68 times `a script's change of the world, SetObject ...: chunk not resident`. The session's Lua
+holds more chunks around the player than the scene (radius 4), and `MapObjects` names the plants of all of them; the change of a chunk the scene
+had not loaded was dropped, so the plant kept the map's picture and name when the player got there. Now it waits (`waiting_changes`) and is made
+when the chunk comes in. In the original both are one `IsoWorld`.
+
+- Measured on a copy of that save, continued for 15 s in the window: 32 such errors before, 0 after. Test: `a_change_of_a_far_object_waits_for_its_chunk`.
+- NOT LOOKED AT: the plants themselves in the window. Only changes of an object wait; one added or removed that far away is still an error in the log.
+- `not ported:` lines for members another part of the port does (animals' population, vehicle physics, sounds, items to process, chunk making) are gone.

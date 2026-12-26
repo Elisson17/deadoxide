@@ -7320,7 +7320,7 @@ fn run_main_with_character(
     if let (Some(time), Some(day)) = (&saved_time, &saved_day) {
         world.clock = sim::GameClock::from_save(time, day);
         if world.clock.is_some() {
-            println!("clock: experimental normal speed; weather and speed controls not connected");
+            println!("clock: starts at the save's time");
         } else {
             eprintln!("save clock unavailable: unsupported date");
         }

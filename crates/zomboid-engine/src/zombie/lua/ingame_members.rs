@@ -122,6 +122,32 @@ const ANSWERED: &[(&str, &str)] = &[
     ),
     ("MapCollisionData.init", "desktop_population.rs"),
     ("MapCollisionData.save", "desktop_population.rs"),
+    ("MapCollisionData.save (native)", "desktop_population.rs"),
+    ("WorldSoundManager.update", "desktop_combat.rs"),
+    (
+        "iso.worldgen.WorldGenChunk.generateChunks",
+        "the world scene makes the chunks (worldgen/runtime.rs)",
+    ),
+    // done by the session itself, elsewhere
+    (
+        "inventory.ItemContainer.addItemsToProcessItems",
+        "appliances.rs, on entering the game",
+    ),
+    ("iso.IsoCell.putInVehicle", "vehicles/host.rs"),
+    ("core.physics.WorldSimulation.create", "vehicles/host.rs"),
+    (
+        "core.physics.Bullet.startLoadingPhysicsMeshes",
+        "vehicles/host.rs reads the meshes when it makes the simulation",
+    ),
+    (
+        "core.physics.Bullet.initPhysicsMeshes",
+        "vehicles/host.rs, when it makes the simulation",
+    ),
+    (
+        "characters.animals.AnimalPopulationManager.init",
+        "animals/host.rs",
+    ),
+    ("flag ui.FPSGraph.instance", "a debug window, never made"),
     ("MapCollisionData.startGame", "desktop_population.rs"),
     ("MapCollisionData.updateMain", "desktop_population.rs"),
     (
@@ -150,7 +176,7 @@ const ANSWERED: &[(&str, &str)] = &[
         "inventory.ItemSoundManager.update",
         "no item is given to it",
     ),
-    ("iso.objects.IsoFireManager.Update", "nothing burns"),
+    ("iso.objects.IsoFireManager.Update", "fire.rs"),
     (
         "iso.WorldReuserThread.addReuseChunk",
         "Rust frees the chunk",

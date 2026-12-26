@@ -1284,6 +1284,7 @@ fn load_region_from_save_internal(
         dirty: worldgen_dirty,
         pending_save: HashSet::new(),
         own_chunks: generated_chunks,
+        waiting_changes: HashMap::new(),
         kept_files,
     });
     let chunk_index = chunks
@@ -1457,6 +1458,10 @@ struct WorldStreamState {
     pending_save: HashSet<(i32, i32)>,
     // `--persist-worldgen`: the chunks this session made.
     own_chunks: HashSet<(i32, i32)>,
+    /// Changes of objects in chunks that are not here yet, by square and object: the session's Lua holds more chunks
+    /// around the player than this window (the plants of a farm). Made when the chunk comes in.
+    waiting_changes:
+        HashMap<((i32, i32, i32), usize), zomboid_engine::zombie::lua::exposed_doors::WorldRequest>,
     // `--persist-worldgen`: the chunks of the save the port cannot read or write back whole
     // (`IsoChunk::writes_back`). They do not change and their files are never written.
     kept_files: HashSet<(i32, i32)>,
@@ -3247,6 +3252,9 @@ impl Scene {
             );
         }
         self.state = Some(state);
+        if matches!(result, Ok(Some(_))) {
+            self.make_waiting_changes();
+        }
         if rebuild && result.as_ref().ok().is_some_and(Option::is_some) {
             self.rebuild();
             // The synchronous path already consumed these updates directly.
@@ -6200,6 +6208,12 @@ impl Scene {
         if !can_change_chunks(st, at, 0) {
             return Err("a chunk that is not written back".into());
         }
+        if let (None, R::SetObject { index, .. }, Some(stream)) =
+            (st.chunk(x, y), r, st.stream.as_mut())
+        {
+            stream.waiting_changes.insert((at, *index), r.clone());
+            return Ok(());
+        }
         let ci = st.chunk(x, y).ok_or("chunk not resident")?;
         let (cx, cy) = (x.rem_euclid(8), y.rem_euclid(8));
         let mut touched = vec![(x.div_euclid(8), y.div_euclid(8))];
@@ -6285,6 +6299,29 @@ impl Scene {
             self.interaction_dirty.insert(key);
         }
         Ok(())
+    }
+
+    /// `WorldStreamState::waiting_changes` of the chunks that are here now.
+    fn make_waiting_changes(&mut self) {
+        let Some(st) = self.state.as_mut() else {
+            return;
+        };
+        let index = &st.chunk_index;
+        let Some(stream) = st.stream.as_mut() else {
+            return;
+        };
+        let here: Vec<_> = (stream.waiting_changes.keys())
+            .filter(|((x, y, _), _)| index.contains_key(&(x.div_euclid(8), y.div_euclid(8))))
+            .copied()
+            .collect();
+        let changes: Vec<_> = (here.iter())
+            .filter_map(|k| Some((k.0, stream.waiting_changes.remove(k)?)))
+            .collect();
+        for (at, r) in changes {
+            if let Err(e) = self.change_built_object(at, &r) {
+                log::error!("a script's change of a chunk that came in, {r:?}: {e}");
+            }
+        }
     }
 
     /// zombie.iso.areas.isoregion.IsoRegions.squareChanged: the files wait for the save of the changed chunks, where the
@@ -10454,6 +10491,7 @@ mod world_stream_unit_tests {
             dirty: HashSet::new(),
             pending_save: HashSet::new(),
             own_chunks: HashSet::new(),
+            waiting_changes: HashMap::new(),
             kept_files: HashSet::new(),
         };
         stream.dirty.insert((0, 0));
@@ -12620,6 +12658,7 @@ mod low_fence_tests {
             dirty: HashSet::new(),
             pending_save: HashSet::new(),
             own_chunks: HashSet::new(),
+            waiting_changes: HashMap::new(),
             kept_files: HashSet::new(),
         });
         scene
