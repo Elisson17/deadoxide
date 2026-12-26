@@ -13,6 +13,7 @@ use zomboid_engine::se::krka::kahlua::vm::object::{
 };
 use zomboid_engine::zombie::core::random::rand_abstract::RandAbstract;
 use zomboid_engine::zombie::game_window::{ClientStartup, RAND_LUA_SEED, RAND_STANDARD_SEED};
+use zomboid_engine::zombie::lua::animals;
 use zomboid_engine::zombie::lua::client_boot::MenuSession;
 use zomboid_engine::zombie::lua::exposed_player::IsoPlayerObject;
 use zomboid_engine::zombie::lua::exposer::JavaStatics;
@@ -57,7 +58,16 @@ impl JavaFunction for Global {
             if let Some(c) = self.1.state.client.borrow().as_ref() {
                 reseed(c);
             }
+            // the animals draw from a generator of their own; the original's from RandStandard
+            self.1.state.live_animals.seed(RAND_STANDARD_SEED);
             return Ok(0);
+        }
+        if self.0 == "saved" {
+            // the hex of what IsoAnimal.save writes, as LuaAnimalsProbe.java's
+            let bytes = animals::saved_bytes(&self.1, &frame.get(0)).map_err(Throwable::runtime)?;
+            let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+            frame.push(Object::str(&hex))?;
+            return Ok(1);
         }
         if self.0 == "train" {
             let Object::Userdata(u) = frame.get(0) else {
@@ -174,9 +184,14 @@ fn luaitems(
             | "luabreak"
             | "luameal"
             | "luafood"
+            | "luaanimals"
     ) {
         let f = Object::Function(Rc::new(Global("reseed", s.lm.statics.clone())));
         KahluaTableImpl::rawset(&s.lm.env, Object::str("reseed"), f);
+    }
+    if case == "luaanimals" {
+        let f = Object::Function(Rc::new(Global("saved", s.lm.statics.clone())));
+        KahluaTableImpl::rawset(&s.lm.env, Object::str("saved"), f);
     }
     if case == "luamenu" {
         enter_world(&mut s)?;
@@ -259,6 +274,7 @@ pub fn route(a: &[String]) -> Option<Result<String, String>> {
                     | "luadoors"
                     | "luameal"
                     | "luafood"
+                    | "luaanimals"
                     | "luamenu"
                     | "luaticks"
                     | "luabody"

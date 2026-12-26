@@ -1993,7 +1993,7 @@ pub(super) fn square_method(name: &str) -> Option<Imp> {
             square_arg(cf, 0)?;
             ret(cf, Object::Nil)
         },
-        // IsoGridSquare.getMovingObjects: the player. NOT PORTED: zombies, animals and vehicles
+        // IsoGridSquare.getMovingObjects: the player and the animals. NOT PORTED: zombies and vehicles
         "getMovingObjects" => |s, _, cf, n| {
             want_args(n, true, 0)?;
             let at = square_xyz(cf)?;
@@ -2005,6 +2005,7 @@ pub(super) fn square_method(name: &str) -> Option<Imp> {
                     l.0.borrow_mut().push(p.clone());
                 }
             }
+            l.0.borrow_mut().extend(super::animals::on_square(s, at));
             ret(cf, Object::Userdata(Rc::new(l)))
         },
         // IsoGridSquare.getProperties: the union of its objects'

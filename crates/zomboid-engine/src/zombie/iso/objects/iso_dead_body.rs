@@ -1,5 +1,5 @@
 //! zombie.iso.objects.IsoDeadBody: a corpse lying on a square (`IsoGridSquare.staticMovingObjects`), as a save
-//! stores it. Animal corpses are not ported.
+//! stores it. What an animal's has besides is in `animal_body`.
 use crate::java_nio::{read_string, write_string, ByteBuffer, ByteBufferWriter};
 use crate::zombie::characters::survivor_desc::SurvivorDesc;
 use crate::zombie::core::skinnedmodel::visual::human_visual::HumanVisual;
@@ -45,6 +45,8 @@ pub struct IsoDeadBody {
     pub ragdoll_fall: bool,
     /// (bone id, position xyz, rotation xyzw, scale xyz) as saved.
     pub died_bone_transforms: Vec<(i32, [f32; 10])>,
+    /// `isAnimal()`: `animalType` and what comes with it; `human_visual` then stands for nothing
+    pub animal: Option<Box<super::animal_body::AnimalBody>>,
 }
 
 impl IsoDeadBody {
@@ -109,8 +111,13 @@ impl IsoDeadBody {
         }
         w.put(i8::from(self.female));
         w.put(i8::from(self.was_zombie));
-        // isAnimal()
-        w.put(0);
+        match &self.animal {
+            Some(a) => {
+                w.put(1);
+                a.save(w);
+            }
+            None => w.put(0),
+        }
         w.put_short(self.object_id.0);
         w.put(self.object_id.1);
         w.put(i8::from(self.server));
@@ -122,9 +129,16 @@ impl IsoDeadBody {
             }
             None => w.put(0),
         }
-        // a HumanVisual
-        w.put(0);
-        self.human_visual.save(w)?;
+        match &self.animal {
+            Some(a) => {
+                w.put(1);
+                a.save_visual(w);
+            }
+            None => {
+                w.put(0);
+                self.human_visual.save(w)?;
+            }
+        }
         match &self.container {
             Some(c) => {
                 w.put(1);
@@ -195,9 +209,12 @@ impl IsoDeadBody {
         (moving.offset_x, moving.offset_y) = (64.0, 192.0);
         let female = b.get()? != 0;
         let was_zombie = b.get()? != 0;
-        if b.get()? != 0 {
-            return Err("loading animal corpses is not ported".into());
-        }
+        let mut animal = if b.get()? != 0 {
+            let a = super::animal_body::AnimalBody::load(b, world_version, items)?;
+            Some(Box::new(a))
+        } else {
+            None
+        };
         if world_version < 199 {
             return Err("corpses of world versions before 199 are not ported".into());
         }
@@ -212,7 +229,13 @@ impl IsoDeadBody {
         let visual_type = b.get()?;
         let human_visual = match visual_type {
             0 => HumanVisual::load(b)?,
-            1 => return Err("animal visuals of corpses are not ported".into()),
+            1 => {
+                let a = animal
+                    .as_mut()
+                    .ok_or("an animal visual on a corpse of no animal")?;
+                a.load_visual(b)?;
+                HumanVisual::default()
+            }
             _ => return Err("java.io.IOException: invalid visualType for corpse".into()),
         };
         let mut container = None;
@@ -297,6 +320,7 @@ impl IsoDeadBody {
             fake_dead,
             ragdoll_fall,
             died_bone_transforms,
+            animal,
         })
     }
 }

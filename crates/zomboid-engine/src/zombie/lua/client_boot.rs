@@ -1047,7 +1047,10 @@ impl GameStates<MenuState> for MenuSession {
                 state.exit(self);
                 self.loading.game = state;
             }
-            MenuState::Ingame => super::ingame_host::exit(self)?,
+            MenuState::Ingame => {
+                super::ingame_host::exit(self)?;
+                self.lm.statics.state.live_animals.clear();
+            }
         }
         Ok(())
     }

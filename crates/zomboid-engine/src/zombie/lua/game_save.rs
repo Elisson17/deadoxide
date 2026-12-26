@@ -73,7 +73,6 @@ impl MenuSession {
         }
         self.save_zones()?;
         self.save_reanimated_players();
-        self.not_ported("characters.animals.AnimalPopulationManager.save (native)");
         self.not_ported("MapCollisionData.save (native)");
 
         // SGlobalObjects.save
@@ -151,6 +150,7 @@ impl MenuSession {
         let mut meta = l.map_meta.clone().unwrap_or_default();
         let statics = &self.lm.statics.state;
         meta.stash_system = statics.world_state.borrow().stash.saved();
+        self.animal_zones_to_save(&mut meta.designation_zones);
         let mut w = ByteBufferWriter::new();
         let file = GameLoadingHost::file_in_current_save(self, "map_meta.bin");
         let existing = std::fs::read(file).unwrap_or_default();
@@ -194,7 +194,8 @@ impl MenuSession {
     /// what the player built.
     fn save_meta_grid(&mut self) -> Result<(), String> {
         self.save_map_meta();
-        self.not_ported("iso.IsoMetaGrid.save (map_animals.bin, metagrid)");
+        let errors = self.save_animals();
+        self.world_load.logged.extend(errors);
         if GameLoadingHost::file_in_current_save(self, "map_zone.bin").exists() {
             return Ok(());
         }

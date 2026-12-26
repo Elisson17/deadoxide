@@ -346,7 +346,7 @@ pub(super) fn update_container_overlay_sprite(
 }
 
 /// zombie.iso.IsoObject.setOverlaySprite(String, -1, -1, -1, -1, true)
-fn set_overlay_sprite(
+pub(super) fn set_overlay_sprite(
     s: &Rc<JavaStatics>,
     o: &MapObjectObject,
     name: Option<String>,

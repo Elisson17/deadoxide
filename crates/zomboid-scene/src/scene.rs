@@ -5982,6 +5982,17 @@ impl Scene {
         if let R::Corpse { at, body } = r {
             return self.set_corpse(*at, body);
         }
+        if let R::AddCorpse { at, body } = r {
+            return self.add_corpse_unrebuilt(&corpses::CorpseDrop {
+                at: *at,
+                body: (**body).clone(),
+                garments: Vec::new(),
+                seed: 0,
+            });
+        }
+        if let R::RemoveCorpse { at, place } = r {
+            return self.remove_corpse(*at, *place);
+        }
         if let R::FillCorpse { at, place } = r {
             return self.explore_corpse(*at, *place);
         }

@@ -2,6 +2,7 @@
 //! constants `CharacterStat.PANIC` and the rest, JavaObjects whose id is the stat's) as Lua values.
 use std::rc::Weak;
 
+use super::animals::animal::AnimalStatsObject;
 use super::exposed_methods::{
     bool_arg, float_arg, hash, int_arg, npe, ret, ret_bool, ret_float, ret_int, ret_str, this,
     type_error, want_args,
@@ -55,6 +56,12 @@ fn stat_arg(cf: &FrameRef, i: i32) -> Result<usize, Fail> {
 
 /// Runs `f` on the receiver's player's Stats.
 fn with_stats<R>(cf: &FrameRef, f: impl FnOnce(&mut Stats) -> R) -> Result<R, Fail> {
+    if let Object::Userdata(u) = cf.get(0) {
+        if let Some(o) = u.as_any().downcast_ref::<AnimalStatsObject>() {
+            let s = o.statics.upgrade().ok_or_else(npe)?;
+            return super::animals::on_animal(&s, o.key, |a| f(&mut a.animal.stats));
+        }
+    }
     let u = this::<PlayerStatsObject>(cf)?;
     let o = u
         .as_any()

@@ -32,6 +32,8 @@ pub struct ModelScript {
     pub attachments: Vec<ModelAttachment>,
     /// The OpenGL face (1028 front, 1029 back), 0 for none, -1 when the script names none.
     pub cull_face: i32,
+    /// The `animationsMesh` whose clips the model's skeleton plays
+    pub animations_mesh: Option<String>,
 }
 
 impl ModelScript {
@@ -49,6 +51,7 @@ impl ModelScript {
             scale: 1.0,
             attachments: Vec::new(),
             cull_face: -1,
+            animations_mesh: None,
         }
     }
 
@@ -178,6 +181,9 @@ impl ModelScript {
                 } else if java::equals_ignore_case(v, "None") {
                     self.cull_face = 0;
                 }
+            } else if java::equals_ignore_case(k, "animationsMesh") {
+                // StringUtils.discardNullOrWhitespace
+                self.animations_mesh = (!v.is_empty()).then(|| v.to_string());
             } else if java::equals_ignore_case(k, "undoCoreScale") {
                 undo_core_scale = java::equals_ignore_case(v, "true");
             }

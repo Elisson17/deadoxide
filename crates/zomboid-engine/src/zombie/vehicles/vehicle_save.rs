@@ -92,7 +92,7 @@ impl VehiclePart {
 
 impl BaseVehicle {
     /// zombie.vehicles.BaseVehicle.save (with IsoMovingObject.save first): the position is already the one clamped into
-    /// its square (`VehicleObject::to_saved`). NOT PORTED: animals, always none.
+    /// its square (`VehicleObject::to_saved`).
     pub fn save(
         &self,
         factory: &dyn ItemFactory,
@@ -176,9 +176,23 @@ impl BaseVehicle {
         flag(w, self.previously_entered);
         flag(w, self.previously_moved);
         flag(w, self.attempted_key_drop);
-        // the length of the animals' part: the byte that says there are none
-        w.put_int(1);
-        w.put(0);
+        // the length of the animals' part: the byte that says whether there are any, then theirs
+        match &self.animals {
+            None => {
+                w.put_int(1);
+                w.put(0);
+            }
+            Some((crate::zombie::iso::chunk_save::WORLD_VERSION, raw)) => {
+                w.put_int(1 + raw.len() as i32);
+                w.put(1);
+                w.put_bytes(raw);
+            }
+            Some((version, _)) => {
+                return Err(format!(
+                    "the trailer's animals are still of version {version}"
+                ));
+            }
+        }
         Ok(out.bytes().to_vec())
     }
 }

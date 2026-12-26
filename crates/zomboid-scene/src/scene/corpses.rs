@@ -50,6 +50,34 @@ impl Scene {
         body.container.clone_from(&now.container);
         body.worn_items.clone_from(&now.worn_items);
         body.attached_items.clone_from(&now.attached_items);
+        // what an animal's changes: its rot, its parts, its mod data
+        if now.animal.is_some() {
+            body.animal.clone_from(&now.animal);
+            body.animal_rot_stage_at_death = now.animal_rot_stage_at_death;
+            body.death_time = now.death_time;
+            body.moving.table.clone_from(&now.moving.table);
+        }
+        Ok(())
+    }
+
+    /// `getStaticMovingObjects().remove(body)`
+    pub(super) fn remove_corpse(
+        &mut self,
+        at: (i32, i32, i32),
+        place: [f32; 4],
+    ) -> Result<(), String> {
+        // it is there, and its chunk is written again
+        self.corpse_mut(at, place)?;
+        let (x, y, z) = at;
+        let st = self.state.as_mut().ok_or("no scene for the corpse")?;
+        let ci = st.chunk(x, y).ok_or("chunk not resident")?;
+        let sq = st.chunks[ci].get_grid_square_mut(x.rem_euclid(8), y.rem_euclid(8), z);
+        if let Some(save) = sq.and_then(|sq| sq.save.as_mut()) {
+            let i = (save.static_moving_objects.iter()).position(|b| b.place() == place);
+            if let Some(i) = i {
+                save.static_moving_objects.remove(i);
+            }
+        }
         Ok(())
     }
 

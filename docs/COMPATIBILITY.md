@@ -4969,3 +4969,38 @@ The bodies are the game's own `PZBullet64.dll` behind `tools/bullet_bridge`; the
 - Doors, hoods and trunks: the original animates none on the vehicles the game places. Only `ModernCar_Martin` and `SportsCar_ez`, which no
   script or Lua of the game places, have parts that are not `static` with `*_closing` clips. The port keeps the clip's name (`play_part_anim`) and
   does not draw it.
+
+## Live animals (branch `feat/animals`, 2026-12-25, 42.23): written, never compiled nor run
+
+Nothing in this section is measured. The code went through `rustfmt` only (syntax); no `cargo`, test, oracle or window. Every line below
+is UNKNOWN until `cargo check`, the tests and the oracle say otherwise.
+
+Written, from the decompiled Java:
+
+- Data: `IsoAnimal` with its state, load and save, `AnimalData`, `AnimalGene`, `AnimalAllele` (`characters/animals/`).
+- Far from the player: virtual animals, `AnimalCell` / `AnimalChunk` / `AnimalPopulationManager`, migration along the animal zones, `AnimalTracks`.
+- Alive (`characters/animals/live/`): the action states, `BaseAnimalBehavior`, walking, fleeing, attacking, eating, drinking, sleeping,
+  mating, eggs, milk, wool, growth, death.
+- What people keep them in: designation zones, hutches, troughs, hooks, trailers, `AnimalInventoryItem`, the animal part of `IsoDeadBody`.
+- Lua (`lua/animals/`): every Java method the animal, trap, foraging and vehicle Lua calls by name; `STrapGlobalObject:addAliveAnimal`,
+  the tracks of foraging.
+- Drawing (`lua/animals/draw.rs`, `zomboid-client/src/desktop_animals.rs`): model, skin, size and pose of animals and their corpses with
+  the characters' renderer.
+
+To run first: `cargo test -q --release -p zomboid-engine animals`, `cargo test -q --release -p zomboid-client desktop_animals`,
+`sh tools/oracle.sh luaanimals` (new; no hash yet), then the cases whose code was touched: `animalzones loaddefs luaexpose chunksave
+luafood luaitems itemtooltip searchmode vehicles` (one at a time). `luaexpose` may count more classes than its hash.
+
+Not as the original, or left out:
+
+- One player: "people" are player 0. The animator draws from a generator of its own, and all the animals share another one that is seeded
+  from `RandStandard`, so their draws are not the original's draws in a running world (the oracle seeds it).
+- Walking: `slideAwayFromVehicles`, tall fences and footstep events are not there; a closed door stops an animal; an animal's blow leaves a
+  fence standing.
+- An animal's hit on the player: the damage is, the hole in the clothes, the knock-down and the hit reaction are not.
+- Nobody sets the player's `callOut`, so a shout does not call them. PLACEHOLDER: `addBlood`, `setAttachedItem`, `getAttachmentWorldPos`,
+  `setDoRender`; `playBreedSound` answers 0.
+- Corpses: `reanimateAnimal`, flies' sound and object ids are absent; only those near the player rot, once a game minute.
+- Eggs in a hutch do not age by themselves; hutches of world versions below 212 are not read.
+- Drawing: no blood or dirt, shadow, rope, corpse atlas or fading of what the player does not see; an animal shows up once a loader thread has
+  read its model, one at a time.

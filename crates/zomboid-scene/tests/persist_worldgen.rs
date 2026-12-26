@@ -418,6 +418,7 @@ fn dead(i: usize) -> IsoDeadBody {
         fake_dead: false,
         ragdoll_fall: false,
         died_bone_transforms: Vec::new(),
+        animal: None,
     }
 }
 

@@ -226,6 +226,10 @@ fn write_object(
         ObjectKind::IsoTree(_) => 28,
         ObjectKind::IsoLightSwitch => 29,
         ObjectKind::IsoCombinationWasherDryer => 34,
+        ObjectKind::IsoFeedingTrough => 37,
+        ObjectKind::IsoHutch => 38,
+        ObjectKind::IsoAnimalTrack => 39,
+        ObjectKind::IsoButcherHook => 40,
         ObjectKind::IsoWindowFrame { .. } => 41,
     };
     let saved = obj.save.as_deref();
@@ -440,7 +444,25 @@ fn write_object(
 
     // IsoObject subclasses append their own fields after the base BitHeader.
     match &obj.kind {
-        ObjectKind::IsoObject | ObjectKind::IsoBrokenGlass | ObjectKind::IsoJukebox => {}
+        ObjectKind::IsoObject
+        | ObjectKind::IsoBrokenGlass
+        | ObjectKind::IsoButcherHook
+        | ObjectKind::IsoJukebox => {}
+        // zombie.iso.objects.IsoFeedingTrough.save
+        ObjectKind::IsoFeedingTrough => match &s.class {
+            ClassSave::FeedingTrough(v) => v.save(w),
+            _ => return Err("feeding trough saved class is incompatible".into()),
+        },
+        // zombie.iso.objects.IsoHutch.save
+        ObjectKind::IsoHutch => match &s.class {
+            ClassSave::Hutch(v) => v.save(w),
+            _ => return Err("hutch saved class is incompatible".into()),
+        },
+        // zombie.iso.objects.IsoAnimalTrack.save
+        ObjectKind::IsoAnimalTrack => match &s.class {
+            ClassSave::AnimalTrack(v) => v.save(w),
+            _ => return Err("animal track saved class is incompatible".into()),
+        },
         // zombie.iso.objects.IsoMannequin.save
         ObjectKind::IsoMannequin => {
             let fresh = MannequinSave::default();

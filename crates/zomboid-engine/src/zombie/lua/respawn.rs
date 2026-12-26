@@ -146,6 +146,7 @@ impl MenuSession {
             fake_dead: false,
             ragdoll_fall: false,
             died_bone_transforms: Vec::new(),
+            animal: None,
         };
         let mut not_written = Vec::new();
         with_factory(&self.lm.statics, |factory| {

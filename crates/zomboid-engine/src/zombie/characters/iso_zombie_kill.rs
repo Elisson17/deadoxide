@@ -288,6 +288,7 @@ impl IsoZombie {
             fake_dead: self.sp.landing.fake_dead,
             ragdoll_fall: self.sp.ragdoll_fall,
             died_bone_transforms: self.died_bone_transforms(),
+            animal: None,
         };
         Ok(Corpse {
             body,

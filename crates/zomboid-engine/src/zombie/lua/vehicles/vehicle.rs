@@ -147,6 +147,8 @@ pub struct VehicleObject {
     pub key_id: Cell<i32>,
     pub key_spawned: Cell<i8>,
     pub attempted_key_drop: Cell<bool>,
+    /// `animals` as the save has them; `lua::animals::trailer` keeps the live ones and writes them here
+    pub animals: RefCell<Option<(i32, Vec<u8>)>>,
     pub key_is_on_door: Cell<bool>,
     pub hotwired: Cell<bool>,
     pub hotwired_broken: Cell<bool>,
@@ -292,6 +294,7 @@ impl VehicleObject {
             key_id: Cell::new(v.key_id),
             key_spawned: Cell::new(v.key_spawned),
             attempted_key_drop: Cell::new(v.attempted_key_drop),
+            animals: RefCell::new(v.animals.clone()),
             key_is_on_door: Cell::new(v.key_is_on_door),
             hotwired: Cell::new(v.hotwired),
             hotwired_broken: Cell::new(v.hotwired_broken),
@@ -1290,6 +1293,7 @@ impl VehicleObject {
             vehicle_id: self.vehicle_id.get(),
             vehicle_towed_by_id: self.vehicle_towed_by_id.get(),
             attempted_key_drop: self.attempted_key_drop.get(),
+            animals: self.animals.borrow().clone(),
         })
     }
 }

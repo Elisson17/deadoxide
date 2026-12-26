@@ -329,6 +329,12 @@ pub enum ObjectKind {
     IsoBrokenGlass,
     /// zombie.iso.objects.IsoFire (state in `IsoObject::save`)
     IsoFire,
+    /// zombie.iso.objects.IsoFeedingTrough, IsoHutch and IsoAnimalTrack (state in `IsoObject::save`)
+    IsoFeedingTrough,
+    IsoHutch,
+    IsoAnimalTrack,
+    /// zombie.iso.IsoButcherHook
+    IsoButcherHook,
 }
 
 impl ObjectKind {
@@ -359,6 +365,10 @@ impl ObjectKind {
             ObjectKind::IsoTree(_) => "IsoTree",
             ObjectKind::IsoWorldInventoryObject => "IsoWorldInventoryObject",
             ObjectKind::IsoFire => "IsoFire",
+            ObjectKind::IsoFeedingTrough => "IsoFeedingTrough",
+            ObjectKind::IsoHutch => "IsoHutch",
+            ObjectKind::IsoAnimalTrack => "IsoAnimalTrack",
+            ObjectKind::IsoButcherHook => "IsoButcherHook",
             ObjectKind::IsoBrokenGlass => "IsoBrokenGlass",
         }
     }

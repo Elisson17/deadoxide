@@ -1691,6 +1691,7 @@ fn loot_a_corpse(
         fake_dead: false,
         ragdoll_fall: false,
         died_bone_transforms: Vec::new(),
+        animal: None,
     };
     let chunk = ((at.0 / 8.0).floor() as i32, (at.1 / 8.0).floor() as i32);
     s.follow_corpses(vec![(chunk, vec![body.clone()])]);

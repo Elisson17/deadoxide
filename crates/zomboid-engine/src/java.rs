@@ -423,6 +423,12 @@ impl<V> JavaHashMap<V> {
             .map(|i| &self.values[i])
     }
 
+    /// java.util.HashMap.get, for a value that is changed in place
+    pub fn get_mut(&mut self, key: &str) -> Option<&mut V> {
+        let i = self.keys.iter().position(|k| k == key)?;
+        self.values.get_mut(i)
+    }
+
     /// java.util.HashMap.size
     pub fn len(&self) -> usize {
         self.keys.len()

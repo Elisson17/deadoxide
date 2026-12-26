@@ -1,8 +1,9 @@
 //! zombie.iso.objects.IsoDeadBody as a Lua value of the menu session. The world scene owns the corpses (it makes, saves
 //! and loads them with their chunks) and tells the session those near the player; what Lua takes from one goes back as
 //! `WorldRequest::Corpse`. Ownership restructured: in the original both are the one IsoWorld.
-//! NOT PORTED: animals, the corpse as an item (carrying, burying, burning it), Say, and the mod data's way back.
-use std::cell::RefCell;
+//! What an animal's has besides is in `animals::corpse`.
+//! NOT PORTED: a person's corpse as an item (carrying, burying, burning it), Say, and its mod data's way back.
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use super::client_boot::MenuSession;
@@ -16,6 +17,7 @@ use super::exposer::{Fail, Imp, JavaStatics, Ret};
 use super::floor_items::with_factory;
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::object::Object;
+use crate::zombie::iso::objects::animal_body::AnimalBody;
 use crate::zombie::iso::objects::iso_dead_body::{IsoDeadBody, ItemPlace};
 
 /// The corpses near the player, by chunk, in the order of their squares' `staticMovingObjects`.
@@ -29,6 +31,13 @@ pub struct CorpseFields {
     attached: Vec<ItemPlace>,
     /// The world scene was asked for the loot: the items there were
     asked: RefCell<Option<Vec<i32>>>,
+    /// What an animal's corpse changes: `body` has it as it was made
+    pub(super) animal: RefCell<Option<Box<AnimalBody>>>,
+    pub(super) animal_rot_stage_at_death: Cell<i32>,
+    pub(super) death_time: Cell<f32>,
+    pub(super) on_hook: Cell<bool>,
+    /// `createdCorpseItem`
+    pub(super) item: RefCell<Option<Rc<dyn crate::se::krka::kahlua::vm::object::Userdata>>>,
 }
 
 fn ids(c: &MapContainerObject) -> Vec<i32> {
@@ -38,6 +47,14 @@ fn ids(c: &MapContainerObject) -> Vec<i32> {
 impl CorpseFields {
     pub(super) fn body(&self) -> &IsoDeadBody {
         &self.body
+    }
+    /// `body` with what changed since, but for its container and its mod data
+    pub(super) fn now(&self) -> IsoDeadBody {
+        let mut body = self.body.clone();
+        body.animal.clone_from(&self.animal.borrow());
+        body.animal_rot_stage_at_death = self.animal_rot_stage_at_death.get();
+        body.death_time = self.death_time.get();
+        body
     }
     /// Nothing of the corpse goes to the world scene while that makes its loot.
     pub(super) fn waits(&self) -> bool {
@@ -51,7 +68,7 @@ impl CorpseFields {
         c: &MapContainerObject,
         not_written: &mut Vec<String>,
     ) -> Result<WorldRequest, Fail> {
-        let mut body = self.body.clone();
+        let mut body = self.now();
         with_factory(s, |factory| {
             let c = c.c.borrow();
             body.set_container(&c, &self.worn, &self.attached, factory, not_written)
@@ -84,7 +101,7 @@ fn floor(v: f32) -> i32 {
     v.floor() as i32
 }
 
-fn made(body: IsoDeadBody) -> Rc<MapObjectObject> {
+pub(super) fn made(body: IsoDeadBody) -> Rc<MapObjectObject> {
     let m = &body.moving;
     let at = (floor(m.x), floor(m.y), floor(m.z));
     MapObjectObject::corpse(
@@ -92,6 +109,11 @@ fn made(body: IsoDeadBody) -> Rc<MapObjectObject> {
         CorpseFields {
             worn: body.places(&body.worn_items),
             attached: body.places(&body.attached_items),
+            animal: RefCell::new(body.animal.clone()),
+            animal_rot_stage_at_death: Cell::new(body.animal_rot_stage_at_death),
+            death_time: Cell::new(body.death_time),
+            on_hook: Cell::new(false),
+            item: RefCell::new(None),
             body,
             asked: RefCell::new(None),
         },
@@ -224,17 +246,12 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         "getY" => getter!(ret_float, |b: &IsoDeadBody| b.moving.y),
         "getZ" => getter!(ret_float, |b: &IsoDeadBody| b.moving.z),
         "isFemale" => getter!(ret_bool, |b: &IsoDeadBody| b.female),
-        // IsoDeadBody.isSkeleton of no animal: `wasSkeleton`
-        "isSkeleton" => getter!(ret_bool, |b: &IsoDeadBody| b.was_skeleton),
         // IsoDeadBody.isZombie: `wasZombie`
         "isZombie" => getter!(ret_bool, |b: &IsoDeadBody| b.was_zombie),
         "isCrawling" => getter!(ret_bool, |b: &IsoDeadBody| b.crawling),
         "isFakeDead" => getter!(ret_bool, |b: &IsoDeadBody| b.fake_dead),
         "isFallOnFront" => getter!(ret_bool, |b: &IsoDeadBody| b.fall_on_front),
-        "getDeathTime" => getter!(ret_float, |b: &IsoDeadBody| b.death_time),
         "getAngle" => getter!(ret_float, |b: &IsoDeadBody| b.angle),
-        // IsoDeadBody.isAnimal: `animalType != null`, no save of which is loaded
-        "isAnimal" => getter!(ret_bool, |_: &IsoDeadBody| false),
         "getOutfitName" => |_, _, cf, n| {
             want_args(n, true, 0)?;
             let v = receiver(cf, |_, b| b.outfit.clone())?;

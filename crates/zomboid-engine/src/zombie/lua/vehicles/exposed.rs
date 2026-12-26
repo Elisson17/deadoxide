@@ -331,10 +331,6 @@ fn method(name: &str) -> Option<Imp> {
                 v.need_script()?.animal_trailer_size
             ))
         }
-        // animals in trailers are NOT PORTED: none
-        "getAnimals" => m!(0, |v, cx, cf| ret(cf, list(std::iter::empty()))),
-        "getCurrentTotalAnimalSize" => m!(0, |v, cx, cf| ret_float(cf, 0.0)),
-        "canAddAnimalInTrailer" => m!(1, |v, cx, cf| ret_bool(cf, false)),
 
         // ---- script and skin ----
         "getScript" => {
