@@ -215,6 +215,17 @@ pub fn get_closest_angle(rads_a: f32, rads_b: f32) -> f32 {
     )
 }
 
+/// zombie.core.math.PZMath.lerpAngle
+pub fn lerp_angle(src: f32, dest: f32, alpha: f32) -> f32 {
+    let diff = get_closest_angle(src, dest);
+    let lerped = src + alpha * diff;
+    wrap(
+        lerped,
+        -(std::f64::consts::PI as f32),
+        std::f64::consts::PI as f32,
+    )
+}
+
 /// zombie.core.math.PZMath.lerpFunc_EaseOutQuad
 pub fn lerp_func_ease_out_quad(x: f32) -> f32 {
     x * x

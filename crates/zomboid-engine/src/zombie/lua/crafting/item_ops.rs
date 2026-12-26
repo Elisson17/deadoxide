@@ -42,7 +42,7 @@ pub(super) fn attributes(u: &Value) -> Result<Attributes, Fail> {
 }
 
 /// `Rand.NextBool(int)`
-pub(super) fn next_bool(s: &Js, inv_probability: i32) -> Result<bool, Fail> {
+pub(in crate::zombie::lua) fn next_bool(s: &Js, inv_probability: i32) -> Result<bool, Fail> {
     Ok(client(s)?
         .rand_standard
         .borrow_mut()

@@ -1,8 +1,9 @@
 //! Ragdoll collision geometry for the local game's animated human targets.
 //! Native reference: PZBulletNoOpenGL64.so, PZBallisticsTarget/RagdollBuilder/
-//! Ragdoll. No Java/native library is required at runtime. This is the direct
-//! body-shape intersection slice, not the adjusting target AABB, spread,
-//! terrain/vehicle ray world, aim assistance or damage calculation.
+//! Ragdoll. The client asks the game's own library (`core/physics/ballistics.rs`)
+//! while it answers; this direct body-shape intersection is what it falls back
+//! to without it: no adjusting target AABB, spread, terrain/vehicle ray world,
+//! aim assistance or damage calculation.
 use crate::zombie::{
     core::skinnedmodel::{
         animation::{animation_clips::AnimationClips, pose::SkeletonPose},
@@ -169,7 +170,7 @@ impl BodyPart {
 }
 
 /// SkeletonBone.java enum numbering, not imported mesh bone indices.
-const BONE_NAMES: [&str; 35] = [
+pub(crate) const BONE_NAMES: [&str; 35] = [
     "Dummy01",
     "Bip01",
     "Bip01_Pelvis",

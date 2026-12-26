@@ -14,6 +14,7 @@
 //! The original's comparisons and branches are kept as written: `!(x <= 0.0)` differs from `x > 0.0` for NaN, and the
 //! two branches of the percentage-event test are identical in the Java.
 #![allow(clippy::neg_cmp_op_on_partial_ord, clippy::if_same_then_else)]
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -27,12 +28,14 @@ use super::i_animation_variable_source::IAnimationVariableSource;
 use crate::java::{self, Random};
 use crate::zombie::core::math::pz_math;
 use crate::zombie::core::random::rand_abstract::RandAbstract;
+use crate::zombie::core::skinnedmodel::animation::animation_clip::{AnimationClip, RagdollClip};
 use crate::zombie::core::skinnedmodel::animation::animation_clips::AnimationClips;
 use crate::zombie::core::skinnedmodel::animation::animation_player::AnimationPlayer;
 use crate::zombie::core::skinnedmodel::animation::animation_track::{
     AnimationTrack, ListenerRef, TrackEvent,
 };
 use crate::zombie::core::skinnedmodel::animation::bone_axis::BoneAxis;
+use crate::zombie::core::skinnedmodel::animation::pose::BonePose;
 use crate::zombie::iso::vector2::Vector2;
 use crate::zombie::util::string_utils;
 
@@ -151,6 +154,8 @@ pub struct LiveAnimNode {
     pub is_blend_field: bool,
     transition_in: TransitionIn,
     animation_tracks: Vec<u32>,
+    ragdoll_tracks: Vec<u32>,
+    running_ragdoll_track: Option<u32>,
     pub node_anim_time: f32,
     pub prev_node_anim_time: f32,
     blending_in: bool,
@@ -175,6 +180,8 @@ impl LiveAnimNode {
             is_blend_field: false,
             transition_in: TransitionIn::default(),
             animation_tracks: Vec::new(),
+            ragdoll_tracks: Vec::new(),
+            running_ragdoll_track: None,
             node_anim_time: 0.0,
             prev_node_anim_time: 0.0,
             blending_in: false,
@@ -250,12 +257,13 @@ impl LiveAnimNode {
     }
 
     /// LiveAnimNode.getPlayingTrackAt over `0 .. getPlayingTrackCount()`: the main tracks while the main animation is
-    /// active, then the transition-in track (no ragdoll track is ever running: ragdoll nodes are not ported).
+    /// active, the running ragdoll track, then the transition-in track.
     fn playing_tracks(&self) -> Vec<u32> {
         let mut v = Vec::new();
         if self.is_main_anim_active() {
             v.extend(self.animation_tracks.iter().copied());
         }
+        v.extend(self.running_ragdoll_track);
         if self.is_transitioning_in() {
             if let Some(t) = self.transition_in.track {
                 v.push(t);
@@ -484,6 +492,9 @@ pub struct AdvancedAnimator {
     tracks: Vec<AnimationTrack>,
     /// `SkinningData.animationClips` of the character's `AnimationPlayer`.
     clips: Rc<AnimationClips>,
+    /// `AnimationPlayer.ragdollAnimationClip`: what never changes of it, and its keyframes (made with the first ragdoll
+    /// track)
+    ragdoll_animation_clip: Option<(Rc<AnimationClip>, Rc<RefCell<RagdollClip>>)>,
     /// The transitions `AnimNode.findTransitionTo` has parsed (`AnimTransition.parse` keeps its result in the shared
     /// object), by (from node, index in its `transitions`).
     parsed_transitions: HashMap<(NodeRef, usize), Rc<AnimTransition>>,
@@ -552,6 +563,8 @@ struct PlayParams<'a> {
     deferred_rotation_scale: f32,
     matching_grappled_anim_node: &'a str,
     bone_weights: &'a [super::anim_bone_weight::AnimBoneWeight],
+    /// `isRagdoll`: the ragdollStartTime and the ragdollMaxTime
+    ragdoll: Option<(f32, f32)>,
 }
 
 impl AdvancedAnimator {
@@ -568,6 +581,7 @@ impl AdvancedAnimator {
             set_flag_counters: Vec::new(),
             tracks: Vec::new(),
             clips,
+            ragdoll_animation_clip: None,
             parsed_transitions: HashMap::new(),
             next_layer_id: 2,
             next_node_id: 1,
@@ -660,6 +674,40 @@ impl AdvancedAnimator {
     /// Mutate the exact live track identified by an animation event.
     pub fn track_mut(&mut self, id: u32) -> Option<&mut AnimationTrack> {
         self.tracks.iter_mut().find(|t| t.id == id)
+    }
+
+    /// AnimationPlayer.getRagdollSimulationAnimationClip
+    pub fn ragdoll_clip(&self) -> Option<&Rc<RefCell<RagdollClip>>> {
+        self.ragdoll_animation_clip.as_ref().map(|c| &c.1)
+    }
+
+    /// AnimationMultiTrack.containsAnyRagdollTracks
+    pub fn contains_any_ragdoll_tracks(&self) -> bool {
+        self.tracks.iter().any(AnimationTrack::is_ragdoll)
+    }
+
+    /// AnimationMultiTrack.anyRagdollFirstFrame, then initRagdollTransforms(boneTransforms, false)
+    pub fn init_ragdoll_transforms(&mut self, bones: &[BonePose]) {
+        for t in &mut self.tracks {
+            if t.is_ragdoll_first_frame() {
+                t.init_ragdoll_transforms(bones);
+            }
+        }
+    }
+
+    /// AnimationMultiTrack.getActiveRagdollTrack: the ragdoll track that plays with the lowest weight above 0.
+    pub fn get_active_ragdoll_track(&self) -> Option<&AnimationTrack> {
+        let mut found: Option<&AnimationTrack> = None;
+        for t in &self.tracks {
+            if t.is_ragdoll()
+                && t.is_playing
+                && !(t.get_blend_weight() <= 0.0)
+                && found.is_none_or(|f| f.get_blend_weight() > t.get_blend_weight())
+            {
+                found = Some(t);
+            }
+        }
+        found
     }
 
     /// `AnimationPlayer.getMultiTrack().getTracks()`
@@ -1164,6 +1212,11 @@ impl AdvancedAnimator {
         normalize: bool,
     ) -> Result<(), String> {
         let entries = self.live_track_entries(0.001, normalize);
+        player.live_ragdoll_entries.clear();
+        if entries.iter().any(|e| self.tracks[e.0].is_ragdoll()) {
+            let live = entries.iter().map(|e| (self.tracks[e.0].id, e.3));
+            player.live_ragdoll_entries.extend(live);
+        }
         player.deferred_angle_delta = 0.0;
         player.deferred_rotation_weight = 0.0;
         let mut accum = player.deferred_movement_accum;
@@ -1216,8 +1269,7 @@ impl AdvancedAnimator {
 
     /// AnimationPlayer.Update(deltaT) with `updateBones` false (`IsoGameCharacter.updateAnimPlayer` of a character
     /// that is not drawn): `multiTrack.Update(deltaT)`, each track ticking its time and invoking its listeners. The
-    /// ragdoll controller, `updateAnimation_NonVisualOnly` (the deferred movement, `DoAngles`) and the bone transforms
-    /// the original also runs are not ported (UNKNOWN).
+    /// ragdoll controller before it and the pose after it are the caller's.
     pub fn update_animation_player(&mut self, delta_t: f32, env: &mut Env) -> Result<(), String> {
         if !env.owner.is_player_ready() {
             return Ok(());
@@ -1569,6 +1621,10 @@ impl AdvancedAnimator {
             return;
         };
         n.animation_tracks.retain(|t| *t != track);
+        n.ragdoll_tracks.retain(|t| *t != track);
+        if n.running_ragdoll_track == Some(track) {
+            n.running_ragdoll_track = None;
+        }
         if n.transition_in.track == Some(track) {
             n.transition_in.track = None;
             n.transition_in.active = false;
@@ -1582,7 +1638,8 @@ impl AdvancedAnimator {
         let Ok(n) = self.node(node_id) else {
             return;
         };
-        let ids = n.animation_tracks.clone();
+        let mut ids = n.animation_tracks.clone();
+        ids.extend(n.running_ragdoll_track);
         for id in ids {
             if let Some(t) = self.track_mut(id) {
                 t.is_playing = are_playing;
@@ -1614,15 +1671,27 @@ impl AdvancedAnimator {
     /// AnimationPlayer.play(StartAnimTrackParameters, AnimLayer): the track of the clip `anim_name`, or `None` when the
     /// clip is not there (the original warns).
     fn player_play(&mut self, layer: u32, p: PlayParams) -> Result<Option<u32>, String> {
-        // AnimationPlayer.play(String, looped, isRagdoll false, ragdollMaxTime -1): the clip by name (with its
-        // keyframes when the clip table loads them)
-        let Some(clip) = self.clips.get_full(p.anim_name)? else {
-            return Ok(None);
+        // AnimationPlayer.play(String, looped, isRagdoll, ragdollMaxTime): the clip by name (with its keyframes when
+        // the clip table loads them), or the player's ragdoll clip
+        let (clip, ragdoll_clip) = if p.ragdoll.is_some() {
+            let num_bones = self.clips.skinning_data().map_or(0, |s| s.num_bones());
+            let (clip, keyframes) = self.ragdoll_animation_clip.get_or_insert_with(|| {
+                let keyframes = Rc::new(RefCell::new(RagdollClip::new(num_bones)));
+                (Rc::new(AnimationClip::ragdoll()), keyframes)
+            });
+            (clip.clone(), Some(keyframes.clone()))
+        } else {
+            let Some(clip) = self.clips.get_full(p.anim_name)? else {
+                return Ok(None);
+            };
+            (clip, None)
         };
+        let (ragdoll_start_time, ragdoll_max_time) = p.ragdoll.unwrap_or((-1.0, -1.0));
         let id = self.next_track_id;
         self.next_track_id += 1;
         let mut track = AnimationTrack::alloc(id);
-        track.start_clip(clip.clone(), p.looped, -1.0);
+        track.start_clip(clip.clone(), p.looped, ragdoll_max_time);
+        track.ragdoll_clip = ragdoll_clip;
         track.name = clip.name.clone();
         track.is_playing = true;
         track.is_primary = p.is_primary;
@@ -1647,15 +1716,16 @@ impl AdvancedAnimator {
         track.set_blend_weight(p.initial_weight);
         track.reverse = p.reverse;
         track.priority = p.priority;
-        track.ragdoll_start_time = -1.0;
+        track.ragdoll_start_time = ragdoll_start_time;
         track.set_matching_grappled_anim_node(p.matching_grappled_anim_node);
         track.set_anim_layer(Some(layer));
         self.tracks.push(track);
         Ok(Some(id))
     }
 
-    /// AnimLayer.startTrackGeneric(liveAnimNode, animName, isPrimaryTrack, speedScale, isRagdoll false, ...): the node
+    /// AnimLayer.startTrackGeneric(liveAnimNode, animName, isPrimaryTrack, speedScale, isRagdoll, ...): the node
     /// is not yet in its layer's list (the original adds it after `startLiveNodeTracks`).
+    #[allow(clippy::too_many_arguments)] // the original's
     fn start_track_generic(
         &mut self,
         layer: u32,
@@ -1664,6 +1734,7 @@ impl AdvancedAnimator {
         anim_name: &str,
         is_primary_track: bool,
         speed_scale: f32,
+        ragdoll_start_time: Option<f32>,
     ) -> Result<(), String> {
         let track = self.player_play(
             layer,
@@ -1683,16 +1754,16 @@ impl AdvancedAnimator {
                 deferred_rotation_scale: src.deferred_rotation_scale,
                 matching_grappled_anim_node: &src.matching_grappled_anim_node,
                 bone_weights: &src.sub_state_bone_weights,
+                ragdoll: ragdoll_start_time.map(|t| (t, src.ragdoll_max_time)),
             },
         )?;
         if let Some(id) = track {
-            if src.blend_curve.is_some() {
-                return Err(
-                    "AnimLayer.startTrackGeneric: a node with a blend curve (track.blendCurve) is not ported"
-                        .into(),
-                );
-            }
             let t = self.track_mut(id).ok_or("track just started is gone")?;
+            // AnimNode.getBlendCurve
+            t.blend_curve = src
+                .blend_curve
+                .as_ref()
+                .and_then(|s| s.interpolator.clone());
             t.add_listener(ListenerRef::Node(node.id));
             // LiveAnimNode.addMainTrack
             if !src.is_looped && !src.stop_anim_on_exit && src.early_transition_out {
@@ -1702,7 +1773,11 @@ impl AdvancedAnimator {
                     t.trigger_on_non_looped_anim_fade_out_event = true;
                 }
             }
-            node.animation_tracks.push(id);
+            if ragdoll_start_time.is_some() {
+                node.ragdoll_tracks.push(id);
+            } else {
+                node.animation_tracks.push(id);
+            }
         }
         Ok(())
     }
@@ -1711,8 +1786,10 @@ impl AdvancedAnimator {
     /// while-alive flags. The node stays in its layer's list until the caller removes it.
     fn release_live_node(&mut self, node_id: u32, env: &mut Env) -> Result<(), String> {
         let n = self.node(node_id)?;
-        let tracks = n.animation_tracks.clone();
-        // removeAllTracks: multiTrack.removeTracks(animationTracks), removeTrack(getTransitionInTrack())
+        let mut tracks = n.animation_tracks.clone();
+        tracks.extend(&n.ragdoll_tracks);
+        tracks.extend(n.running_ragdoll_track);
+        // removeAllTracks: the animation tracks, the ragdoll ones and the running one, removeTrack(getTransitionInTrack())
         for t in tracks {
             self.remove_track(Some(t));
         }
@@ -1908,10 +1985,13 @@ impl AdvancedAnimator {
         let is_blend_field = !start_as_ragdoll && !node.blends2d.is_empty();
         live.is_blend_field = is_blend_field;
         if is_ragdoll {
-            return Err(format!(
-                "AnimLayer.startRagdollTrack: the ragdoll node '{}' is not ported (ragdoll simulation)",
-                node.name
-            ));
+            // startRagdollTrack
+            let name = format!("Ragdoll_{}", node.name);
+            let at = Some(ragdoll_start_time);
+            self.start_track_generic(layer, live, node, &name, false, speed_scale, at)?;
+        }
+        if start_as_ragdoll {
+            return Ok(());
         }
         if !is_blend_field {
             self.start_primary_animation_track(layer, live, node, speed_scale, env)?;
@@ -1921,7 +2001,8 @@ impl AdvancedAnimator {
                     self.start_primary_animation_track(layer, live, node, speed_scale, env)?;
                 } else {
                     // startBlendFieldTrack
-                    self.start_track_generic(layer, live, node, &ab.anim_name, false, speed_scale)?;
+                    let name = &ab.anim_name;
+                    self.start_track_generic(layer, live, node, name, false, speed_scale, None)?;
                 }
             }
         }
@@ -1939,7 +2020,7 @@ impl AdvancedAnimator {
     ) -> Result<(), String> {
         live.cached_random_anim = node.get_random_anim(env.rand);
         let anim_name = live.get_anim_name(node).to_string();
-        self.start_track_generic(layer, live, node, &anim_name, true, speed_scale)
+        self.start_track_generic(layer, live, node, &anim_name, true, speed_scale, None)
     }
 
     /// AnimLayer.getHighestLiveNode
@@ -2127,9 +2208,16 @@ impl AdvancedAnimator {
                 }
                 let n = self.node(id)?;
                 let node_weight = n.weight;
-                let remaining_node_weight = node_weight;
+                let mut remaining_node_weight = node_weight;
                 let main = n.animation_tracks.clone();
                 let is_blend_field = n.is_blend_field;
+                let running_ragdoll = n.running_ragdoll_track;
+                if let Some(t) = running_ragdoll.and_then(|t| self.track_mut(t)) {
+                    let scalar = env.owner.get_variable_float(scalar_name, 1.0);
+                    let weight_scalar = pz_math::clamp(scalar, 0.0, 1.0);
+                    t.set_blend_weight(node_weight * weight_scalar);
+                    remaining_node_weight = node_weight - t.get_blend_field_weight() * node_weight;
+                }
                 if !main.is_empty() {
                     if is_blend_field {
                         let x = env.owner.get_variable_float(scalar_name, 0.0);
@@ -2214,7 +2302,8 @@ impl AdvancedAnimator {
     /// LiveAnimNode.getMaxDuration
     fn node_max_duration(&self, node_id: u32) -> Result<f32, String> {
         let mut max_duration = 0.0f32;
-        for t in &self.node(node_id)?.animation_tracks {
+        let n = self.node(node_id)?;
+        for t in n.animation_tracks.iter().chain(&n.ragdoll_tracks) {
             if let Some(t) = self.track(*t) {
                 max_duration = pz_math::max(t.get_duration(), max_duration);
             }
@@ -2338,7 +2427,51 @@ impl AdvancedAnimator {
                     }
                 }
             }
-            // updateRagdollTracks: no ragdoll tracks exist (ragdoll nodes are not ported)
+            self.update_ragdoll_tracks(id, src.blend_time)?;
+        }
+        Ok(())
+    }
+
+    /// LiveAnimNode.updateRagdollTracks
+    fn update_ragdoll_tracks(&mut self, id: u32, blend_time: f32) -> Result<(), String> {
+        let n = self.node(id)?;
+        if n.ragdoll_tracks.is_empty() {
+            return Ok(());
+        }
+        let node_anim_time = n.node_anim_time;
+        let has_main = !n.animation_tracks.is_empty();
+        let mut running = n.running_ragdoll_track;
+        if running.is_none() {
+            let mut found: Option<(u32, f32)> = None;
+            for t in n.ragdoll_tracks.iter().filter_map(|t| self.track(*t)) {
+                let start = t.ragdoll_start_time;
+                if !(start > node_anim_time) && found.is_none_or(|(_, s)| start < s) {
+                    found = Some((t.id, start));
+                }
+            }
+            running = found.map(|(t, _)| t);
+            if let Some(t) = running {
+                self.node_mut(id)?.running_ragdoll_track = running;
+                if let Some(t) = self.track_mut(t) {
+                    t.set_blend_field_weight(0.0);
+                }
+            }
+        }
+        let Some(t) = running.and_then(|t| self.track_mut(t)) else {
+            return Ok(());
+        };
+        if !has_main {
+            t.set_blend_field_weight(1.0);
+        } else if t.get_blend_field_weight() != 1.0 {
+            let time_diff = node_anim_time - t.ragdoll_start_time;
+            let new_weight = if time_diff > 0.0 && time_diff <= blend_time {
+                time_diff / blend_time
+            } else if time_diff > blend_time {
+                1.0
+            } else {
+                0.0
+            };
+            t.set_blend_field_weight(pz_math::max(t.get_blend_field_weight(), new_weight));
         }
         Ok(())
     }
@@ -2583,6 +2716,7 @@ impl AdvancedAnimator {
                 deferred_rotation_scale: rotation_scale,
                 matching_grappled_anim_node: "",
                 bone_weights: &old_src.sub_state_bone_weights,
+                ragdoll: None,
             },
         )
     }

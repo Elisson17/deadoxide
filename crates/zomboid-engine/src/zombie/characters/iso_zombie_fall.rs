@@ -5,7 +5,7 @@
 //! `ZombieOnGroundState.execute` also converts a zombie that is to become a crawler (`setCrawler(true)`,
 //! `setCanWalk(false)`, `setReanimate(true)`) once nobody stands on it.
 //!
-//! NOT PORTED (UNKNOWN, each an `Err`): a fake dead zombie, a reanimated-for-grapple zombie, and the previous AI states
+//! NOT PORTED (UNKNOWN, each an `Err`): a reanimated-for-grapple zombie, and the previous AI states
 //! of `ZombieGetUpState` other than the ones a hit leads from.
 use super::iso_zombie::{IsoZombie, ZombieState, ZombieWorld};
 use super::iso_zombie_sp::SpRead;
@@ -56,11 +56,13 @@ fn do_collision_bone_check(
 }
 
 impl IsoZombie {
-    /// The supported branches of IsoZombie.isProne (fake-dead and eat-body
-    /// states are not admitted yet). KnockedDown by itself is not prone.
+    /// zombie.characters.IsoZombie.isProne. KnockedDown by itself is
+    /// not prone.
     pub fn is_prone(&self) -> bool {
         self.on_floor
             || self.crawling
+            || self.current_state == Some(ZombieState::EatBody)
+            || self.current_state == Some(ZombieState::FakeDead)
             || self.current_state == Some(ZombieState::OnGround)
             || self.sp.sit_against_wall
     }
@@ -146,14 +148,20 @@ impl IsoZombie {
     }
 
     /// zombie.ai.states.ZombieOnGroundState.enter
-    pub(crate) fn on_ground_enter(&mut self, world: &mut ZombieWorld) -> Result<(), String> {
+    pub(crate) fn on_ground_enter(
+        &mut self,
+        world: &mut ZombieWorld,
+        rd: &SpRead,
+    ) -> Result<(), String> {
         // setCollidable(false): `IsoZombie.updateInternal` sets it back to true before anything reads it
         if self.is_dead() {
             // `!isDead()` guards `setOnFloor(true)` and the whole branch: `die()` (the corpse)
-            return self.die(world);
+            return self.die(world, rd);
         }
         self.on_floor = true;
-        // `!isDead() && !isFakeDead()`
+        if self.is_fake_dead(world.lore.disable_fake_dead, rd) {
+            return self.die(world, rd);
+        }
         self.sp.stagger_back = false;
         self.sp.knocked_down = false;
         self.sp.hit_reaction = String::new();
@@ -173,14 +181,14 @@ impl IsoZombie {
         world: &mut ZombieWorld,
         rd: &SpRead,
     ) -> Result<(), String> {
-        if self.is_dead() {
-            // `!isRagdollSimulationActive()` (no ragdoll is simulated): `die()`
-            return self.die(world);
+        if self.is_dead() || self.is_fake_dead(world.lore.disable_fake_dead, rd) {
+            if self.is_ragdoll_simulation_active(rd) {
+                return Ok(());
+            }
+            return self.die(world, rd);
         }
         if self.sp.become_crawler {
-            // isBeingSteppedOn / isUnderVehicle, then setCrawler(true), setCanWalk(false), setReanimate(true)
-            // `!isBeingSteppedOn() && !isUnderVehicle()` (no vehicle exists)
-            if !self.is_being_stepped_on(rd)? {
+            if !self.is_being_stepped_on(rd)? && !self.is_under_vehicle(rd) {
                 self.crawling = true;
                 self.sp.can_walk = false;
                 self.sp.reanimate = true;
@@ -212,7 +220,8 @@ impl IsoZombie {
                 ZombieState::OnGround
                 | ZombieState::FallDown
                 | ZombieState::Sitting
-                | ZombieState::EatBody,
+                | ZombieState::EatBody
+                | ZombieState::RagdollOnGround,
             )
             | None => {}
             Some(other) => {
@@ -242,6 +251,9 @@ impl IsoZombie {
 }
 
 /// zombie.ai.states.ZombieOnGroundState.startReanimateTimer: `Rand.Next(60) + 30`
-fn start_reanimate_timer(z: &mut IsoZombie, rand: &mut RandAbstract<crate::java::Random>) {
+pub(super) fn start_reanimate_timer(
+    z: &mut IsoZombie,
+    rand: &mut RandAbstract<crate::java::Random>,
+) {
     z.sp.reanimate_timer = (rand.next(60) + 30) as f32;
 }

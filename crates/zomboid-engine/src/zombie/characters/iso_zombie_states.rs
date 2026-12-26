@@ -158,6 +158,13 @@ pub const CRAWLER_AI_STATES: [(&str, &str); 30] = [
 /// The AI state the action state `root` selects, in the table `initializeStates` registered last (`crawler`: the crawling
 /// branch). `Err` for a registered state whose class is not ported.
 pub fn ai_state_for(root: &str, crawler: bool) -> Result<ZombieState, String> {
+    // StateMachineComponent.actionStateChanged: `aiState == null` -> `defaultState` (the constructor's; only `IsoZombie.load`
+    // makes it ZombieIdleState)
+    Ok(registered_ai_state(root, crawler)?.unwrap_or(ZombieState::GenericDefault))
+}
+
+/// StateMachineComponent.getAiStateFromActionState: None for an action state nothing registered.
+pub fn registered_ai_state(root: &str, crawler: bool) -> Result<Option<ZombieState>, String> {
     let lower = root.to_lowercase();
     let found = if crawler {
         // the common registrations are a subset of the original list that a crawler's action group never reaches except
@@ -170,10 +177,9 @@ pub fn ai_state_for(root: &str, crawler: bool) -> Result<ZombieState, String> {
         REGISTERED_AI_STATES.iter().find(|(n, _)| *n == lower)
     };
     let Some((_, class)) = found else {
-        // StateMachineComponent.actionStateChanged: `aiState == null` -> `defaultState` (`setDefaultState(ZombieIdleState)`)
-        return Ok(ZombieState::Idle);
+        return Ok(None);
     };
-    match *class {
+    let state = match *class {
         "ZombieIdleState" => Ok(ZombieState::Idle),
         "PathFindState" => Ok(ZombieState::PathFind),
         "LungeState" => Ok(ZombieState::Lunge),
@@ -186,7 +192,7 @@ pub fn ai_state_for(root: &str, crawler: bool) -> Result<ZombieState, String> {
         "ZombieOnGroundState" => Ok(ZombieState::OnGround),
         "ZombieGetUpState" => Ok(ZombieState::GetUp),
         "ZombieHitReactionState" if lower=="hitreaction-onfloor" => Ok(ZombieState::FloorHitReaction),
-        "ZombieHitReactionState" if matches!(lower.as_str(),"hitreaction"|"hitreaction-fencewindow"|"hitreaction-hit"|"hitreaction-gettingup"|"hitreaction-whilesitting"|"hitreaction-knockeddown") => Ok(ZombieState::HitReaction),
+        "ZombieHitReactionState" if matches!(lower.as_str(),"hitreaction"|"hitreaction-ragdoll"|"hitreaction-fencewindow"|"hitreaction-hit"|"hitreaction-gettingup"|"hitreaction-whilesitting"|"hitreaction-knockeddown") => Ok(ZombieState::HitReaction),
         "ZombieReanimateState" => Ok(ZombieState::Reanimate),
         "CrawlingZombieTurnState" => Ok(ZombieState::CrawlingTurn),
         "ThumpState" => Ok(ZombieState::Thump),
@@ -195,8 +201,16 @@ pub fn ai_state_for(root: &str, crawler: bool) -> Result<ZombieState, String> {
         "BumpedState" => Ok(ZombieState::Bumped),
         "ZombieEatBodyState" => Ok(ZombieState::EatBody),
         "ZombieSittingState" => Ok(ZombieState::Sitting),
+        "ZombieRagdollOnGroundState" => Ok(ZombieState::RagdollOnGround),
+        "ZombieFallingState" => Ok(ZombieState::Falling),
+        "FakeDeadZombieState" => Ok(ZombieState::FakeDead),
+        "FakeDeadAttackState" => Ok(ZombieState::FakeDeadAttack),
+        "VehicleCollisionState" => Ok(ZombieState::VehicleCollision),
+        "VehicleCollisionMinorStaggerState" => Ok(ZombieState::VehicleCollisionMinorStagger),
+        "VehicleCollisionOnGroundState" => Ok(ZombieState::VehicleCollisionOnGround),
         other => Err(format!(
             "IsoZombie.actionStateChanged: the AI state {other} of action state '{root}' is not ported"
         )),
-    }
+    };
+    state.map(Some)
 }

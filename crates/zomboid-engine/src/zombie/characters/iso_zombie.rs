@@ -41,7 +41,7 @@ use crate::zombie::util::frame_delay::FrameDelay;
 use crate::zombie::util::string_utils;
 
 /// The `SandboxOptions.instance.lore` values the zombie code reads, as the integers `getValue()` returns.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Lore {
     pub speed: i32,
     pub sprinter_percentage: i32,
@@ -53,6 +53,9 @@ pub struct Lore {
     pub sight: i32,
     pub hearing: i32,
     pub active_only: i32,
+    /// `zombiesFallDamage` (a double), `disableFakeDead`
+    pub zombies_fall_damage: f32,
+    pub disable_fake_dead: i32,
 }
 
 impl Lore {
@@ -74,6 +77,15 @@ impl Lore {
             sight: get("Sight")?,
             hearing: get("Hearing")?,
             active_only: get("ActiveOnly")?,
+            zombies_fall_damage: match sandbox.get("ZombieLore.ZombiesFallDamage") {
+                Some(crate::zombie::sandbox_options::Value::Double(d)) => *d as f32,
+                _ => {
+                    return Err(
+                        "sandbox option ZombieLore.ZombiesFallDamage is not a double".into(),
+                    )
+                }
+            },
+            disable_fake_dead: get("DisableFakeDead")?,
         })
     }
 }
@@ -121,7 +133,7 @@ pub struct ZombieAnim {
     pub animator: AdvancedAnimator,
     /// `getGameVariablesInternal()`: stays empty, `setVariable` does nothing for a zombie on a dedicated server
     pub game_variables: AnimationVariableSource,
-    animation_invisible_frame_delay: FrameDelay,
+    pub(crate) animation_invisible_frame_delay: FrameDelay,
     /// `animationTimeScale`
     pub animation_time_scale: f32,
     /// `animationUpdatingThisFrame`
@@ -245,6 +257,11 @@ impl ZombieWorld {
         self.multiplier / 1.6
     }
 
+    /// zombie.GameTime.getMultiplierFromTimeDelta
+    pub fn multiplier_from_time_delta(&self, time_delta: f32) -> f32 {
+        time_delta * 0.8 * 1.0 * 60.0
+    }
+
     /// zombie.GameTime.getTimeDelta: `getTimeDeltaFromMultiplier(getMultiplier())`, `multiplier / 0.8F /
     /// multiplierBias / 60.0F` (`multiplierBias` 1.0).
     pub fn time_delta(&self) -> f32 {
@@ -295,6 +312,22 @@ pub enum ZombieState {
     EatBody,
     /// zombie.ai.states.ZombieSittingState
     Sitting,
+    /// zombie.ai.states.ZombieRagdollOnGroundState
+    RagdollOnGround,
+    /// zombie.ai.states.VehicleCollisionState
+    VehicleCollision,
+    /// zombie.ai.states.VehicleCollisionMinorStaggerState
+    VehicleCollisionMinorStagger,
+    /// zombie.ai.states.VehicleCollisionOnGroundState
+    VehicleCollisionOnGround,
+    /// zombie.ai.states.ZombieFallingState
+    Falling,
+    /// zombie.ai.states.FakeDeadZombieState
+    FakeDead,
+    /// zombie.ai.states.FakeDeadAttackState
+    FakeDeadAttack,
+    /// zombie.ai.states.GenericDefaultState: an action state that has no AI state
+    GenericDefault,
 }
 
 impl ZombieState {
@@ -322,6 +355,14 @@ impl ZombieState {
             ZombieState::Bumped => "BumpedState",
             ZombieState::EatBody => "ZombieEatBodyState",
             ZombieState::Sitting => "ZombieSittingState",
+            ZombieState::RagdollOnGround => "ZombieRagdollOnGroundState",
+            ZombieState::VehicleCollision => "VehicleCollisionState",
+            ZombieState::VehicleCollisionMinorStagger => "VehicleCollisionMinorStaggerState",
+            ZombieState::VehicleCollisionOnGround => "VehicleCollisionOnGroundState",
+            ZombieState::Falling => "ZombieFallingState",
+            ZombieState::FakeDead => "FakeDeadZombieState",
+            ZombieState::FakeDeadAttack => "FakeDeadAttackState",
+            ZombieState::GenericDefault => "GenericDefaultState",
         }
     }
 }
@@ -423,6 +464,14 @@ pub struct SpState {
     pub unbalanced_level: f32,
     pub vehicle_collision: bool,
     pub vehicle_hit: Option<super::iso_zombie_vehicle::VehicleHit>,
+    /// Its killer's `setZombieKills(getZombieKills() + 1)`, for the host's player
+    pub counted_kill: bool,
+    /// `hitDirEnum`
+    pub hit_dir_enum: &'static str,
+    /// `isCriticalHit` of its shooter, after the last processHit
+    pub shot_critical: bool,
+    /// its fall and its fake death
+    pub landing: super::iso_zombie_landing::Landing,
     /// the world sound a hit makes (`wielder.addWorldSoundUnlessInvisible(5, 1, false)`) exists: a zombie answers it in `RespondToSound` once `timeSinceSeenFlesh > 240` (not ported)
     pub world_sound_made: bool,
     pub become_crawler: bool,
@@ -431,6 +480,14 @@ pub struct SpState {
     pub can_walk: bool,
     pub crawler_states: bool,
     pub use_physic_hit_reaction: bool,
+    /// AnimationPlayer `ragdollController`, IsoGameCharacter `ragdollFall`, the unprocessed `BallisticsTarget`
+    /// CombatDamageData, and the last vehicle a ragdoll met
+    pub ragdoll: Option<crate::zombie::core::physics::ragdoll_controller::RagdollController>,
+    pub ragdoll_fall: bool,
+    pub combat_damage: Option<crate::zombie::core::physics::ragdoll_controller::CombatDamage>,
+    pub ragdoll_contact: Option<super::iso_zombie_ragdoll::RagdollContact>,
+    /// IsoGameCharacter `ballisticsTarget`, once a blast hit the zombie
+    pub ballistics_target: Option<crate::zombie::core::physics::ballistics::BallisticsTarget>,
     pub fall_on_front: bool,
     pub last_hit_part: i32,
     /// IsoGameCharacter `blockTurning` (set while falling down) and `reanimateTimer`; ZombieGetUpState's `PREV_STATE`
@@ -502,6 +559,8 @@ pub struct SpState {
     pub collided_w: bool,
     pub collided_e: bool,
     pub collided_this_frame: bool,
+    /// IsoMovingObject.collidedWithVehicle: PolygonalMap2.resolveCollision moved the last step
+    pub collided_with_vehicle: bool,
     pub alt_collide: bool,
     /// The tile objects (square x, y, z and index in its object list) whose `IsoObject.objectRenderEffects` is set: the
     /// zombie's walk made them rustle and the headless world never updates them, so the effect stays.
@@ -560,12 +619,21 @@ impl Default for SpState {
             unbalanced_level: 0.0,
             vehicle_collision: false,
             vehicle_hit: None,
+            counted_kill: false,
+            hit_dir_enum: "FRONT",
+            shot_critical: false,
+            landing: Default::default(),
             world_sound_made: false,
             become_crawler: false,
             reanimate: false,
             can_walk: true,
             crawler_states: false,
             use_physic_hit_reaction: false,
+            ragdoll: None,
+            ragdoll_fall: false,
+            combat_damage: None,
+            ragdoll_contact: None,
+            ballistics_target: None,
             fall_on_front: false,
             last_hit_part: 0,
             block_turning: false,
@@ -613,6 +681,7 @@ impl Default for SpState {
             collided_w: false,
             collided_e: false,
             collided_this_frame: false,
+            collided_with_vehicle: false,
             alt_collide: false,
             render_effects: Vec::new(),
             time_since_zombie_attack: 1_000_000,
@@ -1010,7 +1079,7 @@ impl IsoZombie {
         self.sp.next_y = self.character.moving.y;
         anim.animation_time_scale = 1.0;
         anim.animation_updating_this_frame = true;
-        if max_alpha < 0.03 {
+        if max_alpha.max(self.sp.landing.alpha) < 0.03 {
             anim.animation_updating_this_frame = anim.animation_invisible_frame_delay.update(
                 world.time_delta(),
                 world.multiplier,

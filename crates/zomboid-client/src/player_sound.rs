@@ -192,6 +192,7 @@ impl DesktopPlayer {
                     .and_then(|q| scene.player_terrain(q))
                     .is_some_and(|t| t.in_room),
                 dead: actor.is_dead(),
+                fake_dead: actor.sp.landing.fake_dead,
                 prone_head: head,
                 footstep_material: step.map_or(0, |p| p.material.label()),
                 footstep_material2: step.map_or(0, |p| p.material2.label()),

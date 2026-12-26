@@ -27,6 +27,14 @@ impl GetSquare for ThumpSquares<'_> {
         };
         chunk.get_grid_square(x.rem_euclid(8), y.rem_euclid(8), z)
     }
+    fn chunk_min_level(&self, x: i32, y: i32) -> i32 {
+        let key = (x.div_euclid(8), y.div_euclid(8));
+        self.index
+            .get(&key)
+            .and_then(|&i| self.chunks.get(i))
+            .or_else(|| self.parked.as_ref()?.get(&key))
+            .map_or(0, |c| c.get_min_level())
+    }
 }
 impl SquaresMut for ThumpSquares<'_> {
     fn get_grid_square_mut(&mut self, x: i32, y: i32, z: i32) -> Option<&mut IsoGridSquare> {

@@ -4,7 +4,7 @@ import java.io.*;
 import java.nio.*;
 import java.util.HashMap;
 
-/** The native methods of zombie.core.physics.Bullet the vehicles use (our own declarations, no game code). */
+/** The native methods of zombie.core.physics.Bullet the vehicles, ragdolls and ballistics use (our own declarations, no game code). */
 public class Bullet {
     /** Constraint impulses reported during a step: id, vehicle A, vehicle B, impulse bits. */
     static final ByteArrayOutputStream IMPULSES = new ByteArrayOutputStream();
@@ -61,6 +61,46 @@ public class Bullet {
     public static native void removeConstraint(int id);
     public static native void clearPhysicsMeshes();
     public static native void definePhysicsMesh(int id, boolean compound, float[] points);
+
+    public static native void initializeRagdollPose(int bones, float[] pose, float qx, float qy, float qz, float qw);
+    public static native void initializeRagdollSkeleton(int bones, int[] parents);
+    public static native void addRagdoll(int id, float x, float y, float z, float qx, float qy, float qz, float qw);
+    public static native void removeRagdoll(int id);
+    public static native int simulateRagdollWithRigidBodyOutput(int id, float[] bones, float[] bodies);
+    public static native void setRagdollLocalTransformRotation(int id, float qx, float qy, float qz, float qw);
+    public static native void updateRagdoll(int id, float x, float y, float z, float qx, float qy, float qz, float qw);
+    public static native void updateRagdollSkeletonTransforms(int id, int bones, float[] transforms);
+    public static native void updateRagdollSkeletonPreviousTransforms(int id, int bones, float dt, float[] velocities);
+    public static native int getRagdollSimulationState(int id);
+    public static native void setRagdollActive(int id, boolean active);
+    public static native void applyImpulse(int id, int part, float[] impulse);
+    public static native void setRagdollMass(float mass);
+    public static native boolean defineRagdollConstraints(float[] params, boolean reload);
+    public static native boolean defineRagdollAnchors(float[] params, boolean reload);
+    public static native boolean defineRagdollBodyPartInfo(float[] params, boolean reload);
+    public static native boolean defineRagdollBodyDynamics(float[] params, boolean reload);
+    public static native boolean setRagdollBodyDynamics(int id, float[] params);
+    public static native boolean resetRagdollBodyDynamics(int id);
+
+    public static native void setBallisticsTargetAdjustingShapeScale(float x, float y, float z);
+    public static native void updateBallistics(int id, float x, float y, float z);
+    public static native void updateBallisticsMuzzleAimDirection(int id, float x, float y, float z);
+    public static native void setBallisticsSize(int id, float size);
+    public static native void setBallisticsRange(int id, float range);
+    public static native void removeBallistics(int id);
+    public static native int getBallisticsTargets(int id, float range, int max, float[] out);
+    public static native int getBallisticsTargetsSpreadData(int id, float range, float spread, float weight, int count, int max, float[] out);
+    public static native int getBallisticsCameraTargets(int id, float range, int max, boolean flag, float[] out);
+    public static native void updateBallisticsAimReticlePosition(int id, float x, float y, float z);
+    public static native void updateBallisticsAimReticleRotation(int id, float x, float y, float z, float w);
+    public static native void updateBallisticsAimReticleQuaternion(int id, float x, float y, float z, float w);
+    public static native void updateBallisticsAimReticleRotate(int id, float x, float y, float z, float w);
+    public static native void updateBallisticsTargetSkeleton(int id, int bones, float[] transforms);
+    public static native void updateBallisticsTarget(int id, float x, float y, float z, float qx, float qy, float qz, float qw, boolean flag);
+    public static native void setBallisticsTargetAxis(int id, float x, float y, float z);
+    public static native int addBallisticsTarget(int id);
+    public static native int removeBallisticsTarget(int id);
+    public static native int getTargetedBodyPart(int id);
 
     /** Called by the library while it steps. */
     public static void onVehicleConstraintImpulse(int id, int a, int b, float impulse) {

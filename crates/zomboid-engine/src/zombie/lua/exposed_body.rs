@@ -681,7 +681,7 @@ fn thermal_node_method(name: &str) -> Option<Imp> {
 
 /// zombie.characters.IsoGameCharacter.getBodyPartClothingDefense, with zombie.inventory.types.Clothing.getDefForPart:
 /// the worn clothes that cover the part and have no hole there, the last one first.
-fn body_part_clothing_defense(
+pub(super) fn body_part_clothing_defense(
     s: &Rc<JavaStatics>,
     p: &IsoPlayerObject,
     part: usize,

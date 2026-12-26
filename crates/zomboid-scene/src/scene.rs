@@ -3425,6 +3425,10 @@ impl SceneState {
     }
 }
 impl GetSquare for SceneState {
+    fn chunk_min_level(&self, x: i32, y: i32) -> i32 {
+        self.chunk(x, y)
+            .map_or(0, |i| self.chunks[i].get_min_level())
+    }
     fn get_grid_square(&self, x: i32, y: i32, z: i32) -> Option<&IsoGridSquare> {
         let i = self.chunk(x, y)?;
         self.chunks[i].get_grid_square(x.rem_euclid(8), y.rem_euclid(8), z)
@@ -9358,14 +9362,14 @@ impl Scene {
         )
     }
 
-    /// Conservative same-level firearm visibility slice. Closed doors,
+    /// Conservative firearm visibility slice, on one level or between two. Closed doors,
     /// windows and other through-object outcomes need their original impact path.
-    pub fn ordinary_firearm_path(&self, from: (i32, i32), to: (i32, i32), z: i32) -> bool {
+    pub fn ordinary_firearm_path(&self, from: (i32, i32, i32), to: (i32, i32, i32)) -> bool {
         let Some(st) = &self.state else {
             return false;
         };
-        if st.get_grid_square(from.0, from.1, z).is_none()
-            || st.get_grid_square(to.0, to.1, z).is_none()
+        if st.get_grid_square(from.0, from.1, from.2).is_none()
+            || st.get_grid_square(to.0, to.1, to.2).is_none()
         {
             return false;
         }
@@ -9376,10 +9380,10 @@ impl Scene {
                 st,
                 from.0,
                 from.1,
-                z,
+                from.2,
                 to.0,
                 to.1,
-                z,
+                to.2,
                 false,
                 10000,
                 false

@@ -826,6 +826,77 @@ fn actioncontext_matches_original() {
 }
 
 #[test]
+fn ragdoll_matches_original() {
+    // keep in step with tools/oracle.d/7630-ragdoll.sh; the game's own physics library runs behind tools/bullet_bridge
+    check(
+        "ragdoll",
+        &[
+            "zai:12345:150:1.5:0:force:ragdoll=1:shot=20,1,Base.Pistol",
+            "zai:1:150:1.5:0:force:ragdoll=1:shot=20,2,Base.Pistol,0",
+            "zai:2:200:0.8:0:hit20,40,60,80@Base.BaseballBat:ragdoll=1",
+            "zai:12:500:1.0:0:hit20@Base.BareHands@1.0@c:ragdoll=1",
+            "zai:100:400:1.0:0:hit20@Base.BaseballBat@100.0:ragdoll=1",
+            "zai:113:400:0.8:0.8:hit20@Base.Axe@100.0@c:ragdoll=1",
+            "zai:3:400:3.0:0:force:ragdoll=1:shot=20,1,Base.Pistol,0",
+            "zai:4:400:-2.0:1.0:force:ragdoll=1:shot=30,5,Base.Pistol,0",
+            "zai:6:400:2.0:0:force:ragdoll=1:boom=20,1,Base.PipeBomb,-1,0",
+            "zai:7:400:2.0:0:force:ragdoll=1:boom=20,4,Base.PipeBomb,0,1,1",
+        ],
+    );
+}
+
+#[test]
+fn carhit_matches_original() {
+    // keep in step with tools/oracle.d/7650-carhit.sh; the game's own physics library runs behind tools/bullet_bridge
+    check(
+        "carhit",
+        &[
+            "zai:21:300:1.5:0:force:ragdoll=1:car=20,0.4,-6,0,10",
+            "zai:22:300:1.5:0:force:ragdoll=1:car=20,0.4,-6,0,3",
+            "zai:23:400:-6.0:0.5:force:ragdoll=1:car=20,-6,0.4,14,0",
+            "zai:24:300:1.5:0:force:ragdoll=1:car=20,0.4,-6,0,16,d",
+            "zai:25:300:1.5:0:hit10@Base.BaseballBat@0.1:ragdoll=1:car=60,0.8,-6,0,6,d",
+            "zai:26:300:1.5:0:force:car=20,0.4,-6,0,7,d",
+        ],
+    );
+}
+
+#[test]
+fn bullet_matches_original() {
+    // keep in step with tools/oracle.d/7660-bullet.sh; the game's own physics library runs behind tools/bullet_bridge
+    check(
+        "bullet",
+        &[
+            "zai:31:120:1.5:0:force:rhit=20,11,Base.Pistol,0,0.1;50,11,Base.Pistol,0,0.1;80,11,Base.Pistol,100,0.1",
+            "zai:32:120:-3.0:0.5:force:rhit=5,11,Base.Pistol,0,0.1;40,11,Base.Pistol,50,0.1",
+            "zai:33:120:3.0:1.5:none:rhit=5,0,Base.Pistol,0,0.1;30,1,Base.Pistol,0,0.1;60,2,Base.Pistol,0,0.1;90,3,Base.Pistol,0,0.1",
+            "zai:34:120:0.5:-2.5:none:rhit=5,7,Base.Pistol2,0,0.1;30,10,Base.Pistol2,0,0.1;60,6,Base.Pistol2,100,0.1;90,11,Base.Pistol2,0,0.1",
+            "zai:35:200:1.5:0:force:ragdoll=1:rhit=20,2,Base.Pistol,0,0.1;60,11,Base.Pistol,0,0.1;100,1,Base.Pistol3,0,3.0",
+            "zai:36:200:-2.0:1.0:force:ragdoll=1:rhit=20,11,Base.Pistol,0,3.0",
+        ],
+    );
+}
+
+#[test]
+fn zombiefall_matches_original() {
+    // keep in step with tools/oracle.d/7670-zombiefall.sh; the game's own physics library runs behind tools/bullet_bridge
+    check(
+        "zombiefall",
+        &[
+            "zai:41:200:6.0:0:none:drop=20,1.0",
+            "zai:42:300:3.0:0:force:drop=20,2.0",
+            "zai:43:300:3.0:0:force:drop=20,3.0",
+            "zai:44:300:3.0:0:force:drop=20,5.0",
+            "zai:45:300:3.0:0:force:ragdoll=1:drop=20,2.0",
+            "zai:46:300:3.0:0:force:ragdoll=1:drop=20,4.0",
+            "zai:47:300:6.0:0:none:fake=20",
+            "zai:48:300:1.0:0:force:fake=20",
+            "zai:49:300:1.0:0:force:ragdoll=1:fake=20",
+        ],
+    );
+}
+
+#[test]
 fn zombieai_matches_original() {
     // ZombieAiProbe's scenarios; keep in step with the `zombieai` line of tools/oracle.sh
     check(

@@ -37,7 +37,7 @@ impl SceneState {
         self.vehicle_obstruction.live.as_deref().unwrap_or_default()
     }
 
-    /// The vehicle part of IsoMovingObject.postupdate (PolygonalMap2.resolveCollision): where a character that wants
+    /// The first part of IsoMovingObject.postupdate (PolygonalMap2.resolveCollision): where a character that wants
     /// to reach `to` may go.
     pub(super) fn vehicle_collision(
         &self,
@@ -45,10 +45,7 @@ impl SceneState {
         current: Option<(i32, i32, i32)>,
         to: (f32, f32),
     ) -> (f32, f32) {
-        let live = self.vehicle_obstruction.live.as_deref();
-        let Some(live) = live.filter(|l| !l.is_empty()) else {
-            return to;
-        };
+        let live = self.live_vehicles();
         let square = current.and_then(|c| self.get_grid_square(c.0, c.1, c.2));
         let stairs = square.is_some_and(|s| s.has_stairs());
         resolve_collision(self, live, from, stairs, to)

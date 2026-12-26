@@ -1994,7 +1994,7 @@ impl Gfx {
             Vec::new()
         };
         let corpses: Vec<_> = if let Some(renderers) = &mut zombie_renderers {
-            renderers.corpses.refresh(scene);
+            renderers.refresh_corpses(scene);
             (renderers.corpses.iter())
                 .filter(|c| model_in_view(c.position, scene, max_z, cam, size))
                 .cloned()
@@ -2397,7 +2397,7 @@ fn screenshot(
             None
         };
         if let Some(z) = zombie_renderers.as_mut() {
-            z.corpses.refresh(scene);
+            z.refresh_corpses(scene);
             let seen: Vec<_> = z.corpses.iter().cloned().collect();
             z.prepare(&gfx.device, &gfx.queue, format, p, &renderer, &seen, true)
                 .map_err(anyhow::Error::msg)?;
@@ -6387,6 +6387,7 @@ fn run_main_with_character(
         let mut forward = Vec::new();
         for (flag, n) in [
             ("--capture-frames", 3),
+            ("--diagnostic-zombies", 0),
             ("--hold-keys", 1),
             ("--profile", 0),
             ("--profile-output", 1),

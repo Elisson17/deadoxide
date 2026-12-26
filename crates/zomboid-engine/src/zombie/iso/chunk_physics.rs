@@ -7,6 +7,7 @@ use super::iso_object::ObjectKind;
 use super::sprite::iso_sprite_manager::IsoSpriteManager;
 use super::sprite_details::iso_flag_type::IsoFlagType as F;
 use super::sprite_details::iso_object_type::IsoObjectType as T;
+use crate::zombie::core::physics::ragdoll_builder::RagdollPhysics;
 use crate::zombie::core::tile_property_alias_map::TilePropertyAliasMap;
 
 /// zombie.iso.IsoChunk.PhysicsShapes, by ordinal
@@ -71,14 +72,17 @@ impl Shapes {
     }
 }
 
-/// zombie.iso.IsoChunk.calcPhysics of a square. No ragdoll lies in a doorway here (checkForActiveRagdoll is false).
-/// `meshes`: Bullet.physicsShapeNameToIndex.
+/// zombie.iso.IsoChunk.calcPhysics of a square. `meshes`: Bullet.physicsShapeNameToIndex. `delayed` is set when a
+/// ragdoll lies in a doorway whose door is closed (`delayedPhysicsShapeSet`): the door comes later.
 pub fn calc_physics(
     sq: &IsoGridSquare,
     sm: &IsoSpriteManager,
     alias: &TilePropertyAliasMap,
     meshes: &HashMap<String, i32>,
+    ragdolls: Option<&RagdollPhysics>,
+    delayed: &mut bool,
 ) -> [i32; 4] {
+    let in_doorway = || ragdolls.is_some_and(|r| r.check_for_active_ragdoll(sq.x, sq.y));
     let mut s = Shapes {
         shapes: [-1; 4],
         count: 0,
@@ -143,13 +147,21 @@ pub fn calc_physics(
         return s.shapes;
     }
     if props.has(F::DoorWallW) && props.has(F::doorW) && !props.has(F::open) {
-        s.add(WALL_W);
+        if in_doorway() {
+            *delayed = true;
+        } else {
+            s.add(WALL_W);
+        }
     }
     if props.has(F::collideW) || props.has(F::windowW) {
         s.add(WALL_W);
     }
     if props.has(F::DoorWallN) && props.has(F::doorN) && !props.has(F::open) {
-        s.add(WALL_N);
+        if in_doorway() {
+            *delayed = true;
+        } else {
+            s.add(WALL_N);
+        }
     }
     if props.has(F::collideN) || props.has(F::windowN) {
         s.add(WALL_N);
@@ -177,14 +189,17 @@ pub fn calc_physics(
     s.shapes
 }
 
-/// zombie.iso.IsoChunk.updatePhysicsForLevel: the command Bullet.beginUpdateChunk .. endUpdateChunk make
+/// zombie.iso.IsoChunk.updatePhysicsForLevel: the command Bullet.beginUpdateChunk .. endUpdateChunk make,
+/// and whether the level has to be told again (`checkPhysicsLaterForActiveRagdoll`)
 pub fn update_physics_for_level(
     chunk: &IsoChunk,
     z: i32,
     sm: &IsoSpriteManager,
     alias: &TilePropertyAliasMap,
     meshes: &HashMap<String, i32>,
-) -> Vec<u8> {
+    ragdolls: Option<&RagdollPhysics>,
+) -> (Vec<u8>, bool) {
+    let mut delayed = false;
     let mut cmd = vec![8u8];
     for v in [
         chunk.wx,
@@ -197,16 +212,16 @@ pub fn update_physics_for_level(
     }
     for y in 0..8 {
         for x in 0..8 {
-            let shapes = chunk
-                .get_grid_square(x, y, z)
-                .map_or([-1; 4], |sq| calc_physics(sq, sm, alias, meshes));
+            let shapes = chunk.get_grid_square(x, y, z).map_or([-1; 4], |sq| {
+                calc_physics(sq, sm, alias, meshes, ragdolls, &mut delayed)
+            });
             let known = shapes.iter().filter(|s| **s != -1);
             cmd.extend([x as u8, y as u8, known.clone().count() as u8]);
             cmd.extend(known.map(|s| (s + 1) as u8));
         }
     }
     cmd.extend([0xff, 0xff]);
-    cmd
+    (cmd, delayed)
 }
 
 #[cfg(test)]

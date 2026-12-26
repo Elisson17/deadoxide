@@ -172,6 +172,8 @@ mod tests {
                 sight: 2,
                 hearing: 2,
                 active_only: 1,
+                zombies_fall_damage: 1.0,
+                disable_fake_dead: 1,
             },
             survivors: SurvivorFactory {
                 female_forenames: vec!["Test".into()],
@@ -216,6 +218,7 @@ mod tests {
                 attackers: Vec::new(),
                 vehicles: Default::default(),
                 dropped_items: None,
+                ragdolls: None,
             }),
         };
         let mut actor = IsoZombie::new(&mut world)?;

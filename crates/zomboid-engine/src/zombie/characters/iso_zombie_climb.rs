@@ -565,6 +565,7 @@ impl IsoZombie {
                     crawling: self.crawling,
                     inactive: self.inactive,
                     reaction: String::new(),
+                    fake_dead: false,
                 },
             );
         }

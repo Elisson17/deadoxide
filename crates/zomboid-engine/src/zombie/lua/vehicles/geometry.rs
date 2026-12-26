@@ -65,6 +65,35 @@ fn vehicle_poly(t: &Transform, script: &VehicleScript, offset: [f32; 2], radius:
     coords
 }
 
+/// What BaseVehicle.getPoly makes when `polyDirty`: `poly`, `polyPlusRadius` and initShadowPoly
+pub fn polys_of(
+    t: &Transform,
+    script: &VehicleScript,
+    offset: [f32; 2],
+    garage: bool,
+    z: f32,
+) -> Polys {
+    let reduction = if garage { -0.3f32 } else { 0.0 };
+    let (se, so) = (script.shadow_extents, script.shadow_offset);
+    let (w, l) = (se.x / 2.0, se.y / 2.0);
+    let shadow = |x: f32, z: f32| {
+        let p = get_world_pos(t, Vector3f::new(x, 0.0, z), offset);
+        Vector2::new(p.x, p.y)
+    };
+    Polys {
+        t: *t,
+        poly: vehicle_poly(t, script, offset, 0.0),
+        plus_radius: vehicle_poly(t, script, offset, 0.15 + reduction),
+        shadow: [
+            shadow(so.x - w, so.y + l),
+            shadow(so.x + w, so.y + l),
+            shadow(so.x + w, so.y - l),
+            shadow(so.x - w, so.y - l),
+        ],
+        z,
+    }
+}
+
 /// zombie.core.math.PZMath.closestPointOnLineSegment(x1, y1, x2, y2, px, py, 0.0, out)
 pub fn closest_point_on_line_segment(a: Vector2, b: Vector2, px: f32, py: f32) -> (f64, Vector2) {
     let (dx, dy) = (f64::from(b.x - a.x), f64::from(b.y - a.y));
@@ -171,30 +200,11 @@ impl VehicleObject {
             return Some(p);
         }
         let script = self.script()?;
-        let t = self.jni_transform.get();
         let offset = cx.world().offset.get();
         // radiusReductionInGarage: the room under the vehicle is a "garagestorage"
         let (x, y, z) = self.square_at();
         let garage = cx.square(x, y, z).is_some_and(|s| s.garage);
-        let reduction = if garage { -0.3f32 } else { 0.0 };
-        let (se, so) = (script.shadow_extents, script.shadow_offset);
-        let (w, l) = (se.x / 2.0, se.y / 2.0);
-        let shadow = |x: f32, z: f32| {
-            let p = get_world_pos(&t, Vector3f::new(x, 0.0, z), offset);
-            Vector2::new(p.x, p.y)
-        };
-        let p = Polys {
-            t,
-            poly: vehicle_poly(&t, &script, offset, 0.0),
-            plus_radius: vehicle_poly(&t, &script, offset, 0.15 + reduction),
-            shadow: [
-                shadow(so.x - w, so.y + l),
-                shadow(so.x + w, so.y + l),
-                shadow(so.x + w, so.y - l),
-                shadow(so.x - w, so.y - l),
-            ],
-            z: self.xyz().2,
-        };
+        let p = polys_of(&self.jni_transform.get(), &script, offset, garage, self.xyz().2);
         self.poly.set(Some(p));
         Some(p)
     }

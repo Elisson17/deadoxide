@@ -10,6 +10,7 @@ import zombie.core.physics.Bullet;
 public final class BulletBridgeMain {
     private static final int MAGIC = 0x505a4231; // PZB1
     private static final float[] PHYSICS = new float[8192];
+    private static final float[] BONES = new float[245], BODIES = new float[77];
 
     private static String string(DataInputStream in) throws IOException {
         byte[] bytes = new byte[count(in, 1 << 20)];
@@ -45,6 +46,12 @@ public final class BulletBridgeMain {
         byte[] impulses = Bullet.takeImpulses();
         out.writeInt(impulses.length / 16);
         out.write(impulses);
+        out.flush();
+    }
+
+    private static void targets(DataOutputStream out, int n, float[] values) throws IOException {
+        out.writeInt(n);
+        for (float v : values) out.writeFloat(v);
         out.flush();
     }
 
@@ -101,6 +108,68 @@ public final class BulletBridgeMain {
                 case 28 -> read(out);
                 case 29 -> Bullet.setChunkMinMaxLevel(in.readInt(), in.readInt(), in.readInt(), in.readInt());
                 case 30 -> Bullet.destroyWorld();
+                case 31 -> Bullet.initializeRagdollPose(in.readInt(), floats(in), f(in), f(in), f(in), f(in));
+                case 32 -> {
+                    int bones = in.readInt();
+                    int[] parents = new int[count(in, 4096)];
+                    for (int i = 0; i < parents.length; ++i) parents[i] = in.readInt();
+                    Bullet.initializeRagdollSkeleton(bones, parents);
+                }
+                case 33 -> Bullet.addRagdoll(in.readInt(), f(in), f(in), f(in), f(in), f(in), f(in), f(in));
+                case 34 -> Bullet.removeRagdoll(in.readInt());
+                case 35 -> { // the bones (7 each), the 11 bodies (7 each), then getRagdollSimulationState
+                    int id = in.readInt();
+                    int bones = Bullet.simulateRagdollWithRigidBodyOutput(id, BONES, BODIES);
+                    out.writeInt(bones);
+                    for (float v : BONES) out.writeFloat(v);
+                    for (float v : BODIES) out.writeFloat(v);
+                    answer(out, Bullet.getRagdollSimulationState(id));
+                }
+                case 36 -> answer(out, Bullet.getRagdollSimulationState(in.readInt()));
+                case 37 -> Bullet.setRagdollLocalTransformRotation(in.readInt(), f(in), f(in), f(in), f(in));
+                case 38 -> Bullet.updateRagdoll(in.readInt(), f(in), f(in), f(in), f(in), f(in), f(in), f(in));
+                case 39 -> Bullet.updateRagdollSkeletonTransforms(in.readInt(), in.readInt(), floats(in));
+                case 40 -> Bullet.updateRagdollSkeletonPreviousTransforms(in.readInt(), in.readInt(), f(in), floats(in));
+                case 41 -> Bullet.setRagdollActive(in.readInt(), in.readBoolean());
+                case 42 -> Bullet.applyImpulse(in.readInt(), in.readInt(), floats(in));
+                case 43 -> Bullet.setRagdollMass(f(in));
+                case 44 -> Bullet.defineRagdollBodyDynamics(floats(in), in.readBoolean());
+                case 45 -> Bullet.defineRagdollConstraints(floats(in), in.readBoolean());
+                case 46 -> Bullet.defineRagdollAnchors(floats(in), in.readBoolean());
+                case 47 -> Bullet.defineRagdollBodyPartInfo(floats(in), in.readBoolean());
+                case 48 -> Bullet.setRagdollBodyDynamics(in.readInt(), floats(in));
+                case 49 -> Bullet.resetRagdollBodyDynamics(in.readInt());
+                case 50 -> Bullet.setBallisticsTargetAdjustingShapeScale(f(in), f(in), f(in));
+                case 51 -> Bullet.updateBallistics(in.readInt(), f(in), f(in), f(in));
+                case 52 -> Bullet.updateBallisticsMuzzleAimDirection(in.readInt(), f(in), f(in), f(in));
+                case 53 -> Bullet.setBallisticsSize(in.readInt(), f(in));
+                case 54 -> Bullet.setBallisticsRange(in.readInt(), f(in));
+                case 55 -> Bullet.removeBallistics(in.readInt());
+                case 56 -> { // the values asked for, whatever the library filled of them
+                    float[] v = new float[count(in, 1 << 16)];
+                    int n = Bullet.getBallisticsTargets(in.readInt(), f(in), in.readInt(), v);
+                    targets(out, n, v);
+                }
+                case 57 -> {
+                    float[] v = new float[count(in, 1 << 16)];
+                    int n = Bullet.getBallisticsTargetsSpreadData(in.readInt(), f(in), f(in), f(in), in.readInt(), in.readInt(), v);
+                    targets(out, n, v);
+                }
+                case 58 -> {
+                    float[] v = new float[count(in, 1 << 16)];
+                    int n = Bullet.getBallisticsCameraTargets(in.readInt(), f(in), in.readInt(), in.readBoolean(), v);
+                    targets(out, n, v);
+                }
+                case 59 -> Bullet.updateBallisticsAimReticlePosition(in.readInt(), f(in), f(in), f(in));
+                case 60 -> Bullet.updateBallisticsAimReticleRotation(in.readInt(), f(in), f(in), f(in), f(in));
+                case 61 -> Bullet.updateBallisticsAimReticleQuaternion(in.readInt(), f(in), f(in), f(in), f(in));
+                case 62 -> Bullet.updateBallisticsAimReticleRotate(in.readInt(), f(in), f(in), f(in), f(in));
+                case 63 -> Bullet.updateBallisticsTargetSkeleton(in.readInt(), in.readInt(), floats(in));
+                case 64 -> Bullet.updateBallisticsTarget(in.readInt(), f(in), f(in), f(in), f(in), f(in), f(in), f(in), in.readBoolean());
+                case 65 -> Bullet.setBallisticsTargetAxis(in.readInt(), f(in), f(in), f(in));
+                case 66 -> Bullet.addBallisticsTarget(in.readInt());
+                case 67 -> Bullet.removeBallisticsTarget(in.readInt());
+                case 68 -> answer(out, Bullet.getTargetedBodyPart(in.readInt()));
                 default -> throw new IOException("unknown command " + op);
             }
         }

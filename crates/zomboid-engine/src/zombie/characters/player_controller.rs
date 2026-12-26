@@ -281,6 +281,8 @@ enum AiState {
     KnockedDown,
     OnGround,
     HitReaction,
+    /// PlayerHitReactionPVPState as the root state: a second blast during the reaction to the first
+    HitReactionPvp,
     Fitness,
     SitOnGround,
     Fishing,
@@ -374,6 +376,7 @@ fn ai_state_for(root: &str) -> Result<AiState, String> {
         | "hitreaction-bitegeneric"
         | "hitreaction-crawlerbite"
         | "hitreaction-enddeath" => Ok(AiState::HitReaction),
+        "hitreaction-hit" | "hitreactionpvp" => Ok(AiState::HitReactionPvp),
         _ => Err(not_ported(&format!("player AI state {root}"))),
     }
 }
@@ -956,6 +959,10 @@ struct HitReactionRequest {
 }
 struct AnimState {
     hit_reaction: Option<HitReactionRequest>,
+    /// `hitpvp`, `hitReaction` ShotChest: a blast hit the player
+    blast_reaction: bool,
+    /// PlayerHitReactionPVPState is running, as a sub-state or as the root
+    blast_active: bool,
     hit_reaction_contacts: Vec<PlayerHitReactionContact>,
     stomp_request: Option<usize>,
     stomp: Option<StompAttack>,
@@ -1081,6 +1088,8 @@ impl Default for AnimState {
     fn default() -> Self {
         Self {
             hit_reaction: None,
+            blast_reaction: false,
+            blast_active: false,
             hit_reaction_contacts: Vec::new(),
             stomp_request: None,
             stomp: None,
@@ -1535,7 +1544,8 @@ impl AnimState {
             | AiState::SitOnGround
             | AiState::Fishing
             | AiState::Swipe
-            | AiState::HitReaction => {}
+            | AiState::HitReaction
+            | AiState::HitReactionPvp => {}
             AiState::Movement => {
                 self.state_run = player.is_running();
                 self.state_sprint = player.is_sprinting();
@@ -1923,10 +1933,17 @@ impl AnimState {
                 ),
                 true,
             ),
-            "hashitreaction" => (SlotValue::Bool(self.hit_reaction.is_some()), true),
+            "hashitreaction" => (
+                SlotValue::Bool(self.hit_reaction.is_some() || self.blast_reaction),
+                true,
+            ),
             "hitreaction" => (
                 SlotValue::String(Some(
-                    self.hit_reaction.map_or("", |r| r.reaction.as_str()).into(),
+                    self.hit_reaction
+                        .map_or(if self.blast_reaction { "ShotChest" } else { "" }, |r| {
+                            r.reaction.as_str()
+                        })
+                        .into(),
                 )),
                 false,
             ),
@@ -1934,7 +1951,7 @@ impl AnimState {
                 SlotValue::Bool(self.hit_reaction.is_some_and(|r| r.from_behind)),
                 false,
             ),
-            "hitpvp" => (SlotValue::Bool(false), false),
+            "hitpvp" => (SlotValue::Bool(self.blast_reaction), false),
             "bisgrappling" | "bdograpple" | "isoverencumbered" => (SlotValue::Bool(false), true),
             "intrees" if self.ai == AiState::Bumped => (SlotValue::Bool(false), true),
             // WeaponType.UNARMED.getType() is the empty string.
@@ -4550,6 +4567,8 @@ impl PlayerController {
                         | "shovewithfirearm"
                         | "shovewithhandgun"
                         | "stomp"
+                        | "hitreactionpvp"
+                        | "hitreaction-hit"
                 )
             }) {
                 return Err(not_ported(&format!(
@@ -4646,6 +4665,24 @@ impl PlayerController {
                 self.state.stomp = None;
             }
             self.state.previous_state = ctx.peek_previous_state_name();
+            // PlayerHitReactionPVPState.enter and exit; both names are that state
+            let pvp = children
+                .iter()
+                .any(|s| matches!(ai_state_for(s), Ok(AiState::HitReactionPvp)));
+            if self.state.blast_active && !pvp {
+                self.player.ignore_movement = false;
+                self.state.hit_reaction = None;
+                self.state.blast_reaction = false;
+            }
+            if !self.state.blast_active && pvp || ai == AiState::HitReactionPvp {
+                self.state.force_stop_action = true;
+                self.state.set_sit_on_ground(false);
+            }
+            self.state.blast_active = pvp;
+            if ai == AiState::KnockedDown {
+                // PlayerKnockedDown.enter: setHitReaction("")
+                self.state.blast_reaction = false;
+            }
             // StateMachineComponent.actionStateChanged updates the animator before entering the AI state.
             self.animator.set_state_names(&root, &children)?;
             let old = self.state.ai;
@@ -5727,6 +5764,8 @@ impl PlayerController {
         } else {
             reaction
         };
+        // AddRandomDamageFromZombie: setVariable("hitpvp", false)
+        self.state.blast_reaction = false;
         self.state.hit_reaction = Some(HitReactionRequest {
             attacker,
             reaction,
@@ -5752,6 +5791,17 @@ impl PlayerController {
         self.state.firearm_request = None;
         self.state.firearm_action = None;
         Ok(())
+    }
+    /// zombie.characters.IsoPlayer.hitConsequences of a blast whose device the player threw or placed, then
+    /// CombatManager.processInstantExplosion. `critical`: the player's last hit was critical (`isCriticalHit`)
+    pub fn request_blast_reaction(&mut self, critical: bool) {
+        self.state.knocked_down = critical;
+        let events = &mut self.player.action_context;
+        if self.state.hit_reaction.is_some() || self.state.blast_reaction {
+            events.report_event("washitpvpagain");
+        }
+        events.report_event("washitpvp");
+        self.state.blast_reaction = true;
     }
     /// zombie.characters.IsoGameCharacter.attackFromWindowsLunge(zombie), from the hit on (the caller tested the squares
     /// and the zombie's hand): the player staggers or falls. `false` while the last lunge's timer runs.
@@ -9593,6 +9643,56 @@ mod tests {
         assert_eq!(c.action_state(), "idle");
         assert_eq!(max_delay, 8.0, "original SetMeleeDelay End event");
         assert_eq!(c.melee_delay(), 0.0);
+    }
+
+    /// One blast, and a second one while the player still reacts to the first: the game's own clips play and end.
+    #[test]
+    #[ignore = "requires original game assets (PZ_ROOT)"]
+    fn real_player_asset_blast_reaction() {
+        let root = std::env::var_os("PZ_ROOT").expect("PZ_ROOT");
+        let fs = ZomboidFileSystem::init(std::path::Path::new(&root)).unwrap();
+        let assets = PlayerLocomotionAssets::load(&fs).unwrap();
+        let time = PlayerFrameTime {
+            multiplier: 1.6,
+            thirty_fps_multiplier: 1.0,
+            real_seconds: 1.0 / 30.0,
+            animation_delta: 1.0 / 30.0,
+            delta_minutes_per_day: 1.0,
+            world_seconds: 0.0,
+        };
+        let rates = MovementRateInputs::default();
+        for blasts in [&[10][..], &[10, 16]] {
+            for moving in [false, true] {
+                let mut rand = RandAbstract::new(Random::new(42));
+                let mut c = PlayerController::new(test_player(&mut rand), &assets).unwrap();
+                let mut reacted = 0;
+                for tick in 0..150 {
+                    if blasts.contains(&tick) {
+                        c.request_blast_reaction(false);
+                    }
+                    let input = LocalPlayerInput {
+                        move_vector: Vector2::new(0.0, f32::from(u8::from(moving))),
+                        ..Default::default()
+                    };
+                    c.begin_tick_with_rng_and_auto_drink(
+                        input,
+                        &rates,
+                        time,
+                        &mut rand,
+                        |_| Ok(()),
+                    )
+                    .unwrap();
+                    c.finish_tick(time, false, &mut rand)
+                        .unwrap_or_else(|e| panic!("blast tick {tick} {blasts:?}: {e}"));
+                    let playing = c.active_child_animations("hitreactionpvp");
+                    reacted += i32::from(playing.iter().any(|a| a == "Bob_HitReact_01"));
+                }
+                assert!(reacted > 5, "no reaction {blasts:?} {moving}");
+                assert!(!c.state.blast_reaction && !c.state.blast_active);
+                let end = if moving { "movement" } else { "idle" };
+                assert_eq!(c.action_state(), end);
+            }
+        }
     }
 
     #[test]

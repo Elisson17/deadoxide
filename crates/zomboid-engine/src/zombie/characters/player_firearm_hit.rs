@@ -315,6 +315,7 @@ pub enum ShotDirection {
     Left,
     Right,
 }
+/// CombatManager.calculateShotDirection
 pub fn shot_direction<R: JavaRandom>(
     player: [f32; 2],
     target: [f32; 2],
@@ -323,7 +324,9 @@ pub fn shot_direction<R: JavaRandom>(
     use ShotDirection::*;
     let cross = player[0] * target[1] - player[1] * target[0];
     let dot = player[0] * target[0] + player[1] * target[1];
-    let mut angle = f64::from(dot.clamp(-1.0, 1.0)).acos() * if cross >= 0.0 { 1.0 } else { -1.0 };
+    // two unit vectors may give a little more than 1: acos is NaN then, and every test below is false
+    let mut angle =
+        crate::java_fdlibm::acos(f64::from(dot)) * if cross >= 0.0 { 1.0 } else { -1.0 };
     if angle < 0.0 {
         angle += std::f64::consts::TAU;
     }

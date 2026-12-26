@@ -1,9 +1,14 @@
 //! zombie.core.skinnedmodel.animation.AnimationPlayer, the body-angle part: `setTargetDirection`, `DoAngles`
 //! (`interpolateBodyAngle`, `interpolateBodyTwist`, `interpolateShoulderTwist`) and the fields they keep. The bone
 //! transforms of the standard animation path are exposed through SkeletonPose. Human twist/reparent
-//! stages are opt-in; shared parent-player poses and the ragdoll controller remain unported. The deferred (root) movement the tracks
+//! stages are opt-in; shared parent-player poses remain unported (the ragdoll controller is the zombie's own:
+//! `iso_zombie_ragdoll`). The deferred (root) movement the tracks
 //! produce is accumulated here (`calculateDeferredMovement`, in `AdvancedAnimator`, fills the fields).
-use super::{animation_clips::AnimationClips, animation_track::AnimationTrack, pose::SkeletonPose};
+use super::{
+    animation_clips::AnimationClips,
+    animation_track::AnimationTrack,
+    pose::{BonePose, SkeletonPose},
+};
 use crate::org::lwjgl::util::vector::matrix4f::Matrix4f;
 use crate::zombie::core::math::pz_math;
 use crate::zombie::core::skinnedmodel::model::skinning_data::SkinningData;
@@ -46,6 +51,14 @@ pub struct AnimationPlayer {
     pub deferred_movement: Vector2,
     pub character_allows_twist: bool,
     standard_pose: Option<StandardPoseState>,
+    /// AnimatorsBoneTransform.previousTransform of each bone, and their timeDelta
+    previous_local: Vec<BonePose>,
+    bone_transforms_time_delta: f32,
+    /// liveAnimationTrackEntries of the last calculation, while one of them is a ragdoll track: the track's id and the
+    /// weight, the topmost last
+    pub live_ragdoll_entries: Vec<(u32, f32)>,
+    /// `ragdollAnimationWeight`
+    pub ragdoll_animation_weight: f32,
     counter_rotation_bone: Option<String>,
     pose_adjustments: Option<PoseAdjustments>,
 }
@@ -79,6 +92,10 @@ impl Default for AnimationPlayer {
             deferred_movement: Vector2::default(),
             character_allows_twist: false,
             standard_pose: None,
+            previous_local: Vec::new(),
+            bone_transforms_time_delta: -1.0,
+            live_ragdoll_entries: Vec::new(),
+            ragdoll_animation_weight: 0.0,
             counter_rotation_bone: None,
             pose_adjustments: None,
         }
@@ -137,6 +154,11 @@ impl AnimationPlayer {
                 && (t.layer_depth == 0 || !t.is_finished())
         });
         let need_first_frame = previous_pose.is_none() && !has_live_entry;
+        // AnimatorsBoneTransform.nextFrame
+        self.previous_local = match self.standard_pose.take() {
+            Some(s) if Arc::ptr_eq(&s.skinning, skinning) => s.pose.local_prs,
+            _ => vec![BonePose::default(); skinning.num_bones()],
+        };
         self.standard_pose = Some(StandardPoseState {
             skinning: Arc::clone(skinning),
             pose,
@@ -211,11 +233,38 @@ impl AnimationPlayer {
         }
     }
 
+    /// AnimationPlayer.isRagdolling, for the tracks that start in the next pose
+    pub fn set_pose_ragdolling(&mut self, ragdolling: bool) {
+        if let Some(settings) = &mut self.pose_adjustments {
+            settings.ragdolling = ragdolling;
+        }
+    }
+
     /// Java boneTransformsNeedFirstFrame before updating this tick's pose and deferred weights.
     pub fn standard_pose_needs_first_frame(&self, skinning: &SkinningData) -> bool {
         self.standard_pose
             .as_ref()
             .is_none_or(|s| !std::ptr::eq(s.skinning.as_ref(), skinning) || s.need_first_frame)
+    }
+
+    /// AnimationPlayer.isBoneTransformsNeedFirstFrame
+    pub fn is_bone_transforms_need_first_frame(&self) -> bool {
+        self.standard_pose
+            .as_ref()
+            .is_none_or(|s| s.need_first_frame)
+    }
+
+    /// AnimatorsBoneTransform.getPreviousTransform
+    pub fn previous_bone_pose(&self, bone: usize) -> BonePose {
+        self.previous_local.get(bone).copied().unwrap_or_default()
+    }
+
+    /// AnimationPlayer.getBoneTransformsTimeDelta: the time of the last pose, -1 before the first.
+    pub fn bone_transforms_time_delta(&self) -> f32 {
+        self.bone_transforms_time_delta
+    }
+    pub fn set_bone_transforms_time_delta(&mut self, delta_t: f32) {
+        self.bone_transforms_time_delta = delta_t;
     }
 
     /// The last successfully evaluated standard pose, in animation-mesh bone order.
@@ -440,7 +489,7 @@ impl AnimationPlayer {
     }
 
     /// AnimationPlayer.setAngleToTarget
-    fn set_angle_to_target(&mut self) {
+    pub(crate) fn set_angle_to_target(&mut self) {
         self.angle = self.target_angle;
     }
 

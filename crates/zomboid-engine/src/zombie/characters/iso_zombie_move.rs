@@ -18,7 +18,7 @@ use crate::zombie::iso::iso_directions::IsoDirections;
 use crate::zombie::iso::iso_grid_square::IsoGridSquare;
 use crate::zombie::iso::sprite_details::iso_flag_type::IsoFlagType as F;
 use crate::zombie::iso::vector2::Vector2;
-use crate::zombie::pathfind::collide_with_obstacles::{resolve_collision, CollidingVehicle};
+use crate::zombie::pathfind::collide_with_obstacles::resolve_collision;
 
 /// IsoChunkMap.chunkGridWidth (the static default; the dedicated server never calls `CalcChunkWidth`) and the chunk
 /// map's centre in the harness (`cm.worldX = 1035`, `cm.worldY = 1458`).
@@ -38,7 +38,7 @@ impl IsoZombie {
         rd.squares.get_grid_square(p.0, p.1, p.2)
     }
 
-    fn move_current<'a>(&self, rd: &'a SpRead) -> Option<&'a IsoGridSquare> {
+    pub(crate) fn move_current<'a>(&self, rd: &'a SpRead) -> Option<&'a IsoGridSquare> {
         self.sp.current.and_then(|p| Self::move_square(rd, p))
     }
 
@@ -216,7 +216,7 @@ impl IsoZombie {
     }
 
     /// IsoMovingObject.setZ: clamped to -32..31, `lz` follows.
-    fn set_z(&mut self, z: f32) {
+    pub(crate) fn set_z(&mut self, z: f32) {
         // Math.min(31.0F, Math.max(-32.0F, z)): the original's operand order (NaN semantics) is kept
         #[allow(clippy::manual_clamp)]
         let z = f32::min(31.0, f32::max(-32.0, z));
@@ -231,6 +231,18 @@ impl IsoZombie {
         rd: &SpRead,
         in_radius: f32,
     ) -> Result<Option<(f32, f32)>, String> {
+        let tested = self.test_neighboring_squares(rd, in_radius)?;
+        Ok(tested.and_then(|(collided, to)| collided.then_some(to)))
+    }
+
+    /// resolveCollisionWithNeighboringSquares as the original gives it: None when it leaves `newPos` alone, else
+    /// whether the zombie collided and the new `newPos` (the next position when it did not).
+    #[allow(clippy::type_complexity)] // two answers of one method, read at one place
+    pub(crate) fn test_neighboring_squares(
+        &mut self,
+        rd: &SpRead,
+        in_radius: f32,
+    ) -> Result<Option<(bool, (f32, f32))>, String> {
         let m = &self.character.moving;
         let (current_x, current_y, current_z) = (m.x, m.y, m.z);
         let (next_x, next_y) = (self.sp.next_x, self.sp.next_y);
@@ -283,7 +295,7 @@ impl IsoZombie {
                 new_y = current_square_y as f32 + 1.0f32 - in_radius;
             }
         }
-        Ok(if collided { Some((new_x, new_y)) } else { None })
+        Ok(Some((collided, (new_x, new_y))))
     }
 
     /// IsoZombie.slideHeadAwayFromWalls(instant): `slideAwayFromWalls(0.15F, instant, false)` for a zombie that is
@@ -416,7 +428,9 @@ impl IsoZombie {
     fn do_collide(&mut self, rd: &SpRead, favour: i32) -> Result<bool, String> {
         let (nx, ny, z) = (self.sp.next_x, self.sp.next_y, self.character.moving.z);
         self.set_current_square_from_position(rd, nx, ny, z);
-        // chr.isRagdollSimulationActive(): no ragdoll controller exists
+        if self.is_ragdoll_simulation_active(rd) {
+            return Ok(false);
+        }
         if let Some(cur) = self.move_current(rd) {
             if !cur.treat_as_solid_floor(&rd.world.alias) {
                 self.set_current_square_from_position(rd, nx, ny, z);
@@ -594,7 +608,8 @@ impl IsoZombie {
             );
         }
         let from = (m.x, m.y, m.z);
-        if !rd.world.vehicles.is_empty() && !self.on_floor {
+        self.sp.collided_with_vehicle = false;
+        if !self.on_floor {
             let square = |x, y| {
                 (
                     pz_math::fastfloor(x),
@@ -604,17 +619,12 @@ impl IsoZombie {
             };
             let (now, to) = (square(m.x, m.y), square(self.sp.next_x, self.sp.next_y));
             if !self.is_ignore_collide(now, to) {
-                // PolygonalMap2.resolveCollision. shortcut: only near vehicles, as without one the original's result
-                // differs by what CollideWithObstacles does at walls; call it always once `zombieai` covers that
-                let near = |v: &CollidingVehicle| {
-                    (v.square.0 - now.0).abs() <= 8 && (v.square.1 - now.1).abs() <= 8
-                };
-                if rd.world.vehicles.iter().any(near) {
-                    let stairs = self.move_current(rd).is_some_and(|q| q.has_stairs());
-                    let next = (self.sp.next_x, self.sp.next_y);
-                    (self.sp.next_x, self.sp.next_y) =
-                        resolve_collision(rd.squares, &rd.world.vehicles, from, stairs, next);
-                }
+                // PolygonalMap2.resolveCollision
+                let stairs = self.move_current(rd).is_some_and(|q| q.has_stairs());
+                let next = (self.sp.next_x, self.sp.next_y);
+                let to = resolve_collision(rd.squares, &rd.world.vehicles, from, stairs, next);
+                self.sp.collided_with_vehicle = to != next;
+                (self.sp.next_x, self.sp.next_y) = to;
             }
         }
         let onx = self.sp.next_x;
@@ -670,14 +680,18 @@ impl IsoZombie {
         self.do_stairs(world, rd);
         self.handle_sloped_surface(rd);
         self.sp.current = self.find_current_grid_square(rd);
-        self.snap_z_to_current_square(rd);
+        if self.should_snap_z_to_current_square(rd) {
+            self.snap_z_to_current_square(rd);
+        }
         // setMovingSquare(current): the moving-object lists matter to `separate`, not ported
         if self.sp.current.is_none() && self.sp.last.is_some() {
             self.sp.current = self.sp.last;
             if let Some(c) = self.sp.current {
                 self.set_x(c.0 as f32 + 0.5);
                 self.set_y(c.1 as f32 + 0.5);
-                self.snap_z_to_current_square(rd);
+                if self.should_snap_z_to_current_square(rd) {
+                    self.snap_z_to_current_square(rd);
+                }
             }
         }
         // ensureOnTile; `square = current`; `firstUpdate = false`
@@ -758,17 +772,25 @@ impl IsoZombie {
     /// event `OnCharacterCollide` (no handler in the game's Lua; `getThumpableFor` of a player is null).
     pub(crate) fn separate(&mut self, rd: &SpRead) -> Result<(), String> {
         use crate::zombie::iso::vector2::Vector2;
-        // IsoZombie.isSolidForSeparate: not in FallDown, OnGround or GetUp (FakeDead and HitReaction are not
-        // ported), not sitting against a wall, not a ragdoll; IsoMovingObject.isSolidForSeparate: `current != null`,
+        // IsoZombie.isSolidForSeparate: not in FakeDead, FallDown, OnGround or GetUp, nor in HitReaction
+        // unless a sprinter, not sitting against a wall, not a ragdoll; IsoMovingObject.isSolidForSeparate: `current != null`,
         // `solid`, `!isOnFloor`
         if self.sp.current.is_none()
             || self.on_floor
+            || self.sp.sit_against_wall
+            || self.is_ragdoll()
             || matches!(
                 self.current_state,
                 Some(ZombieState::FallDown)
                     | Some(ZombieState::OnGround)
                     | Some(ZombieState::GetUp)
+                    | Some(ZombieState::FakeDead)
             )
+            || (self.speed_type != 1
+                && matches!(
+                    self.current_state,
+                    Some(ZombieState::HitReaction | ZombieState::FloorHitReaction)
+                ))
         {
             return Ok(());
         }
@@ -951,16 +973,27 @@ impl IsoZombie {
     /// IsoZombie.moveUnmodded(dirX, dirY): a sprinter in a lunging, attacking or staggering state moves no further than
     /// to its target (`dist` less both widths plus 0.1), then `IsoMovingObject.moveUnmodded` adds the move to the next
     /// position.
-    pub(crate) fn move_unmodded(&mut self, mut dir_x: f32, mut dir_y: f32, rd: &SpRead) {
+    pub(crate) fn move_unmodded(&mut self, dir_x: f32, dir_y: f32, rd: &SpRead) {
+        let (dir_x, dir_y) = self.unmodded_step(dir_x, dir_y, &rd.world.player);
+        self.sp.next_x += dir_x;
+        self.sp.next_y += dir_y;
+    }
+
+    fn unmodded_step(
+        &self,
+        mut dir_x: f32,
+        mut dir_y: f32,
+        player: &super::iso_zombie_sp::PlayerStandIn,
+    ) -> (f32, f32) {
         let lunging_or_attacking = matches!(
             self.current_state,
             Some(ZombieState::Lunge) | Some(ZombieState::Attack) | Some(ZombieState::StaggerBack)
         );
         if self.speed_type == 1 && lunging_or_attacking && self.sp.target {
-            let dx = rd.world.player.x - self.character.moving.x;
-            let dy = rd.world.player.y - self.character.moving.y;
+            let dx = player.x - self.character.moving.x;
+            let dy = player.y - self.character.moving.y;
             let mut dist = f64::from(dx * dx + dy * dy).sqrt() as f32;
-            dist -= self.character.moving.width + rd.world.player.width - 0.1f32;
+            dist -= self.character.moving.width + player.width - 0.1f32;
             dist = pz_math::max(0.0, dist);
             let dir_length = f64::from(dir_x * dir_x + dir_y * dir_y).sqrt() as f32;
             if dir_length > dist {
@@ -968,8 +1001,33 @@ impl IsoZombie {
                 dir_y = dir_y * dist / dir_length;
             }
         }
-        self.sp.next_x += dir_x;
-        self.sp.next_y += dir_y;
+        (dir_x, dir_y)
+    }
+
+    /// getNextX, getNextY after the doDeferredMovement its next update starts with: where a vehicle finds it
+    /// (`max_alpha`: of `preupdate_with_alpha`).
+    pub fn next_after_step(
+        &self,
+        world: &super::iso_zombie::ZombieWorld,
+        player: &super::iso_zombie_sp::PlayerStandIn,
+        max_alpha: f32,
+    ) -> [f32; 2] {
+        // that update asks the frame delay again
+        let updating = self.anim.as_ref().is_some_and(|a| {
+            max_alpha.max(self.sp.landing.alpha) >= 0.03
+                || a.animation_invisible_frame_delay.clone().update(
+                    world.time_delta(),
+                    world.multiplier,
+                    1.0,
+                )
+        });
+        let (x, y) = match self.sp.anim_player.as_ref().filter(|_| updating) {
+            Some(p) => self.deferred_step(p.deferred_movement, player),
+            None => (0.0, 0.0),
+        };
+        // preupdate puts the next position back on the position
+        let m = &self.character.moving;
+        [m.x + x, m.y + y]
     }
 
     /// IsoGameCharacter.doDeferredMovement for the single-player zombie on an animation frame: the movement the animation
@@ -985,28 +1043,41 @@ impl IsoZombie {
         let Some(player) = self.sp.anim_player.as_mut() else {
             return;
         };
-        let mut d = player.get_deferred_movement(true);
-        // IsoGameCharacter.doDeferredMovement: attached path2 is moved by
-        // PathFindBehavior2.update using the very same deferred magnitude.
+        let d = player.get_deferred_movement(true);
+        let (x, y) = self.deferred_step(d, &rd.world.player);
+        self.sp.next_x += x;
+        self.sp.next_y += y;
+        if self.path.live_enabled
+            && self.path.live_path_attached
+            && self.current_state == Some(ZombieState::WalkToward)
+        {
+            self.path.live_path_attached = false;
+        }
+    }
+
+    /// The move of doDeferredMovement
+    fn deferred_step(
+        &self,
+        mut d: Vector2,
+        player: &super::iso_zombie_sp::PlayerStandIn,
+    ) -> (f32, f32) {
+        // attached path2 is moved by PathFindBehavior2.update using the very same deferred magnitude
         if self.path.live_enabled && self.path.live_path_attached {
-            if self.current_state == Some(ZombieState::WalkToward) {
-                self.path.live_path_attached = false;
-            }
-            return;
+            return (0.0, 0.0);
         }
         // `getPath2() != null` never holds headless (no path is found); not climbing
         if self.current_state == Some(ZombieState::WalkToward) {
-            let mut target_vec = Vector2::new(
+            let target_vec = Vector2::new(
                 self.path.target_x - self.character.moving.x,
                 self.path.target_y - self.character.moving.y,
             );
             if target_vec.get_length_squared() < d.get_length_squared() {
                 d.set_length(target_vec.get_length());
             }
-            let _ = &mut target_vec;
         }
-        if self.sp.deferred_movement_enabled {
-            self.move_unmodded(d.x, d.y, rd);
+        if !self.sp.deferred_movement_enabled {
+            return (0.0, 0.0);
         }
+        self.unmodded_step(d.x, d.y, player)
     }
 }

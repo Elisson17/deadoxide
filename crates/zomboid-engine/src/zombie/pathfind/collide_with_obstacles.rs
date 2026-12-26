@@ -1,7 +1,6 @@
 //! zombie.pathfind.CollideWithObstacles.resolveCollision(chr, nx, ny, finalPos): a character on foot slides along the
-//! vehicles, and along the walls next to them. The original's object pools are indices into `Vec`s here, new for each
-//! call; the debug lines are left out. NOT PORTED: the overload with a radius (IsoGameCharacter.slideAwayFromWalls).
-//! NÃO RODADO: no oracle case compares this with the original yet.
+//! vehicles and the walls. The original's object pools are indices into `Vec`s here, new for each call; the debug lines
+//! are left out. The `zombieai` oracle runs it at walls, none runs it at vehicles.
 #![allow(clippy::neg_cmp_op_on_partial_ord)] // the comparisons as written in Java: a NaN takes the same branch
 use crate::zombie::core::math::pz_math::fastfloor;
 use crate::zombie::iso::iso_grid_square::GetSquare;
@@ -24,6 +23,24 @@ pub struct CollidingVehicle {
     pub plus_radius: [Vector2; 4],
     /// The corners of `shadowCoord`, which a door asks
     pub shadow: [Vector2; 4],
+}
+
+impl CollidingVehicle {
+    /// zombie.vehicles.BaseVehicle.testCollisionWithCharacter, whether it finds a place: a circle that reaches the box of
+    /// the vehicle. The box is `poly` in the world here, the original turns the circle into the vehicle's space.
+    pub fn touches(&self, x: f32, y: f32, radius: f32) -> bool {
+        if contains_point(&self.poly, x, y) {
+            return true;
+        }
+        (0..4).any(|i| {
+            let (a, b) = (&self.poly[i], &self.poly[(i + 1) % 4]);
+            let (ex, ey) = (b.x - a.x, b.y - a.y);
+            let along = ((x - a.x) * ex + (y - a.y) * ey) / (ex * ex + ey * ey);
+            let along = along.clamp(0.0, 1.0);
+            let (dx, dy) = (x - (a.x + ex * along), y - (a.y + ey * along));
+            dx * dx + dy * dy < radius * radius
+        })
+    }
 }
 
 /// zombie.pathfind.VehiclePoly.containsPoint
@@ -761,26 +778,7 @@ impl Collider {
 
     /// CollideWithObstacles.resolveCollision(x1, y1, z1, x2, y2, finalPos), after the obstacles are known
     fn resolve(&self, (x1, y1): (f32, f32), (x2, y2): (f32, f32), mv: &Vector2) -> (f32, f32) {
-        let mut closest_edge: Option<usize> = None;
-        let mut node_at_xy: Option<usize> = None;
-        let mut closest_dist = f64::MAX;
-        for o in 0..self.obstacles.len() {
-            if !self.is_point_inside(o, x1, y1) {
-                continue;
-            }
-            for &e in &self.obstacles[o].edges {
-                if !self.shown(e) {
-                    continue;
-                }
-                let (node, c) = self.closest_point(e, x1, y1);
-                let dist_sq = f64::from((x1 - c.x) * (x1 - c.x) + (y1 - c.y) * (y1 - c.y));
-                if dist_sq < closest_dist {
-                    closest_dist = dist_sq;
-                    closest_edge = Some(e);
-                    node_at_xy = node;
-                }
-            }
-        }
+        let (mut closest_edge, mut node_at_xy, _) = self.edge_around(x1, y1);
         if closest_edge.is_some_and(|e| dot(&self.edges[e].normal, mv) >= 0.01) {
             closest_edge = None;
         }
@@ -810,6 +808,62 @@ impl Collider {
             }
             None => (x2, y2),
         }
+    }
+
+    /// zombie.pathfind.CollideWithObstacles.resolveCollision(x1, y1, z1, radius, finalPos) once the obstacles are known:
+    /// None when it does not collide.
+    fn resolve_radius(
+        &self,
+        (x1, y1): (f32, f32),
+        radius: f32,
+        mv: &Vector2,
+    ) -> Option<(f32, f32)> {
+        let (closest_edge, node_at_xy, closest_dist) = self.edge_around(x1, y1);
+        if let Some(n) = node_at_xy {
+            if self.leaves_node(n, mv) == Some(true) {
+                return None;
+            }
+        }
+        let edge = closest_edge?;
+        // the original compares the squared distance
+        if closest_dist > f64::from(radius) {
+            return None;
+        }
+        let pc = self.closest_point(edge, x1, y1).1;
+        let vc = match node_at_xy.and_then(|n| self.get_normal_and_edge_vectors(n)) {
+            Some((normal, _)) => normal,
+            None => self.edges[edge].normal,
+        };
+        if (pc.x - x1) * vc.x + (pc.y - y1) * vc.y < 0.0 {
+            return None;
+        }
+        Some((pc.x + vc.x * radius, pc.y + vc.y * radius))
+    }
+
+    /// The nearest shown edge of the obstacles (x1, y1) is inside of, the node when that is nearest, and the squared
+    /// distance
+    fn edge_around(&self, x1: f32, y1: f32) -> (Option<usize>, Option<usize>, f64) {
+        let mut closest_edge: Option<usize> = None;
+        let mut node_at_xy: Option<usize> = None;
+        let mut closest_dist = f64::MAX;
+        for o in 0..self.obstacles.len() {
+            if !self.is_point_inside(o, x1, y1) {
+                continue;
+            }
+            for &e in &self.obstacles[o].edges {
+                if !self.shown(e) {
+                    continue;
+                }
+                let (node, c) = self.closest_point(e, x1, y1);
+                let dist_sq = f64::from((x1 - c.x) * (x1 - c.x) + (y1 - c.y) * (y1 - c.y));
+                if dist_sq < closest_dist {
+                    closest_dist = dist_sq;
+                    closest_edge = Some(e);
+                    node_at_xy = node;
+                }
+            }
+        }
+        (closest_edge, node_at_xy, closest_dist)
     }
 
     /// The edge the step crosses first, and the node it crosses at
@@ -1076,6 +1130,31 @@ pub fn resolve_collision(
     c.resolve((x1, y1), (nx, ny), &mv)
 }
 
+/// zombie.pathfind.CollideWithObstacles.resolveCollision(IsoGameCharacter, radius, finalPos): where a character at `from`
+/// goes to be `radius` away from the obstacle it is in; None when it does not collide. `mv`: the field `move`, which the
+/// original leaves as the last step tested with the other overload set it, whoever made that step.
+pub fn resolve_collision_radius(
+    g: &dyn GetSquare,
+    vehicles: &[CollidingVehicle],
+    from: (f32, f32, f32),
+    has_stairs: bool,
+    radius: f32,
+    mv: &Vector2,
+) -> Option<(f32, f32)> {
+    let (x1, y1, z1) = from;
+    if has_stairs || radius <= 0.0 {
+        return None;
+    }
+    let mut c = Collider::default();
+    let bounds = (x1 - radius, y1 - radius, x1 + radius, y1 + radius);
+    let chr = (fastfloor(x1), fastfloor(y1));
+    c.get_obstacles_in_rect(g, vehicles, bounds, chr, fastfloor(z1));
+    c.check_edge_intersection();
+    c.check_nodes_in_obstacles();
+    c.calculate_node_visibility();
+    c.resolve_radius((x1, y1), radius, mv)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1111,6 +1190,15 @@ mod tests {
             plus_radius: poly,
             shadow: poly,
         }
+    }
+
+    #[test]
+    fn a_circle_reaches_a_vehicle_from_its_side_and_its_corner() {
+        let v = vehicle();
+        assert!(v.touches(21.0, 22.0, 0.3), "under it");
+        assert!(v.touches(19.8, 22.0, 0.3) && !v.touches(19.6, 22.0, 0.3));
+        // 0.2 from both sides is 0.283 from the corner, 0.25 is 0.354
+        assert!(v.touches(19.8, 19.8, 0.3) && !v.touches(19.75, 19.75, 0.3));
     }
 
     #[test]

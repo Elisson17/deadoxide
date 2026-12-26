@@ -4316,7 +4316,7 @@ world's own `zpop/` and `chunkdata/`.
 - A world with no saved device data gives a radio the original's `new DeviceData()` (found by the same case).
 - UNKNOWN: the buttons of the menu itself were not clicked. The new game was made by `--new-game-trace` (the menu's own Lua) and opened with the
   arguments the menu passes. The sub state of crawlers (`CrawlingTurn`), zombies on stairs and the drawing of corpses have no oracle.
-- NOT PORTED: ragdolls (`canRagdoll` is false in the played game: every fall is the animated one, as with `usePhysicsHitReaction` off); a
+- NOT PORTED: a
   crawler going under a vehicle; the lunge through a window at the player; sprinters vaulting; falling in a climb; double and garage doors, bent
   fences and metal barricades under attack; the house alarm; the sound of a hit heard by other zombies; the change of activity by day and
   night; a zombie that dies without being hit; `reanimated.bin`; fake dead and grappled zombies.
@@ -4371,7 +4371,7 @@ Also new in the played game, each from its Java class:
 Seen in the window (a copy of a save, 1280x720, `--menu --menu-save anim --menu-lua <script> --capture-frames`, 1100 frames): sitting down,
 getting up, clapping, burpees and an apple in the hand, no error of the player. The fights were run in the client's tick, not in the window.
 
-- NOT PORTED: ragdolls (the original can use one for a shot zombie, a fall and a death; the port plays the clips); the mask of an
+- NOT PORTED: the mask of an
   `ItemReplacement` and the smart textures of a held or attached item (a dish's colour, blood, dirt), the weapon parts on an attached gun; the
   items attached to zombies; warming the hands at a fire (`PlayerSitOnGroundState.checkFire`); sitting on furniture and lying on a bed; sneezing
   and coughing with a cold (`DoSneezeText`); zombies in sight do not keep the hands still in `updateExt`; the looping sound of an emote
@@ -4762,9 +4762,7 @@ None of it has been compared with the played game. Of its tests only `vehicle_dr
 driven car's way; 3 s of throttle give the 35 to 39 km/h that `CarController`'s forces predict, the original's own speed is UNKNOWN until
 `tests/vehicle_drive_script.lua` runs in its window); no client has run with it. Differences written on purpose:
 
-- A zombie hit by a vehicle falls with an animation, not as a ragdoll. A zombie's hit is applied in its next update. The library has the ragdoll calls;
-  what is missing is the Java side (`RagdollController`, `RagdollSettingsManager`, `RagdollStateData`, `RagdollBuilder`, the bone transforms of
-  `AnimationPlayer`) and the bridge's commands.
+- A zombie's hit by a vehicle is applied in its next update. It falls as a ragdoll while the physics library runs (see "Ragdolls and hits").
 - Chain-link fences bend and collapse (`BentFences`, `lua/vehicles/fences_bent.rs`, 2026-12-25). Not ported: a player on foot under a collapsing
   fence, `MapCollisionData.squareChanged`, `IsoRegions.squareChanged`. `vehicle_drive` bends a fence six squares long through
   `BentFences:bendFence` and finds the sprites of `BentFences.lua`; no fence has been hit by a car in a run.
@@ -4917,8 +4915,7 @@ its own uses.
 Blocked, with the reason:
 - Live animals: a trap's catch taken alive (`STrapGlobalObject:addAliveAnimal`), tracks (`IsoAnimalTrack`, `getAndFindNearestTracks`): the
   session has no animals.
-- What an explosion does around it (hits, fire, smoke; `IsoTrap.drawCircleExplosion`): the session has no `IsoFireManager` nor hits of other
-  characters. The device makes its sound and noise and goes. Said once in the log.
+- An explosion's hits on the player and the zombies are in `lua/trap_hits.rs` (see "Ragdolls and hits"); its hits on animals are not ported.
 - `getLightLevel` and `getDarkMulti` are PLACEHOLDER 1: the dark does not hide a find.
 - The search mode's blur, grey and dark ring are kept as values and not drawn by the client.
 - The finds' pictures are drawn over the world, without a depth test: PLACEHOLDER. An item's model does not fade with the distance.
@@ -4929,3 +4926,46 @@ Blocked, with the reason:
 
 To run, once each, against the original's window (a mod with the script's text and `emit` as in `tools/oracle.d/2241-luafarming.sh`): the three
 scripts. Never looked at in the port's window: the rod, the bobber, the finds on the ground, the arrow, the search window.
+
+## Ragdolls and hits (feat/physics, 2026-12-25, 42.23, Windows)
+
+The bodies are the game's own `PZBullet64.dll` behind `tools/bullet_bridge`; the Java side is ported: `RagdollController`, `RagdollStateData`,
+`RagdollBuilder`, `RagdollScript`, `PhysicsHitReactionScript`, the ragdoll parts of `AnimationPlayer`, `AdvancedAnimator` and `IsoGameCharacter`
+(`core/physics/ragdoll_*.rs`, `characters/iso_zombie_ragdoll.rs`). Without the library (not started yet, or failed) every fall is the animated one.
+
+- When the original uses one, measured by `ZombieAiProbe`: a death by a bullet or an explosion, a vehicle's hit, a fall. Never for fists, a bat or
+  an axe (an animated fall), nor for a bullet that does not kill (a reaction with an impulse on the body part). The player never has one: only
+  `media/AnimSets/zombie` has ragdoll nodes.
+- `sh tools/oracle.sh ragdoll`: 10 scenarios, 6064 lines identical. Drawn zombies with the library around them, shot in the chest, the head and a leg, beaten, and hit
+  by the explosion of a pipe bomb; per tick the controller and the bits of every bone, up to the corpse. A scenario ends at the corpse: the game
+  ticks no zombie that left one.
+- A `BallisticsTarget` changes the library's later answers: the case is identical only when the port adds, places and removes it in the original's
+  ticks, with `getAngle` (`getRenderedAngle` is 90 degrees more: the port's aim had its targets turned until this was found).
+- `sh tools/oracle.sh luablast`: the player's wounds of 60 pipe bombs, identical.
+- In the port's window (`screenshots/ragdoll_janela.png`, not committed): a pipe bomb beside a zombie throws it, it falls and stays as a corpse in
+  the pose it stopped in. Never put side by side with the original's window.
+- `RagdollController` is pooled and `reset` forgets four fields (head, pelvis, wanted position, contact with a vehicle): the next zombie begins with
+  the last one's. Ported (`ReleasedController`).
+- The weight of a car is drawn, not fixed: five new `Base.CarNormal` of the original's window weigh 1112, 1115, 1135, 1119 and 1117. The script's 800,
+  302.7 to 312.7 of parts (tank 11, 13 or 15; suspension 2 or 3 a wheel) and 4.7 to 22.7 of things in the seats, the boot and the glove box. The
+  port's 1109 and 1111 are the same sums without the things (`addVehicle` in a test has no loot): 800 + 308.7 and 800 + 310.7.
+- `sh tools/oracle.sh carhit`: 6 scenarios, 5510 lines identical. A zombie a car meets: slow, fast, sideways, from behind, driven over, drawn and
+  not. The car stands in with no body in the library, so its push on the ragdoll's bones is NOT COMPARED.
+- `sh tools/oracle.sh bullet`: a bullet in a zombie: `CombatManager.processHit` (called twice a bullet, by the attack and by
+  `IsoZombie.hitConsequences`), under the reticle and not, critical and not. 6 scenarios, 2341 lines identical.
+- `sh tools/oracle.sh zombiefall`: falls of 1 to 5 floors and the zombie that pretends to be dead, drawn and not. 9 scenarios, 7657 lines identical.
+  One that pretends to be dead is always visible (`IsoZombie.updateAlpha`), so its animation runs every frame; the others out of sight run
+  every fifth.
+- Shots at another floor and the order of the targets (`filterTargetsByZ`, `RangeTargetComparator`, `isHittableBallisticsTarget`) are ported in
+  `desktop_firearm.rs` with unit tests; NOT COMPARED with the original's window.
+- The player in a blast: the reaction (`HitReactionPvp`), holes in the clothes, armour sound, blood on the floor. `luablast` compares the wounds; the
+  animation and the clothes are NOT COMPARED.
+- NOT COMPARED with the original: the smoke on zombies, the aim's `BallisticsController` (`core/physics/ballistics.rs`), `isUnderVehicle`.
+- NOT PORTED: animals in a blast (this branch has no live animals); the fake zombie that stands for the thrower of a device read from a save (the
+  player stands for it); a hat that falls from a zombie hit (`helmetFall`); the driver's kill count and the long blade of a driver.
+- NOT PORTED, the fake-dead zombie beyond a landing and the dump's `fake=`: the corpse that wakes (`IsoDeadBody.updateFakeDead`,
+  `DisableFakeDead` 2), the flags of a saved zombie (`IsoZombie.load`), hordes and stories that place them (`createHorde2`, `RVSCrashHorde`,
+  `VirtualZombieManager`, `ZombieGroupManager`), and what aiming and pushing ask of one (`CombatManager` 1731, 1858, 1996, `IsoPlayer` 5787).
+- Doors, hoods and trunks: the original animates none on the vehicles the game places. Only `ModernCar_Martin` and `SportsCar_ez`, which no
+  script or Lua of the game places, have parts that are not `static` with `*_closing` clips. The port keeps the clip's name (`play_part_anim`) and
+  does not draw it.
