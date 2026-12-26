@@ -24,8 +24,14 @@ fn a_loaded_vehicle_saves_back_to_the_same_bytes() {
             &std::fs::read(dir.join("WorldDictionary.bin")).expect("dictionary"),
         )
         .expect("dictionary");
-        let factory =
-            InventoryItemFactory::new(&dictionary, &scripts, RecordedMedia::default(), "");
+        let media = std::fs::read(dir.join("recorded_media.bin")).expect("media");
+        let lua = root.join("media/lua/shared/RecordedMedia/recorded_media.lua");
+        let factory = InventoryItemFactory::new(
+            &dictionary,
+            &scripts,
+            RecordedMedia::load(&media).expect("media"),
+            &std::fs::read_to_string(lua).expect("media lua"),
+        );
         for (wx, wy) in store.chunks().expect("chunks") {
             for row in store.load_chunk(wx, wy).expect("rows") {
                 if row.world_version != WORLD_VERSION {
@@ -35,7 +41,20 @@ fn a_loaded_vehicle_saves_back_to_the_same_bytes() {
                 let mut not_written = Vec::new();
                 let bytes = vehicle.save(&factory, &mut not_written).expect("saved");
                 assert_eq!(not_written, Vec::<String>::new(), "row {}", row.id);
-                assert_eq!(bytes, row.bb, "row {} of {}", row.id, dir.display());
+                let at =
+                    (0..bytes.len().max(row.bb.len())).find(|&i| bytes.get(i) != row.bb.get(i));
+                let part = |b: &[u8], i: usize| {
+                    let near = &b[i.saturating_sub(60).min(b.len())..(i + 60).min(b.len())];
+                    near.escape_ascii().to_string()
+                };
+                if let Some(i) = at {
+                    let (ours, original) = (part(&bytes, i), part(&row.bb, i));
+                    panic!(
+                        "row {} of {} at {i}:\n{ours}\n{original}",
+                        row.id,
+                        dir.display()
+                    );
+                }
                 checked += 1;
             }
         }

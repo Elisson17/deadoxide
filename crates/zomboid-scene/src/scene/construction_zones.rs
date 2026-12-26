@@ -1,4 +1,4 @@
-//! Offline v249 Zone.save / IsoMetaChunk.getZoneAt projection. Only the
+//! Offline v249 / v253 Zone.save / IsoMetaChunk.getZoneAt projection. Only the
 //! native haveConstruction byte is writable; UUIDs, strings, geometry,
 //! timestamps and spawned-zombie-zone records stay in their original order.
 use std::collections::BTreeSet;
@@ -22,8 +22,11 @@ impl ConstructionZones {
             Ok(n as usize)
         }
         let mut b = ByteBuffer::wrap(&bytes);
-        if b.get_bytes(4)? != b"ZONE" || b.get_int()? != 249 {
-            return Err("construction zones require native ZONE v249".into());
+        let magic = b.get_bytes(4)? == b"ZONE";
+        let version = b.get_int()?;
+        // Zone.saveData is the same in both
+        if !magic || !matches!(version, 249 | 253) {
+            return Err("construction zones require native ZONE v249 or v253".into());
         }
         let strings = count(&mut b, 2)?;
         let mut table = Vec::with_capacity(strings);
@@ -65,7 +68,7 @@ impl ConstructionZones {
                 return Err("invalid original zone name".into());
             }
             frame.get_bytes(16)?;
-            let zone = Zone::load(&mut b, 249, &table)?;
+            let zone = Zone::load(&mut b, version, &table)?;
             if b.position() != frame.position() {
                 return Err("invalid native zone framing".into());
             }
@@ -206,9 +209,13 @@ mod tests {
     use zomboid_engine::java_nio::{write_string, ByteBufferWriter};
     #[test]
     fn native_flag_offsets_are_atomic_and_preserve_all_other_bytes() {
+        [249, 253].into_iter().for_each(flag_offsets);
+    }
+
+    fn flag_offsets(version: i32) {
         let mut w = ByteBufferWriter::new();
         w.put_bytes(b"ZONE");
-        w.put_int(249);
+        w.put_int(version);
         w.put_int(2);
         write_string(&mut w, Some("Test"));
         write_string(&mut w, Some("TownZone"));

@@ -1012,7 +1012,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 return ret_str(cf, Some(&sound));
             }
             let class = u.class().name;
-            let f = super::super::item_fields::instance_method(class, "getDropSound");
+            let f = super::super::item_fields::item_method(class, "getDropSound");
             f.ok_or_else(npe)?(s, t, cf, n)
         }),
         _ => None,

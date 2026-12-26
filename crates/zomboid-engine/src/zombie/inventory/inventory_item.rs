@@ -213,7 +213,7 @@ pub struct InventoryItem {
     /// `col` (r, g, b, a).
     pub col: [f32; 4],
     pub item_capacity: f32,
-    /// `table` (modData) as loaded, without the `customName` entry (see `custom_name_entry`).
+    /// `table` (modData) as loaded, with the `customName` entry of the file or of the name (see `custom_name_entry`).
     pub table: Option<KahluaTable>,
     /// The value `setCustomName` rawsets as modData `customName`: `Some(None)` is `originalName` (the item script's
     /// translated display name, not modelled).
@@ -863,10 +863,15 @@ impl InventoryItem {
             }
             // setCustomName: getModData().rawset("customName", String.valueOf(name)).
             self.custom_name = bits.has_flags(64)?;
+            // shortcut: an item with the script's own name and no entry in the file gets none (the factory has no
+            // translated name to give); the original writes it on the first save after a load
             let table = self.table.get_or_insert_with(KahluaTable::default);
-            table
-                .entries
-                .retain(|(k, _)| *k != LuaValue::String("customName".into()));
+            if let Some(name) = &self.name {
+                table.rawset(
+                    LuaValue::String("customName".into()),
+                    LuaValue::String(name.clone()),
+                );
+            }
             self.custom_name_entry = Some(self.name.clone());
             if bits.has_flags(128)? {
                 let weight = b.get_float()?;

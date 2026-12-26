@@ -51,11 +51,11 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// zombie.iso.IsoMetaGrid.loadZone / zombie.iso.zones.Zone.load, save version 249.
+/// zombie.iso.IsoMetaGrid.loadZone / zombie.iso.zones.Zone.load, save versions 249 and 253.
 /// Only rectangle-shaped Fishing zones are exposed; other shapes cause an error.
 pub fn parse_fishing_zones(bytes: &[u8]) -> Result<FishingZones, String> {
     let mut r = Reader { bytes, offset: 0 };
-    if r.take(4)? != b"ZONE" || r.int()? != 249 {
+    if r.take(4)? != b"ZONE" || !matches!(r.int()?, 249 | 253) {
         return Err("unsupported zone header/version".into());
     }
     let string_count = r.count()?;

@@ -21,7 +21,7 @@ use super::item_state::set;
 use super::item_tooltip::mod_text_of;
 use super::new_game_player::{client, perk_level, shared};
 use crate::java;
-use crate::se::krka::kahlua::j2se::kahlua_table_impl::LuaValue;
+use crate::se::krka::kahlua::j2se::kahlua_table_impl::{KahluaTableImpl, LuaValue};
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::object::{Object, Userdata};
 use crate::zombie::inventory::inventory_item::{InventoryItem, ItemKind, ItemType};
@@ -755,11 +755,23 @@ fn base_method(class: &str, name: &str) -> Option<Imp> {
         "setWorldZRotation" => set_own!(float_arg, world_z_rotation),
         "isCustomName" => of!(ret_bool, |i, _script| i.custom_name),
         // InventoryItem.setCustomName: modData "customName" is the name, whatever the flag
-        "setCustomName" => |_, _, cf, n| {
+        "setCustomName" => |s, _, cf, n| {
             want_args(n, true, 1)?;
             let v = bool_arg(cf, 1)?;
+            super::exposed_inventory_item::flush_mod_data(s)?;
+            let u = item_arg(cf, 0)?;
             set(cf, |i| {
                 i.custom_name = v;
+                if let Some(name) = &i.name {
+                    let key = Object::str("customName");
+                    for (_, t) in
+                        (s.state.item_mod_data.borrow().iter()).filter(|(o, _)| Rc::ptr_eq(o, &u))
+                    {
+                        KahluaTableImpl::rawset(t, key.clone(), Object::str(name));
+                    }
+                    let name = LuaValue::String(name.clone());
+                    set_mod_data(i, LuaValue::String("customName".into()), name);
+                }
                 i.custom_name_entry = Some(i.name.clone());
                 Ok(())
             })

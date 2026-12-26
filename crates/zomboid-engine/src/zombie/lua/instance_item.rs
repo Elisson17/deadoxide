@@ -104,7 +104,8 @@ pub(super) fn instance_session_item(
         return Ok(made);
     };
     let deferred = any.is::<InstancedItemObject>();
-    let Ok(Some(mut real)) = create_item_seeded(s, t, full_type, id) else {
+    // `item_type`: a trailing `Empty` leaves the fluid container empty
+    let Ok(Some(mut real)) = create_item_seeded(s, t, item_type, id) else {
         if deferred {
             lua_on_create(s, t, full_type, &made)?;
         }

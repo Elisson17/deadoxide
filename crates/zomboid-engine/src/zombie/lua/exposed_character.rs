@@ -315,6 +315,21 @@ fn body_damage_method(name: &str) -> Option<Imp> {
             let v = p.player.borrow().character.body_damage.cold_reduction;
             ret_float(cf, v)
         },
+        // BodyDamage.ReduceGeneralHealth: a sleeper almost dead is woken first (IsoGameCharacter.forceAwake)
+        "ReduceGeneralHealth" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let (p, v) = (
+                owner(cf, BODY_DAMAGE)?,
+                super::exposed_methods::float_arg(cf, 1)?,
+            );
+            let mut player = p.player.borrow_mut();
+            let c = &mut player.character;
+            if c.body_damage.overall_body_health <= 10.0 && c.asleep {
+                p.sleep.state.borrow_mut().force_wake_up = true;
+            }
+            c.body_damage.reduce_health_of_all_parts(v);
+            Ok(0)
+        },
         "getHealth" | "getOverallBodyHealth" => |_, _, cf, n| {
             want_args(n, true, 0)?;
             let p = owner(cf, BODY_DAMAGE)?;

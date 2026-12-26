@@ -2853,10 +2853,16 @@ pub mod save_dump {
             fh(it.world_scale),
             b(it.is_initialised)
         );
+        // `customName` has a column of its own
+        let mut table = it.table.clone();
+        if let Some(t) = &mut table {
+            t.entries
+                .retain(|(k, _)| *k != LuaValue::String("customName".into()));
+        }
         let _ = writeln!(
             sb,
             "\t{}\t{}",
-            mod_data(it.table.as_ref()),
+            mod_data(table.as_ref()),
             it.custom_name_entry.as_ref().map_or("-".to_string(), |n| {
                 if moveable {
                     "~".to_string()

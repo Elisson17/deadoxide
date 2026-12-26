@@ -602,7 +602,12 @@ fn make_item(
     world.session = true;
     super::exposed_game_time::with_game_time(s, |g| world.game_time = g.clone());
     let root = world.new_container("none", 50);
-    let id = world.add_item_type(root, item_type);
+    let id = if world.scripts.find_item(item_type).is_some() {
+        world.add_item_type(root, item_type)
+    } else {
+        // InventoryItemFactory.CreateItem alone knows a type that ends in `Empty`
+        world.create_item(item_type)
+    };
     let mut out = ByteBufferWriter::new();
     let saved = id.clone().and_then(|id| match id {
         Some(id) => world.save_item_with_size(id, &mut out).map(|_| true),
