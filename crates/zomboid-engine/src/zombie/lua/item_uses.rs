@@ -57,7 +57,8 @@ pub(super) fn set_uses_field(
     update_weight(s, item)
 }
 
-fn update_weight(s: &Rc<JavaStatics>, item: &Rc<dyn Userdata>) -> Result<(), Fail> {
+/// zombie.inventory.types.DrainableComboItem.updateWeight
+pub(super) fn update_weight(s: &Rc<JavaStatics>, item: &Rc<dyn Userdata>) -> Result<(), Fail> {
     if read_item(item, |i| Ok(i.item_type == ItemType::Drainable))? {
         let at = item_of(item)?.place();
         if let Some(w) = drainable_weight(s, item)? {

@@ -101,7 +101,7 @@ use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 549] = [
+pub static JAVA_CLASSES: [JavaClass; 552] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -653,10 +653,13 @@ pub static JAVA_CLASSES: [JavaClass; 549] = [
     JavaClass { name: "zombie.core.profiling.PerformanceProfileProbe", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.inventory.types.Clothing$ClothingPatchFabricType", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.PlayerCraftHistory", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.characters.Position3D", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.iso.BuildingDef", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "java.lang.Math", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 504] = [
+pub static CLASSES: [Exposed; 507] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -4185,6 +4188,27 @@ pub static CLASSES: [Exposed; 504] = [
         has_metatable: true,
         statics: &[("class", S::Class), ("new", S::Method(1))],
         methods: &[("load", 1), ("save", 1), ("addCraftHistoryCraftedEvent", 1), ("cleanupHistory", 1), ("getCraftHistoryFor", 1), ("setCraftHistoryFor", 1), ("getCraftTypes", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 549,
+        global: Some("Position3D"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(2))],
+        methods: &[("x", 1), ("set", 1), ("z", 1), ("y", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 550,
+        global: Some("BuildingDef"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(2))],
+        methods: &[("getTable", 1), ("getID", 1), ("getZone", 1), ("intersects", 1), ("getW", 1), ("getX", 1), ("getY", 1), ("getRooms", 1), ("getArea", 1), ("isShop", 1), ("getChunkY", 1), ("getChunkX", 1), ("getCellY", 1), ("getCellX", 1), ("isRural", 1), ("getSquares", 1), ("getEmptyOutside", 1), ("isFullyStreamedIn", 1), ("isAnyChunkNewlyLoaded", 1), ("getFreeSquareInRoom", 1), ("calculateCollapseRect", 1), ("resetMinMaxLevel", 1), ("isUserDefined", 1), ("isHasBeenVisited", 1), ("getFirstRoom", 1), ("containsXYZ", 1), ("setUserDefined", 1), ("addRoomToCollapseRect", 1), ("getRoofRoomID", 1), ("overlapsChunk", 1), ("setInvalidateCacheForAllChunks", 1), ("invalidateOverlappedChunkLevelsAbove", 1), ("getKeyId", 1), ("isAlarmed", 1), ("setKeyId", 1), ("getObjects", 1), ("getRoom", 2), ("setAlarmed", 1), ("setAllExplored", 1), ("getClosestPoint", 1), ("getIDString", 1), ("CalculateBounds", 1), ("calculateMetaID", 1), ("getMaxLevel", 1), ("getMinLevel", 1), ("getH", 1), ("getRoomsNumber", 1), ("getRandomRoom", 3), ("getKeySpawned", 1), ("setKeySpawned", 1), ("containsRoom", 1), ("recalculate", 1), ("isEntirelyEmptyOutside", 1), ("isResidential", 1), ("isAllExplored", 1), ("refreshSquares", 1), ("getCellY2", 1), ("isBasement", 1), ("getCellX2", 1), ("overlaps", 1), ("addRoomsOf", 1), ("isAdjacent", 3), ("Dispose", 1), ("getY2", 1), ("getX2", 1), ("setHasBeenVisited", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 551,
+        global: Some("Math"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("abs", S::Method(4)), ("sin", S::Method(1)), ("cos", S::Method(1)), ("tan", S::Method(1)), ("atan2", S::Method(1)), ("sqrt", S::Method(1)), ("log", S::Method(1)), ("log10", S::Method(1)), ("pow", S::Method(1)), ("exp", S::Method(1)), ("min", S::Method(4)), ("max", S::Method(4)), ("floor", S::Method(1)), ("ceil", S::Method(1)), ("rint", S::Method(1)), ("round", S::Method(2)), ("sinh", S::Method(1)), ("tanh", S::Method(1)), ("cbrt", S::Method(1)), ("addExact", S::Method(2)), ("decrementExact", S::Method(2)), ("incrementExact", S::Method(2)), ("multiplyExact", S::Method(3)), ("multiplyHigh", S::Method(1)), ("unsignedMultiplyHigh", S::Method(1)), ("negateExact", S::Method(2)), ("subtractExact", S::Method(2)), ("fma", S::Method(2)), ("copySign", S::Method(2)), ("signum", S::Method(2)), ("clamp", S::Method(4)), ("scalb", S::Method(2)), ("getExponent", S::Method(2)), ("floorMod", S::Method(3)), ("asin", S::Method(1)), ("acos", S::Method(1)), ("atan", S::Method(1)), ("IEEEremainder", S::Method(1)), ("floorDiv", S::Method(3)), ("ceilDiv", S::Method(3)), ("ceilMod", S::Method(3)), ("cosh", S::Method(1)), ("asinh", S::Method(1)), ("acosh", S::Method(1)), ("atanh", S::Method(1)), ("hypot", S::Method(1)), ("expm1", S::Method(1)), ("log1p", S::Method(1)), ("unsignedMultiplyExact", S::Method(3)), ("toRadians", S::Method(1)), ("toDegrees", S::Method(1)), ("random", S::Method(1)), ("divideExact", S::Method(2)), ("floorDivExact", S::Method(2)), ("ceilDivExact", S::Method(2)), ("toIntExact", S::Method(1)), ("multiplyFull", S::Method(1)), ("absExact", S::Method(2)), ("ulp", S::Method(2)), ("nextAfter", S::Method(2)), ("nextUp", S::Method(2)), ("nextDown", S::Method(2)), ("powExact", S::Method(2)), ("unsignedPowExact", S::Method(2)), ("E", S::Number(0x4005bf0a8b145769)), ("PI", S::Number(0x400921fb54442d18)), ("TAU", S::Number(0x401921fb54442d18))],
+        methods: &[("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
     },
 ];
 

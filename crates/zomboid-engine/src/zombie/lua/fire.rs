@@ -845,7 +845,7 @@ pub(super) fn chunk_gone(state: &super::exposed_methods::State, (wx, wy): (i32, 
         .retain(|(v, _)| (v.0.div_euclid(8), v.1.div_euclid(8)) != (wx, wy));
 }
 
-fn at_of(u: &Rc<dyn Userdata>) -> Result<At, Fail> {
+pub(super) fn at_of(u: &Rc<dyn Userdata>) -> Result<At, Fail> {
     let q = u
         .as_any()
         .downcast_ref::<GridSquareObject>()

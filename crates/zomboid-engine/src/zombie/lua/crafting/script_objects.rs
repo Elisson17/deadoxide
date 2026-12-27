@@ -1490,6 +1490,32 @@ fn recipe_method(name: &str) -> Option<Imp> {
         "getHighestSkillRequirement" => {
             get!(ret_int, |s, r| r.get_highest_skill_requirement(false))
         }
+        // canResearch(chr[, blacklistKnown])
+        "canResearch" => |s, _, cf, n| {
+            if n != 3 {
+                want_args(n, true, 1)?;
+            }
+            let r = recipe_info(s, recipe_arg(cf, 0)?.ok_or_else(npe)?)?;
+            let blacklist = n != 3 || crate::zombie::lua::exposed_methods::bool_arg(cf, 2)?;
+            let p = manager::player_of(&cf.get(1))?;
+            let v = p
+                .is_some_and(|p| crate::zombie::lua::item_tooltip::can_research(&r, &p, blacklist));
+            ret_bool(cf, v)
+        },
+        "getResearchSkillLevel" => |s, _, cf, n| {
+            if n != 1 {
+                want_args(n, true, 1)?;
+            }
+            let r = recipe_info(s, recipe_arg(cf, 0)?.ok_or_else(npe)?)?;
+            let p = if n == 1 {
+                None
+            } else {
+                manager::player_of(&cf.get(1))?
+            };
+            let mut r = CraftRecipe::clone(&r);
+            let v = crate::zombie::lua::item_tooltip::research_skill_level(&mut r, p.as_deref());
+            ret_int(cf, v)
+        },
         "characterHasRequiredSkills" => |s, _, cf, n| {
             want_args(n, true, 1)?;
             let r = recipe_info(s, recipe_arg(cf, 0)?.ok_or_else(npe)?)?;

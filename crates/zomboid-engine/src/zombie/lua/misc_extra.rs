@@ -1,6 +1,7 @@
 //! Functions the scripts call that no other module of the port holds: the globals about item types, animals and hutches
 //! by their numbers, the timed actions' items, a controller that is not there; the sandbox presets; the roof over a
 //! square and the basement's walls; a player's look and how often it built a recipe; a weapon's type.
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -15,6 +16,7 @@ use super::exposed_sprites::with_sprites;
 use super::exposer::{class_named, Fail, Imp, JavaStatics};
 use super::item_place::{not_ported, read_item};
 use super::object_state::method;
+use super::vehicles::vehicle::VehicleObject;
 use super::world_object::BLOOD_PART;
 use crate::java;
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
@@ -23,8 +25,11 @@ use crate::se::krka::kahlua::vm::object::{JavaClass, Object, TableRef, Throwable
 use crate::zombie::characters::iso_zombie_thump::recalc_all_with_neighbours;
 use crate::zombie::core::math::pz_math;
 use crate::zombie::core::properties::iso_property_type::CUSTOM_NAME;
-use crate::zombie::inventory::inventory_item::ItemKind;
-use crate::zombie::inventory::item_picker_roll::{script_bool, script_int, script_str};
+use crate::zombie::inventory::inventory_item::{ItemKind, ItemType};
+use crate::zombie::inventory::item_picker_java::LootModifiers;
+use crate::zombie::inventory::item_picker_roll::{
+    script_bool, script_int, script_item_type, script_str, LootRoller,
+};
 use crate::zombie::iso::chunk_save::ClassSave;
 use crate::zombie::iso::iso_grid_square::GetSquare;
 use crate::zombie::iso::sprite_details::iso_flag_type::IsoFlagType;
@@ -38,9 +43,14 @@ const PLAYER: &str = "zombie.characters.IsoPlayer";
 const HISTORY: &str = "zombie.characters.PlayerCraftHistory";
 const WEAPON_TYPE: &str = "zombie.inventory.types.WeaponType";
 const SANDBOX: &str = "zombie.SandboxOptions";
+const POSITION: &str = "zombie.characters.Position3D";
+const MATH: &str = "java.lang.Math";
 
 /// zombie.characters.PlayerCraftHistory: the player's own
 struct CraftHistoryObject(Rc<IsoPlayerObject>);
+
+/// zombie.characters.Position3D
+struct Position(Cell<[f32; 3]>);
 
 /// zombie.scripting.objects.ChamberRoundType: what `tostring` gives, its id
 struct ChamberRound(String);
@@ -52,6 +62,19 @@ impl Userdata for CraftHistoryObject {
     fn java_to_string(&self) -> String {
         let at = (Rc::as_ptr(&self.0) as usize >> 4) & 0x7fff_ffff;
         format!("{HISTORY}@{at:x}")
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+impl Userdata for Position {
+    fn class(&self) -> &'static JavaClass {
+        class_named(POSITION)
+    }
+    fn java_to_string(&self) -> String {
+        let at = (std::ptr::from_ref(self) as usize >> 4) & 0x7fff_ffff;
+        format!("{POSITION}@{at:x}")
     }
     fn as_any(&self) -> &dyn std::any::Any {
         self
@@ -458,6 +481,29 @@ fn read_preset(options: &mut SandboxOptions, text: &str) -> Result<(), Fail> {
     Ok(())
 }
 
+/// zombie.iso.sprite.IsoSprite.getSheetGridIdFromName: the number after the last underscore
+fn sheet_grid_id(name: &str) -> Result<i32, Fail> {
+    match name.rfind('_') {
+        Some(i) if i > 0 && i + 1 < name.len() => {
+            java::parse_int(&name[i + 1..]).ok_or_else(|| {
+                Fail::Java(Throwable::Java {
+                    class: "java.lang.NumberFormatException",
+                    message: Some(format!("For input string: \"{}\"", &name[i + 1..])),
+                })
+            })
+        }
+        _ => Ok(-1),
+    }
+}
+
+/// Position3D.x, y, z
+fn coordinate(cf: &FrameRef, n: i32, i: usize) -> super::exposer::Ret {
+    want_args(n, true, 0)?;
+    let u = this::<Position>(cf)?;
+    let p = u.as_any().downcast_ref::<Position>().ok_or_else(npe)?;
+    ret_float(cf, p.0.get()[i])
+}
+
 // ---- the world ----
 
 /// zombie.iso.IsoCell.checkHaveRoof
@@ -589,6 +635,61 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
             })?;
             ret(cf, s.field(WEAPON_TYPE, v.ok_or_else(npe)?))
         },
+        // the script's arguments are doubles. Math.round(double): floor(a + 1/2) without the addition's own rounding
+        (MATH, "round") => |_, _, cf, n| {
+            want_args(n, false, 1)?;
+            let Object::Number(v) = cf.get(0) else {
+                return Err(npe());
+            };
+            let down = v.floor();
+            let v = if v - down >= 0.5 { down + 1.0 } else { down };
+            // `as i64` saturates and makes NaN a 0, as `long` does
+            ret(cf, Object::Number(v as i64 as f64))
+        },
+        (MATH, "ceil") => |_, _, cf, n| {
+            want_args(n, false, 1)?;
+            let Object::Number(v) = cf.get(0) else {
+                return Err(npe());
+            };
+            ret(cf, Object::Number(v.ceil()))
+        },
+        (POSITION, "new") => |_, _, cf, n| {
+            let at = if n == 0 {
+                [0.0; 3]
+            } else {
+                want_args(n, false, 3)?;
+                [float_arg(cf, 0)?, float_arg(cf, 1)?, float_arg(cf, 2)?]
+            };
+            ret(cf, ud(Rc::new(Position(Cell::new(at)))))
+        },
+        ("zombie.iso.sprite.IsoSprite", "getSheetGridIdFromName") => |_, _, cf, n| {
+            want_args(n, false, 1)?;
+            let name = string_arg(cf, 0)?;
+            ret_int(cf, name.map_or(Ok(-1), |v| sheet_grid_id(&v))?)
+        },
+        ("zombie.radio.media.RecordedMedia", "toAscii") => |_, _, cf, n| {
+            want_args(n, false, 1)?;
+            let v = super::to_ascii::to_ascii(&string_arg_nn(cf, 0)?);
+            ret_str(cf, Some(&v))
+        },
+        ("zombie.inventory.ItemPickerJava", "getLootModifier") => |s, t, cf, n| {
+            if n != 2 {
+                want_args(n, false, 1)?;
+            }
+            let name = string_arg_nn(cf, 0)?;
+            let options = super::exposed_methods::sandbox_options_instance(s, t);
+            let options = options.map_err(Fail::Lua)?;
+            let options = options.0.borrow();
+            let client = s.state.client.borrow().clone().ok_or_else(npe)?;
+            let mut modifiers = LootModifiers::default();
+            modifiers.init(&options);
+            let v =
+                LootRoller::<java::Random>::loot_modifier_of(&client, &modifiers, &options, &name);
+            let v = v.map_err(|e| Fail::Lua(Throwable::runtime(e)))?;
+            // getLootModifier(itemName, isJunk)
+            let junk = n == 2 && bool_arg(cf, 1)? && v > 0.0;
+            ret_float(cf, if junk { 1.0 } else { v })
+        },
         // `valueOf(str.trim().toUpperCase())`
         ("zombie.iso.IsoDirections", "fromString") => |s, _, cf, n| {
             want_args(n, false, 1)?;
@@ -656,6 +757,60 @@ fn player_method(name: &str) -> Option<Imp> {
             want_args(n, true, 0)?;
             ret(cf, ud(Rc::new(CraftHistoryObject(player_receiver(cf)?))))
         },
+        // IsoGameCharacter.canSprint. `isAllowSprint()` is true: no script and no ported code changes it
+        "canSprint" => |s, t, cf, n| {
+            want_args(n, true, 0)?;
+            let me: Held = player_receiver(cf)?;
+            for hand in ["getPrimaryHandItem", "getSecondaryHandItem"] {
+                if let Object::Userdata(item) = method(s, t, &me, hand, &[])? {
+                    let no_sprint = |_: &_, i: &_, _: &_| script_bool(i, "equippedNoSprint");
+                    if super::container_items::with_script_and_all(s, &item, no_sprint)? {
+                        return ret_bool(cf, false);
+                    }
+                }
+            }
+            let Object::Userdata(moodles) = method(s, t, &me, "getMoodles", &[])? else {
+                return ret_bool(cf, true);
+            };
+            let endurance = s.field("zombie.scripting.objects.MoodleType", "ENDURANCE");
+            let level = method(s, t, &moodles, "getMoodleLevel", &[endurance])?;
+            ret_bool(cf, matches!(level, Object::Number(v) if v < 2.0))
+        },
+        // IsoGameCharacter.canClimbDownSheetRope(IsoGridSquare)
+        "canClimbDownSheetRope" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            if cf.get(1).is_nil() {
+                return ret_bool(cf, false);
+            }
+            let (x, y, start) = super::fire::at_of(&super::exposed_player::square_arg(cf, 1)?)?;
+            let v = with_tables(s, |g, t| {
+                let mut z = start;
+                while let Some(q) = g.get_grid_square(x, y, z) {
+                    if !super::world_object::rope_here(q) || !super::world_object::can_climb_here(q)
+                    {
+                        return Ok(false);
+                    }
+                    if q.treat_as_solid_floor(&t.alias) {
+                        return Ok(z < start);
+                    }
+                    z -= 1;
+                }
+                Ok(false)
+            })?;
+            ret_bool(cf, v)
+        },
+        // IsoGameCharacter.burnCorpse: IsoFireManager.StartFire(cell, corpse.getSquare(), true, 100, 700)
+        "burnCorpse" => |s, t, cf, n| {
+            want_args(n, true, 1)?;
+            let Object::Userdata(corpse) = cf.get(1) else {
+                return Err(npe());
+            };
+            if let Object::Userdata(q) = method(s, t, &corpse, "getSquare", &[])? {
+                let at = super::fire::at_of(&q)?;
+                super::fire::start_fire(s, t, at, true, 100, 700)?;
+            }
+            Ok(0)
+        },
         // IsoGameCharacter.autoWalk. PLACEHOLDER: kept for the scripts, the walking body (the client's) does not read it
         "isAutoWalk" => |s, _, cf, n| {
             want_args(n, true, 0)?;
@@ -690,6 +845,73 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             let history = &mut p.player.borrow_mut().craft_history;
             history.add_crafted_event(&recipe, hours);
             Ok(0)
+        },
+        (POSITION, "x") => |_, _, cf, n| coordinate(cf, n, 0),
+        (POSITION, "y") => |_, _, cf, n| coordinate(cf, n, 1),
+        (POSITION, "z") => |_, _, cf, n| coordinate(cf, n, 2),
+        (POSITION, "set") => |_, _, cf, n| {
+            want_args(n, true, 3)?;
+            let u = this::<Position>(cf)?;
+            let p = u.as_any().downcast_ref::<Position>().ok_or_else(npe)?;
+            p.0.set([float_arg(cf, 1)?, float_arg(cf, 2)?, float_arg(cf, 3)?]);
+            ret(cf, cf.get(0))
+        },
+        ("zombie.iso.sprite.IsoSprite", "getSheetGridIdFromName") => |s, t, cf, n| {
+            want_args(n, true, 0)?;
+            let Object::Userdata(sprite) = cf.get(0) else {
+                return Err(npe());
+            };
+            let v = match method(s, t, &sprite, "getName", &[])? {
+                Object::String(v) => sheet_grid_id(&String::from_utf16_lossy(&v))?,
+                _ => -1,
+            };
+            ret_int(cf, v)
+        },
+        ("zombie.vehicles.BaseVehicle", "damageFromHitChr") => |s, t, cf, n| {
+            want_args(n, true, 2)?;
+            let u = this::<VehicleObject>(cf)?;
+            let v = u.as_any().downcast_ref::<VehicleObject>().ok_or_else(npe)?;
+            let (front, back) = (int_arg(cf, 1)?, int_arg(cf, 2)?);
+            let cx = &mut super::vehicles::Cx { s, t };
+            if front > 0 {
+                v.add_damage_front_hit_a_chr(cx, front)?;
+            }
+            if back > 0 {
+                v.add_damage_rear_hit_a_chr(cx, back)?;
+            }
+            Ok(0)
+        },
+        // InventoryItem.doBuildingStash, in single player
+        ("zombie.inventory.InventoryItem", "doBuildingStash") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            if let Some(name) = read_item(&item_arg(cf, 0)?, |i| Ok(i.stash_map.clone()))? {
+                let world = &mut s.state.world_state.borrow_mut();
+                world.stash.prepare_building_stash(&name);
+            }
+            Ok(0)
+        },
+        ("zombie.inventory.types.DrainableComboItem", "updateWeight") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            super::item_uses::update_weight(s, &item_arg(cf, 0)?)?;
+            Ok(0)
+        },
+        // the game's scripts have no `recipe` block (they are `craftRecipe`s). NOT PORTED: one of a mod
+        ("zombie.scripting.ScriptManager", "getRecipe") => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            string_arg(cf, 1)?;
+            ret(cf, Object::Nil)
+        },
+        ("zombie.scripting.ScriptManager", "isDrainableItemType") => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let name = string_arg_nn(cf, 1)?;
+            let client = s.state.client.borrow().clone().ok_or_else(npe)?;
+            let shared = client.shared.get().ok_or_else(npe)?;
+            let Some(i) = client.find_item(&name) else {
+                return ret_bool(cf, false);
+            };
+            let kind = script_item_type(&shared.scripts.items[i]);
+            let v = kind.map_err(|e| Fail::Lua(Throwable::runtime(e)))? == ItemType::Drainable;
+            ret_bool(cf, v)
         },
         (SANDBOX, "loadPresetFile") => |s, _, cf, n| {
             want_args(n, true, 1)?;

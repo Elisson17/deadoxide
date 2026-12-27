@@ -118,6 +118,29 @@ impl StashStatics {
         Some(saved)
     }
 
+    /// zombie.core.stash.StashSystem.prepareBuildingStash: the map is read and its building is to be filled. NOT PORTED:
+    /// StashSystem.doBuildingStash, that fills it (here for a building already loaded, else as its chunks load).
+    pub fn prepare_building_stash(&mut self, name: &str) {
+        let all = self.all_stashes.as_ref().map(|l| l.0.borrow().clone());
+        let stash = all.into_iter().flatten().find_map(|o| {
+            let Object::Userdata(u) = o else {
+                return None;
+            };
+            let s = u.as_any().downcast_ref::<StashObject>()?.0.borrow();
+            (s.name.as_deref() == Some(name)).then(|| StashBuilding {
+                stash_name: name.to_string(),
+                building_x: s.building_x,
+                building_y: s.building_y,
+            })
+        });
+        let mut read = self.already_read_map.0.borrow_mut();
+        let known = |o: &Object| matches!(o, Object::String(v) if rstr(v) == name);
+        if let Some(b) = stash.filter(|_| !read.iter().any(known)) {
+            read.push(Object::str(name));
+            self.buildings_to_do.get_or_insert_default().push(b);
+        }
+    }
+
     /// zombie.core.stash.StashSystem.Reset
     pub fn reset(&mut self) {
         self.all_stashes = None;

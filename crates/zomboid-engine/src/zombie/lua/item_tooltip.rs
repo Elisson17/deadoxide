@@ -1866,7 +1866,7 @@ pub(super) fn researchable(
     index.checked.borrow_mut().insert(name.clone());
     let recipes = &shared.scripts.craft_recipes;
     (index.all.get(&name).into_iter().flatten())
-        .filter(|i| can_research(&recipes[**i], p))
+        .filter(|i| can_research(&recipes[**i], p, true))
         .copied()
         .collect()
 }
@@ -1986,13 +1986,28 @@ fn research_index(shared: &Shared) -> ResearchIndex {
     }
 }
 
-/// zombie.scripting.entity.components.crafting.CraftRecipe.canResearch(chr, true)
-fn can_research(recipe: &CraftRecipe, p: &IsoPlayerObject) -> bool {
+/// zombie.scripting.entity.components.crafting.CraftRecipe.getResearchSkillLevel(chr): two less for an inventive one
+pub(super) fn research_skill_level(r: &mut CraftRecipe, p: Option<&IsoPlayerObject>) -> i32 {
+    let level = r.get_research_skill_level();
+    let Some(p) = p else {
+        return level;
+    };
+    let inventive = has_trait(p, &["base:inventive", "base:inventive_prof"]);
+    (level - if inventive { 2 } else { 0 }).clamp(0, 10)
+}
+
+/// zombie.scripting.entity.components.crafting.CraftRecipe.canResearch(chr, blacklistKnown)
+pub(super) fn can_research(
+    recipe: &CraftRecipe,
+    p: &IsoPlayerObject,
+    blacklist_known: bool,
+) -> bool {
     let known = |n: &Option<String>| n.as_ref().is_some_and(|n| knows(p, n));
-    if !recipe.need_to_be_learn
-        || known(&recipe.name)
-        || known(&recipe.meta_recipe)
-        || known(&recipe.translation_name)
+    if blacklist_known
+        && (!recipe.need_to_be_learn
+            || known(&recipe.name)
+            || known(&recipe.meta_recipe)
+            || known(&recipe.translation_name))
     {
         return false;
     }
@@ -2003,8 +2018,7 @@ fn can_research(recipe: &CraftRecipe, p: &IsoPlayerObject) -> bool {
     if r.can_always_be_researched() {
         return true;
     }
-    let inventive = has_trait(p, &["base:inventive", "base:inventive_prof"]);
-    let level = (r.get_research_skill_level() - if inventive { 2 } else { 0 }).clamp(0, 10);
+    let level = research_skill_level(&mut r, Some(p));
     if level < 1 {
         return true;
     }

@@ -877,6 +877,9 @@ pub fn global(name: &str) -> Option<Imp> {
     if name == "callLuaBool" {
         return Some(super::crafting::call_lua_bool);
     }
+    if let Some(f) = super::single_player::global(name) {
+        return Some(f);
+    }
     if let Some(f) = super::misc_extra::global(name) {
         return Some(f);
     }

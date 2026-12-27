@@ -746,7 +746,7 @@ fn rope_top(q: &IsoGridSquare, north: bool, g: &CellSquares) -> bool {
             .is_some_and(|q| q.has(other))
 }
 
-fn rope_here(q: &IsoGridSquare) -> bool {
+pub(super) fn rope_here(q: &IsoGridSquare) -> bool {
     [
         F::climbSheetTopW,
         F::climbSheetTopN,
@@ -762,7 +762,7 @@ fn rope_here(q: &IsoGridSquare) -> bool {
 }
 
 /// zombie.iso.objects.IsoWindow.canClimbHere
-fn can_climb_here(q: &IsoGridSquare) -> bool {
+pub(super) fn can_climb_here(q: &IsoGridSquare) -> bool {
     let stairs = [
         T::stairsBN,
         T::stairsMN,

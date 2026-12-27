@@ -125,6 +125,8 @@ pub mod session_player;
 pub mod session_world;
 mod sleep;
 pub mod misc_extra;
+mod to_ascii;
+pub mod single_player;
 pub mod small_extra;
 pub mod sound_host;
 pub mod square_extra;

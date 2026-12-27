@@ -4,3 +4,7 @@ zombie.iso.IsoDirectionSet
 zombie.iso.IsoChunkMap
 zombie.inventory.types.Clothing$ClothingPatchFabricType
 zombie.characters.PlayerCraftHistory
+# A place, a building's key, Java's own arithmetic
+zombie.characters.Position3D
+zombie.iso.BuildingDef
+java.lang.Math
