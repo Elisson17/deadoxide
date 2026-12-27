@@ -8,7 +8,6 @@ use std::rc::Rc;
 use super::exposed_doors::{
     map_object, on, path_owner, request, At, BehaviorResult, ThrowTo, WorldRequest,
 };
-use super::exposed_item_container::MapContainerObject;
 use super::exposed_methods::{
     bool_arg, npe, ret, ret_bool, string_arg_nn, want_args, ArrayListObject,
 };
@@ -51,40 +50,6 @@ impl Userdata for HeldCorpse {
     }
     fn as_any(&self) -> &dyn std::any::Any {
         self
-    }
-}
-
-/// PlayerDraggingCorpse.THROWN_INTO_CONTAINER_OBJ, and the map object whose container of that number it is.
-pub(super) struct ThrownInto(Held, Option<(Rc<MapObjectObject>, usize)>);
-
-impl ThrownInto {
-    fn new(c: Held) -> ThrownInto {
-        let of_map = c.as_any().downcast_ref::<MapContainerObject>();
-        let parent = of_map.and_then(|m| {
-            let o = m.parent.upgrade()?;
-            let all = o.containers.borrow();
-            let n = all.iter().flatten().position(|v| std::ptr::eq(&**v, m))?;
-            drop(all);
-            Some((o, n))
-        });
-        ThrownInto(c, parent)
-    }
-
-    /// The container as the map has it now: NOT the original's, where a chunk is not read again during the throw
-    /// (`session_world::replace_chunk`), which leaves the old value on no square.
-    fn now(self, s: &Js) -> Result<Held, Fail> {
-        let ThrownInto(c, Some((old, n))) = self else {
-            return Ok(self.0);
-        };
-        let new = super::exposed_doors::object_at(s, old.at, Some(old.index.get()))?;
-        let Some(new) = held(new) else {
-            return Ok(c);
-        };
-        let all = map_object(&new)?.containers(s)?;
-        let kind = |c: &MapContainerObject| c.c.borrow().r#type.clone();
-        let was = c.as_any().downcast_ref::<MapContainerObject>().map(kind);
-        let same = all.get(n).filter(|v| Some(kind(v)) == was);
-        Ok(same.map_or(c, |v| v.clone()))
     }
 }
 
@@ -430,7 +395,6 @@ impl super::client_boot::MenuSession {
         let Some(c) = s.state.player_extra.corpse_container.take() else {
             return Ok(true);
         };
-        let c = c.now(&s).map_err(|e| format!("becomeCorpseItem: {e:?}"))?;
         let t = &mut self.lm.thread;
         let me = Object::Userdata(p.clone());
         let put = |t: &mut KahluaThread| -> Result<(), Fail> {
@@ -640,7 +604,7 @@ pub(super) fn player_method(name: &str) -> Option<Imp> {
             }
             let c = held(cf.get(1)).ok_or_else(npe)?;
             let at = world_position(s, t, &c)?;
-            *s.state.player_extra.corpse_container.borrow_mut() = Some(ThrownInto::new(c));
+            *s.state.player_extra.corpse_container.borrow_mut() = Some(c);
             let to = ThrowTo::Container { at };
             request(s, WorldRequest::ThrowCorpse(to));
             Ok(0)

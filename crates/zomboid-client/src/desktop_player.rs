@@ -158,6 +158,8 @@ pub struct DesktopPlayer {
     pub lua_walk: Option<(u32, BehaviorResult)>,
     /// A script's climb or blow, and for how many ticks it still waits for the player to stand still
     script_move: Option<(zomboid_engine::zombie::lua::exposed_doors::PlayerMove, u32)>,
+    /// IsoPlayer.DoAttack: one press of the attack button in the next tick
+    pub(crate) script_attack: bool,
     pending_metal: Option<zomboid_scene::scene::metal_barricade::MetalBarricadeAction>,
     metal_publication: Option<zomboid_scene::scene::metal_barricade::MetalBarricadeMutation>,
     pending_lock: Option<(
@@ -667,6 +669,7 @@ impl DesktopPlayer {
             door_context_job: None,
             lua_walk: None,
             script_move: None,
+            script_attack: false,
             seated: None,
             vehicle: None,
             mechanics_item: None,
@@ -1785,6 +1788,10 @@ impl DesktopPlayer {
             Some(_) => ([false; 4], false, false, false, None, false, false),
             None => (keys, run, sprint, crouch, aim, melee, attack),
         };
+        // NOT PORTED: a script's attack from a vehicle (attackWhileInVehicle) and a weapon's by who does not aim; bare
+        // hands shove (CombatManager.calculateAttackVars)
+        let by_script = std::mem::take(&mut self.script_attack) && seated.is_none();
+        let attack = attack || by_script;
         let profiling = self.combat.profiling;
         let timer = || profiling.then(std::time::Instant::now);
         let elapsed = |t: Option<std::time::Instant>| t.map_or(0., crate::frame_profile::ms);
@@ -1893,7 +1900,9 @@ impl DesktopPlayer {
         )?;
         self.controller.set_equipment_facts(weapon, equipment);
         let aim = self.adjust_firearm_aim(scene, zombies, aim, clock)?;
-        let melee = melee || self.attack_requests_shove(scene, zombies, aim, attack, weapon.weapon);
+        let melee = melee
+            || by_script && aim.is_none() && matches!(weapon.weapon, "" | "unarmed")
+            || self.attack_requests_shove(scene, zombies, aim, attack, weapon.weapon);
         // IsoPlayer.updateInternal2 clears running/sprinting while aiming.
         // Physical Shift/Alt must not veto attacks in the aimed root.
         let combat_gait_allowed = aim.is_some() || (!run && !sprint);
@@ -1907,6 +1916,7 @@ impl DesktopPlayer {
             scene,
             clock,
             attack && !melee && combat_gait_allowed && !crouch,
+            by_script,
             aim.is_some(),
         )?;
         self.prepare_stomp_request(scene, zombies, aim, melee)?;

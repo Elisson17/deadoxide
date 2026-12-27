@@ -54,6 +54,12 @@ pub struct LooseObject {
     table: RefCell<Option<TableRef>>,
 }
 
+impl LooseObject {
+    pub(super) fn is_loose(&self) -> bool {
+        self.object.borrow().is_some()
+    }
+}
+
 /// UIManager.PickedTile, and TimedInputHandler of the build button: down in the frame before and in this one.
 #[derive(Default)]
 pub struct BuildState {

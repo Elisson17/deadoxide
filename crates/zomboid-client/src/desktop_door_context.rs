@@ -311,6 +311,25 @@ impl DesktopPlayer {
                 self.set_aiming_delay(*v);
                 Ok(false)
             }
+            WorldRequest::Attack => {
+                self.script_attack = true;
+                Ok(false)
+            }
+            WorldRequest::RangedWeaponEmpty(v) => {
+                self.firearm.empty = *v;
+                Ok(false)
+            }
+            WorldRequest::WorldSound { radius, volume } => {
+                if let Some(world) = self.combat.world.as_ref() {
+                    let m = &self.controller.player.base.moving;
+                    let at = [m.x, m.y, m.z].map(|v| v.floor() as i32);
+                    let hearing = world.lore.hearing;
+                    self.combat
+                        .sounds
+                        .add_player_sound(1, at, *radius, *volume, hearing);
+                }
+                Ok(false)
+            }
             WorldRequest::NullifyAiming => {
                 let p = &mut self.controller.player;
                 p.force_aim = false;

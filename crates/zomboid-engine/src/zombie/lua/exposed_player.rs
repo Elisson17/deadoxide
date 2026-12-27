@@ -153,7 +153,9 @@ pub struct GridSquareObject {
     pub y: i32,
     pub z: i32,
     /// `objects` as a Lua list (made by the first getObjects)
-    objects: RefCell<Option<Rc<super::exposed_methods::ArrayListObject>>>,
+    pub(super) objects: RefCell<Option<Rc<super::exposed_methods::ArrayListObject>>>,
+    /// Those a chunk file read again did not have (`chunk_reread`)
+    pub(super) before: RefCell<Vec<super::chunk_reread::Known>>,
     /// `table` as Lua has it (made by the first getModData), and whether Lua asked for it since the last look
     pub(super) mod_data: RefCell<Option<crate::se::krka::kahlua::vm::object::TableRef>>,
     pub(super) mod_data_read: std::cell::Cell<bool>,
@@ -544,9 +546,10 @@ impl GridSquareObject {
         }
         super::building::renumber(&list, index);
     }
-    /// The square's chunk was replaced: `objects` is read again from the new one.
+    /// The square's chunk is gone.
     pub fn forget_objects(&self) {
         *self.objects.borrow_mut() = None;
+        self.before.borrow_mut().clear();
         *self.mod_data.borrow_mut() = None;
     }
 }
@@ -2450,6 +2453,7 @@ pub fn square_object(
                 x,
                 y,
                 z,
+                before: Default::default(),
                 objects: RefCell::new(None),
                 mod_data: RefCell::new(None),
                 mod_data_read: Default::default(),

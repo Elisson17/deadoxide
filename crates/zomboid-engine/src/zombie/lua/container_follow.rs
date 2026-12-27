@@ -85,7 +85,11 @@ pub(super) fn changed_containers(s: &Rc<JavaStatics>) {
             Ok(now) if now.raw == c.c.borrow().raw => {}
             Ok(now) => {
                 let class = mannequin_wears(s, at, index, &c.c.borrow().raw, &now);
-                c.c.borrow_mut().raw.clone_from(&now.raw);
+                let old = std::mem::replace(&mut c.c.borrow_mut().raw, now.raw.clone());
+                let mut older = c.older.borrow_mut();
+                older.retain(|r| *r != now.raw);
+                older.push(old);
+                drop(older);
                 match class {
                     Ok(Some(class)) => {
                         let class = Box::new(class);

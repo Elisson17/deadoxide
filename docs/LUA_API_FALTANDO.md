@@ -20,7 +20,7 @@ Pares classe + método distintos. "Em jogo" exclui `DebugUIs`, testes, tutorial 
 |---|---|---|
 | Funções globais | 349 (232) | 263 (146) |
 | Métodos estáticos | 242 (108) | 193 (59) |
-| Métodos de objeto | 1331 (721) | 1022 (418) |
+| Métodos de objeto | 1331 (721) | 1015 (411) |
 
 Parte da queda são funções só de rede que agora respondem o que o original responde fora de um servidor
 (`single_player.rs`): nada, falso ou vazio.
@@ -85,7 +85,7 @@ Parte da queda são funções só de rede que agora respondem o que o original r
 | falso alarme | 63 | 13 |
 | fora: depuração | 134 | 842 |
 | fora: multijogador | 241 | 0 |
-| não portada | 185 | 0 |
+| não portada | 178 | 0 |
 
 ## Funções globais
 
@@ -616,13 +616,8 @@ Parte da queda são funções só de rede que agora respondem o que o original r
 | `characters.IsoGameCharacter` | `getBaseForceOpenChance` | 1 / 1 | ISForceOpen | falso alarme | a medida errou o dono da chamada: classe-pai, texto ou tabela do Lua, ou a lista que o port devolve com outra classe; a classe de verdade responde |
 | `characters.IsoGameCharacter` | `isInvincible` | 1 / 1 | ISObjectClickHandler | falso alarme | a medida errou o dono da chamada: classe-pai, texto ou tabela do Lua, ou a lista que o port devolve com outra classe; a classe de verdade responde |
 | `characters.IsoPlayer` | `getLastHitCharacter` | 6 / 6 | OnBreak | não portada | OnBreak: a arma quebrada presa no zumbi é do combate, que está no cliente |
-| `characters.IsoPlayer` | `DoAttack` | 4 / 4 | ISReloadWeaponAction | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
 | `characters.IsoPlayer` | `teleportTo` | 4 / 15 | ISInventoryPaneContextMenu, ISMiniMap, ISWorldMap +11 | não portada | não há pedido à cena para mudar o jogador de lugar; só mapa com trapaça |
 | `characters.IsoPlayer` | `climbDown` | 2 / 2 | ISClimbLadderAction, ISClimbSheetRopeAction | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
-| `characters.IsoPlayer` | `isDoShove` | 2 / 2 | ISReloadWeaponAction | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
-| `characters.IsoPlayer` | `addWorldSoundUnlessInvisible` | 1 / 1 | ISReloadWeaponAction | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
-| `characters.IsoPlayer` | `isAttackStarted` | 1 / 1 | ISReloadWeaponAction | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
-| `characters.IsoPlayer` | `isAuthorizeMeleeAction` | 1 / 1 | ISReloadWeaponAction | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
 | `characters.IsoPlayer` | `isSaveFileInUse` | 1 / 1 | ISJoyPadListBox | não portada | segundo jogador na mesma tela, teclado na tela e escolha de outro personagem: pedem controle ou outro jogador |
 | `characters.IsoPlayer` | `setClothingItem_Back` | 1 / 12 | SpawnItems, RecipeTests, Trailer2_LimpWPScenario +8 | não portada | só cenário de desafio, ou código que o jogo não alcança |
 | `characters.IsoPlayer` | `setClothingItem_Feet` | 1 / 2 | AReallyCDDAy, RecipeTests | não portada | só cenário de desafio, ou código que o jogo não alcança |
@@ -631,9 +626,7 @@ Parte da queda são funções só de rede que agora respondem o que o original r
 | `characters.IsoPlayer` | `setFemale` | 1 / 13 | SurvivorSwap, FenrisScenario, Trailer1Scenario +10 | fora: depuração | ferramenta de desenvolvedor ou de cenário (saveGameFile devolve falso sem o modo de depuração) |
 | `characters.IsoPlayer` | `setOutlineHighlight` | 1 / 4 | ISPickCharacterCursor, ISDebugAnimationTextUI | não portada | segundo jogador na mesma tela, teclado na tela e escolha de outro personagem: pedem controle ou outro jogador |
 | `characters.IsoPlayer` | `setOutlineHighlightCol` | 1 / 2 | ISPickCharacterCursor, ISDebugAnimationTextUI | não portada | segundo jogador na mesma tela, teclado na tela e escolha de outro personagem: pedem controle ou outro jogador |
-| `characters.IsoPlayer` | `setRangedWeaponEmpty` | 1 / 1 | ISReloadWeaponAction | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
 | `characters.IsoPlayer` | `setSpeakColourInfo` | 1 / 1 | MainOptions | fora: multijogador | só servidor, cliente de rede, Steam ou tela de administração |
-| `characters.IsoPlayer` | `startAttackLoopSound` | 1 / 1 | ISReloadWeaponAction | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
 | `characters.IsoZombie` | `getAttachedItem` | 4 / 4 | OnBreak | não portada | OnBreak: a arma quebrada presa no zumbi é do combate, que está no cliente |
 | `characters.IsoZombie` | `getLastHitPart` | 1 / 1 | OnBreak | não portada | OnBreak: a arma quebrada presa no zumbi é do combate, que está no cliente |
 | `characters.IsoZombie` | `reportEvent` | 1 / 1 | OnBreak | não portada | OnBreak: a arma quebrada presa no zumbi é do combate, que está no cliente |

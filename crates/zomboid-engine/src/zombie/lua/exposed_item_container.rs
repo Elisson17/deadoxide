@@ -134,6 +134,8 @@ pub struct MapContainerObject {
     pub parent: Weak<MapObjectObject>,
     /// something may have changed it since the world scene got it last (`container_follow`)
     pub changed: std::cell::Cell<bool>,
+    /// its `raw`s before those the world scene was sent, until a chunk file has the last one (`chunk_reread`)
+    pub(super) older: RefCell<Vec<Vec<u8>>>,
     /// `customTemperature`; not saved
     custom_temperature: std::cell::Cell<f32>,
     /// `vehiclePart`
@@ -164,6 +166,7 @@ impl MapContainerObject {
             lists: Default::default(),
             parent,
             changed: Default::default(),
+            older: Default::default(),
             custom_temperature: Default::default(),
             vehicle_part: RefCell::new(Weak::new()),
             me: me.clone(),

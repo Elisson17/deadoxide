@@ -47,7 +47,7 @@ pub struct PlayerExtra {
     /// SmashWindowState.VEHICLE_PART, until the blow
     pub(super) smashing: RefCell<Option<Rc<super::vehicles::part::VehiclePartObject>>>,
     /// GrappledThrownIntoContainerState.TARGET_CONTAINER, until the corpse is in it
-    pub(super) corpse_container: RefCell<Option<super::corpse_drag::ThrownInto>>,
+    pub(super) corpse_container: RefCell<Option<Held>>,
     /// how many blows on car windows the scene's player told of
     pub(super) car_blows: Cell<u32>,
 }

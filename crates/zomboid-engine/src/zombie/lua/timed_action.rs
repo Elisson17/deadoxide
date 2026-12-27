@@ -56,6 +56,8 @@ pub struct ActionFields {
     pub(super) body_made: Cell<bool>,
     /// IsoGameCharacter.aimingDelay
     pub(super) aiming_delay: Cell<f32>,
+    /// IsoPlayer.attackStarted and IsoLivingCharacter.doShove
+    pub(super) attack: Cell<(bool, bool)>,
     /// IsoPlayer.alreadyReadBook once a script asked for it
     pub(super) read_books: RefCell<Option<Rc<super::exposed_methods::ArrayListObject>>>,
     /// zombie.ai.states.ForceOpenState

@@ -62,6 +62,10 @@ pub(super) struct DesktopFirearm {
     aim_identity: Option<(usize, i32)>,
     pitch: f32,
     pending_broken: Option<(usize, i32)>,
+    /// IsoGameCharacter.rangedWeaponEmpty, as a script set it for the next shot
+    pub(super) empty: bool,
+    /// the shot of a script, which makes the noise itself
+    by_script: bool,
 }
 
 fn script_int(script: &Item, key: &str) -> i32 {
@@ -124,6 +128,13 @@ impl DesktopPlayer {
     /// IsoGameCharacter.aimingDelay, as the session reads and sets it
     pub fn aiming_delay(&self) -> f32 {
         self.firearm.aiming_delay
+    }
+
+    /// IsoPlayer.isAttackStarted and isDoShove (a stomp is a shove)
+    pub fn attack_started(&self) -> (bool, bool) {
+        let c = &self.controller;
+        let shove = c.shove_active() || c.stomp_active();
+        (shove || c.melee_active() || c.firearm_active(), shove)
     }
 
     pub(super) fn set_aiming_delay(&mut self, v: f32) {
@@ -504,6 +515,7 @@ impl DesktopPlayer {
         scene: &Scene,
         clock: Option<&GameClock>,
         attack: bool,
+        by_script: bool,
         aim: bool,
     ) -> Result<(), String> {
         // SwipeStatePlayer.exit removes the broken weapon from the hands,
@@ -591,10 +603,13 @@ impl DesktopPlayer {
                 * (1.0 - (-10.0 + p.perk_level("Strength") as f32 * 2.0) / 40.0)
                 * if other { 1.3 } else { 1.0 }) as i32;
             let speed = (0.8f32 + 1.0 - delay.max(0) as f32 / recoil as f32).max(0.5);
+            self.firearm.by_script = by_script;
+            let empty = std::mem::take(&mut self.firearm.empty);
             self.controller.set_firearm_request(Some(FirearmRequest {
                 item: gun,
                 native_id,
-                empty: state.jammed || !state.round_chambered,
+                empty: empty || state.jammed || !state.round_chambered,
+                by_script,
                 single_shoot_speed: speed,
                 vertical_aim_angle: self.firearm.pitch,
                 recoil_var_y: 0.0,
@@ -958,7 +973,7 @@ impl DesktopPlayer {
                 .is_some_and(|t| t.outside);
             let radius = (radius as f64 * noise * if outside { 1.0 } else { 0.5 }) as i32;
             self.init_combat_world(scene)?;
-            if let Some(world) = self.combat.world.as_ref() {
+            if let Some(world) = (self.combat.world.as_ref()).filter(|_| !self.firearm.by_script) {
                 self.combat
                     .sounds
                     .add_player_sound(1, at, radius, volume, world.lore.hearing);
@@ -1093,14 +1108,14 @@ mod tests {
     #[test]
     #[ignore = "requires installed Project Zomboid 42.21 (PZ_ROOT)"]
     fn real_desktop_pistol_hits_live_zombie() {
-        exercise_live_hit(FAMILIES[0], None);
+        exercise_live_hit(FAMILIES[0], None, false);
     }
 
     /// A shot that kills, with the game's own physics library: the zombie falls as a ragdoll and ends as a corpse.
     #[test]
     #[ignore = "requires installed Project Zomboid (PZ_ROOT) and its natives"]
     fn real_desktop_shot_zombie_falls_as_a_ragdoll() {
-        exercise_live_hit(FAMILIES[0], Some(0.01));
+        exercise_live_hit(FAMILIES[0], Some(0.01), false);
     }
 
     /// The library with the floors around the player, as the vehicles' host makes it
@@ -1135,14 +1150,15 @@ mod tests {
     #[test]
     #[ignore = "requires installed Project Zomboid 42.21 (PZ_ROOT)"]
     fn real_desktop_additional_firearms_hit_live_zombie() {
-        for family in FAMILIES.into_iter().skip(1) {
+        for (i, family) in FAMILIES.into_iter().enumerate().skip(1) {
             eprintln!("live firearm hit {}", family.0);
-            exercise_live_hit(family, None);
+            // every other one by a script's DoAttack instead of the button
+            exercise_live_hit(family, None, i % 2 == 1);
         }
     }
 
     /// `health`: what the zombie has left, with the physics library around it
-    fn exercise_live_hit(family: (&str, &str, &str, bool), health: Option<f32>) {
+    fn exercise_live_hit(family: (&str, &str, &str, bool), health: Option<f32>, by_script: bool) {
         use zomboid_engine::zombie::characters::player_ballistics::{native_to_iso, BodyPart};
         let _ = env_logger::builder()
             .is_test(true)
@@ -1270,6 +1286,14 @@ mod tests {
             p.set_firearm_reticle(Some(reticle));
             let mut aim = Vector2::new(center[0] - p.position().x, center[1] - p.position().y);
             aim.normalize();
+            let press = [60, 100, 140].contains(&tick);
+            p.script_attack = by_script && press;
+            if p.script_attack {
+                // the script makes the noise
+                let hearing = p.combat.world.as_ref().unwrap().lore.hearing;
+                let at = [8282, 11670, 0];
+                p.combat.sounds.add_player_sound(1, at, 50, 50, hearing);
+            }
             p.tick_with_combat(
                 &scene,
                 [false; 4],
@@ -1278,7 +1302,7 @@ mod tests {
                 false,
                 Some(aim),
                 false,
-                [60, 100, 140].contains(&tick),
+                !by_script && press,
                 None,
                 &mut zombies,
                 |_, _| {},

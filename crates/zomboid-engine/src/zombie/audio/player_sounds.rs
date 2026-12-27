@@ -444,11 +444,22 @@ impl PlayerSounds {
         sound: &str,
         s: &PlayerSoundState,
     ) {
+        self.stop_attack_loop(a);
+        self.attack_loop.set_state(s);
+        self.attack_loop.start_attack_loop_sound(a, sound);
+    }
+
+    /// The same asked by a script; the room comes with the next `set_state`
+    pub fn start_attack_loop_at(&mut self, a: &mut AudioSystem, sound: &str, at: (f32, f32, f32)) {
+        self.attack_loop.at = at;
+        self.attack_loop.start_attack_loop_sound(a, sound);
+    }
+
+    /// IsoPlayer.stopAttackLoopSound(true)
+    pub fn stop_attack_loop(&mut self, a: &mut AudioSystem) {
         if self.attack_loop.is_playing(a) {
             self.attack_loop.stop_attack_loop_sound(a, true);
         }
-        self.attack_loop.set_state(s);
-        self.attack_loop.start_attack_loop_sound(a, sound);
     }
 
     /// IsoPlayer.playerVoiceSound: nothing while the same sound plays

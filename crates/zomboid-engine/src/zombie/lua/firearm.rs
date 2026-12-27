@@ -3,10 +3,11 @@
 use std::rc::Rc;
 
 use super::container_items::with_script_and_all;
+use super::exposed_doors::WorldRequest;
 use super::exposed_inventory_item::item_arg;
 use super::exposed_methods::{
-    bool_arg, float_arg, int_arg, npe, ret_bool, ret_float, ret_int, ret_str, string_arg_nn,
-    want_args,
+    bool_arg, float_arg, int_arg, npe, ret_bool, ret_float, ret_int, ret_str, string_arg,
+    string_arg_nn, want_args,
 };
 use super::exposed_player::IsoPlayerObject;
 use super::exposed_player::{actual_weight, contents_weight, has_trait, player_receiver};
@@ -175,6 +176,10 @@ fn weapon_method(name: &str) -> Option<Imp> {
     })
 }
 
+fn request(s: &JavaStatics, r: WorldRequest) {
+    s.state.world_requests.borrow_mut().push(r);
+}
+
 fn player_method(name: &str) -> Option<Imp> {
     Some(match name {
         // IAnimationVariableSource.getVariableFloat(String, float)
@@ -197,8 +202,85 @@ fn player_method(name: &str) -> Option<Imp> {
             want_args(n, true, 1)?;
             let v = float_arg(cf, 1)?;
             player_receiver(cf)?.actions.aiming_delay.set(v);
-            let r = super::exposed_doors::WorldRequest::AimingDelay(v);
+            let r = WorldRequest::AimingDelay(v);
             s.state.world_requests.borrow_mut().push(r);
+            Ok(0)
+        },
+        // IsoPlayer.DoAttack: pressedAttack is the scene's; both answers of the original are false
+        "DoAttack" => |s, _, cf, n| {
+            if n != 3 {
+                want_args(n, true, 1)?;
+            }
+            player_receiver(cf)?;
+            float_arg(cf, 1)?;
+            if n == 3 {
+                // NOT PORTED: setClickSound, which nothing in the game's scripts passes
+                string_arg(cf, 2)?;
+            }
+            request(s, WorldRequest::Attack);
+            ret_bool(cf, false)
+        },
+        "isAttackStarted" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            ret_bool(cf, player_receiver(cf)?.actions.attack.get().0)
+        },
+        // IsoLivingCharacter.isDoShove
+        "isDoShove" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            ret_bool(cf, player_receiver(cf)?.actions.attack.get().1)
+        },
+        // IsoPlayer.isAuthorizeMeleeAction: only the tutorial takes it away, and its setter is not exposed here
+        "isAuthorizeMeleeAction" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player_receiver(cf)?;
+            ret_bool(cf, true)
+        },
+        // IsoGameCharacter.setRangedWeaponEmpty
+        "setRangedWeaponEmpty" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            player_receiver(cf)?;
+            request(s, WorldRequest::RangedWeaponEmpty(bool_arg(cf, 1)?));
+            Ok(0)
+        },
+        // IsoPlayer.addWorldSoundUnlessInvisible: isGhostMode and isInvisible are cheats, never on here
+        "addWorldSoundUnlessInvisible" => |s, _, cf, n| {
+            want_args(n, true, 3)?;
+            player_receiver(cf)?;
+            let (radius, volume) = (int_arg(cf, 1)?, int_arg(cf, 2)?);
+            bool_arg(cf, 3)?;
+            request(s, WorldRequest::WorldSound { radius, volume });
+            Ok(0)
+        },
+        // IsoPlayer.startAttackLoopSound
+        "startAttackLoopSound" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let p = player_receiver(cf)?;
+            let name = string_arg_nn(cf, 1)?;
+            let audio = s.state.audio.borrow().clone();
+            if let Some(h) = &audio {
+                h.player
+                    .borrow_mut()
+                    .stop_attack_loop(&mut h.system.borrow_mut());
+            }
+            let Some(gun) = super::item_place::hand(&p, true)? else {
+                return Ok(0);
+            };
+            if !read_item(&gun, |i| Ok(matches!(i.kind, ItemKind::Weapon(_))))? {
+                return Ok(0);
+            }
+            // isUnlimitedAmmo is a cheat
+            let aimed = with_script_and_all(s, &gun, |_, i, _| script_bool(i, "isAimedFirearm"))?;
+            let ammo = read_item(&gun, |i| Ok(i.current_ammo_count))?;
+            if aimed && ammo != 0 && !weapon(&gun, |w| w.is_jammed)? {
+                if let Some(h) = &audio {
+                    let m = &p.player.borrow().character.moving;
+                    h.player.borrow_mut().start_attack_loop_at(
+                        &mut h.system.borrow_mut(),
+                        &name,
+                        (m.x, m.y, m.z),
+                    );
+                }
+            }
             Ok(0)
         },
         // IsoGameCharacter.isUnlimitedCarry: a cheat, which PlayerCheats.isSet allows only with Core.debug

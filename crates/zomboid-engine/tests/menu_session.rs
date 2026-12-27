@@ -1903,6 +1903,7 @@ fn simulated(s: &MenuSession) -> zomboid_engine::zombie::lua::session_player::Si
         asleep: c.asleep,
         max_weight: 12,
         aiming_delay: 0.0,
+        attack: (false, false),
         sneaking: c.sneaking,
         player_moving: true,
         just_moved: false,
@@ -2969,6 +2970,63 @@ fn a_script_moves_the_player_through_a_window() {
     let _ = std::fs::remove_dir_all(cache);
 }
 
+/// ISReloadWeaponAction.attackHook, the only script of the game that attacks: what it asks of the world scene with an
+/// axe, a loaded pistol and an empty one, and that an attack under way is left alone.
+#[test]
+fn a_script_attacks() {
+    use zomboid_engine::zombie::lua::exposed_doors::WorldRequest;
+    let Some((mut s, cache, _)) = in_the_real_save("attacks") else {
+        return;
+    };
+    let mut live = simulated(&s);
+    let mut attack = |s: &mut MenuSession, started: bool, lua: &str| {
+        live.attack = (started, false);
+        s.sync_player(&live).expect("sync");
+        s.take_world_requests();
+        s.run_lua(&format!(
+            "local p = getSpecificPlayer(0) {lua} \
+             p:setPrimaryHandItem(w) ISReloadWeaponAction.attackHook(p, 0, w)"
+        ))
+        .expect(lua);
+        let all = s.take_world_requests().into_iter();
+        all.filter(|r| {
+            matches!(
+                r,
+                WorldRequest::Attack
+                    | WorldRequest::RangedWeaponEmpty(_)
+                    | WorldRequest::WorldSound { .. }
+            )
+        })
+        .collect::<Vec<_>>()
+    };
+    let axe = "local w = p:getInventory():AddItem('Base.Axe')";
+    assert_eq!(attack(&mut s, false, axe), [WorldRequest::Attack]);
+    assert_eq!(attack(&mut s, true, axe), []);
+    let pistol = "local w = p:getInventory():AddItem('Base.Pistol') w:setRoundChambered(true) \
+                  w:setCurrentAmmoCount(5) \
+                  NOISE = w:getSoundRadius() * getSandboxOptions():getOptionByName('FirearmNoiseMultiplier'):getValue() \
+                  if not p:isOutside() then NOISE = NOISE * 0.5 end VOLUME = w:getSoundVolume()";
+    let shot = attack(&mut s, false, pistol);
+    let [WorldRequest::WorldSound { radius, volume }, WorldRequest::Attack] = shot[..] else {
+        panic!("{shot:?}");
+    };
+    s.run_lua(&format!(
+        "assert(math.floor(NOISE) == {radius} and VOLUME == {volume}, NOISE)"
+    ))
+    .expect("the noise");
+    let empty = "local w = p:getInventory():AddItem('Base.Pistol') w:setRoundChambered(false)";
+    assert_eq!(
+        attack(&mut s, false, empty),
+        [WorldRequest::Attack, WorldRequest::RangedWeaponEmpty(true)]
+    );
+    s.run_lua(
+        "local p = getSpecificPlayer(0) p:startAttackLoopSound('M16FullAuto') \
+         assert(p:DoAttack(0) == false and not p:isDoShove() and not p:isAttackStarted())",
+    )
+    .expect("the rest");
+    let _ = std::fs::remove_dir_all(cache);
+}
+
 /// ForceOpenState in the session, with the body's part played by hand (its clips are the controller's tests): the game's
 /// own ISForceOpen forces a locked window near the player.
 #[test]
@@ -3219,26 +3277,37 @@ fn a_script_picks_up_a_corpse() {
         _ => None,
     });
     let [wx, wy] = to.expect("where it is thrown");
-    let file = cache.join(format!("Saves/Sandbox/R/map/{wx}/{wy}.bin"));
-    let file = std::fs::File::options().write(true).open(file);
-    let file = file.expect("the chunk file");
-    file.set_modified(std::time::SystemTime::now())
-        .expect("its time");
-    let left = s.bring_chunks([(wx, wy)].into()).expect("the chunk again");
-    assert!(left.is_empty());
+    let read_again = |s: &mut MenuSession| {
+        let file = cache.join(format!("Saves/Sandbox/R/map/{wx}/{wy}.bin"));
+        let file = std::fs::File::options().write(true).open(file);
+        let file = file.expect("the chunk file");
+        file.set_modified(std::time::SystemTime::now())
+            .expect("its time");
+        let left = s.bring_chunks([(wx, wy)].into());
+        assert!(left.expect("the chunk again").is_empty());
+    };
+    read_again(&mut s);
     s.run_lua(
-        "local old = C
-         for i = 0, SQ:getObjects():size() - 1 do C = SQ:getObjects():get(i):getContainer() or C end
-         assert(C ~= old, 'the same container')",
+        "function live() for i = 0, SQ:getObjects():size() - 1 do
+           if SQ:getObjects():get(i):getContainer() == C then return true end end end
+         assert(live(), 'another container')",
     )
     .expect("the container again");
     assert_eq!(s.deposit_corpse([0.5, 0.5, 0.0, 0.0]), Ok(false));
     assert_eq!(s.deposit_corpse(body.place()), Ok(true));
     let gone = |r: &R| matches!(r, R::RemoveCorpse { place, .. } if *place == body.place());
-    assert!(s.take_world_requests().iter().any(gone));
+    let told = |r: &R| matches!(r, R::Container { .. });
+    let asked = s.take_world_requests();
+    assert!(asked.iter().any(gone) && asked.iter().any(told));
     s.run_lua(
         "assert(C:containsHumanCorpse())
-         assert(p:getSuitableContainersWithHumanCorpseInSquare(SQ):contains(C))
+         assert(p:getSuitableContainersWithHumanCorpseInSquare(SQ):contains(C))",
+    )
+    .expect("the corpse in the container");
+    // a file from before the throw is read once the scene was told, and does not take the corpse away
+    read_again(&mut s);
+    s.run_lua(
+        "assert(live() and C:containsHumanCorpse(), 'the file took it')
          p:pickUpCorpseItem(C:findHumanCorpseItem())",
     )
     .expect("the corpse in the container");

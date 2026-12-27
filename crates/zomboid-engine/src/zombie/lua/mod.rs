@@ -4,6 +4,7 @@ mod appliances;
 mod barricades;
 pub mod battery_charger;
 pub mod building;
+mod chunk_reread;
 pub mod container_follow;
 mod container_items;
 mod container_search;

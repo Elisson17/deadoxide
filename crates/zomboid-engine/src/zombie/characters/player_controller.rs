@@ -928,6 +928,8 @@ pub struct FirearmRequest {
     pub item: usize,
     pub native_id: i32,
     pub empty: bool,
+    /// a script asked for the shot (IsoPlayer.DoAttack) and makes its sound itself, as ISReloadWeaponAction.attackHook
+    pub by_script: bool,
     pub single_shoot_speed: f32,
     pub vertical_aim_angle: f32,
     pub recoil_var_y: f32,
@@ -4083,7 +4085,7 @@ impl PlayerController {
                 }
                 self.state.firearm_aim_angle = request.vertical_aim_angle;
                 self.state.attack_serial += 1;
-                if !request.empty {
+                if !request.empty && !request.by_script {
                     self.state
                         .sound_cues
                         .push(super::player_sound_cues::SoundCue::Shoot);
@@ -5435,8 +5437,14 @@ impl PlayerController {
 
     /// The end of IsoGameCharacter.throwGrappledTargetOutWindow, throwGrappledOverFence and throwGrappledIntoInventory:
     /// the player turns to `forward`, lets go and is marked as throwing
-    pub fn throw_corpse(&mut self, forward: Vector2, to: super::grapple::Throw) -> Result<(), String> {
-        self.player.base.set_forward_direction(forward.x, forward.y)?;
+    pub fn throw_corpse(
+        &mut self,
+        forward: Vector2,
+        to: super::grapple::Throw,
+    ) -> Result<(), String> {
+        self.player
+            .base
+            .set_forward_direction(forward.x, forward.y)?;
         let g = &mut self.state.grapple;
         g.do_grapple = false;
         g.set_do_continue(false);
@@ -10139,6 +10147,7 @@ mod tests {
                         item: 7,
                         native_id: 123,
                         empty,
+                        by_script: false,
                         single_shoot_speed: 1.0,
                         vertical_aim_angle: 0.0,
                         recoil_var_y: 0.0,

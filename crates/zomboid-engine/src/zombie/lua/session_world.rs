@@ -214,6 +214,7 @@ impl MenuSession {
     /// Puts the chunk of a chunk file at (wx, wy) of the session's chunk map (IsoChunk.LoadFromDiskOrBuffer, then
     /// loadInWorldStreamerThread as the World Streamer runs it).
     fn replace_chunk(&mut self, wx: i32, wy: i32, data: &[u8]) -> Result<(), String> {
+        let lua = super::chunk_reread::before(&self.lm.statics, (wx, wy));
         let client = self.lm.statics.state.client.borrow().clone();
         let scripts = client
             .as_ref()
@@ -287,7 +288,10 @@ impl MenuSession {
         if x >= 0 && y >= 0 && x < w && y < w {
             place(map, w, x, y, c);
         }
-        forget_squares(&self.lm.statics.state, (wx, wy));
+        drop(guard);
+        drop(tables);
+        super::chunk_reread::after(&self.lm.statics, lua)
+            .map_err(|e| format!("the chunk ({wx}, {wy}) read again: {e:?}"))?;
         super::appliances::chunk_loaded(&self.lm.statics.state, (wx, wy));
         Ok(())
     }

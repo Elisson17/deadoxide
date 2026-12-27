@@ -259,6 +259,15 @@ pub enum WorldRequest {
     },
     /// IsoGameCharacter.setAimingDelay: the delay the scene's shot keeps
     AimingDelay(f32),
+    /// IsoPlayer.DoAttack: CombatManager.pressedAttack
+    Attack,
+    /// IsoGameCharacter.setRangedWeaponEmpty
+    RangedWeaponEmpty(bool),
+    /// IsoGameCharacter.addWorldSoundUnlessInvisible
+    WorldSound {
+        radius: i32,
+        volume: i32,
+    },
     /// IsoGameCharacter.setSneaking
     Sneak(bool),
     /// IsoPlayer.setBlockMovement

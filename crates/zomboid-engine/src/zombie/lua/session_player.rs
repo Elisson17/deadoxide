@@ -64,6 +64,8 @@ pub struct SimulatedPlayerState {
     pub max_weight: i32,
     /// IsoGameCharacter.aimingDelay, which the scene's shot keeps (0 from `of`: the host sets it)
     pub aiming_delay: f32,
+    /// IsoPlayer.isAttackStarted and IsoLivingCharacter.isDoShove: the host sets both
+    pub attack: (bool, bool),
     pub sneaking: bool,
     /// IsoPlayer.isPlayerMoving, IsoGameCharacter.isRunning and isSprinting as they answer after the update
     pub player_moving: bool,
@@ -110,6 +112,7 @@ impl SimulatedPlayerState {
             sleep: p.sleep.clone(),
             max_weight: p.max_weight,
             aiming_delay: 0.0,
+            attack: (false, false),
             sneaking: p.sneaking,
             player_moving: p.player_moving,
             just_moved: p.just_moved,
@@ -491,6 +494,7 @@ impl MenuSession {
         *p.moodles.borrow_mut() = Some(live.moodles.clone());
         p.max_weight.set(live.max_weight);
         p.actions.aiming_delay.set(live.aiming_delay);
+        p.actions.attack.set(live.attack);
         p.health.set(live.health);
         p.motion
             .set((live.player_moving, live.running, live.sprinting));

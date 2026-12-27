@@ -6486,6 +6486,7 @@ impl ApplicationHandler for App {
                                 car_blows: p.controller.car_blows(),
                                 silent_death: p.controller.silent_death(),
                                 aiming_delay: p.aiming_delay(),
+                                attack: p.attack_started(),
                                 aim_key: self
                                     .input
                                     .is_any_aim_key_down(self.held.contains_key("Aim")),
