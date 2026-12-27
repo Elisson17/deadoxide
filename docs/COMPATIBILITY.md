@@ -4819,8 +4819,8 @@ driven car's way; 3 s of throttle give the 35 to 39 km/h that `CarController`'s 
 - The way around a vehicle is a search over squares, not `PolygonalMap2`'s visibility graph. Zombies run `CollideWithObstacles` only near a vehicle.
 - Sounds (`sounds.rs`): the vehicle's own emitter, the loops of `VehicleSounds` and the hits on characters and bodies. The road material never tells of
   snow or puddles. The dashboard radio turns on and off, keeps channel and volume, tells `ZomboidRadio` what is listened to, drains the
-  car battery with the engine off and stops without power (`vehicle_drive`); its programmes, text and static are written and
-  compiled but have not run ("Radios and televisions that play"). The music gets `VehicleHitObject`, `VehicleCrash`, `VehicleHitCharacter`, `VehicleHorn` and
+  car battery with the engine off and stops without power (`vehicle_drive`); its programmes, text and static are written
+  but not compared nor seen ("Radios and televisions that play"). The music gets `VehicleHitObject`, `VehicleCrash`, `VehicleHitCharacter`, `VehicleHorn` and
   `AlarmNearby`, `VehicleFailsToStartWithZombiesTargeting` and `VehicleStartsWithZombiesTargeting` (the client's `updateLOS`
   counts the near zombies after the player; not heard: nothing of it ran in a window).
 - Headlights and the lightbar light the world as well as the vehicle's model since 2026-12-25; nothing of it has run (next section).
@@ -5124,10 +5124,10 @@ when the chunk comes in. In the original both are one `IsoWorld`.
 - The zombies that break in while the player sleeps never come in the original either: `SleepingEvent.zombiesInvasion` starts false and nothing in the
   jar or in `media/lua` sets it (searched 2026-12-26, class file included); `forceZombieEvent` is false in both `setPlayerFallAsleep` calls of the game's Lua.
 
-## Radios and televisions that play (branch `feat/radio`, 2026-12-26, 42.23): COMPILED, NOT RUN
+## Radios and televisions that play (branch `feat/radio`, 2026-12-26, 42.23): TESTED WITHOUT A WINDOW
 
 Read against the decompiled Java and compiled (Windows: `cargo check --release --all-targets` and `cargo clippy --release --workspace --all-targets
--- -D warnings`, no finding). No test, oracle or window has run this code, so nothing here is a claim that it behaves like the original.
+-- -D warnings`, no finding). No oracle compares the devices themselves and no window has shown them, so nothing here is a claim that they behave like the original.
 
 Written:
 
@@ -5150,11 +5150,17 @@ and last signal; two radios on in the hotbar are taken in the order attached; a 
 drains does not reach the world scene, so a save can hold it a little fuller; each new map radio or television remakes the scene's picture once as
 its chunk loads (watch the frame time when driving through a town).
 
-To test:
+Run on 2026-12-26 (Windows):
 
-- Unit tests written, not run: `chat_element` (1), `vehicles::device` (3), `radio_devices` (2).
-- Tests that cover changed code: `vehicle_drive`, `vehicle_resave`, `menu_session`, `oracle_hashes`.
-- Oracle cases to run again: `radio`, `radioinit`, `chatinit`, `chunksave`, `chunkload`, `gametimeupdate`, `luaapi`.
+- Unit tests of the engine: 490 pass, with the new ones of `chat_element` (1), `vehicles::device` (3) and `radio_devices` (2). `vehicle_drive` (the
+  dashboard radio on, its volume and channel, off with a flat battery), `vehicle_resave` and `menu_session` (19) pass.
+- `oracle_hashes`: 196 pass, 3 fail: `luagame` and `msstartup` (the repo's path is in their text) and `newgamesave`, which lacked the files its probe
+  writes; its oracle case, run after, is identical.
+- Oracle, identical: `radio` (75915 lines), `radioinit` (6856), `chatinit` (70), `gametimeupdate` (16000), `chunksave` (122723), `chunkload` (164985),
+  `newgamesave` (35). They cover what was there before the devices: nothing got worse, not that the devices are right.
+
+Left to test:
+
 - Oracle cases to WRITE (none exists): the devices in single player (`DistributeTransmission`, `DeviceData.update`, presets and draws of
   `IsoWaveSignal.init`), and `ChatElement.getScrambleValue` with the scrambled line.
 - In the window: a television and a radio on in a house (text, screen, light, sound, static); from the next room and from outside; a tape and a disc; a
