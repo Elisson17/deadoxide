@@ -707,6 +707,7 @@ fn publish(
     tx.send(response).is_ok()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn handle_command(
     scene: &mut Scene,
     cache: &mut StreamSnapshotCache,
@@ -715,7 +716,21 @@ fn handle_command(
     target: &mut Option<(f32, f32)>,
     previous: &mut (f32, f32),
     priority: &mut Option<(i32, i32)>,
+    changed: &mut bool,
 ) -> bool {
+    // the scripts' changes before a command that publishes or answers
+    if !matches!(
+        command,
+        Command::Object(_)
+            | Command::Move { .. }
+            | Command::Clock { .. }
+            | Command::Priority { .. }
+            | Command::Vehicles(_)
+    ) && std::mem::take(changed)
+        && !publish(scene, cache, tx, StreamReport::default(), true)
+    {
+        return false;
+    }
     match command {
         Command::ZombieThump { batch, reply } => {
             let result = scene.apply_zombie_thump_batch_unrebuilt(&batch);
@@ -855,9 +870,12 @@ fn handle_command(
                 true
             }
         }
+        // published once for all that wait: a garden changes each of its plants, and the new chunks come after them
         Command::Object(r) => match scene.set_object_unrebuilt(&r) {
-            // with the pictures of what was built, if they are new
-            Ok(()) => publish(scene, cache, tx, StreamReport::default(), true),
+            Ok(()) => {
+                *changed = true;
+                true
+            }
             Err(e) => {
                 log::error!("a script's change of the world, {r:?}: {e}");
                 true
@@ -1096,6 +1114,7 @@ fn run_worker(
     let mut target: Option<(f32, f32)> = None;
     let mut previous = player;
     let mut priority = None;
+    let mut changed = false;
     loop {
         if target.is_none() {
             let Ok(cmd) = requests.recv() else {
@@ -1113,6 +1132,7 @@ fn run_worker(
                 &mut target,
                 &mut previous,
                 &mut priority,
+                &mut changed,
             ) {
                 return;
             }
@@ -1132,9 +1152,22 @@ fn run_worker(
                 &mut target,
                 &mut previous,
                 &mut priority,
+                &mut changed,
             ) {
                 return;
             }
+        }
+        // with the pictures of what was built, if they are new
+        if std::mem::take(&mut changed)
+            && !publish(
+                &mut scene,
+                &mut cache,
+                &completions,
+                StreamReport::default(),
+                true,
+            )
+        {
+            return;
         }
         let Some((x, y)) = target else {
             continue;

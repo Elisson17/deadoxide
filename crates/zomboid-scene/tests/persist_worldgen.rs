@@ -377,6 +377,32 @@ fn the_worker_of_a_new_world_fills_and_saves_it() {
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
+    // a garden's plants change together: a few snapshots show them all, before the answer to the door
+    use zomboid_engine::zombie::lua::exposed_doors::WorldRequest;
+    for i in 0..60 {
+        let at = (x as i32 + i % 8, y as i32 + i / 8, 0);
+        let change = worker.set_object(WorldRequest::DisableErosion { at });
+        change.expect("a change of a square");
+    }
+    let again = closed_door(&scene).expect("another closed door");
+    worker.toggle_door_target(again).expect("door command");
+    let (mut snapshots, mut answered) = (0, false);
+    while !answered {
+        assert!(std::time::Instant::now() < deadline, "no second answer");
+        for c in worker.poll() {
+            match c {
+                Completion::Prepared(s) => {
+                    scene.accept_stream_snapshot(s).expect("snapshot");
+                    snapshots += 1;
+                }
+                Completion::DoorResult { .. } => answered = true,
+                Completion::Failed(e) => panic!("{e}"),
+                _ => {}
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!((2..20).contains(&snapshots), "{snapshots} snapshots");
     assert_eq!(answer, Some(Ok(true)));
     let door = door.expect("door");
     assert!(is_open(&scene, door));
