@@ -152,6 +152,16 @@ pub fn sign(val: f32) -> i32 {
     }
 }
 
+/// zombie.core.math.PZMath.roundToNearest
+pub fn round_to_nearest(val: f32) -> f32 {
+    floor(val + 0.5 * sign(val) as f32)
+}
+
+/// zombie.core.math.PZMath.roundToInt
+pub fn round_to_int(val: f32) -> i32 {
+    (round_to_nearest(val) + 1.0E-4) as i32
+}
+
 /// zombie.core.math.PZMath.floor (float).
 pub fn floor(val: f32) -> f32 {
     fastfloor(val) as f32

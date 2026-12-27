@@ -71,7 +71,7 @@ fn give(cf: &FrameRef, item: Option<Held>) -> Ret {
 }
 
 /// The class fields a save holds of the object; made from `fresh` for one that was never saved
-fn class_mut(o: &mut IsoObject, fresh: impl FnOnce() -> ClassSave) -> &mut ClassSave {
+pub(super) fn class_mut(o: &mut IsoObject, fresh: impl FnOnce() -> ClassSave) -> &mut ClassSave {
     let class = &mut save(o).class;
     if matches!(class, ClassSave::None) {
         *class = fresh();
@@ -82,7 +82,7 @@ fn class_mut(o: &mut IsoObject, fresh: impl FnOnce() -> ClassSave) -> &mut Class
 // ---- health ----
 
 /// The health and the maximum of a door that was never saved: the constructor of zombie.iso.objects.IsoDoor
-fn new_door_health(s: &JavaStatics, o: &MapObjectObject) -> Result<i32, Fail> {
+pub(super) fn new_door_health(s: &JavaStatics, o: &MapObjectObject) -> Result<i32, Fail> {
     on(s, o, |_, o, _, t| {
         let ObjectKind::IsoDoor(d) = &o.kind else {
             return Err(npe());
@@ -98,7 +98,7 @@ fn new_door_health(s: &JavaStatics, o: &MapObjectObject) -> Result<i32, Fail> {
     })
 }
 
-fn new_door(health: i32) -> ClassSave {
+pub(super) fn new_door(health: i32) -> ClassSave {
     ClassSave::Door {
         health,
         max_health: health,

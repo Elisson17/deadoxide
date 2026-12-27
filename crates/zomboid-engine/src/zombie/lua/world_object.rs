@@ -20,10 +20,12 @@ use super::exposer::{class_named, Fail, Imp, Invoker, JavaEnum, JavaStatics, Ret
 use super::fluid_container::component_id;
 use super::item_place::not_ported;
 use super::world_init_host::ChunkTables;
+use crate::java;
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, Userdata};
+use crate::zombie::core::math::pz_math;
 use crate::zombie::iso::chunk_save::ClassSave;
 use crate::zombie::iso::iso_directions::IsoDirections as D;
 use crate::zombie::iso::iso_grid_square::{GetSquare, IsoGridSquare};
@@ -81,6 +83,11 @@ fn building_at(s: &JavaStatics, at: Option<At>) -> Result<Object, Fail> {
     let Some(room) = room else {
         return Ok(Object::Nil);
     };
+    building_of_room(s, room)
+}
+
+/// zombie.iso.areas.IsoRoom.getBuilding
+pub(super) fn building_of_room(s: &JavaStatics, room: usize) -> Result<Object, Fail> {
     let (index, key) = with_room(s, room, |r| (r.building, r.building_key))?;
     Ok(building_part(s, index, key, BUILDING))
 }
@@ -370,6 +377,116 @@ impl Water<'_> {
                     Object::str("waterAmount"),
                     Object::Number(left.into()),
                 );
+            }
+        }
+        Ok(used)
+    }
+    /// IsoObject.setReserveWaterAmount
+    fn set_reserve(&self, o: &MapObjectObject, amount: f32) -> Result<(), Fail> {
+        let t = o.mod_data(self.s)?;
+        let set = |key: &str, v: f32| {
+            KahluaTableImpl::rawset(&t, Object::str(key), Object::Number(v.into()));
+        };
+        if raw(self.s, o, "waterMaxAmount")?.is_nil() {
+            set("waterMaxAmount", self.reserve(o)?);
+        }
+        set(
+            "waterAmount",
+            amount.clamp(0.0, self.reserve_max(o)?.max(0.0)),
+        );
+        Ok(())
+    }
+    fn water_changed(&mut self, u: &Rc<dyn Userdata>, old: f32) -> Result<(), Fail> {
+        let env = self.s.env()?;
+        let args = [Object::Userdata(u.clone()), Object::Number(old.into())];
+        self.s
+            .events
+            .trigger_event("OnWaterAmountChange", &env, self.t, &args)
+            .map(drop)
+            .map_err(Fail::Lua)
+    }
+    /// zombie.iso.IsoObject.transferFluidTo: what went into `target`. NOT PORTED: the puddle on a floor (the session
+    /// does not have the puddles of a square, as in `amount`)
+    fn give(&mut self, u: &Rc<dyn Userdata>, target: &Object, amount: f32) -> Result<f32, Fail> {
+        if target.is_nil() {
+            return Ok(0.0);
+        }
+        let o = map_object(u)?;
+        let avail = self.amount(u)?;
+        let free = float_of(&self.fc(target, "getFreeCapacity", &[])?);
+        let used = pz_math::clamp(amount, 0.0, java::math_min_f32(free, avail));
+        let s = self.s;
+        let add = |w: &mut Self, fluid: &str| {
+            let args = [
+                super::fluid_container::static_field(s, fluid),
+                Object::Number(used.into()),
+            ];
+            w.fc(target, "addFluid", &args).map(|_| used)
+        };
+        if self.external(o)? {
+            if self.infinite(o)? {
+                return add(self, "Water");
+            }
+            let Some(from) = self.source(o)? else {
+                return Ok(0.0);
+            };
+            if let Some((fc, v)) = self.amount_in(&from)? {
+                if v > 0.0 && super::fluid_container::can_transfer(s, &fc, target)? {
+                    // createSampleAndPurifyWater
+                    let sample = super::fluid_container::purified_sample(s, &fc, used)?;
+                    super::fluid_container::transfer(s, &sample, target, None, false)?;
+                    let consumed = used - float_of(&self.fc(&sample, "getAmount", &[])?);
+                    self.fc(&fc, "removeFluid", &[Object::Number(consumed.into())])?;
+                    self.water_changed(u, avail)?;
+                    return Ok(consumed);
+                }
+            }
+            return self.give(&from, target, used);
+        }
+        if flag(s, o, F::water)? {
+            return add(self, "TaintedWater");
+        }
+        if self.infinite(o)? {
+            let kind = self.infinite_type(o)?;
+            return add(self, kind);
+        }
+        if used > 0.0 {
+            let fc = self.container(u)?;
+            if !fc.is_nil() {
+                super::fluid_container::transfer(s, &fc, target, Some(used), false)?;
+                self.water_changed(u, avail)?;
+            } else if self.unmoved(o)? && self.reserve(o)? > 0.0 {
+                add(self, "Water")?;
+                self.set_reserve(o, self.reserve(o)? - used)?;
+            }
+        }
+        Ok(used)
+    }
+    /// zombie.iso.IsoObject.transferFluidFrom
+    fn take(&mut self, u: &Rc<dyn Userdata>, from: &Object, amount: f32) -> Result<f32, Fail> {
+        if from.is_nil() {
+            return Ok(0.0);
+        }
+        let o = map_object(u)?;
+        let avail = float_of(&self.fc(from, "getAmount", &[])?);
+        let capacity = self.capacity(u)? - self.amount(u)?;
+        let used = pz_math::clamp(amount, 0.0, java::math_min_f32(capacity, avail));
+        if self.external(o)? {
+            if self.infinite(o)? {
+                self.fc(from, "removeFluid", &[Object::Number(used.into())])?;
+                return Ok(used);
+            }
+            if let Some(source) = self.source(o)? {
+                self.take(&source, from, used)?;
+            }
+            return Ok(0.0);
+        }
+        let old = self.amount(u)?;
+        if used > 0.0 {
+            let fc = self.container(u)?;
+            if !fc.is_nil() {
+                super::fluid_container::transfer(self.s, from, &fc, Some(used), false)?;
+                self.water_changed(u, old)?;
             }
         }
         Ok(used)
@@ -949,6 +1066,29 @@ pub(super) fn object_method(class: &str, name: &str) -> Option<Imp> {
             let amount = super::exposed_methods::float_arg(cf, 1)?;
             let used = use_fluid(s, t, &receiver(cf)?, amount)?;
             ret_float(cf, used)
+        },
+        (_, "transferFluidTo") => |s, t, cf, n| {
+            want_args(n, true, 2)?;
+            let amount = super::exposed_methods::float_arg(cf, 2)?;
+            let v = Water { s, t }.give(&receiver(cf)?, &cf.get(1), amount)?;
+            ret_float(cf, v)
+        },
+        (_, "transferFluidFrom") => |s, t, cf, n| {
+            want_args(n, true, 2)?;
+            let amount = super::exposed_methods::float_arg(cf, 2)?;
+            let v = Water { s, t }.take(&receiver(cf)?, &cf.get(1), amount)?;
+            ret_float(cf, v)
+        },
+        // IsoObject.moveFluidToTemporaryContainer
+        (_, "moveFluidToTemporaryContainer") => |s, t, cf, n| {
+            want_args(n, true, 1)?;
+            let u = receiver(cf)?;
+            let amount = super::exposed_methods::float_arg(cf, 1)?;
+            let mut w = Water { s, t };
+            let amount = pz_math::clamp(amount, 0.0, w.amount(&u)?);
+            let to = super::fluid_container::create_container(s, amount)?;
+            w.give(&u, &to, amount)?;
+            ret(cf, to)
         },
         // IsoObject.setUsesExternalWaterSource
         (_, "setUsesExternalWaterSource") => |s, _, cf, n| {

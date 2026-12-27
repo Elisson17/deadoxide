@@ -832,7 +832,7 @@ pub(super) fn coloured(text: &str, [r, g, b]: Rgb) -> String {
 }
 
 /// zombie.characters.HaloTextHelper.addTextWithArrow
-fn add_text_with_arrow(
+pub(super) fn add_text_with_arrow(
     s: &Rc<JavaStatics>,
     p: &IsoPlayerObject,
     text: &str,

@@ -224,6 +224,9 @@ pub struct State {
     /// The global `Hook`'s events (LuaHookManager)
     pub hooks: RefCell<Option<Rc<super::lua_event_manager::EventRegistry>>>,
     pub player_extra: super::player_extra::PlayerExtra,
+    pub flies: super::square_extra::Flies,
+    pub ui_blink: super::small_extra::BlinkInfo,
+    pub sat_chairs: super::wall_extra::SatChairs,
     /// InventoryItem.setReplaceOnUse (false) and DrainableComboItem.setReplaceOnDeplete (true), by item id
     pub item_replacements: RefCell<HashMap<(i32, bool), Option<String>>>,
     /// IsoWorld.instance.metaGrid's minX, minY, maxX and maxY (None: before CreateStep1)
@@ -1381,6 +1384,8 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
     }
     if let Some(f) = super::barricades::static_method(class, name)
         .or_else(|| super::item_extra::static_method(class, name))
+        .or_else(|| super::small_extra::static_method(class, name))
+        .or_else(|| super::square_extra::static_method(class, name))
     {
         return Some(f);
     }
@@ -1833,6 +1838,9 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         .or_else(|| super::object_state::instance_method(class, name))
         .or_else(|| super::item_extra::instance_method(class, name))
         .or_else(|| super::player_extra::instance_method(class, name))
+        .or_else(|| super::small_extra::instance_method(class, name))
+        .or_else(|| super::square_extra::instance_method(class, name))
+        .or_else(|| super::wall_extra::instance_method(class, name))
     {
         return Some(f);
     }

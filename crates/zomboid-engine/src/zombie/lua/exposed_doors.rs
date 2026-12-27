@@ -221,6 +221,12 @@ pub struct PathObject {
 /// A zombie.iso.areas.IsoRoom: its index in `IsoMetaGrid::iso_rooms`.
 pub struct RoomObject(usize);
 
+impl RoomObject {
+    pub(super) fn index(&self) -> usize {
+        self.0
+    }
+}
+
 macro_rules! userdata {
     ($t:ty, $class:expr) => {
         impl Userdata for $t {

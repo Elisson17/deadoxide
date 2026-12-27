@@ -136,11 +136,11 @@ fn wind_angle_string(angle: f32) -> &'static str {
 }
 
 /// zombie.iso.weather.Temperature.CelsiusToFahrenheit
-fn celsius_to_fahrenheit(celsius: f32) -> f32 {
+pub(super) fn celsius_to_fahrenheit(celsius: f32) -> f32 {
     celsius * 1.8 + 32.0
 }
 
-fn displays_celsius(s: &Rc<JavaStatics>) -> bool {
+pub(super) fn displays_celsius(s: &Rc<JavaStatics>) -> bool {
     option_bool(s, "optionTemperatureDisplayCelsius")
 }
 

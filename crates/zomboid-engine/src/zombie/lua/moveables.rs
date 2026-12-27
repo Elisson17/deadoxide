@@ -986,11 +986,10 @@ fn object_method(class: &str, name: &str) -> Option<Imp> {
                 .as_ref()
                 .is_some_and(|v| v.moved_thumpable))
         }
-        // IsoObject.satChair: set where a character sits, which is not modelled
-        (_, "isSatChair") => |_, _, cf, n| {
+        (_, "isSatChair") => |s, _, cf, n| {
             want_args(n, true, 0)?;
-            receiver(cf)?;
-            ret_bool(cf, false)
+            let v = s.state.sat_chairs.has(&receiver(cf)?);
+            ret_bool(cf, v)
         },
         // the overrides: IsoFireplace's fire sprite and IsoStove's overlay are not kept; IsoThumpable moves its light
         (_, "afterRotated") => |s, _, cf, n| {
