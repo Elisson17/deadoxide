@@ -18,7 +18,7 @@ Pares classe + método distintos. "Em jogo" exclui `DebugUIs`, testes, tutorial 
 
 | | No começo (em jogo) | Agora (em jogo) |
 |---|---|---|
-| Funções globais | 349 (232) | 266 (149) |
+| Funções globais | 349 (232) | 265 (148) |
 | Métodos estáticos | 242 (108) | 199 (65) |
 | Métodos de objeto | 1331 (721) | 1076 (471) |
 
@@ -36,7 +36,9 @@ Parte da queda são funções só de rede que agora respondem o que o original r
   `grep -rn "PLACEHOLDER\|NOT PORTED" crates/zomboid-engine/src/zombie/lua --include=*.rs`.
 - **Classe sem entrada em `exposed_table.rs`** responde no despacho mas o Lua não a alcança. Emendadas neste ramo:
   FluidUtil, IsoDirectionSet, IsoChunkMap, ClothingPatchFabricType, PlayerCraftHistory, Position3D, BuildingDef,
-  java.lang.Math, AttachedItems. As do início da tarefa que já estavam na tabela não foram conferidas uma a uma.
+  java.lang.Math, AttachedItems. Entre as globais, 9 do 42.23 ainda não têm
+  linha na tabela (lista e ping de servidores, `getCallingModId`, `sendDebugRemoveItemFromContainer`,
+  `isPlayerProfileReceived`). As classes que já estavam na tabela não foram conferidas uma a uma.
 
 ## Portado com uma parte de fora (neste ramo)
 
@@ -71,7 +73,7 @@ Parte da queda são funções só de rede que agora respondem o que o original r
 |---|---|---|
 | falso alarme | 67 | 13 |
 | fora: depuração | 122 | 843 |
-| fora: multijogador | 228 | 0 |
+| fora: multijogador | 227 | 0 |
 | não portada | 268 | 0 |
 
 ## Funções globais
@@ -184,7 +186,6 @@ Parte da queda são funções só de rede que agora respondem o que o original r
 | `_G` | `processShoutMessage` | 1 / 1 | ISChat | fora: multijogador | só servidor, cliente de rede, Steam ou tela de administração |
 | `_G` | `profanityFilterCheck` | 1 / 1 | ISMPEditAccount | fora: multijogador | só servidor, cliente de rede, Steam ou tela de administração |
 | `_G` | `querySteamWorkshopItemDetails` | 1 / 1 | ServerSettingsScreen | fora: multijogador | só servidor, cliente de rede, Steam ou tela de administração |
-| `_G` | `rejectMedicalCheck` | 1 / 1 | ISHealthPanel | fora: multijogador | só servidor, cliente de rede, Steam ou tela de administração |
 | `_G` | `reloadVehicles` | 1 / 1 | EditVehicleState | fora: depuração | editor, ferramenta de desenvolvedor ou trapaça |
 | `_G` | `removeUserlog` | 1 / 1 | ISPlayerStatsUserlogUI | fora: multijogador | só servidor, cliente de rede, Steam ou tela de administração |
 | `_G` | `requestPublicServersList` | 1 / 1 | MultiplayerUI | fora: multijogador | só servidor, cliente de rede, Steam ou tela de administração |

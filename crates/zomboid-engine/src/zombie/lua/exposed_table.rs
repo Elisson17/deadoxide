@@ -4280,7 +4280,7 @@ pub fn randomized_world_base_list(getter: &str) -> Option<super::exposer::Imp> {
 pub static RANDOMIZED_WORLD_BASE_LISTS: [&str; 49] = ["bbqClutter", "barnClutter", "bathroomSinkClutter", "beachPartyClutter", "bedClutter", "carpentryToolClutter", "cafeClutter", "deadEndClutter", "dormClutter", "farmStorageClutter", "footballNightDrinks", "footballNightSnacks", "garageStorageClutter", "gigamartClutter", "groceryClutter", "hairSalonClutter", "hallClutter", "henDoDrinks", "henDoSnacks", "hoedownClutter", "housePartyClutter", "judgeClutter", "kidClutter", "kitchenCounterClutter", "kitchenSinkClutter", "kitchenStoveClutter", "laundryRoomClutter", "livingRoomClutter", "medicalClutter", "murderSceneClutter", "nastyMattressClutter", "oldShelterClutter", "officeCarDealerClutter", "officePaperworkClutter", "officePenClutter", "officeOtherClutter", "officeTreatClutter", "ovenFoodClutter", "pillowClutter", "pokerNightClutter", "richJerkClutter", "sadCampsiteClutter", "sidetableClutter", "survivalistCampsiteClutter", "twiggyClutter", "utilityToolClutter", "vanCampClutter", "watchClutter", "woodcraftClutter"];
 
 /// LuaManager.GlobalObject's `@LuaMethod(global = true)` functions in environment order, with their overload counts.
-pub static GLOBALS: [(&str, u8); 728] = [
+pub static GLOBALS: [(&str, u8); 729] = [
     ("showGlobalObjectDebugger", 1),
     ("showAnimationViewer", 1),
     ("showAttachmentEditor", 1),
@@ -4922,6 +4922,7 @@ pub static GLOBALS: [(&str, u8); 728] = [
     ("getFriendsList", 1),
     ("getSteamScoreboard", 1),
     ("acceptMedicalCheck", 1),
+    ("rejectMedicalCheck", 1),
     ("getTwoLetters", 1),
     ("getHostByName", 1),
     ("testSound", 1),
