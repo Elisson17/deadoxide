@@ -877,6 +877,9 @@ pub fn global(name: &str) -> Option<Imp> {
     if name == "callLuaBool" {
         return Some(super::crafting::call_lua_bool);
     }
+    if let Some(f) = super::misc_extra::global(name) {
+        return Some(f);
+    }
     if let Some(f) = super::vehicles::extra::global(name) {
         return Some(f);
     }
@@ -1385,6 +1388,7 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::barricades::static_method(class, name)
         .or_else(|| super::item_extra::static_method(class, name))
         .or_else(|| super::small_extra::static_method(class, name))
+        .or_else(|| super::misc_extra::static_method(class, name))
         .or_else(|| super::square_extra::static_method(class, name))
     {
         return Some(f);
@@ -1839,6 +1843,7 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         .or_else(|| super::item_extra::instance_method(class, name))
         .or_else(|| super::player_extra::instance_method(class, name))
         .or_else(|| super::small_extra::instance_method(class, name))
+        .or_else(|| super::misc_extra::instance_method(class, name))
         .or_else(|| super::square_extra::instance_method(class, name))
         .or_else(|| super::wall_extra::instance_method(class, name))
     {

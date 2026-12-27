@@ -38,6 +38,8 @@ const XP: &str = "zombie.characters.IsoGameCharacter$XP";
 pub struct PlayerExtra {
     /// IsoGameCharacter.isReading
     reading: Cell<bool>,
+    /// IsoGameCharacter.autoWalk
+    pub(super) auto_walk: Cell<bool>,
     /// IsoGameCharacter.sitOnFurnitureDirection
     sit_direction: RefCell<Option<Object>>,
 }

@@ -1131,7 +1131,7 @@ fn actions(name: &str) -> Option<Imp> {
 }
 
 /// The place of an IsoObject or character argument, as faceThisObject and DistTo take it
-fn place_of(s: &Rc<JavaStatics>, cf: &FrameRef, i: i32) -> Result<(f32, f32), Fail> {
+pub(in crate::zombie::lua) fn place_of(s: &Rc<JavaStatics>, cf: &FrameRef, i: i32) -> Result<(f32, f32), Fail> {
     let Object::Userdata(u) = cf.get(i) else {
         return Err(npe());
     };

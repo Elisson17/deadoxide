@@ -93,13 +93,15 @@
 //! Windows luaexpose measurement (java classes 531-538).
 //! HAND-SPLICED (2026-12-26): ChooseGameInfo.Mod and GameVersion (java classes 539-540) likewise, via
 //! tools/lua_expose_classes.d/mods.txt.
+//! HAND-SPLICED (2026-12-27, branch feat/funcoes-lua): the classes of tools/lua_expose_classes.d/misc-extra.txt, from the
+//! same Windows luaexpose measurement.
 
 use super::exposer::{Exposed, Static as S};
 use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 541] = [
+pub static JAVA_CLASSES: [JavaClass; 549] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -643,10 +645,18 @@ pub static JAVA_CLASSES: [JavaClass; 541] = [
     JavaClass { name: "zombie.entity.components.resources.ResourceIO", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.gameStates.ChooseGameInfo$Mod", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.core.GameVersion", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.entity.components.fluids.FluidUtil", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.iso.IsoDirectionSet", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.iso.IsoChunkMap", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "[I", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "java.util.concurrent.locks.ReentrantLock", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.core.profiling.PerformanceProfileProbe", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.inventory.types.Clothing$ClothingPatchFabricType", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.characters.PlayerCraftHistory", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 499] = [
+pub static CLASSES: [Exposed; 504] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -4140,6 +4150,41 @@ pub static CLASSES: [Exposed; 499] = [
         has_metatable: true,
         statics: &[("class", S::Class), ("parse", S::Method(2)), ("new", S::Method(1))],
         methods: &[("equals", 1), ("toString", 1), ("hashCode", 1), ("getInt", 1), ("isGreaterThanOrEqualTo", 1), ("isGreaterThan", 1), ("isLessThanOrEqualTo", 1), ("getMajor", 1), ("getMinor", 1), ("getPatch", 1), ("getSuffix", 1), ("isLessThan", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 541,
+        global: Some("FluidUtil"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("getMinUnit", S::Method(1)), ("getTransferActionTimePerLiter", S::Method(1)), ("getFractionFormatted", S::Method(1)), ("getAmountFormatted", S::Method(1)), ("getAmountLiter", S::Method(1)), ("getUnitCentiLiter", S::Method(1)), ("getUnitCentiMilliLiter", S::Method(1)), ("getUnitMicroLiter", S::Method(1)), ("getAmountLiter10", S::Method(1)), ("getAmountLiter1000", S::Method(1)), ("getUnitDeciLiter", S::Method(1)), ("getMinContainerCapacity", S::Method(1)), ("getUnitLiter", S::Method(1)), ("getUnitMilliLiter", S::Method(1)), ("getMinTransferActionTime", S::Method(1)), ("getUnitDeciMilliLiter", S::Method(1)), ("getAmountMilli", S::Method(1)), ("roundTransfer", S::Method(1)), ("UNIT_L", S::Object(126, "")), ("UNIT_dL", S::Object(126, "")), ("UNIT_cL", S::Object(126, "")), ("UNIT_mL", S::Object(126, "")), ("UNIT_dmL", S::Object(126, "")), ("UNIT_cmL", S::Object(126, "")), ("UNIT_uL", S::Object(126, "")), ("MIN_UNIT", S::Object(126, "")), ("MIN_CONTAINER_CAPACITY", S::Object(126, "")), ("TRANSFER_ACTION_TIME_PER_LITER", S::Object(126, "")), ("MIN_TRANSFER_ACTION_TIME", S::Object(126, "")), ("new", S::Method(1))],
+        methods: &[("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 542,
+        global: Some("IsoDirectionSet"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("rotate", S::Method(1)), ("new", S::Method(1))],
+        methods: &[("getNext", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 543,
+        global: Some("IsoChunkMap"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("removeChunk", S::Method(1)), ("setWorldStartPos", S::Method(1)), ("isGridSquareOutOfRangeZ", S::Method(1)), ("CalcChunkWidth", S::Method(1)), ("LEVELS", S::Object(124, "")), ("GROUND_LEVEL", S::Object(124, "")), ("TOP_LEVEL", S::Object(124, "")), ("BOTTOM_LEVEL", S::Object(124, "")), ("OLD_CHUNKS_PER_WIDTH", S::Object(124, "")), ("CHUNKS_PER_WIDTH", S::Object(124, "")), ("CHUNK_SIZE_IN_SQUARES", S::Object(124, "")), ("SharedChunks", S::Object(134, "")), ("mpWorldXa", S::Object(124, "")), ("mpWorldYa", S::Object(124, "")), ("mpWorldZa", S::Object(124, "")), ("worldXa", S::Object(124, "")), ("worldYa", S::Object(124, "")), ("worldZa", S::Object(124, "")), ("SWorldX", S::Object(544, "")), ("SWorldY", S::Object(544, "")), ("chunkStore", S::Object(128, "")), ("bSettingChunk", S::Object(545, "")), ("chunkGridWidth", S::Object(124, "")), ("chunkWidthInTiles", S::Object(124, "")), ("ppp_update", S::Object(546, "IsoChunkMap.update")), ("new", S::Method(1))],
+        methods: &[("update", 1), ("copy", 1), ("LoadChunk", 1), ("getGridSquareDirect", 1), ("setGridSquare", 1), ("getWidthInTiles", 1), ("setChunkDirect", 1), ("SwapChunkBuffers", 1), ("checkIntegrity", 1), ("drawDebugChunkMap", 1), ("checkIntegrityThread", 1), ("getChunkCurrent", 1), ("setInitialPos", 1), ("processAllLoadGridSquare", 1), ("LoadChunkForLater", 1), ("calculateZExtentsForChunkMap", 1), ("getChunkForGridSquare", 1), ("getRoom", 1), ("getWorldXMin", 1), ("ProcessChunkPos", 1), ("getWorldYMin", 1), ("getChunk", 1), ("getChunks", 1), ("Unload", 1), ("getGridSquare", 1), ("Dispose", 1), ("getWorldYMaxTiles", 1), ("getWorldYMinTiles", 1), ("getWorldXMinTiles", 1), ("getWorldXMaxTiles", 1), ("Save", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 547,
+        global: Some("ClothingPatchFabricType"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("values", S::Method(1)), ("valueOf", S::Method(2)), ("fromIndex", S::Method(1)), ("fromType", S::Method(1)), ("Cotton", S::Enum(547, "Cotton", 0)), ("Denim", S::Enum(547, "Denim", 1)), ("Leather", S::Enum(547, "Leather", 2))],
+        methods: &[("getType", 1), ("name", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("compareTo", 2), ("describeConstable", 1), ("getDeclaringClass", 1), ("ordinal", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 548,
+        global: Some("PlayerCraftHistory"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("load", 1), ("save", 1), ("addCraftHistoryCraftedEvent", 1), ("cleanupHistory", 1), ("getCraftHistoryFor", 1), ("setCraftHistoryFor", 1), ("getCraftTypes", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
     },
 ];
 

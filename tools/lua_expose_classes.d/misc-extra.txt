@@ -1,0 +1,6 @@
+# How fluids are written and moved, turning a direction, how often a recipe was built
+zombie.entity.components.fluids.FluidUtil
+zombie.iso.IsoDirectionSet
+zombie.iso.IsoChunkMap
+zombie.inventory.types.Clothing$ClothingPatchFabricType
+zombie.characters.PlayerCraftHistory

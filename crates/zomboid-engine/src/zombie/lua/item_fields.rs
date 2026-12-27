@@ -68,7 +68,7 @@ const AMMO_TYPE: &str = "zombie.scripting.objects.AmmoType";
 const MODEL_KEY: &str = "zombie.scripting.objects.ModelKey";
 const RELOAD_TYPE: &str = "zombie.scripting.objects.WeaponReloadType";
 /// The ids of zombie.scripting.objects.ChamberRoundType but NONE's
-const CHAMBER_ROUND_TYPES: [&str; 4] = [
+pub(super) const CHAMBER_ROUND_TYPES: [&str; 4] = [
     "LoadChamberHandgun",
     "LoadChamberLeverAction",
     "LoadChamberM16",
