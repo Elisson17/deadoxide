@@ -560,6 +560,8 @@ impl AdjacentAction {
 struct WindowAction {
     span: LowFenceClimb,
     counter_landing: Option<Square>,
+    /// `!positioningParams.isFloor`: nothing to stand on behind the window
+    fall: bool,
     counter_end: bool,
     kind: AiState,
     operating: bool,
@@ -604,6 +606,7 @@ impl WindowAction {
             kind,
             operating: true,
             counter_landing: None,
+            fall: false,
             counter_end: false,
             outcome: None,
             stop_after: None,
@@ -633,12 +636,14 @@ impl WindowAction {
             WindowAttempt::Fail | WindowAttempt::BreakLock => Some("fail"),
         }
     }
-    /// The variable `ClimbWindowOutcome` ("fall", a window without a floor behind it: NOT PORTED, the scene refuses it).
+    /// The variable `ClimbWindowOutcome`.
     fn climb_outcome(self) -> &'static str {
         if let Some(failed) = self.climb_failed {
             failed
         } else if self.span.to_rope {
             "rope"
+        } else if self.fall {
+            "fall"
         } else if self.counter_landing.is_some() {
             if self.counter_end {
                 "obstacleEnd"
@@ -676,6 +681,7 @@ impl WindowAction {
         let own = player.current_square;
         if own != Some(opposite)
             && !self.span.to_rope
+            && !self.fall
             && zombies
                 .iter()
                 .any(|z| Some(z.square) == own && z.attack_success)
@@ -750,6 +756,9 @@ impl WindowAction {
         }
         if let Some(rand) = rand {
             self.check_climb_outcome(player, zombies, before, rand);
+        }
+        if f.started && self.climb_outcome() == "fall" {
+            player.falling = true;
         }
         Ok((current, next))
     }
@@ -5564,6 +5573,21 @@ impl PlayerController {
             .glass_remaining = glass_remaining;
         Ok(())
     }
+    /// ClimbThroughWindowState.enter without a floor on the other side.
+    pub fn request_window_fall(
+        &mut self,
+        start: Square,
+        end: Square,
+        glass_remaining: bool,
+    ) -> Result<(), String> {
+        self.request_window_climb_with_glass(start, end, glass_remaining)?;
+        self.state
+            .window
+            .as_mut()
+            .ok_or("missing requested window")?
+            .fall = true;
+        Ok(())
+    }
     /// ClimbThroughWindowState positioning: adjacent opening identity and
     /// scene-validated free landing after a contiguous solidtrans row.
     pub fn request_window_counter_climb(
@@ -7547,6 +7571,78 @@ mod tests {
         }
         println!("{seen:?}");
         assert_eq!(seen.len(), 4, "{seen:?}");
+    }
+
+    /// A window without a floor behind it: the player climbs out and falls to the level below.
+    #[test]
+    #[ignore = "requires original game assets (PZ_ROOT)"]
+    fn real_player_asset_window_fall() {
+        use super::super::player_gravity::FallFloorInputs;
+        let root = std::env::var_os("PZ_ROOT").expect("PZ_ROOT");
+        let fs = ZomboidFileSystem::init(std::path::Path::new(&root)).unwrap();
+        let assets = PlayerLocomotionAssets::load(&fs).unwrap();
+        let time = PlayerFrameTime {
+            multiplier: 1.6,
+            thirty_fps_multiplier: 1.0,
+            real_seconds: 1.0 / 30.0,
+            animation_delta: 1.0 / 30.0,
+            delta_minutes_per_day: 1.0,
+            world_seconds: 0.0,
+        };
+        let (start, end) = ((10, 20, 1), (10, 19, 1));
+        let mut rand = RandAbstract::new(Random::new(7));
+        let mut p = test_player(&mut rand);
+        p.set_resolved_position(10.5, 20.3, 1.0, Some(start));
+        let mut c = PlayerController::new(p, &assets).unwrap();
+        let (mut states, mut clips, mut landed) = (Vec::new(), Vec::new(), false);
+        for tick in 0..400 {
+            if tick == 5 {
+                c.request_window_fall(start, end, false).unwrap();
+            }
+            let m = &c.player.base.moving;
+            let floor = if m.y < 20.0 { 0.0 } else { 1.0 };
+            let rates = MovementRateInputs {
+                fall_floor: Some(FallFloorInputs {
+                    height_above_floor: m.z - floor,
+                    min_floor_z: 0,
+                    natural_floor: false,
+                }),
+                ..Default::default()
+            };
+            let d = c
+                .begin_tick_with_rng_and_auto_drink(
+                    LocalPlayerInput::default(),
+                    &rates,
+                    time,
+                    &mut rand,
+                    |_| Ok(()),
+                )
+                .unwrap_or_else(|e| panic!("tick {tick}: {e}"));
+            let m = &c.player.base.moving;
+            let (mut x, mut y, z) = (m.x + d.x, m.y + d.y, m.z);
+            if let Some((_, next)) = c.climb_movement_correction() {
+                (x, y) = (next[0], next[1]);
+            }
+            let at = (x.floor() as i32, y.floor() as i32, z.floor() as i32);
+            c.player.set_resolved_position(x, y, z, Some(at));
+            c.finish_tick(time, false, &mut rand)
+                .unwrap_or_else(|e| panic!("tick {tick}: {e}"));
+            landed |= c.take_landing_impact().is_some();
+            for t in c.active_root_animations() {
+                if !clips.contains(&t) {
+                    clips.push(t);
+                }
+            }
+            if states.last() != Some(&c.action_state()) {
+                states.push(c.action_state());
+            }
+        }
+        println!("{states:?} {clips:?}");
+        assert_eq!(states[..3], ["idle", "climbwindow", "falling"]);
+        assert_eq!(states.last().unwrap(), "idle");
+        assert!(clips.iter().any(|c| c == "Bob_ClimbWindowEnd_Fall"));
+        let m = &c.player.base.moving;
+        assert!(landed && m.z == 0.0 && m.y < 20.0, "{} {}", m.y, m.z);
     }
 
     /// The torso twist left after aiming to a side and letting the aim key go, standing still. The expected numbers were

@@ -302,7 +302,6 @@ impl Scene {
         match t {
             MetalSite::Window(w) => {
                 self.revalidate_window(w)?;
-                self.require_window_landing(w)?;
             }
             MetalSite::Door(d) => {
                 if self.observe_door_metal(d)? != d {

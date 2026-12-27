@@ -388,14 +388,7 @@ impl DesktopPlayer {
                     return c.request_window_climb_with_glass(start, end, false);
                 }
                 let t = scene.window_worked_from(start, at, index)?;
-                let ((_, landing), counter) = scene.window_climb_positioning(t)?;
-                let (start, end) = t.span;
-                let glass = t.smashed && !t.glass_removed;
-                if counter {
-                    c.request_window_counter_climb(start, end, landing, glass)?;
-                } else {
-                    c.request_window_climb_with_glass(start, end, glass)?;
-                }
+                request_window_climb(c, scene, t)?;
                 self.window_target = Some(t);
                 Ok(())
             }

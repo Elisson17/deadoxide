@@ -230,6 +230,24 @@ impl PlayerFiles {
     }
 }
 
+/// ClimbThroughWindowState.setParams: straight through, over the furniture behind the window, or a fall.
+fn request_window_climb(
+    c: &mut PlayerController,
+    scene: &Scene,
+    t: WindowTarget,
+) -> Result<(), String> {
+    let floor = scene.window_climb_floor(t)?;
+    let ((_, landing), counter) = scene.window_climb_positioning(t)?;
+    let ((start, end), glass) = (t.span, t.smashed && !t.glass_removed);
+    if !floor {
+        c.request_window_fall(start, end, glass)
+    } else if counter {
+        c.request_window_counter_climb(start, end, landing, glass)
+    } else {
+        c.request_window_climb_with_glass(start, end, glass)
+    }
+}
+
 impl DesktopPlayer {
     /// IsoGameCharacter.getActiveLightItems
     pub fn light_items(&self) -> Vec<LightItem> {
@@ -3096,23 +3114,7 @@ impl DesktopPlayer {
                 t.perma_locked,
                 t.exterior,
             ),
-            A::Climb => {
-                let (span, counter) = scene.window_climb_positioning(t)?;
-                if counter {
-                    self.controller.request_window_counter_climb(
-                        start,
-                        end,
-                        span.1,
-                        t.smashed && !t.glass_removed,
-                    )
-                } else {
-                    self.controller.request_window_climb_with_glass(
-                        start,
-                        end,
-                        t.smashed && !t.glass_removed,
-                    )
-                }
-            }
+            A::Climb => request_window_climb(&mut self.controller, scene, t),
             A::Smash => self.controller.request_window_smash_with_floor_glass(
                 start,
                 end,
@@ -3541,12 +3543,12 @@ impl DesktopPlayer {
                 match scene.player_window_context(p, facing) {
                     Ok(Some(_)) if controller.window_order_ignored() => return true,
                     Ok(Some(target)) => {
-                        let positioning = scene.window_climb_positioning(target);
-                        let climb = positioning.is_ok();
+                        let floor = scene.window_climb_floor(target);
+                        let climb = floor.is_ok();
                         let action = if target.smashed {
-                            // The scene admits only clear same-level floors; this also
-                            // establishes isSafeToClimbOver for a glass-removed portal.
-                            ((target.glass_removed || seconds >= 0.5) && climb)
+                            // isSafeToClimbOver: a short press does not climb out over nothing.
+                            // shortcut: nor over stairs one level below, where the original does
+                            ((target.glass_removed && floor == Ok(true) || seconds >= 0.5) && climb)
                                 .then_some(ContextAction::ClimbThroughWindow)
                         } else {
                             if target.barricade.is_some()
@@ -3564,22 +3566,7 @@ impl DesktopPlayer {
                         };
                         let request = match action {
                             Some(ContextAction::ClimbThroughWindow) => {
-                                positioning.and_then(|(span, counter)| {
-                                    if counter {
-                                        controller.request_window_counter_climb(
-                                            target.span.0,
-                                            target.span.1,
-                                            span.1,
-                                            target.smashed && !target.glass_removed,
-                                        )
-                                    } else {
-                                        controller.request_window_climb_with_glass(
-                                            target.span.0,
-                                            target.span.1,
-                                            target.smashed && !target.glass_removed,
-                                        )
-                                    }
-                                })
+                                request_window_climb(controller, scene, target)
                             }
                             Some(ContextAction::ToggleWindow) => controller
                                 .request_window_toggle_with_lock(
