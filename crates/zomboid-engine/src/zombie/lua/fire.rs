@@ -3,25 +3,28 @@
 //!
 //! NOT PORTED: the tutorial, corpses burning on the square (IsoGridSquare.BurnTick), sheet ropes
 //! and window sheets, the parts of a multi-square object on other squares, what the items of a burning container add
-//! to an explosion, and the fire of a fireplace that is `perm` (no Lua makes one outside debug).
+//! to an explosion, the heat a `perm` fire (a campfire's) gives (IsoHeatSource).
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use super::appliances::{adjust_for_framerate, rand_next};
 use super::exposed_doors::{request, WorldRequest};
-use super::exposed_methods::{bool_arg, int_arg, npe, ret, ret_bool, want_args};
-use super::exposed_player::{square_arg, square_object, GridSquareObject, IsoPlayerObject};
+use super::exposed_methods::{bool_arg, int_arg, npe, ret, ret_bool, string_arg_nn, want_args};
+use super::exposed_player::{
+    square_arg, square_object, GridSquareObject, IsoPlayerObject, MapObjectObject,
+};
 use super::exposed_sprites::with_sprites;
 use super::exposer::{Fail, Imp, JavaStatics};
 use super::item_place::not_ported;
 use crate::java::JavaRandom;
+use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
 use crate::se::krka::kahlua::vm::object::{Object, Userdata};
 use crate::zombie::audio::fire_sounds::BurningFire;
 use crate::zombie::characters::body_damage::body_part_type;
 use crate::zombie::core::tile_property_alias_map::TilePropertyAliasMap;
 use crate::zombie::iso::chunk_save::{ClassSave, ObjectSave};
-use crate::zombie::iso::iso_fire::{self, FireStep, IsoFire};
+use crate::zombie::iso::iso_fire::{self, FireAnim, FireStep, IsoFire};
 use crate::zombie::iso::iso_grid_square::IsoGridSquare;
 use crate::zombie::iso::iso_object::{IsoObject, ObjectKind};
 use crate::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager;
@@ -33,6 +36,7 @@ type Js = Rc<JavaStatics>;
 type At = (i32, i32, i32);
 
 const MANAGER: &str = "zombie.iso.objects.IsoFireManager";
+const FIRE: &str = "zombie.iso.objects.IsoFire";
 /// IsoFireManager.maxFireObjects
 const MAX_FIRES: usize = 75;
 /// IsoGridSquare.FIRE_IMMUNE_THRESHOLD
@@ -273,6 +277,71 @@ fn place(s: &Js, at: At, f: IsoFire) -> Result<(), Fail> {
         q.objects.push(o);
     })?;
     tell(s, at, stacked(s, at).saturating_sub(1), true)
+}
+
+/// zombie.iso.objects.IsoFire.addToWorld of a `perm` fire a script put on the square. The original has it among the cell's
+/// static updaters and not in FireStack: here one list holds both, without the 75 that `add` keeps.
+pub(super) fn permanent_added(s: &Js, at: At) {
+    s.state.fires.0.borrow_mut().push(at);
+}
+
+/// The state of the fire a script holds, on its square or not yet
+fn change_fire(cf: &FrameRef, s: &Js, f: impl FnOnce(&mut IsoFire)) -> Result<(), Fail> {
+    let u = super::exposed_doors::receiver(cf)?;
+    let fire = super::exposed_doors::map_object(&u)?;
+    super::building::change(s, fire, |o| {
+        match o.save.as_deref_mut().map(|v| &mut v.class) {
+            Some(ClassSave::Fire(v)) => f(v),
+            _ => return Err(npe()),
+        }
+        Ok(())
+    })
+}
+
+pub(super) fn instance_method(class: &str, name: &str) -> Option<Imp> {
+    if class != FIRE {
+        return None;
+    }
+    Some(match name {
+        // IsoObject.AttachAnim(object, anim, frames, increase, x, y, looping, hold, delete, bias, tint[, randomFrame]).
+        // NOT PORTED: the IsoSpriteInstance it gives back, the offset, another increase than FIRE_ANIM_DELAY, the tint
+        "AttachAnim" => |s, _, cf, n| {
+            if n != 13 {
+                want_args(n, true, 11)?;
+            }
+            let fire = match string_arg_nn(cf, 1)?.as_str() {
+                "Fire" => true,
+                "Smoke" => false,
+                _ => return Err(not_ported("this animation on a fire")),
+            };
+            let kind = string_arg_nn(cf, 2)?.parse();
+            let kind = kind.map_err(|_| not_ported("this animation on a fire"))?;
+            let random = n == 13 && bool_arg(cf, 12)?;
+            let frame = if random { next(s, 30) as f32 } else { 0.0 };
+            change_fire(cf, s, |f| f.anims.push(FireAnim { fire, kind, frame }))?;
+            ret(cf, Object::Nil)
+        },
+        "getLightRadius" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let mut radius = 0;
+            let u = super::exposed_doors::receiver(cf)?;
+            super::exposed_doors::map_object(&u)?.with(s, |o, _| {
+                radius = state_of(o).ok_or_else(npe)?.light_radius;
+                Ok(())
+            })?;
+            super::exposed_methods::ret_int(cf, radius)
+        },
+        "setLightRadius" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let radius = int_arg(cf, 1)?;
+            change_fire(cf, s, |f| {
+                f.light_radius = radius;
+                f.light = f.light.map(|_| radius);
+            })?;
+            Ok(0)
+        },
+        _ => return None,
+    })
 }
 
 /// zombie.iso.objects.IsoFireManager.StartFire
@@ -1301,6 +1370,27 @@ pub(super) fn square_method(name: &str) -> Option<Imp> {
 }
 
 pub(super) fn static_method(class: &str, name: &str) -> Option<Imp> {
+    if (class, name) == (FIRE, "new") {
+        // IsoFire(cell, square): the `perm` one of a campfire. NOT PORTED: the others
+        return Some(|_, _, cf, n| {
+            want_args(n, false, 2)?;
+            let at = at_of(&square_arg(cf, 1)?)?;
+            let mut o = IsoObject::new(ObjectKind::IsoFire, None);
+            o.save = Some(Box::new(ObjectSave {
+                sprite_id: -1,
+                class: ClassSave::Fire(Box::new(IsoFire {
+                    perm: true,
+                    light_radius: 1,
+                    saved_update_time: -1,
+                    ..IsoFire::default()
+                })),
+                ..ObjectSave::default()
+            }));
+            let v = MapObjectObject::loose(at, FIRE);
+            *v.loose.object.borrow_mut() = Some(Box::new(o));
+            ret(cf, Object::Userdata(v))
+        });
+    }
     if class != MANAGER {
         return None;
     }
