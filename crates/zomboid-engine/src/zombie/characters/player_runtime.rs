@@ -26,6 +26,17 @@ use crate::zombie::scripting::objects::{
     moodle_type::MoodleType, resource_location::ResourceLocation,
 };
 
+/// Experience the simulated player gained outside the session: what XP.AddXP tells its Lua events.
+#[derive(Clone, Debug, PartialEq)]
+pub struct XpNews {
+    /// 1 for the first
+    pub number: u32,
+    pub perk: &'static str,
+    pub amount: f32,
+    /// the level before and after
+    pub levels: (i32, i32),
+}
+
 /// Only the identity created by InventoryItemFactory.CreateItem("Base.BareHands"), not a live HandWeapon.
 /// Combat and inventory operations on this weapon require the unported HandWeapon implementation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -400,6 +411,8 @@ pub struct LocalPlayer {
     pub worn: super::clothing_wetness::Worn,
     /// how many tissues the player has sneezed into: the owner of the inventory uses them up
     pub tissues_used: u32,
+    /// the last experience `award_combat_xp` gave, oldest first: the session's Lua hears of it
+    pub xp_news: Vec<XpNews>,
     pub fitness: Fitness,
     pub traits: CharacterTraits,
     pub xp: Xp,
@@ -543,6 +556,7 @@ impl LocalPlayer {
             sleep: Default::default(),
             worn: Default::default(),
             tissues_used: 0,
+            xp_news: Vec::new(),
             fitness,
             xp,
             traits: CharacterTraits::default(),
@@ -818,6 +832,21 @@ impl LocalPlayer {
             self.stats
                 .set(CharacterStat::Fitness, next_level as f32 / 5.0 - 1.0);
         }
+        // the events AddXP and LevelPerk run in the session, some frames later at most
+        if self.xp_news.len() == 64 {
+            self.xp_news.remove(0);
+        }
+        let max = threshold(10);
+        self.xp_news.push(XpNews {
+            number: self.xp_news.last().map_or(0, |n| n.number) + 1,
+            perk: perk.perk,
+            amount: if old + amount > max {
+                max - old
+            } else {
+                amount
+            },
+            levels: (level, next_level),
+        });
         Ok(())
     }
 

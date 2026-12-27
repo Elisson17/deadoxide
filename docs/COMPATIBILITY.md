@@ -4547,7 +4547,7 @@ Still printed, or a gap without a line of its own:
   `WorldSoundManager.update`; `GameEntityManager.Update`; `ObjectIDManager` (its file is not read);
   `WorldGenChunk.generateChunks`, `ZoneGenerator.genForaging`, `RDSTableStory.init`; `map_animals.bin` and `metagrid`
   are not written (what a save holds: last section); `FliesSound` and `CorpseFlies`.
-- Losing strength and fitness by laziness: the timers run; at 20000 (about 14 days) `IsoGameCharacter.getPerkInfo` and `LoseLevel` are missing.
+- Losing strength and fitness by laziness: see "Experience and levels" (2026-12-26); not run.
 - Vehicles and physics: `Bullet` (meshes and `WorldSimulation.create`), `VehiclesDB2.loadVehiclesInMeta`, `IsoCell.putInVehicle`: no driving.
 - Animals: `AnimalPopulationManager.init` and `save`.
 - Moods: the icons draw every mood, but only endurance, tiredness, hunger, thirst, load, food, bleeding, injury and pain change in the live player.
@@ -5249,3 +5249,23 @@ COMPILED ONLY, NOT RUN: no test, no oracle, no window. The shader was parsed and
   the old renderer without chunk textures.
 - TO TEST: the option on and off during the game (every chunk is classified again); trees, bushes and grass with little and much wind; giant trees cut near
   the player; trees at the border of the screen do not vanish; frame time with the option on in a forest at the farthest zoom, against the original.
+
+## Experience and levels (2026-12-26, 42.23, Windows)
+
+COMPILED ONLY, NOT RUN: no test, no oracle, no game.
+
+- The event `OnPlayerMove` runs every frame the player moves, so `XpUpdate.lua` gives its experience: Fitness and Sprinting for running, Nimble for walking
+  while aiming, Strength for carrying more than half the limit. With it `isRandXp`, `IsRunning` and `getInventoryWeight` for the Lua.
+- Walking by hand ends the fast forward, and an exhausted player (endurance under 0.25) at rest gains Fitness now and then (`IsoPlayer.updateInternal1`).
+- A zombie that does not notice the sneaking player gives Sneak and Lightfoot (`IsoZombie.spotted`): the draws were made before, the experience was dropped.
+- A blow, a shove or a stomp that leaves the zombie alive gives 2 of Strength (`IsoGameCharacter.hitConsequences`).
+- `getPerkInfo`, `LoseLevel` and `LevelPerk` for the Lua: laziness now takes levels of Strength and Fitness.
+- Experience gained in the world scene (fight, reload, sneaking) now runs the events `AddXP` and `LevelPerk` in the session, with the text and the sound of a
+  new level: the traits that follow Strength and Fitness (Strong, Athletic...), the recipes a level teaches, the timers of laziness.
+- An item on the belt or the back counts its own weight (`getHotbarEquippedWeight`); before, the inventory's weight was an error with one.
+- DIFFERENT: the event `OnWeaponHitXp` does not run, since the world scene gives that experience itself (a mod that listens to it hears nothing, and the
+  favourite weapon is not counted). `isCurrentActionPathfinding` is the path alone.
+- NOT PORTED: `IsoTree.WeaponHit` and `toppleTree`, so no tree falls to an axe and `OnWeaponHitTree` never runs; the experience of driving and of live animals was not reviewed.
+- TO TEST: gain by running, aiming and carrying, against the original in the same time; a level gained in a fight (text, sound, trait once and not twice);
+  sneaking near zombies; two idle weeks take strength; fast forward stops on walking but not on a walk an action started; frame time while walking with a
+  full inventory (its weight is summed every frame, as in the original).

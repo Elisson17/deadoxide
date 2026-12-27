@@ -87,13 +87,15 @@
 //! same Windows luaexpose measurement (java classes 504-515).
 //! HAND-SPLICED (2026-12-26, branch feat/oficios): the classes of tools/lua_expose_classes.d/workbenches.txt, from the same
 //! Windows luaexpose measurement (java classes 516-529).
+//! HAND-SPLICED (2026-12-26, branch feat/oficios): the classes of tools/lua_expose_classes.d/perk-info.txt, from the same
+//! Windows luaexpose measurement (java classes 530-530).
 
 use super::exposer::{Exposed, Static as S};
 use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 530] = [
+pub static JAVA_CLASSES: [JavaClass; 531] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -626,10 +628,11 @@ pub static JAVA_CLASSES: [JavaClass; 530] = [
     JavaClass { name: "zombie.entity.components.sounds.CraftBenchSounds", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.entity.components.spriteconfig.SpriteConfig", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.entity.components.spriteconfig.SpriteOverlayConfig", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.characters.IsoGameCharacter$PerkInfo", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 489] = [
+pub static CLASSES: [Exposed; 490] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -4053,6 +4056,13 @@ pub static CLASSES: [Exposed; 489] = [
         has_metatable: true,
         statics: &[("class", S::Class)],
         methods: &[("isValid", 1), ("setStyle", 1), ("clearStyle", 1), ("hasStyle", 1), ("getAvailableStyles", 1), ("toString", 1), ("getComponentType", 1), ("getOwner", 1), ("getComponent", 1), ("isQualifiesForMetaStorage", 1), ("isAddedToEngine", 1), ("getGameEntity", 1), ("isRenderLast", 1), ("isRunningInMeta", 1), ("isValidOwnerType", 1), ("sendServerPacketTo", 1), ("getRenderLastPriority", 1), ("dumpContentsInSquare", 1), ("isNoContainerOrEmpty", 1), ("getUsingPlayer", 1), ("isUsingPlayer", 1), ("DoTooltip", 2), ("equals", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 530,
+        global: Some("PerkInfo"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("getLevel", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
     },
 ];
 

@@ -60,7 +60,7 @@ macro_rules! java_class {
         }
     };
 }
-use java_class;
+pub(super) use java_class;
 
 /// The Rust value behind a Lua value of one of this module's classes.
 fn own<T: 'static>(o: &Object) -> Result<Rc<T>, Fail> {

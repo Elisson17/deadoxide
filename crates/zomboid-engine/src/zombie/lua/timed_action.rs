@@ -825,6 +825,8 @@ impl MenuSession {
         self.update_fitness();
         let s = self.lm.statics.clone();
         let thread = &mut self.lm.thread;
+        super::exposed_xp::update_moving(&s, thread, &p)
+            .map_err(|e| format!("the player's movement: {e:?}"))?;
         if p.is_aiming.get() {
             stop_all(thread, &p, Interrupt::Aiming)
                 .map_err(|e| format!("StopAllActionQueueAiming: {e:?}"))?;

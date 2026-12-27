@@ -2,19 +2,23 @@
 //! LuaManager.GlobalObject's `addXp`, `addXpNoMultiplier` and `addXpMultiplier` (outside a multiplayer game).
 use super::exposed_character::{owner, total_xp_for_level};
 use super::exposed_methods::{
-    bool_arg, float_arg, int_arg, npe, sandbox_options_instance, want_args,
+    bool_arg, float_arg, int_arg, npe, ret, ret_bool, ret_float, ret_int, sandbox_options_instance,
+    want_args,
 };
-use super::exposed_player::{has_trait, object, IsoPlayerObject};
+use super::exposed_player::{
+    has_trait, object, player_inventory_weight, player_receiver, IsoPlayerObject,
+};
 use super::exposer::{Fail, Imp, JavaStatics, Ret};
 use super::new_game_player::{
-    add_text, client, coloured, highlight, level_perk, perk_arg, perk_field, perk_level, shared,
-    PERKS,
+    add_text, client, coloured, highlight, level_event, level_halo, level_perk, perk_arg,
+    perk_field, perk_level, shared, PERKS,
 };
 use super::timed_action::character_arg;
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
 use crate::se::krka::kahlua::vm::object::Object;
 use crate::zombie::characters::iso_game_character::XpMultiplier;
+use crate::zombie::characters::player_runtime::XpNews;
 use crate::zombie::characters::stats::CharacterStat;
 use crate::zombie::sandbox_options::{double_to_string, Value};
 use std::rc::Rc;
@@ -140,13 +144,142 @@ fn lose_level(
             None => 0,
         }
     };
-    let args = [
-        object(p),
-        s.field(PERKS, perk_field(perk)),
-        Object::Number(f64::from(level)),
-        Object::Boolean(false),
-    ];
-    trigger(s, thread, "LevelPerk", &args)
+    level_event(s, thread, p, perk, level, false)
+}
+
+/// zombie.characters.IsoGameCharacter.PerkInfo: `perkList` has one per perk, so the level is read from there.
+struct PerkInfoObject(Rc<IsoPlayerObject>, &'static str);
+const PERK_INFO: &str = "zombie.characters.IsoGameCharacter$PerkInfo";
+super::crafting::java_class!(PerkInfoObject, PERK_INFO);
+
+pub(super) fn perk_info_method(class: &str, name: &str) -> Option<Imp> {
+    if class != PERK_INFO || name != "getLevel" {
+        return None;
+    }
+    Some(|_, _, cf, n| {
+        want_args(n, true, 0)?;
+        let Object::Userdata(u) = cf.get(0) else {
+            return Err(npe());
+        };
+        let i = (u.as_any().downcast_ref::<PerkInfoObject>()).ok_or_else(npe)?;
+        ret_int(cf, perk_level(&i.0, i.1))
+    })
+}
+
+pub(super) fn player_method(name: &str) -> Option<Imp> {
+    Some(match name {
+        "LoseLevel" => |s, t, cf, n| {
+            want_args(n, true, 1)?;
+            lose_level(s, t, &player_receiver(cf)?, perk_arg(cf, 1)?)?;
+            Ok(0)
+        },
+        "LevelPerk" => |s, t, cf, n| {
+            if n == 3 {
+                bool_arg(cf, 2)?;
+            } else {
+                want_args(n, true, 1)?;
+            }
+            level_perk(s, t, &player_receiver(cf)?, perk_arg(cf, 1)?)?;
+            Ok(0)
+        },
+        // null for a perk that never had a level
+        "getPerkInfo" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let (p, perk) = (player_receiver(cf)?, perk_arg(cf, 1)?);
+            let known = (p.player.borrow().character.xp.perk_list.iter()).any(|(id, _)| id == perk);
+            let info = known.then(|| Object::Userdata(Rc::new(PerkInfoObject(p, perk))));
+            ret(cf, info.unwrap_or(Object::Nil))
+        },
+        "getInventoryWeight" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let w = player_inventory_weight(s, &*player_receiver(cf)?)?;
+            ret_float(cf, w)
+        },
+        // IsoPlayer.isRandXp: at most one draw every `checkInterval` milliseconds for each perk
+        "isRandXp" => |s, _, cf, n| {
+            want_args(n, true, 3)?;
+            let p = player_receiver(cf)?;
+            let (interval, chance) = (int_arg(cf, 1)?, float_arg(cf, 2)?);
+            let perk = perk_arg(cf, 3)?;
+            let now = s.platform.current_time_millis.get();
+            let mut times = p.next_rand_xp_check_times.borrow_mut();
+            if now <= times.get(perk).copied().unwrap_or(0) {
+                return ret_bool(cf, false);
+            }
+            times.insert(perk, now + i64::from(interval));
+            // GlobalObject.ZombRand of a positive number
+            let max = f64::from(1.0f32 / chance) as i64;
+            let v = client(s)?.rand_lua.borrow_mut().next_long(max);
+            ret_bool(cf, v == 0)
+        },
+        _ => return None,
+    })
+}
+
+/// What XP.AddXP does besides the experience, for the experience the simulated player got outside the session (a
+/// fight, a reload, sneaking): the levels' texts, sounds and events, then the event "AddXP".
+pub(super) fn follow_xp(
+    s: &Rc<JavaStatics>,
+    thread: &mut KahluaThread,
+    p: &Rc<IsoPlayerObject>,
+    news: &[XpNews],
+) -> Result<(), Fail> {
+    let last = news.last().map_or(0, |n| n.number);
+    // a new character counts from 1 again
+    let heard = p.xp_news.replace(last);
+    let heard = if last < heard { 0 } else { heard };
+    for n in news.iter().filter(|n| n.number > heard) {
+        for level in n.levels.0 + 1..=n.levels.1 {
+            level_halo(s, p, n.perk)?;
+            level_event(s, thread, p, n.perk, level, true)?;
+            if !matches!(n.perk, "Strength" | "Fitness") || level != 10 {
+                play_gain_experience_level_sound(s, p)?;
+            }
+        }
+        let args = [
+            object(p),
+            s.field(PERKS, perk_field(n.perk)),
+            Object::Number(f64::from(n.amount)),
+        ];
+        trigger(s, thread, "AddXP", &args)?;
+    }
+    Ok(())
+}
+
+/// zombie.characters.IsoPlayer.updateInternal1 from checkActionGroup to the event OnPlayerMove: walking ends the fast
+/// forward and tells the Lua (its experience for running, aiming and carrying), an exhausted player at rest gains
+/// fitness now and then. DIFFERENT: isCurrentActionPathfinding is the path alone.
+pub(super) fn update_moving(
+    s: &Rc<JavaStatics>,
+    thread: &mut KahluaThread,
+    p: &Rc<IsoPlayerObject>,
+) -> Result<(), Fail> {
+    let (just_moved, has_path) = p.just_moved.get();
+    let endurance = || {
+        let player = p.player.borrow();
+        player.character.stats.get(CharacterStat::Endurance)
+    };
+    if just_moved && !has_path {
+        let speed = super::exposed_ui::ui_manager(s)
+            .borrow()
+            .speed
+            .current_speed;
+        if speed > 1 {
+            super::exposed_game_time::set_current_game_speed(s, 1);
+        }
+    } else if endurance() < 0.25 {
+        let mut inv = 1.0;
+        super::exposed_game_time::with_game_time(s, |g| inv = g.get_inv_multiplier());
+        let bound = (300.0f32 * inv) as i32;
+        let v = client(s)?.rand_standard.borrow_mut().next(bound);
+        if v == 0 {
+            add_xp(s, thread, p, "Fitness", 1.0, true, false)?;
+        }
+    }
+    if just_moved {
+        trigger(s, thread, "OnPlayerMove", &[object(p)])?;
+    }
+    Ok(())
 }
 
 fn trigger(

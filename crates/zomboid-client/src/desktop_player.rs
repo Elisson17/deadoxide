@@ -1705,6 +1705,8 @@ impl DesktopPlayer {
         }
         let p = &mut self.controller.player;
         let sandbox = self.assets.inventory_sandbox();
+        // IsoGameCharacter.hitConsequences: BareHands has KnockBackOnNoDeath, and a shove does no damage
+        p.award_combat_xp("Strength", 2.0, sandbox)?;
         if p.stats.get(CharacterStat::Endurance) > 0.5 {
             p.award_combat_xp("Fitness", 1.0, sandbox)?;
         }

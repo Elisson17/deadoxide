@@ -1970,6 +1970,10 @@ impl DesktopPlayer {
                 CharacterStat::Endurance,
                 weapon.endurance_cost(weight, fitness, blunt, both_hands, false) * ratio,
             );
+            // IsoGameCharacter.hitConsequences: the zombie knocked back alive
+            if weapon.hit.knock_back_on_no_death && !actor.is_dead() {
+                p.award_combat_xp("Strength", 2.0, self.assets.inventory_sandbox())?;
+            }
             // XpUpdate.onWeaponHitXp: the original receives damageSplit,
             // not the post-reduction health delta. RangeFalloff awards once.
             if !weapon.range_falloff || hit_index == 0 {
@@ -2521,6 +2525,10 @@ impl DesktopPlayer {
             };
             p.stats.remove(CharacterStat::Endurance, loss * 2.0 * ratio);
         }
+        // IsoGameCharacter.hitConsequences: the zombie knocked back alive
+        if weapon.knock_back_on_no_death && !actor.is_dead() {
+            p.award_combat_xp("Strength", 2.0, self.assets.inventory_sandbox())?;
+        }
         Self::award_native_hit_xp(p, self.assets.inventory_sandbox(), &weapon, split, 1)?;
         if actor.is_dead() {
             p.stats.remove(CharacterStat::Stress, 0.02);
@@ -2848,6 +2856,7 @@ impl DesktopPlayer {
         let mut contacts = Vec::new();
         let mut defenses = Vec::new();
         let mut frights = 0;
+        let mut unseen = Vec::new();
         let mut lunges = Vec::new();
         self.combat.sim_profile.combat_setup_ms =
             elapsed(setup_start) - self.combat.sim_profile.path_service_ms;
@@ -2972,6 +2981,8 @@ impl DesktopPlayer {
                     let outcome = actor.spot_player(&mut world.rand, facts)?;
                     seen = outcome.seen;
                     could_seen = outcome.could_seen;
+                    unseen.extend(outcome.sneak_xp.then_some("Sneak"));
+                    unseen.extend(outcome.lightfoot_xp.then_some("Lightfoot"));
                     // IsoZombie.spottedNew records the last seen tile on a
                     // successful roll, including the first sighting. The
                     // pre-roll `targeted` flag only describes an existing target.
@@ -3167,8 +3178,12 @@ impl DesktopPlayer {
         for (id, c) in lunges {
             self.receive_window_lunge(id, &c)?;
         }
-        // FakeDeadAttackState.enter
         let p = &mut self.controller.player;
+        // IsoZombie.spotted: a zombie that did not notice the sneaking player
+        for perk in unseen {
+            p.award_combat_xp(perk, 1.0, self.assets.inventory_sandbox())?;
+        }
+        // FakeDeadAttackState.enter
         if !p.has_trait("Desensitized") {
             for _ in 0..frights {
                 let fright = p.body_damage.panic_increase_value * 3.0;

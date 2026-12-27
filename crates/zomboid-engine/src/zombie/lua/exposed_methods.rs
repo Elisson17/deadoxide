@@ -1660,6 +1660,9 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::corpse_object::instance_method(class, name) {
         return Some(f);
     }
+    if let Some(f) = super::exposed_xp::perk_info_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::crafting::instance_method(class, name) {
         return Some(f);
     }

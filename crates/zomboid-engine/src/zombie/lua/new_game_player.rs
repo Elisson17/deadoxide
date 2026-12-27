@@ -186,19 +186,7 @@ pub fn level_perk(
             }
         }
     };
-    // `!Core.getInstance().isTutorial() && this.getHoursSurvived() > 1/60`
-    let survived = p.player.borrow().hours_survived;
-    let tutorial = s.state.game.borrow().game_mode == "Tutorial";
-    if !tutorial && survived > 0.016666666666666666 {
-        let name = {
-            let client = client(s)?;
-            let perks = &shared(&client)?.perks.perk_list;
-            let found = perks.iter().find(|k| k.id == perk);
-            found.map_or_else(|| perk.to_string(), |k| k.name.clone())
-        };
-        let color = highlight(s, true);
-        add_text_with_arrow(s, p, &format!("+1 {name}"), "[br/]", true, color, color);
-    }
+    level_halo(s, p, perk)?;
     {
         let mut player = p.player.borrow_mut();
         let list = &mut player.character.xp.perk_list;
@@ -212,12 +200,46 @@ pub fn level_perk(
         let v = level as f32 / 5.0 - 1.0;
         player.character.stats.set(CharacterStat::Fitness, v);
     }
+    level_event(s, thread, p, perk, level, true)
+}
+
+/// The text over the head of IsoGameCharacter.LevelPerk
+pub(super) fn level_halo(
+    s: &Rc<JavaStatics>,
+    p: &Rc<IsoPlayerObject>,
+    perk: &str,
+) -> Result<(), Fail> {
+    // `!Core.getInstance().isTutorial() && this.getHoursSurvived() > 1/60`
+    let survived = p.player.borrow().hours_survived;
+    let tutorial = s.state.game.borrow().game_mode == "Tutorial";
+    if !tutorial && survived > 0.016666666666666666 {
+        let name = {
+            let client = client(s)?;
+            let perks = &shared(&client)?.perks.perk_list;
+            let found = perks.iter().find(|k| k.id == perk);
+            found.map_or_else(|| perk.to_string(), |k| k.name.clone())
+        };
+        let color = highlight(s, true);
+        add_text_with_arrow(s, p, &format!("+1 {name}"), "[br/]", true, color, color);
+    }
+    Ok(())
+}
+
+/// The event "LevelPerk" of IsoGameCharacter.LevelPerk (`up`) and LoseLevel
+pub(super) fn level_event(
+    s: &Rc<JavaStatics>,
+    thread: &mut KahluaThread,
+    p: &Rc<IsoPlayerObject>,
+    perk: &str,
+    level: i32,
+    up: bool,
+) -> Result<(), Fail> {
     let env = s.env.upgrade().ok_or_else(npe)?;
     let args = [
         object(p),
         s.field(PERKS, perk_field(perk)),
         Object::Number(f64::from(level)),
-        Object::Boolean(true),
+        Object::Boolean(up),
     ];
     s.events
         .trigger_event("LevelPerk", &env, thread, &args)

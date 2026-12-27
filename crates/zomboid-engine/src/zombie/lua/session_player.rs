@@ -25,7 +25,7 @@ use crate::zombie::characters::clothing_wetness::{Worn, WornCloth};
 use crate::zombie::characters::iso_game_character::Xp;
 use crate::zombie::characters::live_body::{MedicineEffects, SleepState};
 use crate::zombie::characters::moodles::moodles::Moodles;
-use crate::zombie::characters::player_runtime::LocalPlayer;
+use crate::zombie::characters::player_runtime::{LocalPlayer, XpNews};
 use crate::zombie::characters::stats::{Stats, ALL_STATS};
 use crate::zombie::characters::traits::character_traits::CharacterTraits;
 use crate::zombie::inventory::inventory_item::{InventoryItem, ItemKind};
@@ -49,6 +49,7 @@ pub struct SimulatedPlayerState {
     pub worn: Worn,
     /// `LocalPlayer.tissues_used`
     pub tissues_used: u32,
+    pub xp_news: Vec<XpNews>,
     pub traits: CharacterTraits,
     pub xp: Xp,
     pub moodles: Moodles,
@@ -66,6 +67,9 @@ pub struct SimulatedPlayerState {
     pub sneaking: bool,
     /// IsoPlayer.isPlayerMoving, IsoGameCharacter.isRunning and isSprinting as they answer after the update
     pub player_moving: bool,
+    /// IsoPlayer.justMoved, and whether a path moves the player (IsoGameCharacter.hasPath)
+    pub just_moved: bool,
+    pub has_path: bool,
     pub running: bool,
     pub sprinting: bool,
     pub aiming: bool,
@@ -93,6 +97,7 @@ impl SimulatedPlayerState {
             effects: p.effects,
             worn: p.worn.clone(),
             tissues_used: p.tissues_used,
+            xp_news: p.xp_news.clone(),
             traits: p.traits.clone(),
             xp: p.xp.clone(),
             moodles: p.moodles.clone(),
@@ -105,6 +110,8 @@ impl SimulatedPlayerState {
             aiming_delay: 0.0,
             sneaking: p.sneaking,
             player_moving: p.player_moving,
+            just_moved: p.just_moved,
+            has_path: p.has_path,
             running: p.is_running(),
             sprinting: p.is_sprinting(),
             aiming: p.aiming,
@@ -479,6 +486,7 @@ impl MenuSession {
         p.health.set(live.health);
         p.motion
             .set((live.player_moving, live.running, live.sprinting));
+        p.just_moved.set((live.just_moved, live.has_path));
         p.is_aiming.set(live.aiming);
         p.aim_key.set(live.aim_key);
         let (x, y, z) = live.position;
@@ -499,6 +507,8 @@ impl MenuSession {
         }
         super::window_items::follow_read_books(&p);
         super::exposed_map_symbols::follow_symbols(&self.lm.statics);
+        super::exposed_xp::follow_xp(&self.lm.statics, &mut self.lm.thread, &p, &live.xp_news)
+            .map_err(|e| format!("the experience: {e:?}"))?;
         self.follow_death(&p, live)
     }
 }

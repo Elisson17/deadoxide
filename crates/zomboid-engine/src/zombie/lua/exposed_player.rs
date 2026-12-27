@@ -70,6 +70,12 @@ pub struct IsoPlayerObject {
     pub max_weight: std::cell::Cell<i32>,
     /// `LocalPlayer.tissues_used` as of the last frame
     pub tissues_used: std::cell::Cell<u32>,
+    /// the number of the last `XpNews` the Lua heard of
+    pub xp_news: std::cell::Cell<u32>,
+    /// IsoPlayer.justMoved and IsoGameCharacter.hasPath of the simulated player
+    pub just_moved: std::cell::Cell<(bool, bool)>,
+    /// IsoPlayer.nextRandXpCheckTimes
+    pub next_rand_xp_check_times: RefCell<std::collections::HashMap<&'static str, i64>>,
     /// IsoGameCharacter.wornItems as a Lua value (one object), made by the first getWornItems
     pub worn: RefCell<Option<Rc<super::exposed_inventory_item::WornItemsObject>>>,
     /// The objects the character's fields hold (CharacterTraits, BodyDamage, XP, ...) as Lua values, one per field
@@ -591,6 +597,9 @@ impl IsoPlayerObject {
             inv_page_dirty: std::cell::Cell::new(false),
             max_weight: std::cell::Cell::new(8),
             tissues_used: Default::default(),
+            xp_news: Default::default(),
+            just_moved: Default::default(),
+            next_rand_xp_check_times: Default::default(),
             worn: RefCell::new(None),
             parts: RefCell::new(std::collections::HashMap::new()),
             mod_data: RefCell::new(None),
@@ -746,6 +755,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         .or_else(|| super::floor_items::player_method(name))
         .or_else(|| super::exercise::player_method(name))
         .or_else(|| super::crafting::player_method(name))
+        .or_else(|| super::exposed_xp::player_method(name))
     {
         return Some(f);
     }
@@ -1340,7 +1350,8 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             player!(cf, p, ret_bool(cf, p.motion.get().0))
         },
         // IsoGameCharacter.isRunning: false at an ENDURANCE moodle of 3 or more, else `running`
-        "isRunning" => |_, _, cf, n| {
+        // IsoPlayer.IsRunning: isRunning
+        "isRunning" | "IsRunning" => |_, _, cf, n| {
             want_args(n, true, 0)?;
             player!(cf, p, ret_bool(cf, p.motion.get().1))
         },
@@ -1675,8 +1686,8 @@ pub(super) fn container_contents_weight(
 }
 
 /// IsoGameCharacter.getInventoryWeight over the player's own inventory (every item there has it as outermost
-/// container, whose parent is the player): a hotbar-attached item that is not equipped weighs getHotbarEquippedWeight
-/// (NOT PORTED), an item neither equipped (worn or in a hand) nor fake-equipped (a key ring) its getUnequippedWeight,
+/// container, whose parent is the player): a hotbar-attached item that is not equipped weighs getHotbarEquippedWeight,
+/// an item neither equipped (worn or in a hand) nor fake-equipped (a key ring) its getUnequippedWeight,
 /// the others their getEquippedWeight (InventoryContainer's: the actual weight times the multiplier plus the contents
 /// reduced by WeightReduction).
 fn inventory_weight(
@@ -1693,7 +1704,13 @@ fn inventory_weight(
         let key_ring = script_item_type(script)? == ItemType::KeyRing
             || has_tag(script, "KeyRing") && matches!(item.kind, ItemKind::Container(_));
         if item.attached_slot > -1 && !equipped {
-            return Err(format!("the hotbar weight of {}", item.full_type));
+            // InventoryItem.getHotbarEquippedWeight
+            let weight = actual_weight(scripts, item)? + contents_weight(scripts, item)?;
+            total += if has_tag(script, "base:lightwhenattached") {
+                weight * multiplier as f32
+            } else {
+                weight * 0.7f32
+            };
         } else if !equipped && !key_ring {
             total += actual_weight(scripts, item)? + contents_weight(scripts, item)?;
         } else if let ItemKind::Container(bag) = &item.kind {
@@ -1717,7 +1734,14 @@ pub(super) fn capacity_weight(s: &Rc<JavaStatics>, u: &Rc<dyn Userdata>) -> Resu
     let Some(inv) = u.as_any().downcast_ref::<PlayerInventoryObject>() else {
         return super::exposed_item_container::plain_capacity_weight(s, u);
     };
-    let owner = inv.owner.upgrade().ok_or_else(npe)?;
+    player_inventory_weight(s, &*inv.owner.upgrade().ok_or_else(npe)?)
+}
+
+/// zombie.characters.IsoGameCharacter.getInventoryWeight
+pub(super) fn player_inventory_weight(
+    s: &Rc<JavaStatics>,
+    owner: &IsoPlayerObject,
+) -> Result<f32, Fail> {
     let client = s.state.client.borrow().clone();
     let shared = client
         .as_ref()
