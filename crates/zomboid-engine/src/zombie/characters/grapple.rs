@@ -25,6 +25,14 @@ pub struct Party {
     pub throwing: bool,
 }
 
+/// Where a dragged corpse is thrown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Throw {
+    OutWindow,
+    OverFence,
+    IntoContainer,
+}
+
 /// A corpse that stands again as a zombie only to be dragged (IsoZombie.isReanimatedForGrappleOnly).
 #[derive(Clone, Debug)]
 pub struct Dragged {

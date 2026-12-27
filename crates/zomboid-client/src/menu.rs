@@ -374,6 +374,7 @@ impl App {
         self.session.follow_doors(&crate::session_ui::take_doors());
         self.session
             .follow_corpses(crate::session_ui::take_corpses());
+        crate::session_ui::deposit(&mut self.session);
         self.session.follow_blood(&crate::session_ui::take_blood());
         if let Some((under, seen)) = crate::session_ui::take_pick() {
             self.session.follow_pick(under, seen);

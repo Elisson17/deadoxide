@@ -526,6 +526,29 @@ pub fn push_corpses(
     }
 }
 
+/// The `place` of the corpse thrown into a container, until the session put it there.
+static DEPOSIT: Mutex<Option<[f32; 4]>> = Mutex::new(None);
+
+pub fn push_deposit(place: [f32; 4]) {
+    if let Ok(mut g) = DEPOSIT.lock() {
+        *g = Some(place);
+    }
+}
+
+/// Gives the session the corpse that reached its container, once it knows it.
+pub fn deposit(session: &mut zomboid_engine::zombie::lua::client_boot::MenuSession) {
+    let Some(place) = DEPOSIT.lock().ok().and_then(|g| *g) else {
+        return;
+    };
+    let done = session.deposit_corpse(place).unwrap_or_else(|e| {
+        log::error!("the corpse in its container: {e}");
+        true
+    });
+    if let Some(mut g) = DEPOSIT.lock().ok().filter(|g| done && **g == Some(place)) {
+        *g = None;
+    }
+}
+
 type Spill = zomboid_engine::zombie::iso::floor_blood::Spill;
 /// The blood the scene's fights spilled, for the scripts' world.
 static BLOOD: Mutex<Vec<Spill>> = Mutex::new(Vec::new());

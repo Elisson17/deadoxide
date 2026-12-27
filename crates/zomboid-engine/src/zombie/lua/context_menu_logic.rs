@@ -24,7 +24,7 @@ static HELPERS: JavaClass = JavaClass {
     superclass: Some(&OBJECT),
     interfaces: &[],
 };
-/// `canClimbThroughWindow` (a dragged corpse thrown through a window) is NOT PORTED.
+/// `canClimbThroughWindow` is ClimbThroughWindowPositioningParams.canClimb, for a dragged corpse thrown through a window.
 const HELPER_NAMES: [&str; 5] = ["log", "pcall", "format", "float", "canClimbThroughWindow"];
 
 fn run(
@@ -131,6 +131,13 @@ fn helper(name: &str) -> Option<Imp> {
             let args: Vec<Object> = (1..n).map(|i| cf.get(i)).collect();
             let text = format(&pattern, &args).map_err(|e| Fail::Lua(Throwable::runtime(e)))?;
             ret(cf, Object::str(&text))
+        },
+        "canClimbThroughWindow" => |s, t, cf, _| {
+            let Object::Userdata(w) = cf.get(1) else {
+                return Err(npe());
+            };
+            let can = super::corpse_drag::can_climb(s, t, &cf.get(0), &w)?;
+            ret(cf, Object::Boolean(can))
         },
         // a double kept as the original's float
         "float" => |_, _, cf, _| match cf.get(0) {

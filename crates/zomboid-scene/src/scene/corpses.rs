@@ -18,6 +18,8 @@ pub struct CorpseDrop {
     /// What it has besides, in its container
     pub carried: Vec<InventoryItem>,
     pub seed: i64,
+    /// GrappledThrownIntoContainerState brought it to its container
+    pub deposited: bool,
 }
 
 /// `ItemContainer.setExplored(true)`, in its saved bytes too

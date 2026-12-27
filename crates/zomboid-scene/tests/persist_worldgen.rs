@@ -465,6 +465,7 @@ fn a_looted_corpse_is_saved() {
     let chunk = (square.0.div_euclid(8), square.1.div_euclid(8));
     for i in 0..8 {
         let drop = scene::corpses::CorpseDrop {
+            deposited: false,
             at: square,
             body: dead(i),
             garments: Vec::new(),
@@ -624,6 +625,7 @@ fn a_continued_game_gives_a_corpse_its_loot() {
         let place = body.place();
         worker
             .add_corpse(scene::corpses::CorpseDrop {
+                deposited: false,
                 at: square,
                 body,
                 garments: Vec::new(),

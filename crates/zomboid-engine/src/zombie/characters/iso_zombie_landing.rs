@@ -80,14 +80,15 @@ impl IsoZombie {
             .map_or(0, |(x, y, _)| rd.squares.chunk_min_level(x, y))
     }
 
-    /// IsoGameCharacter.shouldBeFalling: a zombie sits in no vehicle and climbs no wall
+    /// IsoGameCharacter.shouldBeFalling: a zombie sits in no vehicle and climbs no wall; a held corpse falls only while
+    /// it is thrown over a fence or out of a window
     pub(crate) fn should_be_falling(&self) -> bool {
         !self.sp.ragdoll_fall
             && !matches!(
                 self.current_state,
                 Some(ZombieState::ClimbFence | ZombieState::ClimbWindow)
             )
-            && !self.held_by().is_some_and(|g| g.other.throwing)
+            && self.held_by().is_none_or(|g| g.other.throwing)
     }
 
     /// The grapple of a corpse that is being held

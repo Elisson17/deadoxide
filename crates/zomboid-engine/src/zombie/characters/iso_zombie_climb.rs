@@ -157,7 +157,7 @@ impl IsoZombie {
     }
 
     /// A plain variable's `getVariableBoolean`.
-    fn plain_bool(&self, key: &str) -> bool {
+    pub(super) fn plain_bool(&self, key: &str) -> bool {
         self.sp
             .plain
             .get_variable(key)
@@ -165,7 +165,7 @@ impl IsoZombie {
     }
 
     /// A plain variable's `getVariableString`: "" without a slot.
-    fn plain_string(&self, key: &str) -> String {
+    pub(super) fn plain_string(&self, key: &str) -> String {
         self.sp
             .plain
             .get_variable(key)
@@ -382,7 +382,11 @@ impl IsoZombie {
 
     /// `slideX` / `slideY` of both climbing states: at most 0.05 per 30 FPS frame towards the value.
     fn slide(&mut self, world: &ZombieWorld, along_x: bool, to: f32) {
-        let mut d = 0.05f32 * world.thirty_fps_multiplier();
+        self.slide_by(world, along_x, to, 0.05);
+    }
+
+    pub(super) fn slide_by(&mut self, world: &ZombieWorld, along_x: bool, to: f32, step: f32) {
+        let mut d = step * world.thirty_fps_multiplier();
         let at = if along_x {
             self.character.moving.x
         } else {
@@ -586,10 +590,14 @@ impl IsoZombie {
 
     /// `SoundManager.instance.isListenerInRange(x, y, 70)`: the player stand-in is the listener.
     fn listener_in_range(&self, rd: &SpRead) -> bool {
+        self.listener_within(rd, 70.0)
+    }
+
+    pub(super) fn listener_within(&self, rd: &SpRead, range: f32) -> bool {
         let m = &self.character.moving;
         let p = &rd.world.player;
         let (dx, dy) = (p.x - m.x, p.y - m.y);
-        dx * dx + dy * dy < 70.0f32 * 70.0f32
+        dx * dx + dy * dy < range * range
     }
 
     /// ClimbOverFenceState's anim event listeners.
@@ -679,7 +687,18 @@ impl IsoZombie {
         let y_modifier = if t.y as f32 > y && north { -1 } else { 0 };
         self.set_x(t.x as f32 + ox + x_modifier as f32);
         self.set_y(t.y as f32 + oy + y_modifier as f32);
-        // getClimbThroughWindowPositioningParams
+        self.sp.climb.window = Some(self.window_params(rd, t, north)?);
+        self.report_zombie_event("EventClimbWindow");
+        Ok(())
+    }
+
+    /// ClimbThroughWindowState.getClimbThroughWindowPositioningParams with the rest of `setParams`
+    pub(super) fn window_params(
+        &self,
+        rd: &SpRead,
+        t: ThumpTarget,
+        north: bool,
+    ) -> Result<WindowParams, String> {
         let (mut start, mut opposite) = ((t.x, t.y), (t.x, t.y));
         let m = &self.character.moving;
         let dir = if north {
@@ -725,7 +744,7 @@ impl IsoZombie {
             }
         }
         let floor = opposite_square.is_some_and(|s| s.treat_as_solid_floor(&rd.world.alias));
-        self.sp.climb.window = Some(WindowParams {
+        Ok(WindowParams {
             start,
             z: t.z,
             opposite,
@@ -735,9 +754,7 @@ impl IsoZombie {
             floor,
             zombie_on_floor: false,
             prev_state: self.current_state,
-        });
-        self.report_zombie_event("EventClimbWindow");
-        Ok(())
+        })
     }
 
     /// ClimbThroughWindowState.enter
@@ -918,6 +935,11 @@ impl IsoZombie {
     /// start and end squares on its level.
     pub(crate) fn is_ignore_collide(&self, from: (i32, i32, i32), to: (i32, i32, i32)) -> bool {
         let (start, end, z) = match self.current_state {
+            Some(
+                ZombieState::ThrownOverFence
+                | ZombieState::ThrownOutWindow
+                | ZombieState::ThrownIntoContainer,
+            ) => return true,
             Some(ZombieState::ClimbFence) => match self.sp.climb.fence {
                 Some(p) => (p.start, p.end, p.z),
                 None => return false,

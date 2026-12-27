@@ -39,9 +39,16 @@ pub struct Corpses {
     chunks: HashMap<(i32, i32), ChunkCorpses>,
     flying: Vec<Rc<Corpse>>,
     made: usize,
+    /// The `place` of a corpse on its way into a container, not drawn for that long
+    hidden: Option<([f32; 4], std::time::Instant)>,
 }
 
 impl Corpses {
+    pub fn hide(&mut self, place: [f32; 4]) {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(1);
+        self.hidden = Some((place, until));
+    }
+
     pub fn is_corpse(id: usize) -> bool {
         id >= FIRST_ID
     }
@@ -113,10 +120,15 @@ impl Corpses {
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Rc<Corpse>> {
+        let hidden = self.hidden.filter(|h| h.1 > std::time::Instant::now());
         self.chunks
             .values()
             .flat_map(|(_, c)| c)
             .chain(&self.flying)
+            .filter(move |c| {
+                let [x, y, z] = c.position;
+                hidden.is_none_or(|(place, _)| place != [x, y, z, c.angle])
+            })
     }
 
     pub fn get(&self, id: usize) -> Option<&Rc<Corpse>> {

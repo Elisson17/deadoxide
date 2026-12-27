@@ -257,6 +257,11 @@ impl DesktopPlayer {
                 self.ask_corpse(*place, kind.clone());
                 Ok(false)
             }
+            WorldRequest::PickUpCorpseItem { body, kind, .. } => {
+                self.ask_corpse_item((**body).clone(), kind.clone());
+                Ok(false)
+            }
+            WorldRequest::ThrowCorpse(to) => self.throw_corpse(scene, *to).map(|()| false),
             WorldRequest::LetGoOfCorpse => {
                 self.controller.let_go_of_corpse();
                 Ok(false)

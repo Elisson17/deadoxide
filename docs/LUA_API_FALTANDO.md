@@ -20,7 +20,7 @@ Pares classe + método distintos. "Em jogo" exclui `DebugUIs`, testes, tutorial 
 |---|---|---|
 | Funções globais | 349 (232) | 263 (146) |
 | Métodos estáticos | 242 (108) | 193 (59) |
-| Métodos de objeto | 1331 (721) | 1026 (422) |
+| Métodos de objeto | 1331 (721) | 1022 (418) |
 
 Parte da queda são funções só de rede que agora respondem o que o original responde fora de um servidor
 (`single_player.rs`): nada, falso ou vazio.
@@ -85,7 +85,7 @@ Parte da queda são funções só de rede que agora respondem o que o original r
 | falso alarme | 63 | 13 |
 | fora: depuração | 134 | 842 |
 | fora: multijogador | 241 | 0 |
-| não portada | 189 | 0 |
+| não portada | 185 | 0 |
 
 ## Funções globais
 
@@ -624,7 +624,6 @@ Parte da queda são funções só de rede que agora respondem o que o original r
 | `characters.IsoPlayer` | `isAttackStarted` | 1 / 1 | ISReloadWeaponAction | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
 | `characters.IsoPlayer` | `isAuthorizeMeleeAction` | 1 / 1 | ISReloadWeaponAction | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
 | `characters.IsoPlayer` | `isSaveFileInUse` | 1 / 1 | ISJoyPadListBox | não portada | segundo jogador na mesma tela, teclado na tela e escolha de outro personagem: pedem controle ou outro jogador |
-| `characters.IsoPlayer` | `pickUpCorpseItem` | 1 / 1 | ISGrabCorpseItem | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
 | `characters.IsoPlayer` | `setClothingItem_Back` | 1 / 12 | SpawnItems, RecipeTests, Trailer2_LimpWPScenario +8 | não portada | só cenário de desafio, ou código que o jogo não alcança |
 | `characters.IsoPlayer` | `setClothingItem_Feet` | 1 / 2 | AReallyCDDAy, RecipeTests | não portada | só cenário de desafio, ou código que o jogo não alcança |
 | `characters.IsoPlayer` | `setClothingItem_Legs` | 1 / 2 | AReallyCDDAy, RecipeTests | não portada | só cenário de desafio, ou código que o jogo não alcança |
@@ -635,9 +634,6 @@ Parte da queda são funções só de rede que agora respondem o que o original r
 | `characters.IsoPlayer` | `setRangedWeaponEmpty` | 1 / 1 | ISReloadWeaponAction | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
 | `characters.IsoPlayer` | `setSpeakColourInfo` | 1 / 1 | MainOptions | fora: multijogador | só servidor, cliente de rede, Steam ou tela de administração |
 | `characters.IsoPlayer` | `startAttackLoopSound` | 1 / 1 | ISReloadWeaponAction | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
-| `characters.IsoPlayer` | `throwGrappledIntoInventory` | 1 / 1 | ISDropCorpseIntoContainer | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
-| `characters.IsoPlayer` | `throwGrappledOverFence` | 1 / 1 | ISThrowCorpseOverFence | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
-| `characters.IsoPlayer` | `throwGrappledTargetOutWindow` | 1 / 1 | ISThrowCorpseThroughWindow | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
 | `characters.IsoZombie` | `getAttachedItem` | 4 / 4 | OnBreak | não portada | OnBreak: a arma quebrada presa no zumbi é do combate, que está no cliente |
 | `characters.IsoZombie` | `getLastHitPart` | 1 / 1 | OnBreak | não portada | OnBreak: a arma quebrada presa no zumbi é do combate, que está no cliente |
 | `characters.IsoZombie` | `reportEvent` | 1 / 1 | OnBreak | não portada | OnBreak: a arma quebrada presa no zumbi é do combate, que está no cliente |

@@ -845,7 +845,7 @@ fn is_grave(o: &IsoObject, t: &ChunkTables) -> bool {
 }
 
 /// zombie.iso.IsoObject.isWindow
-fn is_window(o: &IsoObject, t: &ChunkTables) -> bool {
+pub(super) fn is_window(o: &IsoObject, t: &ChunkTables) -> bool {
     o.has_property(&t.sprites, F::WindowN) || o.has_property(&t.sprites, F::WindowW)
 }
 
@@ -2466,8 +2466,7 @@ fn player_method(name: &str) -> Option<Imp> {
             })?;
             ret_bool(cf, b)
         },
-        // throwing a corpse is NOT PORTED: the menu does not offer it
-        "isInvisible" | "canThrowCorpseOver" => |_, _, cf, _| {
+        "isInvisible" => |_, _, cf, _| {
             this::<IsoPlayerObject>(cf)?;
             ret_bool(cf, false)
         },

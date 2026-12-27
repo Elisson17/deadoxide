@@ -868,6 +868,7 @@ impl IsoZombie {
             }
         }
         match name {
+            "isrendered" => b(!self.sp.thrown.hidden),
             "stateeventdelaytimer" => f(self.character.moving.state_event_delay_timer),
             "bonfloor" => b(self.on_floor),
             "bmoving" => b(self.sp.is_moving),
@@ -1111,6 +1112,7 @@ impl IsoZombie {
                 "bumpdone" => self.sp.bump.done = v,
                 "bumpfall" => self.sp.bump.fall = v,
                 "bumpstaggered" => self.sp.bump.staggered = v,
+                "isrendered" => self.sp.thrown.hidden = !v,
                 n if SETTABLE_VARIABLES.contains(&n) => {
                     return Err(format!("setVariable({key}, {v}): the setter is not ported"))
                 }
@@ -1150,6 +1152,7 @@ impl IsoZombie {
                     self.sp.use_physic_hit_reaction = string_utils::try_parse_boolean(Some(v))
                 }
                 "isragdollfall" => self.sp.ragdoll_fall = string_utils::try_parse_boolean(Some(v)),
+                "isrendered" => self.sp.thrown.hidden = !string_utils::try_parse_boolean(Some(v)),
                 n if SETTABLE_VARIABLES.contains(&n) => {
                     return Err(format!(
                         "setVariable({key}, \"{v}\"): the setter is not ported"
@@ -1186,6 +1189,7 @@ impl IsoZombie {
                 "breanimate" => self.sp.reanimate = false,
                 "usephysichitreaction" => self.sp.use_physic_hit_reaction = false,
                 "isragdollfall" => self.sp.ragdoll_fall = false,
+                "isrendered" => self.sp.thrown.hidden = true,
                 "hitreaction" => self.sp.hit_reaction = String::new(),
                 "frombehind" => self.sp.hit_from_behind = false,
                 n if SETTABLE_VARIABLES.contains(&n) => {
@@ -1749,6 +1753,9 @@ impl IsoZombie {
             Some(ZombieState::Thump) => self.thump_execute(world, rd),
             Some(ZombieState::ClimbFence) => self.climb_fence_execute(world),
             Some(ZombieState::ClimbWindow) => self.climb_window_execute(world, rd),
+            Some(ZombieState::ThrownOverFence) => self.thrown_over_fence_execute(world),
+            Some(ZombieState::ThrownOutWindow) => self.thrown_out_window_execute(world),
+            Some(ZombieState::ThrownIntoContainer) => self.thrown_into_container_execute(world),
             // BumpedState.execute only blocks a player's movement
             Some(ZombieState::Bumped) => Ok(()),
             // ZombieSittingState.execute only repositions network clients.
@@ -1807,6 +1814,10 @@ impl IsoZombie {
             ZombieState::Thump => self.thump_enter(world),
             ZombieState::ClimbFence => self.climb_fence_enter(world, rd),
             ZombieState::ClimbWindow => self.climb_window_enter(world, rd),
+            ZombieState::ThrownOverFence => self.thrown_over_fence_enter(),
+            // the same as the climb's
+            ZombieState::ThrownOutWindow => self.climb_window_enter(world, rd),
+            ZombieState::ThrownIntoContainer => self.thrown_into_container_enter(),
             ZombieState::Bumped => self.bumped_enter(),
             ZombieState::EatBody => self.eat_body_enter(world),
             ZombieState::Sitting => {
@@ -1854,6 +1865,9 @@ impl IsoZombie {
         match state {
             ZombieState::ClimbFence => self.climb_fence_exit(),
             ZombieState::ClimbWindow => self.climb_window_exit(),
+            ZombieState::ThrownOverFence => self.thrown_over_fence_exit(),
+            ZombieState::ThrownOutWindow => self.thrown_out_window_exit(),
+            ZombieState::ThrownIntoContainer => self.thrown_into_container_exit(),
             ZombieState::Bumped => self.bumped_exit(rd),
             ZombieState::EatBody => {
                 self.eat_body_exit();
@@ -2035,6 +2049,7 @@ impl IsoZombie {
         r?;
         self.regain_balance(world.multiplier);
         self.bleed_while_dragged(world);
+        self.deposit(world, rd)?;
         // IsoZombie.postUpdateInternal: `current == null`: removeFromWorld, which lets the ragdoll go (a zombie that
         // left its corpse in this tick made a new one in the animation above)
         if self.sp.current.is_none() {
@@ -2580,7 +2595,7 @@ impl AnimatorOwner for SpOwner<'_, '_> {
                     self.z.climb_window_anim_event(rand, self.rd, event)?
                 }
                 Some(ZombieState::Bumped) => self.z.bumped_anim_event(event),
-                _ => {}
+                _ => self.z.thrown_anim_event(rand, self.rd, event)?,
             }
             // ZombieReanimateState.animEvent: FallOnFront, ReanimateAnimFinishing
             if self.z.current_state == Some(ZombieState::Reanimate) {

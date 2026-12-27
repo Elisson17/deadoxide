@@ -144,7 +144,7 @@ fn add_to_square(s: &Rc<JavaStatics>, o: &Body) -> Result<(), Fail> {
 }
 
 /// IsoDeadBody.removeFromWorld and removeFromSquare
-fn remove_from_square(s: &Rc<JavaStatics>, o: &MapObjectObject) {
+pub fn remove_from_square(s: &Rc<JavaStatics>, o: &MapObjectObject) {
     let key = (o.at.0.div_euclid(8), o.at.1.div_euclid(8));
     let mut gone = false;
     if let Some(here) = s.state.corpses.borrow_mut().get_mut(&key) {
@@ -368,7 +368,6 @@ fn stored(body: &IsoDeadBody) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// zombie.iso.objects.IsoDeadBody.getItem of an animal's corpse
 /// IsoDeadBody.getItem of a person's corpse. NOT PORTED: its object id as the item's id; the container in it is the one the
 /// world scene last told of
 fn person_item(
@@ -395,7 +394,12 @@ fn person_item(
     Ok(u)
 }
 
-fn get_item(s: &Rc<JavaStatics>, t: &mut KahluaThread, o: &Body) -> Result<Rc<dyn Userdata>, Fail> {
+/// zombie.iso.objects.IsoDeadBody.getItem
+pub fn get_item(
+    s: &Rc<JavaStatics>,
+    t: &mut KahluaThread,
+    o: &Body,
+) -> Result<Rc<dyn Userdata>, Fail> {
     if let Some(u) = &*fields(o)?.item.borrow() {
         return Ok(u.clone());
     }
@@ -438,14 +442,16 @@ fn get_item(s: &Rc<JavaStatics>, t: &mut KahluaThread, o: &Body) -> Result<Rc<dy
     Ok(u)
 }
 
-/// zombie.inventory.InventoryItem.loadCorpseFromByteData of a `Base.CorpseAnimal`, laid at `at`
-fn load_corpse(s: &Rc<JavaStatics>, item: &Rc<dyn Userdata>, at: [f32; 3]) -> Result<Body, Fail> {
-    flush_mod_data(s)?;
-    let i = read_item(item, |i| Ok(i.clone()))?;
-    let data = i.byte_data.clone();
+/// zombie.inventory.InventoryItem.tryLoadCorpseFromByteData, laid at `at`
+pub fn load_body(
+    s: &Rc<JavaStatics>,
+    item: &InventoryItem,
+    at: [f32; 3],
+) -> Result<IsoDeadBody, Fail> {
+    let data = item.byte_data.as_ref();
     let data = data.ok_or_else(|| not_ported("InventoryItem.createDefaultDeadBody"))?;
     let mut body = super::super::floor_items::with_factory(s, |factory| {
-        let mut b = ByteBuffer::wrap(&data);
+        let mut b = ByteBuffer::wrap(data);
         if b.get_bytes(4)? != [87, 86, 69, 82] {
             return Err("expected 'WVER' signature in byteData".to_string());
         }
@@ -453,6 +459,14 @@ fn load_corpse(s: &Rc<JavaStatics>, item: &Rc<dyn Userdata>, at: [f32; 3]) -> Re
         IsoDeadBody::load(&mut b, version, factory)
     })?;
     [body.moving.x, body.moving.y, body.moving.z] = at;
+    Ok(body)
+}
+
+/// zombie.inventory.InventoryItem.loadCorpseFromByteData of a `Base.CorpseAnimal`, laid at `at`
+fn load_corpse(s: &Rc<JavaStatics>, item: &Rc<dyn Userdata>, at: [f32; 3]) -> Result<Body, Fail> {
+    flush_mod_data(s)?;
+    let i = read_item(item, |i| Ok(i.clone()))?;
+    let body = load_body(s, &i, at)?;
     let table = body.moving.table.as_ref();
     let table = table.map_or_else(KahluaTableImpl::new_ref, |t| t.to_live());
     let own = i.table.as_ref().map(|t| t.to_live());
@@ -994,7 +1008,7 @@ fn square_method(name: &str) -> Option<Imp> {
     }
     Some(match name {
         "AddWorldInventoryItem" => |s, t, cf, n| add_world_item(s, t, cf, n),
-        // tryAddCorpseToWorld(item, x, y[, isVisible]). NOT PORTED: a person's corpse, and one that is not drawn
+        // tryAddCorpseToWorld(item, x, y[, isVisible]). NOT PORTED: one that is not drawn
         "tryAddCorpseToWorld" => |s, _, cf, n| {
             if n != 5 {
                 want_args(n, true, 3)?;
@@ -1003,10 +1017,8 @@ fn square_method(name: &str) -> Option<Imp> {
                 return Err(npe());
             };
             let kind = read_item(&u, |i| Ok(i.full_type.clone()))?;
-            if kind == "Base.CorpseMale" || kind == "Base.CorpseFemale" {
-                return Err(not_ported("tryAddCorpseToWorld of a person's corpse"));
-            }
-            if kind != "Base.CorpseAnimal" {
+            let person = kind == "Base.CorpseMale" || kind == "Base.CorpseFemale";
+            if !person && kind != "Base.CorpseAnimal" {
                 return ret(cf, Object::Nil);
             }
             let at = square_xyz(cf)?;
@@ -1014,7 +1026,13 @@ fn square_method(name: &str) -> Option<Imp> {
                 at.0 as f32 + float_arg(cf, 2)?,
                 at.1 as f32 + float_arg(cf, 3)?,
             );
-            let o = load_corpse(s, &u, [x, y, at.2 as f32])?;
+            let to = [x, y, at.2 as f32];
+            let o = if person {
+                let i = read_item(&u, |i| Ok(i.clone()))?;
+                super::super::corpse_object::made(load_body(s, &i, to)?)
+            } else {
+                load_corpse(s, &u, to)?
+            };
             add_to_square(s, &o)?;
             ret(cf, Object::Userdata(o))
         },

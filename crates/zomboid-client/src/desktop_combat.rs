@@ -207,6 +207,7 @@ fn corpse_drop(
         garments: outfit.map_or_else(Vec::new, |o| o.garments.clone()),
         carried: own.unwrap_or_default(),
         seed,
+        deposited: false,
     }
 }
 
@@ -1298,7 +1299,10 @@ impl DesktopPlayer {
                 .find(|a| a.sp.died_body && a.character.descriptor.as_ref().map(|d| d.id) == id)
                 .and_then(|a| a.sp.live_outfit.as_ref());
             let seed = i64::from(world.rand.next(i32::MAX));
-            let drop = corpse_drop(corpse, outfit, death_time, seed);
+            let mut drop = corpse_drop(corpse, outfit, death_time, seed);
+            drop.deposited = (self.combat.actors.iter().flatten()).any(|a| {
+                a.sp.thrown.deposited && a.character.descriptor.as_ref().map(|d| d.id) == id
+            });
             self.combat.eatable.add(&drop.body);
             self.combat.corpses.push(drop);
         }

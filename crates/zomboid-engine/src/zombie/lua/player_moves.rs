@@ -25,15 +25,15 @@ use crate::zombie::iso::sprite_details::iso_object_type::IsoObjectType as T;
 type Js = Rc<JavaStatics>;
 type At = (i32, i32, i32);
 
-fn current(p: &IsoPlayerObject) -> Option<At> {
+pub(super) fn current(p: &IsoPlayerObject) -> Option<At> {
     p.current.borrow().as_ref().map(|q| (q.x, q.y, q.z))
 }
 
-fn next((x, y, z): At, d: D) -> At {
+pub(super) fn next((x, y, z): At, d: D) -> At {
     (x + d.dx(), y + d.dy(), z)
 }
 
-fn north(d: D) -> bool {
+pub(super) fn north(d: D) -> bool {
     matches!(d, D::N | D::S)
 }
 

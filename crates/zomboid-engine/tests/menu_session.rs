@@ -3103,7 +3103,7 @@ fn a_script_picks_up_a_corpse() {
     use zomboid_engine::zombie::core::skinnedmodel::advancedanimation::animation_variable_source::SlotValue;
     use zomboid_engine::zombie::iso::iso_moving_object::IsoMovingObject;
     use zomboid_engine::zombie::iso::objects::iso_dead_body::IsoDeadBody;
-    use zomboid_engine::zombie::lua::exposed_doors::WorldRequest as R;
+    use zomboid_engine::zombie::lua::exposed_doors::{ThrowTo, WorldRequest as R};
     let Some((mut s, cache, _)) = in_the_real_save("corpse") else {
         return;
     };
@@ -3191,5 +3191,58 @@ fn a_script_picks_up_a_corpse() {
     s.follow_exercise(end).expect("let go");
     s.run_lua("assert(HOW == 'Dropped' and not p:isDraggingCorpse())")
         .expect("let go");
+    // held again and thrown into a container near by, where it becomes an item; then taken out of it
+    s.follow_exercise(told(true)).expect("dragging");
+    s.run_lua(
+        "assert(instanceof(p:getGrapplingTarget(), 'IsoGameCharacter'), 'target ' .. tostring(p:getGrapplingTarget()) .. tostring(p:isGrappling()))
+         local q = p:getCurrentSquare()
+         for y = -30, 30 do for x = -30, 30 do
+           local o = getCell():getGridSquare(q:getX() + x, q:getY() + y, q:getZ())
+           for i = 0, o and o:getObjects():size() - 1 or -1 do
+             local c = o:getObjects():get(i):getContainer()
+             if not C and c and c:canHumanCorpseFit(p) then C, SQ = c, o end
+           end
+         end end
+         assert(C, 'no container for a corpse')
+         assert(p:getSuitableContainersToDropCorpseInSquare(SQ):contains(C), 'list ' .. C:getType() .. ' ' .. p:getSuitableContainersToDropCorpseInSquare(SQ):size())
+         assert(not C:containsHumanCorpse(), 'one in it')
+         p:throwGrappledIntoInventory(C)",
+    )
+    .expect("the throw");
+    let asked = s.take_world_requests();
+    let thrown = |r: &R| matches!(r, R::ThrowCorpse(ThrowTo::Container { .. }));
+    assert!(asked.iter().any(thrown), "{asked:?}");
+    s.follow_exercise(told(false)).expect("let go");
+    // the chunk of the container is read again while the corpse flies
+    let to = asked.iter().find_map(|r| match r {
+        R::ThrowCorpse(ThrowTo::Container { at }) => Some(at.map(|v| v.floor() as i32 >> 3)),
+        _ => None,
+    });
+    let [wx, wy] = to.expect("where it is thrown");
+    let file = cache.join(format!("Saves/Sandbox/R/map/{wx}/{wy}.bin"));
+    let file = std::fs::File::options().write(true).open(file);
+    let file = file.expect("the chunk file");
+    file.set_modified(std::time::SystemTime::now())
+        .expect("its time");
+    let left = s.bring_chunks([(wx, wy)].into()).expect("the chunk again");
+    assert!(left.is_empty());
+    s.run_lua(
+        "local old = C
+         for i = 0, SQ:getObjects():size() - 1 do C = SQ:getObjects():get(i):getContainer() or C end
+         assert(C ~= old, 'the same container')",
+    )
+    .expect("the container again");
+    assert_eq!(s.deposit_corpse([0.5, 0.5, 0.0, 0.0]), Ok(false));
+    assert_eq!(s.deposit_corpse(body.place()), Ok(true));
+    let gone = |r: &R| matches!(r, R::RemoveCorpse { place, .. } if *place == body.place());
+    assert!(s.take_world_requests().iter().any(gone));
+    s.run_lua(
+        "assert(C:containsHumanCorpse())
+         assert(p:getSuitableContainersWithHumanCorpseInSquare(SQ):contains(C))
+         p:pickUpCorpseItem(C:findHumanCorpseItem())",
+    )
+    .expect("the corpse in the container");
+    let item = |r: &R| matches!(r, R::PickUpCorpseItem { body, .. } if body.zombie_rot_stage_at_death == 1);
+    assert!(s.take_world_requests().iter().any(item));
     let _ = std::fs::remove_dir_all(cache);
 }

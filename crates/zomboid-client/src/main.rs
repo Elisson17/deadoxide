@@ -1023,6 +1023,7 @@ fn zombie_drawn(
 ) -> bool {
     let m = &actor.character.moving;
     !actor.sp.population_virtualization_pending
+        && !actor.sp.thrown.hidden
         && desktop_sight::alpha(id) >= 0.01
         && model_in_view([m.x, m.y, m.z], scene, max_z, cam, size)
 }
@@ -3858,6 +3859,7 @@ impl App {
             }
         }
         let drop = zomboid_scene::scene::corpses::CorpseDrop {
+            deposited: false,
             at,
             body,
             garments: Vec::new(),
@@ -5583,7 +5585,7 @@ impl ApplicationHandler for App {
                                     .as_ref()
                                     .is_some_and(|ui| ui.timed_action_active());
                             let context_allowed = !player
-                                .corpse_key(self.held.contains_key("Interact"))
+                                .corpse_key(&self.scene, self.held.contains_key("Interact"))
                                 && context_allowed;
                             if run {
                                 match player.update_curtain_context_key(
@@ -5745,7 +5747,14 @@ impl ApplicationHandler for App {
                             }
                             player.disarm_buildings(&mut self.scene);
                             for corpse in player.take_corpses() {
+                                // the one in a container is an item as soon as the session has it
+                                if corpse.deposited {
+                                    session_ui::push_deposit(corpse.body.place());
+                                }
                                 if let Some(z) = &mut l.zombie_renderers {
+                                    if corpse.deposited {
+                                        z.corpses.hide(corpse.body.place());
+                                    }
                                     z.launch_corpse(&corpse);
                                 }
                                 let result = match self.async_stream.as_ref() {

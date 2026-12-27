@@ -14,7 +14,7 @@ use crate::zombie::lua::exposed_methods::{
 };
 use crate::zombie::lua::exposed_player::{has_trait, square_arg, square_xyz, xyz, MapObjectObject};
 use crate::zombie::lua::exposed_world::direction_or_null;
-use crate::zombie::lua::exposer::{class_named, Fail, Imp};
+use crate::zombie::lua::exposer::{Fail, Imp};
 use crate::zombie::lua::item_place::not_ported;
 use crate::zombie::lua::new_game_player::{client, shared};
 use crate::zombie::lua::world_object::grid_power;
@@ -30,7 +30,7 @@ struct NewZombie;
 
 impl Userdata for NewZombie {
     fn class(&self) -> &'static JavaClass {
-        class_named("zombie.characters.IsoZombie")
+        &crate::zombie::lua::corpse_drag::ZOMBIE
     }
     fn java_to_string(&self) -> String {
         super::java_name("zombie.characters.IsoZombie", self)

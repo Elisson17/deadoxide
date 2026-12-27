@@ -2762,7 +2762,8 @@ impl AnimatorOwner for Owner<'_> {
                 }
             }
             "turnaround_flipskeleton"
-                if layer_state_name.is_some_and(|s| s.eq_ignore_ascii_case("climbwindow")) =>
+                if self.state.ai == AiState::DraggingCorpse
+                    || layer_state_name.is_some_and(|s| s.eq_ignore_ascii_case("climbwindow")) =>
             {
                 let track = _track.ok_or("missing skeleton flip track")?;
                 let bone = event
@@ -3471,6 +3472,9 @@ impl AnimatorOwner for Owner<'_> {
         match reference.name.to_ascii_lowercase().as_str() {
             "isanimatingbackwards" => self.player.animating_backwards = value,
             "isdraggingcorpse" => self.state.grapple.dragging_flag = value,
+            "grapplethrowoutwindow" => self.state.grapple.throw_out_window = value,
+            "grapplethrowoverfence" => self.state.grapple.throw_over_fence = value,
+            "grapplethrowintocontainer" => self.state.grapple.throw_into_container = value,
             // setBlockMovement
             "blockmovement" if self.state.ai == AiState::DraggingCorpse => {
                 self.player.block_movement = value;
@@ -5427,6 +5431,21 @@ impl PlayerController {
     /// IsoGameCharacter.setDoGrappleLetGo
     pub fn let_go_of_corpse(&mut self) {
         self.state.grapple.set_do_continue(false);
+    }
+
+    /// The end of IsoGameCharacter.throwGrappledTargetOutWindow, throwGrappledOverFence and throwGrappledIntoInventory:
+    /// the player turns to `forward`, lets go and is marked as throwing
+    pub fn throw_corpse(&mut self, forward: Vector2, to: super::grapple::Throw) -> Result<(), String> {
+        self.player.base.set_forward_direction(forward.x, forward.y)?;
+        let g = &mut self.state.grapple;
+        g.do_grapple = false;
+        g.set_do_continue(false);
+        match to {
+            super::grapple::Throw::OutWindow => g.throw_out_window = true,
+            super::grapple::Throw::OverFence => g.throw_over_fence = true,
+            super::grapple::Throw::IntoContainer => g.throw_into_container = true,
+        }
+        Ok(())
     }
 
     fn apply_skeleton_flips(&mut self) -> Result<(), String> {

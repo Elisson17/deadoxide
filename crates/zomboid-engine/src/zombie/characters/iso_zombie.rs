@@ -310,6 +310,12 @@ pub enum ZombieState {
     ClimbFence,
     /// zombie.ai.states.ClimbThroughWindowState
     ClimbWindow,
+    /// zombie.ai.states.GrappledThrownOverFenceState
+    ThrownOverFence,
+    /// zombie.ai.states.GrappledThrownOutWindowState
+    ThrownOutWindow,
+    /// zombie.ai.states.GrappledThrownIntoContainerState
+    ThrownIntoContainer,
     /// zombie.ai.states.BumpedState
     Bumped,
     /// zombie.ai.states.ZombieEatBodyState
@@ -356,6 +362,9 @@ impl ZombieState {
             ZombieState::Thump => "ThumpState",
             ZombieState::ClimbFence => "ClimbOverFenceState",
             ZombieState::ClimbWindow => "ClimbThroughWindowState",
+            ZombieState::ThrownOverFence => "GrappledThrownOverFenceState",
+            ZombieState::ThrownOutWindow => "GrappledThrownOutWindowState",
+            ZombieState::ThrownIntoContainer => "GrappledThrownIntoContainerState",
             ZombieState::Bumped => "BumpedState",
             ZombieState::EatBody => "ZombieEatBodyState",
             ZombieState::Sitting => "ZombieSittingState",
@@ -579,6 +588,7 @@ pub struct SpState {
     /// the thump target and the thump counters
     pub thump: super::iso_zombie_thump::ThumpFields,
     pub climb: super::iso_zombie_climb::ClimbFields,
+    pub thrown: super::iso_zombie_thrown::ThrownFields,
     pub bump: super::iso_zombie_climb::BumpFields,
     /// AttackState's `SKIP_TEST_DEFENCE` parameter
     pub attack_defence_tested: bool,
@@ -698,6 +708,7 @@ impl Default for SpState {
             deferred_movement_enabled: true,
             thump: Default::default(),
             climb: Default::default(),
+            thrown: Default::default(),
             bump: Default::default(),
             attack_defence_tested: false,
             notes: Default::default(),

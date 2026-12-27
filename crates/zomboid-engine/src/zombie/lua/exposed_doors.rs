@@ -61,17 +61,44 @@ pub enum PlayerMove {
     SmashCar { toward: (f32, f32) },
 }
 
+/// Where a script throws the dragged corpse (corpse_drag).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ThrowTo {
+    /// IsoGameCharacter.throwGrappledOverFence, to that side of the player's square
+    Fence(IsoDirections),
+    /// throwGrappledTargetOutWindow of the window, frame or thumpable at `objects[index]`
+    Window { at: At, index: usize, north: bool },
+    /// throwGrappledIntoInventory of the container at that position
+    Container { at: [f32; 2] },
+}
+
 /// What Lua changed in the world, for the scene that draws and saves it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum WorldRequest {
     /// The door at `objects[index]` of the square, as it is now.
-    Door { at: At, index: usize, door: IsoDoor },
+    Door {
+        at: At,
+        index: usize,
+        door: IsoDoor,
+    },
     /// The curtain at `objects[index]` of the square: open or drawn.
-    Curtain { at: At, index: usize, open: bool },
+    Curtain {
+        at: At,
+        index: usize,
+        open: bool,
+    },
     /// IsoGameCharacter.openWindow / closeWindow of the window at `objects[index]`: the player's state works it.
-    Window { at: At, index: usize, open: bool },
+    Window {
+        at: At,
+        index: usize,
+        open: bool,
+    },
     /// IsoLightSwitch.setActive of the switch at `objects[index]`, with its room's light.
-    Light { at: At, index: usize, active: bool },
+    Light {
+        at: At,
+        index: usize,
+        active: bool,
+    },
     /// The `number`-th container of the object at `objects[index]`, as it is now.
     Container {
         at: At,
@@ -128,20 +155,33 @@ pub enum WorldRequest {
         world_age: f32,
     },
     /// IsoGridSquare.removeBlood(false, onlyWall)
-    RemoveBlood { at: At, only_wall: bool },
+    RemoveBlood {
+        at: At,
+        only_wall: bool,
+    },
     /// IsoGridSquare.addCorpse
     AddCorpse {
         at: At,
         body: Box<crate::zombie::iso::objects::iso_dead_body::IsoDeadBody>,
     },
     /// IsoGridSquare.removeCorpse of the corpse of that `place`
-    RemoveCorpse { at: At, place: [f32; 4] },
+    RemoveCorpse {
+        at: At,
+        place: [f32; 4],
+    },
     /// IsoGameCharacter.pickUpCorpse of the corpse of that `place`
     PickUpCorpse {
         at: At,
         place: [f32; 4],
         kind: String,
     },
+    /// The same of a corpse that was an item (pickUpCorpseItem): on no square yet
+    PickUpCorpseItem {
+        at: At,
+        body: Box<crate::zombie::iso::objects::iso_dead_body::IsoDeadBody>,
+        kind: String,
+    },
+    ThrowCorpse(ThrowTo),
     /// IGrappleable.setDoGrappleLetGo
     LetGoOfCorpse,
     /// IsoDeadBody.updateRotting changed the corpse of that `place`
@@ -151,7 +191,10 @@ pub enum WorldRequest {
         now: crate::zombie::iso::objects::dead_body_rot::Aged,
     },
     /// ItemPickerJava.fillContainer of that corpse's container.
-    FillCorpse { at: At, place: [f32; 4] },
+    FillCorpse {
+        at: At,
+        place: [f32; 4],
+    },
     /// An object a script put in the square's `objects` at `index`.
     AddObject {
         at: At,
@@ -165,23 +208,33 @@ pub enum WorldRequest {
         object: Box<super::building::PlacedObject>,
     },
     /// IsoGridSquare.disableErosion of the square.
-    DisableErosion { at: At },
+    DisableErosion {
+        at: At,
+    },
     /// IsoGridSquare.table of the square, as a script left it.
     SquareModData {
         at: At,
         data: crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTable,
     },
     /// Zone.setHaveConstruction(true) of the square's zone.
-    HaveConstruction { at: At },
+    HaveConstruction {
+        at: At,
+    },
     /// The object at `objects[index]` is gone from the square.
-    RemoveObject { at: At, index: usize },
+    RemoveObject {
+        at: At,
+        index: usize,
+    },
     /// An item put on the ground, last of the square's `objects`.
     AddFloorItem {
         at: At,
         save: Box<crate::zombie::iso::chunk_save::ObjectSave>,
     },
     /// The ground item with this id is gone from the square.
-    RemoveFloorItem { at: At, id: i32 },
+    RemoveFloorItem {
+        at: At,
+        id: i32,
+    },
     /// A climb or a blow the player's state does.
     Move(PlayerMove),
     /// IsoGameCharacter.setForwardDirection
@@ -201,7 +254,9 @@ pub enum WorldRequest {
     /// IsoPlayer.nullifyAiming
     NullifyAiming,
     /// IsoGameCharacter.setIsAiming
-    SetAiming { aiming: bool },
+    SetAiming {
+        aiming: bool,
+    },
     /// IsoGameCharacter.setAimingDelay: the delay the scene's shot keeps
     AimingDelay(f32),
     /// IsoGameCharacter.setSneaking

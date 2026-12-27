@@ -5536,7 +5536,18 @@ The user drove the port. Compiled and measured in the port alone; no oracle, tes
   Seen in the port, asked through the game's own Lua, on copies of real saves: a locked window opened with the crowbar without breaking; an armchair, a sofa and a
   chair sat on and left; a corpse lifted by the head, held, dragged backwards over the road with its trail of blood, and laid down. NOT SEEN: a door, a garage door, a
   bed, the legs grab, a corpse that wakes in the player's hands, the long press of E. No comparison with the original.
-  NOT PORTED: throwing a corpse over a fence, out of a window or into a container, and taking one out of a container (`canThrowCorpseOver` stays false);
-  another player on the furniture; the hidden layers of an occupied chair.
+  NOT PORTED: another player on the furniture; the hidden layers of an occupied chair.
+- Throwing the dragged corpse over a fence, out of a window and into a container, and taking one out of a container (`characters/iso_zombie_thrown.rs`,
+  `lua/corpse_drag.rs`, `desktop_dragging.rs`). Seen in the port on a copy of a save: the three throws asked through the game's own Lua, the fence with the E key
+  too, and a corpse taken out of a crate and held. NOT SEEN: the boot and the seats of a vehicle, the throws by the legs, a window above the ground floor, the long
+  press of E, a corpse that wakes in the hands. No comparison with the original.
+  At the end of the fence and window throws the corpse turns 60 to 110 degrees in one frame. The game's clip itself turns `Bip01` by 113 degrees
+  (`Bob_Body_ThrownOutWindow.x`, read apart from the port) and the angle code follows the Java, but whether the original shows that jump is UNKNOWN.
+  A blow of a zombie ends the drag and drops the corpse, as `PlayerDraggingCorpse.exit` does.
+  NOT PORTED: by the E key, empty window frames and built windows; `InventoryItem.createDefaultDeadBody` (a corpse item without its saved body);
+  `setCurrent` on the grappling target (ISCampingMenu); `ItemContainer.isLockedToCharacter` (placeholder).
+- KNOWN DEFECT, older than this: a changed chunk is read again into the Lua session about a second later (`session_world::replace_chunk`) and its objects are
+  then new Lua values. An action that began before and ends after works on the old container: measured with a corpse taken out of a crate placed 2 s before,
+  which stayed in the crate too. The throw into a container looks the container up again (`ThrownInto::now`); the other actions with containers do not.
 - Found by those runs: a walk to a point gave up after 180 ticks however far it was (it now counts only ticks without progress); a pose with a grappling track was refused,
   though `AnimationPlayer` never looks at that flag; the zombie's action state `grappled` (GenericDefaultState) was not connected.

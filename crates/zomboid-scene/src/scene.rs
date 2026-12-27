@@ -6044,6 +6044,7 @@ impl Scene {
         }
         if let R::AddCorpse { at, body } = r {
             return self.add_corpse_unrebuilt(&corpses::CorpseDrop {
+                deposited: false,
                 at: *at,
                 body: (**body).clone(),
                 garments: Vec::new(),
@@ -7771,6 +7772,98 @@ impl Scene {
     ) -> std::result::Result<Option<TraversalSpan>, String> {
         let st = self.state.as_ref().ok_or("player world unavailable")?;
         low_fence_geometry(st, &st.world.alias, &st.world.sprites, start, dir)
+    }
+
+    /// zombie.characters.IsoPlayer.doContextNSWE with a dragged corpse: doContextThrowGrappledTargetOutWindow of a window
+    /// before or behind the player, and doContextThrowGrappledTargetOverFence of the low fence behind. A door in front is
+    /// the key's own. NOT PORTED: by the key, an empty window frame (its menu does it).
+    pub fn corpse_throw_context(
+        &self,
+        pos: Mover,
+        dir: IsoDirections,
+        seconds: f32,
+    ) -> Option<zomboid_engine::zombie::lua::exposed_doors::ThrowTo> {
+        use zomboid_engine::zombie::characters::player_context::context_direction_order;
+        use zomboid_engine::zombie::lua::exposed_doors::ThrowTo;
+        use IsoFlagType as F;
+        let st = self.state.as_ref()?;
+        let start = (pos.x.floor() as i32, pos.y.floor() as i32, pos.z as i32);
+        let get = |(x, y, z): (i32, i32, i32)| st.get_grid_square(x, y, z);
+        let to = |d: IsoDirections| (start.0 + d.dx(), start.1 + d.dy(), start.2);
+        let order = context_direction_order(pos.x, pos.y, dir, |d| get(to(d)).is_some())?;
+        let long = seconds >= 0.5;
+        let sides = (order.front.iter().map(|d| (*d, false)))
+            .chain(order.behind.iter().map(|d| (*d, true)));
+        for (d, behind) in sides {
+            match window_context_edge(st, start, d) {
+                WindowContextEdge::Window { square, index } => {
+                    let Ok(w) = checked_window(st, start, d, square, index) else {
+                        continue;
+                    };
+                    let through = long || w.glass_removed || w.open && !w.smashed;
+                    if through && self.window_climb_floor(w).is_ok() {
+                        let north = w.north;
+                        return Some(ThrowTo::Window {
+                            at: square,
+                            index,
+                            north,
+                        });
+                    }
+                }
+                WindowContextEdge::Door { .. } => return None,
+                WindowContextEdge::None if !behind && d.is_cardinal() => {
+                    // isSafeToClimbOver of the side in front, as the original asks it
+                    let safe = get(to(d)).is_some_and(|q| {
+                        let (x, y, z) = to(d);
+                        let below = get((x, y, z - 1));
+                        !q.has(F::water)
+                            && (q.treat_as_solid_floor(&st.world.alias)
+                                || below.is_some_and(|b| b.has_stairs()))
+                    });
+                    let back = d.rot180();
+                    let hop = match back {
+                        IsoDirections::N => get(start).is_some_and(|q| q.has(F::HoppableN)),
+                        IsoDirections::W => get(start).is_some_and(|q| q.has(F::HoppableW)),
+                        IsoDirections::S => get(to(back)).is_some_and(|q| q.has(F::HoppableN)),
+                        _ => get(to(back)).is_some_and(|q| q.has(F::HoppableW)),
+                    };
+                    if hop && (long || safe) && self.can_throw_over(start, to(back)) {
+                        return Some(ThrowTo::Fence(back));
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// zombie.iso.objects.IsoWindow.canClimbThroughHelper of the player on `start`
+    fn can_throw_over(&self, start: (i32, i32, i32), to: (i32, i32, i32)) -> bool {
+        let Some(st) = self.state.as_ref() else {
+            return false;
+        };
+        let Some(q) = st.get_grid_square(to.0, to.1, to.2) else {
+            return false;
+        };
+        if q.has(IsoFlagType::solid) || q.has(IsoFlagType::water) {
+            return false;
+        }
+        let side = |a: i32, b: i32| match a - b {
+            0 => 0.5,
+            1 => 0.3,
+            _ => 0.7,
+        };
+        let stairs = st.get_grid_square(to.0, to.1, to.2 - 1);
+        !q.treat_as_solid_floor(&st.world.alias)
+            || stairs.is_some_and(|b| b.has_stairs())
+            || zomboid_engine::zombie::pathfind::line_clear_collide_main::can_stand_at_old(
+                st,
+                &st.world.alias,
+                to.0 as f32 + side(to.0, start.0),
+                to.1 as f32 + side(to.1, start.1),
+                to.2 as f32,
+                19,
+            ) == Ok(true)
     }
 
     /// IsoPlayer.doContext: first supported front fence in original order.
