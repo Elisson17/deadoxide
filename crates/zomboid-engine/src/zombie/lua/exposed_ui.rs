@@ -350,6 +350,7 @@ live_or_ported!(
         "DrawTextureColor",
         "DrawTextureScaledCol",
         "DrawTextureScaledAspect",
+        "DrawTextureScaledAspect2",
         "DrawTextureScaledColor",
         "DrawItemIcon",
         "isMouseOver",
@@ -1397,22 +1398,8 @@ fn ported_element_method(name: &str) -> Option<Imp> {
             Ok(0)
         },
         // DrawTextureScaledAspect(Texture, double x, y, width, height, r, g, b, alpha)
-        "DrawTextureScaledAspect" => |s, _, cf, n| {
-            want_args(n, true, 9)?;
-            let tex = texture_arg(cf, 1)?;
-            let v: Vec<f64> = (2..10)
-                .map(|i| double_arg(cf, i))
-                .collect::<Result<_, _>>()?;
-            let u = me(cf)?;
-            draw_texture_scaled_aspect(
-                s,
-                &u,
-                tex,
-                [v[0], v[1], v[2], v[3]],
-                [v[4], v[5], v[6], v[7]],
-            )?;
-            Ok(0)
-        },
+        "DrawTextureScaledAspect" => |s, _, cf, n| scaled_aspect(s, cf, n, true),
+        "DrawTextureScaledAspect2" => |s, _, cf, n| scaled_aspect(s, cf, n, false),
         // DrawItemIcon(InventoryItem, double x, y, alpha, width, height): see `item_icon`
         "DrawItemIcon" => |s, _, cf, n| {
             want_args(n, true, 6)?;
@@ -2069,8 +2056,33 @@ pub(super) fn draw_texture_scaled_aspect(
     s: &Rc<JavaStatics>,
     u: &Rc<dyn Userdata>,
     tex: Option<crate::zombie::core::textures::texture::TextureRef>,
+    rect: [f64; 4],
+    color: [f64; 4],
+) -> Result<(), Fail> {
+    draw_fitted(s, u, tex, rect, color, true)
+}
+
+/// The Lua call of DrawTextureScaledAspect (`orig`) and DrawTextureScaledAspect2
+fn scaled_aspect(s: &Rc<JavaStatics>, cf: &FrameRef, n: i32, orig: bool) -> Result<i32, Fail> {
+    want_args(n, true, 9)?;
+    let tex = texture_arg(cf, 1)?;
+    let v: Vec<f64> = (2..10)
+        .map(|i| double_arg(cf, i))
+        .collect::<Result<_, _>>()?;
+    let (rect, color) = ([v[0], v[1], v[2], v[3]], [v[4], v[5], v[6], v[7]]);
+    draw_fitted(s, &me(cf)?, tex, rect, color, orig)?;
+    Ok(0)
+}
+
+/// zombie.ui.UIElement.DrawTextureScaledAspect and, without `orig`, DrawTextureScaledAspect2: its ratio is against
+/// getWidth/getHeight (its SpriteRenderer.render takes the same ints as `renderi`).
+fn draw_fitted(
+    s: &Rc<JavaStatics>,
+    u: &Rc<dyn Userdata>,
+    tex: Option<crate::zombie::core::textures::texture::TextureRef>,
     [x, y, mut width, mut height]: [f64; 4],
     [r, g, b, a]: [f64; 4],
+    orig: bool,
 ) -> Result<(), Fail> {
     let e = ui_element(u).ok_or_else(npe)?;
     let Some(t) = tex else {
@@ -2089,8 +2101,14 @@ pub(super) fn draw_texture_scaled_aspect(
         let w = tb.get_width(&root, &mut textures.png_size);
         let h = tb.get_height(&root, &mut textures.png_size);
         if w > 0 && h > 0 && width > 0.0 && height > 0.0 {
-            let wo = tb.get_width_orig(&root, &mut textures.png_size);
-            let ho = tb.get_height_orig(&root, &mut textures.png_size);
+            let (wo, ho) = if orig {
+                (
+                    tb.get_width_orig(&root, &mut textures.png_size),
+                    tb.get_height_orig(&root, &mut textures.png_size),
+                )
+            } else {
+                (w, h)
+            };
             let ratio = (width / f64::from(wo)).min(height / f64::from(ho));
             let (old_width, old_height) = (width, height);
             width = f64::from(w) * ratio;

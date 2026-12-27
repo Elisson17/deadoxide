@@ -101,6 +101,8 @@ struct Television {
     /// the names of `screenSprites`
     screens: Vec<String>,
     current: Screen,
+    /// the picture of `current`
+    shown: Option<String>,
     sprite_index: usize,
     facing: Option<D>,
     tick_is_light_update: bool,
@@ -169,6 +171,13 @@ impl Wave {
             Owner::Iso(o) => Some([o.at.0 as f32, o.at.1 as f32, o.at.2 as f32]),
         }
     }
+    /// The chunk of an IsoWaveSignal
+    fn chunk(&self) -> Option<(i32, i32)> {
+        match &self.owner {
+            Owner::Part(_) => None,
+            Owner::Iso(o) => Some((o.at.0.div_euclid(8), o.at.1.div_euclid(8))),
+        }
+    }
     fn has_chat(&self) -> bool {
         let chat = self.chat.borrow();
         chat.as_ref().is_some_and(|c| c.has_chat_to_display)
@@ -188,6 +197,8 @@ pub struct RadioDevices {
     broadcast: RefCell<Vec<Rc<Wave>>>,
     /// The IsoWaveSignals Lua made that are on no square yet, or not any more
     loose: RefCell<Vec<Rc<Wave>>>,
+    /// Those of a chunk that was read again, until its objects are there: they go on as they were
+    replaced: RefCell<Vec<Rc<Wave>>>,
     /// Put on a square since the last frame
     placed: RefCell<Vec<Rc<dyn Userdata>>>,
     /// The device of each radio item that Lua or the player uses: one object per item
@@ -427,6 +438,16 @@ fn iso_wave(cx: &mut Cx, o: &MapObjectObject) -> Result<Rc<Wave>, Fail> {
             return Ok(w.clone());
         }
     }
+    // Lua may hold the object from before its chunk was read again
+    if o.loose.object.borrow().is_none() {
+        let now = r.devices.borrow();
+        let same = now.iter().find(
+            |w| matches!(&w.owner, Owner::Iso(i) if i.at == o.at && i.index.get() == o.index.get()),
+        );
+        if let Some(w) = same {
+            return Ok(w.clone());
+        }
+    }
     let (tv, saved) = with_object(cx.s, o, |o| {
         let saved = match o.save.as_ref().map(|v| &v.class) {
             Some(ClassSave::WaveSignal(d)) => d.clone(),
@@ -511,19 +532,60 @@ fn remove_from_world(state: &State, w: &Rc<Wave>) {
     }
 }
 
+/// The device of a chunk that was read again, for the object now in its place: what it plays, its text and its screen
+/// are not in the file.
+fn go_on(cx: &mut Cx, o: &MapObjectObject, old: &Wave) -> Result<Rc<Wave>, Fail> {
+    let me = o.weak().upgrade().ok_or_else(npe)?;
+    let w = Wave {
+        owner: Owner::Iso(me),
+        device: RefCell::new(old.device.take()),
+        chat: RefCell::new(old.chat.take()),
+        batched: Cell::new(old.batched.get()),
+        in_range: Cell::new(old.in_range.get()),
+        tv: old.tv.as_ref().map(|tv| RefCell::new(tv.take())),
+    };
+    if let Some(d) = w.device() {
+        *d.parent.borrow_mut() = Parent::Iso(o.weak());
+    }
+    if let Some(tv) = &w.tv {
+        let shown = tv.borrow().shown.clone();
+        super::container_follow::set_overlay_sprite(cx.s, o, shown)?;
+    }
+    Ok(Rc::new(w))
+}
+
 /// zombie.iso.objects.IsoWaveSignal.addToWorld of the ones of a chunk that is loaded
-pub(super) fn chunk_loaded(cx: &mut Cx, found: &[(At, usize)]) -> Result<(), Fail> {
+pub(super) fn chunk_loaded(
+    cx: &mut Cx,
+    chunk: (i32, i32),
+    found: &[(At, usize)],
+) -> Result<(), Fail> {
+    let mut old: Vec<Rc<Wave>> = {
+        let mut all = cx.s.state.radio_devices.replaced.borrow_mut();
+        all.extract_if(.., |w| w.chunk() == Some(chunk)).collect()
+    };
     let mut first = Ok(());
     for (at, index) in found {
         let r = object_at(cx.s, *at, Some(*index)).and_then(|o| match o {
             Object::Userdata(u) => {
-                let w = iso_wave(cx, map_object(&u)?)?;
+                let o = map_object(&u)?;
+                let tv = with_object(cx.s, o, is_television)?;
+                let was = old.iter().position(|w| {
+                    matches!(&w.owner, Owner::Iso(i) if i.at == *at) && tv == Some(w.tv.is_some())
+                });
+                let w = match was {
+                    Some(i) => go_on(cx, o, &old.remove(i))?,
+                    None => iso_wave(cx, o)?,
+                };
                 register_device(&cx.s.state, &w);
                 Ok(())
             }
             _ => Ok(()),
         });
         first = first.and(r);
+    }
+    for w in old {
+        remove_from_world(&cx.s.state, &w);
     }
     first
 }
@@ -534,14 +596,14 @@ pub(super) fn placed(state: &State, u: &Rc<dyn Userdata>) {
     state.radio_devices.placed.borrow_mut().push(u.clone());
 }
 
-/// The devices of a chunk that is gone or replaced leave.
-pub(super) fn chunk_gone(state: &State, (wx, wy): (i32, i32)) {
-    let all = state.radio_devices.devices.borrow().clone();
+/// The devices of a chunk that is read again wait for `chunk_loaded`.
+pub(super) fn chunk_replaced(state: &State, chunk: (i32, i32)) {
+    let r = &state.radio_devices;
+    let all = r.devices.borrow().clone();
     for w in all {
-        if let Owner::Iso(o) = &w.owner {
-            if (o.at.0.div_euclid(8), o.at.1.div_euclid(8)) == (wx, wy) {
-                remove_from_world(state, &w);
-            }
+        if w.chunk() == Some(chunk) {
+            un_register_device(state, &w);
+            r.replaced.borrow_mut().push(w);
         }
     }
 }
@@ -555,6 +617,9 @@ pub(super) fn reset(state: &State) {
     }
     for d in r.items.borrow_mut().drain(..) {
         d.clean(state);
+    }
+    for w in r.replaced.borrow_mut().drain(..) {
+        remove_from_world(state, &w);
     }
     r.loose.borrow_mut().clear();
     r.placed.borrow_mut().clear();
@@ -1236,6 +1301,7 @@ fn update_television(
     tv.current = screen;
     let name = next_screen(screen, tv.screens.len(), &mut tv.sprite_index);
     let name = name.map(|i| tv.screens[i].clone());
+    tv.shown.clone_from(&name);
     super::container_follow::set_overlay_sprite(s, o, name)
 }
 

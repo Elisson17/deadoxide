@@ -5124,10 +5124,10 @@ when the chunk comes in. In the original both are one `IsoWorld`.
 - The zombies that break in while the player sleeps never come in the original either: `SleepingEvent.zombiesInvasion` starts false and nothing in the
   jar or in `media/lua` sets it (searched 2026-12-26, class file included); `forceZombieEvent` is false in both `setPlayerFallAsleep` calls of the game's Lua.
 
-## Radios and televisions that play (branch `feat/radio`, 2026-12-26, 42.23): TESTED WITHOUT A WINDOW
+## Radios and televisions that play (branch `feat/radio`, 2026-12-26, 42.23): SEEN IN THE PORT'S WINDOW, DEVICES NOT COMPARED
 
 Read against the decompiled Java and compiled (Windows: `cargo check --release --all-targets` and `cargo clippy --release --workspace --all-targets
--- -D warnings`, no finding). No oracle compares the devices themselves and no window has shown them, so nothing here is a claim that they behave like the original.
+-- -D warnings`, no finding). No oracle compares the devices themselves and the original's window was not put beside the port's, so nothing here is a claim that they behave like the original.
 
 Written:
 
@@ -5158,6 +5158,20 @@ Run on 2026-12-26 (Windows):
   writes; its oracle case, run after, is identical.
 - Oracle, identical: `radio` (75915 lines), `radioinit` (6856), `chatinit` (70), `gametimeupdate` (16000), `chunksave` (122723), `chunkload` (164985),
   `newgamesave` (35), `luamoveables` (42, against the captured answer). They cover what was there before the devices: nothing got worse, not that the devices are right.
+
+Seen in the port's window on 2026-12-26 (muted, 1280x720, a copy of the Rosewood save, 21:30, the kitchen at (8036, 11561, 0); a television and a radio
+placed by a script, a walkie-talkie in the hand): the programmes run on the map's televisions, each on its channel; the lines of a television, of a radio
+and of the walkie-talkie; a tape; the test picture, the pictures of a programme, the dark screen; the light on the wall; the window of the device.
+
+- Fixed from it: a television lost its lines and began with static at each new picture. The picture made the scene write the chunk's file, the session
+  read the chunk again and made its devices anew. The picture writes no file now, and the devices of a chunk that is read again go on as they were.
+- Fixed from it: the screen stayed dark, the scene did not load the picture of a sprite no chunk had had (`continued_world`,
+  `a_television_shows_its_picture_and_writes_nothing`). The picture of a television further away than the scene's window waits for its chunk.
+- Fixed from it: `UIElement.DrawTextureScaledAspect2` was missing (the icon in the device's window).
+- Run again after it: `chat_element`, `vehicles::device`, `radio_devices` and the other unit tests of the engine (490) and of the scene (82),
+  `continued_world`, `persist_worldgen`, `menu_world`, `cutaway_view`, `player_resave`, `vehicle_drive`, `vehicle_resave`, `menu_session`,
+  `luamoveables`; `oracle_hashes`: 197 pass, `luagame` and `msstartup` fail as before.
+- Known limit: a television on its test picture, whose chunk left the scene and was read from the file again, stays dark until its next picture.
 
 Left to test:
 

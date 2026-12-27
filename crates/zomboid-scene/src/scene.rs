@@ -6127,11 +6127,22 @@ impl Scene {
         if !can_change_chunks(st, (x, y, z), 0) {
             return Err("a chunk that is not written back".into());
         }
+        if let (None, R::Overlay { .. }, Some(stream)) = (st.chunk(x, y), r, st.stream.as_mut()) {
+            // a television plays in a chunk further away than this window
+            stream.waiting_changes.insert(((x, y, z), index), r.clone());
+            return Ok(());
+        }
         let ci = st.chunk(x, y).ok_or("chunk not resident")?;
         let sq = st.chunks[ci]
             .get_grid_square_mut(x.rem_euclid(8), y.rem_euclid(8), z)
             .ok_or("square not resident")?;
         let obj = sq.objects.get_mut(index).ok_or("object removed")?;
+        // IsoTelevision.load forgets the picture of the screen, so no file is written for it
+        let written = !(matches!(r, R::Overlay { .. })
+            && matches!(
+                obj.kind,
+                zomboid_engine::zombie::iso::iso_object::ObjectKind::IsoTelevision
+            ));
         let save = match r {
             R::Class { .. } | R::Unplugged { .. } => obj.save.get_or_insert_default(),
             _ => obj.save.as_mut().ok_or("object without containers")?,
@@ -6155,6 +6166,19 @@ impl Scene {
             R::Overlay { name, .. } => {
                 save.overlay_sprite = name.as_deref().map(|n| st.world.sprites.get_sprite(n));
                 save.overlay_sprite_color = None;
+                // its picture: no chunk may have had this sprite yet
+                if let (Some(name), Some(stream)) = (name, st.stream.as_mut()) {
+                    if !self.atlas.sprites.contains_key(name) {
+                        let missing = HashSet::from([name.clone()]);
+                        stream
+                            .append_sprites(
+                                &mut self.atlas,
+                                &mut self.pending_atlas_delta,
+                                &missing,
+                            )
+                            .map_err(|e| e.to_string())?;
+                    }
+                }
             }
             R::Fluid { bytes, .. } => {
                 let of = save.components.iter_mut().find(|(id, _)| *id == 2);
@@ -6163,11 +6187,13 @@ impl Scene {
             _ => return Err("not a change of a container".into()),
         }
         let key = (x.div_euclid(8), y.div_euclid(8));
-        if let Some(stream) = st.stream.as_mut() {
-            stream.dirty.insert(key);
-        }
         self.stream_touched.insert(key);
-        self.interaction_dirty.insert(key);
+        if written {
+            if let Some(stream) = st.stream.as_mut() {
+                stream.dirty.insert(key);
+            }
+            self.interaction_dirty.insert(key);
+        }
         Ok(())
     }
 
@@ -6339,10 +6365,15 @@ impl Scene {
             .copied()
             .collect();
         let changes: Vec<_> = (here.iter())
-            .filter_map(|k| Some((k.0, stream.waiting_changes.remove(k)?)))
+            .filter_map(|k| Some((*k, stream.waiting_changes.remove(k)?)))
             .collect();
-        for (at, r) in changes {
-            if let Err(e) = self.change_built_object(at, &r) {
+        use zomboid_engine::zombie::lua::exposed_doors::WorldRequest as R;
+        for ((at, index), r) in changes {
+            let made = match r {
+                R::Overlay { .. } => self.change_container(at, index, &r),
+                _ => self.change_built_object(at, &r),
+            };
+            if let Err(e) = made {
                 log::error!("a script's change of a chunk that came in, {r:?}: {e}");
             }
         }

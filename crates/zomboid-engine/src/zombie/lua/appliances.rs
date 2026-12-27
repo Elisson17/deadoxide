@@ -1387,7 +1387,7 @@ pub(super) fn chunk_loaded(state: &super::exposed_methods::State, (wx, wy): (i32
     super::iso_trap::chunk_gone(state, (wx, wy));
     super::laundry::chunk_gone(state, (wx, wy));
     super::fire::chunk_gone(state, (wx, wy));
-    super::radio_devices::chunk_gone(state, (wx, wy));
+    super::radio_devices::chunk_replaced(state, (wx, wy));
     a.new_chunks.borrow_mut().push((wx, wy));
 }
 
@@ -1466,7 +1466,7 @@ fn add_to_world(s: &Js, t: &mut KahluaThread, (wx, wy): (i32, i32)) -> Result<()
     super::iso_trap::chunk_loaded(s, &traps)?;
     super::laundry::add_to_world(s, &machines)?;
     super::generator::chunk_loaded(s, (wx, wy), &generators)?;
-    super::radio_devices::chunk_loaded(&mut super::vehicles::Cx { s, t }, &waves)
+    super::radio_devices::chunk_loaded(&mut super::vehicles::Cx { s, t }, (wx, wy), &waves)
 }
 
 impl MenuSession {
