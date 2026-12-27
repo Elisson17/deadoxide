@@ -5157,7 +5157,7 @@ Run on 2026-12-26 (Windows):
 - `oracle_hashes`: 196 pass, 3 fail: `luagame` and `msstartup` (the repo's path is in their text) and `newgamesave`, which lacked the files its probe
   writes; its oracle case, run after, is identical.
 - Oracle, identical: `radio` (75915 lines), `radioinit` (6856), `chatinit` (70), `gametimeupdate` (16000), `chunksave` (122723), `chunkload` (164985),
-  `newgamesave` (35). They cover what was there before the devices: nothing got worse, not that the devices are right.
+  `newgamesave` (35), `luamoveables` (42, against the captured answer). They cover what was there before the devices: nothing got worse, not that the devices are right.
 
 Left to test:
 
