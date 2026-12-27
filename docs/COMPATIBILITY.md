@@ -4697,14 +4697,13 @@ A chunk of a continued game with a generator or a switched stove is written by t
 
 ### Left out, or not as the original
 
-- The body: `updateLOS` (darkness of the head's square, the jump scare, the return to speed 1); puddles and mud are always none; stress from sounds; the size of a room is its area; the own weight of a partly eaten food; the cough of a smoker; the drying of worn clothes by the air
+- The body: `updateLOS` (darkness of the head's square, the jump scare, the return to speed 1); mud is always none; stress from sounds; the size of a room is its area; the own weight of a partly eaten food; the cough of a smoker; the drying of worn clothes by the air
   (only a dryer dries what is not worn); `removeOnBroken` garments that get wet; filters of gas masks and air tanks; the words and animation of a sneeze; dirt; the wet
   weight of clothes; beds of shelters; vehicles.
 - Sleep: zombies that break in, music, sitting on furniture, `save(false)`; zombies and sounds keep
   their pace. The place of `SleepingEvent` and `IsoGenerator` in the exposed Lua table was added by hand: UNKNOWN whether the original's order is the same.
 - Weather: `FBORenderSnow`'s tile choice (`iso/fbo_render_chunk/fbo_render_snow.rs`) and `IsoPuddlesCompute.computePuddle` (`iso/iso_puddles_compute.rs`) are
-  ported with unit tests, without an oracle and with no caller yet: snow and puddles are still not drawn (the scene's chunk instances and the puddle
-  shader), and `getPuddlesInGround`/`gridSquareIsSnow` stay 0/false. Still out: the sky box, moving water, flares; the flash does not brighten the daylight's strength. Fog rectangles, splashes and
+  ported with unit tests, without an oracle; both are drawn since (see "Snow on the ground" and "Puddles"). Still out: the sky box, moving water, flares; the flash does not brighten the daylight's strength. Fog rectangles, splashes and
   the flash have no oracle.
 - Items on the ground: UNKNOWN: which side of a triangle is drawn, the depth of an icon. All are drawn in one pass before the player. No
   `HighResDepthMultiplier`, weapon parts, highlight, ghost of the item being placed, `WorldItemAtlas`. The random look of a garment not seen yet is its first. An item that
@@ -5182,6 +5181,20 @@ run for it: nothing here is a claim that it behaves like the original. Each part
   the Deaf trait and with DecayingCorpseHealthImpact at None.
 
 ### Snow on the ground
+### Puddles
+
+- `IsoPuddlesGeometry` and the depth of a square's puddle (`getPuddlesInGround`) are in `scene/puddles.rs`; `world_puddles.rs` paints them into the chunk
+  pictures (`renderToChunkTexture`, the shader `puddles_lq`), with the ruts of the roads and the water that comes in by a door.
+- The puddles are now heard: steps (`ParameterFootstepMaterial2`) and tyres (`ParameterVehicleRoadMaterial`).
+- Performance: nothing is computed in a frame that repaints no chunk. The original repaints the screen up to once a second for each 1/500 of the size or
+  the wetness; here for each 1/100, at most every 2 seconds, 4 chunks a frame.
+- PLACEHOLDER: every quality of the option Puddles looks as "low" does (no waves, drops or sky in the water).
+- NOT PORTED: puddles over transparent floors; the rooms the player built (`isPlayerRoom`) count as outdoors here; the rain drops' objects that
+  `IsoObject` makes louder in a puddle.
+- TO RUN: `cargo test --release -p zomboid-scene puddles`; `cargo test --release -p zomboid-client world_puddles`; `cargo test --release -p zomboid-engine
+  iso_puddles`; in the window: heavy rain for some minutes on a road and on grass (the dark ground first, then the puddles), the lines between chunks,
+  an open door, the option "Puddles" at each of its places, snow (no puddle), steps and a car in the water, and the frame time while it rains.
+
 
 - `FBORenderSnow` (already ported) now has a world: `scene/snow.rs` gives it the squares, `world_ground.rs` paints its tiles into the chunk pictures, under
   the blood. The amount and the winter come from the live climate (`ClimateLight.snow`); the sandbox's EnableSnowOnGround takes it away.

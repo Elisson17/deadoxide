@@ -6087,6 +6087,7 @@ impl ApplicationHandler for App {
                             .light(&mut l.gfx, &mut self.cam, self.world.clock.as_ref());
                         if let (Some(st), Some(light)) = (&mut self.scene.state, l.gfx.light) {
                             st.snow = light.snow;
+                            st.puddles = session_ui::puddles();
                         }
                         if let Some(hud) = &mut l.live_hud {
                             if let Some(p) = self.real_player.as_ref() {

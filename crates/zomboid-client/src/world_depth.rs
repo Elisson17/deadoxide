@@ -27,6 +27,8 @@ mod world_fbo;
 mod world_fbo_seams;
 #[path = "world_ground.rs"]
 mod world_ground;
+#[path = "world_puddles.rs"]
+mod world_puddles;
 pub use world_fbo::FboCacheStats;
 use world_fbo::{CutMask, FboCache, FboInput, ParentDepth, SeamDraw, SourceBindings};
 use world_fbo_seams::{seam_quad, SeamAssets, STATIC_LAYERS};
@@ -772,7 +774,8 @@ impl WorldDepth {
         } else {
             None
         };
-        self.ground = self.texture_packs().map(world_ground::Ground::new);
+        self.ground =
+            (self.texture_packs()).map(|p| world_ground::Ground::new(p, root.to_path_buf()));
         self.fbo = None;
         Ok(())
     }
@@ -799,8 +802,9 @@ impl WorldDepth {
         let Some(ground) = self.ground.as_mut() else {
             return;
         };
-        let snow = scene.state.as_ref().map_or(Default::default(), |s| s.snow);
-        match ground.update(device, queue, (decals, world_age, snow)) {
+        let (snow, puddles) =
+            (scene.state.as_ref()).map_or(Default::default(), |s| (s.snow, s.puddles));
+        match ground.update(device, queue, (decals, world_age, snow, puddles)) {
             Repaint::No => {}
             Repaint::Blood => self.ground_dirty = scene.chunks_with_blood().into_iter().collect(),
             Repaint::All => self.ground_dirty = self.chunk_usage.keys().copied().collect(),
@@ -1250,7 +1254,12 @@ impl WorldDepth {
                 self.page_binds.insert(handle.clone(), bind);
             }
         }
-        if let Some((handle, texture)) = self.ground.as_ref().and_then(|g| g.texture()) {
+        let ground = self.ground.as_ref();
+        let ground = [
+            ground.and_then(|g| g.texture()),
+            ground.and_then(|g| g.heights()),
+        ];
+        for (handle, texture) in ground.into_iter().flatten() {
             if !self.page_binds.contains_key(handle) {
                 // never read: its tiles have no depth map
                 let bind = page_bind(array_view(texture), &parent_view);
@@ -1600,8 +1609,12 @@ impl WorldDepth {
         let quads = ground.map_or_else(Vec::new, |g| {
             g.quads(scene, &dirty, &self.cut_frame, self.light.as_deref())
         });
-        let page = ground.and_then(|g| g.texture()).map(|(h, _)| h);
-        fbo.sync_chunks(device, queue, tiles, (&quads, page), &dirty);
+        let pages = [
+            ground.and_then(|g| g.texture()),
+            ground.and_then(|g| g.heights()),
+        ];
+        let pages = pages.map(|p| p.map(|(h, _)| h));
+        fbo.sync_chunks(device, queue, tiles, (&quads, pages), &dirty);
         log::trace!("FBO sync classification={classify_ms:.2}ms commit={:.2}ms parent={:.2}ms remap={remap_ms:.2}ms geometry={:.2}ms parent_slots={} parent_uploaded={} dirty_chunks={} rebuilt_sprites={} source_sprites={} total_sprites={} remap_reused={}",sync.commit_ms,sync.parent_ms,timing.elapsed().as_secs_f64()*1000.,self.parent_slots.len(),sync.added,dirty.len(),rebuilt,count,scene.instances.len(),sync.reused);
         self.bind = None;
         self.bound_color = None;

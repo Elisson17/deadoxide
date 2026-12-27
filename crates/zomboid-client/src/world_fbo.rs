@@ -123,6 +123,8 @@ struct SourceTile {
 type PageRun = (std::ops::Range<u32>, Option<PageHandle>);
 /// Mode bit of what lies on the floor (`world_ground`): no depth test, nothing written to the depth
 const GROUND: u32 = 16384;
+/// Mode bit of a puddle (`world_puddles`): its quad and its colour are the shader's own
+const PUDDLE: u32 = 32768;
 pub(super) struct SourceBindings<'a> {
     pub atlas: Option<&'a wgpu::BindGroup>,
     pub pages: &'a HashMap<PageHandle, wgpu::BindGroup>,
@@ -157,8 +159,8 @@ fn remove_stale<K: Ord + Copy, V, W>(
 ) {
     current.retain(|key, _| !selected_chunk(dirty, chunk(*key)) || incoming.contains_key(key));
 }
-/// What lies on the floor of the chunks that are made again, and the page it is on
-pub(super) type GroundSource<'a> = (&'a [GroundQuad], Option<&'a PageHandle>);
+/// What lies on the floor of the chunks that are made again, the page it is on and the page of the puddles' heights
+pub(super) type GroundSource<'a> = (&'a [GroundQuad], [Option<&'a PageHandle>; 2]);
 fn source_batches(
     tiles: impl Iterator<Item = FboInput>,
     ground: GroundSource<'_>,
@@ -290,7 +292,10 @@ fn source_batches(
         };
         (z, rank, y, x, phase)
     };
-    for (quad, page) in ground.0.iter().zip(ground.1.iter().cycle()) {
+    for quad in ground.0 {
+        let Some(page) = ground.1[usize::from(quad.puddle.is_some())] else {
+            continue;
+        };
         let [x, y, z] = quad.square;
         // the ground of a chunk without a floor has nothing to lie on
         let Some(group) = groups.get_mut(&group_key(x, y, z)) else {
@@ -306,7 +311,14 @@ fn source_batches(
         };
         let mut tile = FboTile::new(tile, quad.alpha, ParentDepth::default(), 0.);
         tile.col = quad.col;
-        let page = Some((*page).clone());
+        if let Some(p) = &quad.puddle {
+            tile.tile.mode |= PUDDLE;
+            (tile.seam_x, tile.seam_y) = (p.x, p.y);
+            tile.mask_slot = p.dirs;
+            tile.parent_origin = [p.size, p.wet];
+            tile.parent_layer = p.mud;
+        }
+        let page = Some(page.clone());
         group.push((3, SourceTile { tile, page }));
     }
     let ordered = |mut items: Vec<(u8, SourceTile)>| {
@@ -970,7 +982,7 @@ impl FboCache {
             device,
             queue,
             tiles,
-            (&[], None),
+            (&[], [None; 2]),
             None,
             changed_depth,
             atlas_size,
@@ -1647,7 +1659,7 @@ mod tests {
                 input(16, 0, 0, WorldItem, 8., vec![]),
             ]
             .into_iter(),
-            (&[], None),
+            (&[], [None; 2]),
             None,
         );
         let (expected_groups, expected_dynamic) = source_batches(
@@ -1660,7 +1672,7 @@ mod tests {
                 input(8, 0, 0, Translucent, 6., vec![]),
             ]
             .into_iter(),
-            (&[], None),
+            (&[], [None; 2]),
             None,
         );
         let dirty = HashSet::from([(0, 0), (2, 0)]);
@@ -1674,7 +1686,7 @@ mod tests {
                 input(8, 0, 0, MinusFloor, 5., vec![]),
             ]
             .into_iter(),
-            (&[], None),
+            (&[], [None; 2]),
             Some(&dirty),
         );
         assert_eq!(updates.keys().copied().collect::<Vec<_>>(), vec![(0, 0, 0)]);
@@ -1708,7 +1720,7 @@ mod tests {
             });
             source_batches(
                 vec![input(0, 0, 0, MinusFloor, 9., vec![1]), dependency].into_iter(),
-                (&[], None),
+                (&[], [None; 2]),
                 Some(&dirty),
             )
             .0

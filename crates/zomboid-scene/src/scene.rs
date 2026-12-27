@@ -63,6 +63,7 @@ mod player_square;
 pub mod population;
 pub mod population_geometry;
 pub mod snow;
+pub mod puddles;
 mod vehicle_obstruction;
 mod zombie_thump;
 pub use fbo_render_info::{
@@ -1367,6 +1368,7 @@ fn load_region_from_save_internal(
         min_level: zmin,
         unresolved: 0,
         collision: Collision::default(),
+        puddles: Default::default(),
         meta: Vec::new(),
         floor_pass: Vec::new(),
         depth_kind: Vec::new(),
@@ -1458,6 +1460,8 @@ pub struct SceneState {
 /// Bounded resident chunks, backed by the same IsoWorld/WorldGen/RNG for the entire session.
 /// Java's IsoChunkMap uses a rotating chunk grid; here the window is explicit because the
 /// renderer owns a dynamic Vec rather than IsoChunkMap's two swap buffers.
+    /// The wet ground and its puddles, of the session's climate
+    pub puddles: zomboid_engine::zombie::iso::iso_puddles::PuddlesNow,
 struct WorldStreamState {
     root: std::path::PathBuf,
     save: Option<SaveFiles>,
@@ -11825,6 +11829,7 @@ mod low_fence_tests {
         }
         Scene {
             atlas: Atlas {
+            puddles: Default::default(),
                 rgba: Vec::new(),
                 width: 1,
                 height: 1,

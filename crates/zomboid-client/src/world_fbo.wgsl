@@ -98,6 +98,17 @@ fn make_vertex(strip:u32,rect:vec4<f32>,uv:vec4<f32>,layer:f32,mode:u32,alpha:f3
         out.mask_px=seam_trim+corner*rect.zw;
         out.mask_layer=i32(mask_slot);
     }
+    if (mode&32768u)!=0u{
+        // RenderData.addSquare: the corners are north, west, south, east, in the triangles 0 1 2 and 0 2 3
+        let k=array<u32,4>(1u,0u,2u,3u)[strip];
+        let px=vec2<f32>(seam_x[k],seam_y[k]);
+        let bit=vec3<f32>(vec3<u32>(mask_slot>>k,mask_slot>>(4u+k),mask_slot>>(8u+k))&vec3<u32>(1u));
+        out.pos=vec4<f32>(rect.xy+px,0.5,1.0);
+        out.uv=uv.xy+px*uv.zw;
+        out.parent_uv=bit.xy;
+        out.mask_px=vec2<f32>(1.0-bit.z,0.0);
+        out.col=unpack4x8unorm(cols[k]).rgb;
+    }
     if (mode&32u)!=0u{
         // TileSeamManager's four corners are TL/TR/BR/BL; our strip
         // vertices are TL/TR/BL/BR. Keep the original skew geometry.
@@ -243,7 +254,52 @@ fn see_through_tree(i:VOut)->vec4<f32>{
     let a=c.a*0.05;
     return vec4<f32>(lit*a*(1.0-o)+vec3<f32>(0.1)*o,1.0-(1.0-a)*(1.0-o));
 }
-@fragment fn fs_local(i:VOut)->Fragment{return fragment(i,textureSampleLevel(atlas,samp,i.uv,i.layer,0.0),1.0);}
+// puddles_hm.png under GL_LINEAR and GL_REPEAT
+fn puddle_heights(uv:vec2<f32>,layer:i32)->vec3<f32>{
+    let size=vec2<i32>(textureDimensions(atlas));
+    let q=uv*vec2<f32>(size)-vec2<f32>(0.5);
+    let p=vec2<i32>(floor(q));
+    let f=fract(q);
+    let a=textureLoad(atlas,wrap_px(p,size),layer,0).rgb;
+    let b=textureLoad(atlas,wrap_px(p+vec2<i32>(1,0),size),layer,0).rgb;
+    let c=textureLoad(atlas,wrap_px(p+vec2<i32>(0,1),size),layer,0).rgb;
+    let d=textureLoad(atlas,wrap_px(p+vec2<i32>(1,1),size),layer,0).rgb;
+    return mix(mix(a,b,f.x),mix(c,d,f.x),f.y);
+}
+// puddles_common.frag mainImage_LQ
+fn puddle(i:VOut)->vec4<f32>{
+    let reach=i.mask_px.x;
+    let level_tex=puddle_heights(i.uv,i.layer);
+    let level=mix(mix(level_tex.b,level_tex.r,i.parent_uv.x),level_tex.g,i.parent_uv.y)*reach;
+    let levelf=min(pow(level,0.3),1.0)+level;
+    let size=f32(i.parent_origin.x)/65535.0;
+    let wet=f32(i.parent_origin.y)/65535.0*reach;
+    let mud=f32(i.parent_layer)/65535.0;
+    let l=levelf*size;
+    let none=smoothstep(0.24,0.25,l);
+    let dark_part=min(1.0,wet+smoothstep(0.25,0.34,l));
+    let ambient=smoothstep(0.34,0.341,l)*(1.0-mud);
+    let full=smoothstep(0.341,0.35,l);
+    let dark=mix(vec3<f32>(0.1,0.1,0.2),vec3<f32>(0.30,0.21,0.18),mud);
+    let reflection=vec3<f32>(0.5,0.5,0.55);
+    var rgb=mix(dark,reflection,0.3);
+    var a=mix(0.0,0.3,none);
+    a=mix(a,0.3,dark_part);
+    rgb=mix(rgb,reflection,ambient);
+    a=mix(a,0.7,ambient);
+    rgb=mix(rgb,mix(dark,reflection,0.8-mud*0.4),full);
+    a=mix(a,0.5+mud*0.3,full);
+    return vec4<f32>(rgb*i.col*a,a);
+}
+@fragment fn fs_local(i:VOut)->Fragment{
+    if (i.mode&32768u)!=0u{
+        var out:Fragment;
+        out.color=puddle(i);
+        out.depth=clamp(i.bounds.y,0.0,1.0);
+        return out;
+    }
+    return fragment(i,textureSampleLevel(atlas,samp,i.uv,i.layer,0.0),1.0);
+}
 @fragment fn fs_world(i:VOut)->Fragment{
     // TextureID.bind selects nearest magnification at min camera zoom.
     // Client zoom is reciprocal; its upper endpoint is 4 (.25 original).

@@ -173,7 +173,6 @@ impl Ground for SceneGround {
             }
         }
     }
-    /// PLACEHOLDER: no puddles, as for the footsteps (IsoPuddlesCompute).
     fn road_material(&self, x: i32, y: i32, z: i32) -> f32 {
         let st = self.0.borrow();
         let square = st
@@ -181,7 +180,7 @@ impl Ground for SceneGround {
             .and_then(|s| Some((s, s.get_grid_square(x, y, z)?)));
         square.map_or(0.0, |(s, sq)| {
             let snow = s.grid_square_is_snow((x, y, z));
-            road_material(sq, snow, 0.0, &s.world.sprites) as f32
+            road_material(sq, snow, s.puddles_in_ground((x, y, z)), &s.world.sprites) as f32
         })
     }
     fn line_clear_collide(

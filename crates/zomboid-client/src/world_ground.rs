@@ -1,5 +1,5 @@
-//! What lies on the ground of a chunk between its floor and what stands on it: the snow (`FBORenderSnow.RenderSnow`), then the
-//! blood (`FBORenderCell.renderOneLevel_Blood`).
+//! What lies on the ground of a chunk between its floor and what stands on it: the snow (`FBORenderSnow.RenderSnow`), the
+//! blood (`FBORenderCell.renderOneLevel_Blood`), then the puddles (world_puddles.rs).
 //! It is painted into the chunk's own picture, so it costs nothing in a frame that does not repaint the chunk.
 //!
 //! Its sprites have one small texture of their own: the pack pages they come from are whole pages of tiles nothing else on
@@ -7,12 +7,14 @@
 //!
 //! NOT PORTED: the blacked-out building, whose blood is black (`isBlackedOutBuildingSquare`), and what lies on a chunk the
 //! renderer draws without its picture (`direct_fallback_groups`).
+use super::world_puddles::{load_heights, Painted, Puddle};
 use crate::gpu_pages::PageHandle;
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::sync::Arc;
 use zomboid_content::atlas::PackPageCatalog;
 use zomboid_engine::zombie::iso::floor_blood::{self, FLOOR_BLOOD_TYPES};
+use zomboid_engine::zombie::iso::iso_puddles::PuddlesNow;
 use zomboid_scene::cutaway_view::{CutawayFrame, LightMap};
 use zomboid_scene::scene::snow::Snow;
 use zomboid_scene::scene::{iso, Scene, SceneState};
@@ -40,6 +42,8 @@ pub(super) struct GroundQuad {
     pub alpha: f32,
     /// `FloorShaperDiamond`
     pub diamond: bool,
+    /// a puddle, whose page is the heights'
+    pub puddle: Option<Puddle>,
 }
 
 #[derive(Clone, Copy)]
@@ -53,6 +57,8 @@ struct Sheet {
     rgba: Vec<u8>,
     sprites: HashMap<String, GroundSprite>,
     snow: Vec<Option<GroundSprite>>,
+    /// puddles_hm.png
+    heights: Option<Vec<u8>>,
 }
 
 fn snow_name(tile: usize) -> String {
@@ -74,6 +80,7 @@ fn load_sheet(packs: &PackPageCatalog) -> Result<Sheet, String> {
         rgba: Vec::new(),
         sprites: HashMap::new(),
         snow: Vec::new(),
+        heights: None,
     };
     let (mut x, mut y, mut row) = (0u32, 0u32, 0u32);
     let mut page = None;
@@ -146,6 +153,8 @@ pub(super) struct Ground {
     snow_sprites: Vec<Option<GroundSprite>>,
     texture: Option<wgpu::Texture>,
     handle: Option<PageHandle>,
+    heights: Option<(PageHandle, wgpu::Texture)>,
+    puddles: Painted,
     /// `Core.getOptionBloodDecals`
     decals: i32,
     world_age: f32,
@@ -154,7 +163,7 @@ pub(super) struct Ground {
 
 impl Ground {
     /// The sprites are read on a thread of their own; there is nothing on the ground until they are here.
-    pub(super) fn new(packs: Arc<PackPageCatalog>) -> Self {
+    pub(super) fn new(packs: Arc<PackPageCatalog>, root: std::path::PathBuf) -> Self {
         // no page of the packs has this generation, so the handle is no other texture's
         let handle = packs.resolve(FLOOR_BLOOD_TYPES[0]).map(|s| PageHandle {
             id: s.page.clone(),
@@ -163,7 +172,15 @@ impl Ground {
         let (send, loading) = channel();
         let started = std::thread::Builder::new()
             .name("ground sprites".into())
-            .spawn(move || send.send(load_sheet(&packs)));
+            .spawn(move || {
+                let sheet = load_sheet(&packs).map(|sheet| Sheet {
+                    heights: load_heights(&root)
+                        .inspect_err(|e| log::error!("the puddles: {e}"))
+                        .ok(),
+                    ..sheet
+                });
+                send.send(sheet)
+            });
         if let Err(e) = &started {
             log::error!("the blood on the ground: {e}");
         }
@@ -173,6 +190,8 @@ impl Ground {
             snow_sprites: Vec::new(),
             texture: None,
             handle,
+            heights: None,
+            puddles: Painted::default(),
             decals: 10,
             world_age: 0.0,
             snow: Snow::default(),
@@ -183,12 +202,16 @@ impl Ground {
         self.handle.as_ref().zip(self.texture.as_ref())
     }
 
-    /// Takes the sprites when they are read, the option BloodDecals, the time and the snow.
+    pub(super) fn heights(&self) -> Option<(&PageHandle, &wgpu::Texture)> {
+        self.heights.as_ref().map(|(h, t)| (h, t))
+    }
+
+    /// Takes the sprites when they are read, the option BloodDecals, the time, the snow and the puddles.
     pub(super) fn update(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        (decals, world_age, snow): (i32, f32, Snow),
+        (decals, world_age, snow, puddles): (i32, f32, Snow, PuddlesNow),
     ) -> Repaint {
         self.world_age = world_age;
         let mut again = self.decals != decals;
@@ -209,8 +232,19 @@ impl Ground {
                 self.texture = Some(upload(device, queue, &sheet.rgba));
                 self.sprites = sheet.sprites;
                 self.snow_sprites = sheet.snow;
+                let handle = self.handle.as_ref();
+                self.heights = sheet.heights.zip(handle).map(|(rgba, h)| {
+                    let page = PageHandle {
+                        id: h.id.clone(),
+                        generation: u64::MAX - 1,
+                    };
+                    (page, upload(device, queue, &rgba))
+                });
                 (again, all) = (true, all || snow.lies());
             }
+        }
+        if self.heights.is_some() && self.puddles.follow(puddles, snow.target) {
+            all = true;
         }
         match () {
             _ if self.texture.is_none() => Repaint::No,
@@ -264,6 +298,7 @@ impl Ground {
                     col,
                     alpha: 1.0,
                     diamond: t.diamond,
+                    puddle: None,
                 });
             }
         }
@@ -297,7 +332,7 @@ impl Ground {
                 let c = state.chunk_at(wx + dx, wy + dy);
                 c.filter(|c| !c.blood().is_empty())
             });
-            if near.iter().all(Option::is_none) && !self.snow.lies() {
+            if near.iter().all(Option::is_none) && !self.snow.lies() && !self.puddles.any() {
                 continue;
             }
             let Some(own) = state.chunk_at(wx, wy) else {
@@ -356,8 +391,14 @@ impl Ground {
                             col: [col; 4],
                             alpha: c[3],
                             diamond: false,
+                            puddle: None,
                         });
                     }
+                }
+                if self.puddles.any() {
+                    let chunk = (wx, wy);
+                    self.puddles
+                        .quads(state, chunk, level, cut, light, &mut out);
                 }
             }
         }

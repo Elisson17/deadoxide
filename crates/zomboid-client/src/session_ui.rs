@@ -342,6 +342,11 @@ pub fn world_time() -> Option<(u64, WorldTime)> {
     WORLD_TIME.with_borrow(Clone::clone)
 }
 
+/// The session's wet ground and puddles (dry without one)
+pub fn puddles() -> zomboid_engine::zombie::iso::iso_puddles::PuddlesNow {
+    WORLD_TIME.with_borrow(|w| w.as_ref().map_or(Default::default(), |(_, t)| t.puddles))
+}
+
 pub fn take_meta_sounds() -> (Vec<MetaSoundRequest>, Vec<ThunderEvent>) {
     META_SOUNDS.take()
 }
@@ -363,12 +368,12 @@ pub fn time_scale() -> Option<f32> {
 
 /// The game was left for the main menu: the next one starts with none of its player, input or status.
 pub fn reset() {
+    crate::flames::reset();
     set_world_time(None, Vec::new());
     take_meta_sounds();
     set_player(None);
     set_inventory(None);
     take_changes();
-    crate::flames::reset();
     if let Ok(mut g) = EXERCISE.lock() {
         *g = None;
     }
