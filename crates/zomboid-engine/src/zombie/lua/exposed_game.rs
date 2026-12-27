@@ -156,7 +156,7 @@ pub(super) fn item_object(s: &Rc<JavaStatics>, i: usize) -> Object {
 
 /// Runs `f` on an Item receiver's script.
 /// A colour of the script item, over 255
-fn script_color(s: &Rc<JavaStatics>, cf: &FrameRef, n: i32, field: &str) -> Ret {
+pub(super) fn script_color(s: &Rc<JavaStatics>, cf: &FrameRef, n: i32, field: &str) -> Ret {
     want_args(n, true, 0)?;
     let v = with_item(s, cf, |i| Ok(script_int(i, field)))?;
     ret_float(cf, v as f32 / 255.0)
@@ -226,7 +226,7 @@ fn wrap_text(
     Ok(out.join("\n"))
 }
 
-fn with_item<R>(
+pub(super) fn with_item<R>(
     s: &Rc<JavaStatics>,
     cf: &FrameRef,
     f: impl FnOnce(&crate::zombie::scripting::item::Item) -> Result<R, Fail>,

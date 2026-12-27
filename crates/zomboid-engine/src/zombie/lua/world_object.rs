@@ -1695,7 +1695,7 @@ impl Userdata for SpriteGridObject {
 }
 
 /// zombie.iso.sprite.IsoSprite.getSpriteGrid
-fn sprite_grid(s: &JavaStatics, r: SpriteRef) -> Result<Object, Fail> {
+pub(super) fn sprite_grid(s: &JavaStatics, r: SpriteRef) -> Result<Object, Fail> {
     let i = with_sprites(s, |t| Ok(t.sprites.sprite(r).sprite_grid))?;
     Ok(i.map_or(Object::Nil, |i| {
         let mut all = s.state.sprite_grids.borrow_mut();
