@@ -28,6 +28,7 @@ use crate::zombie::lua::client_boot::MenuSession;
 use crate::zombie::lua::exposer::Fail;
 use crate::zombie::lua::floor_items::with_factory;
 use crate::zombie::lua::new_game_player::{client, shared};
+use crate::zombie::lua::session_world::has_chunk;
 use crate::zombie::pathfind::collide_with_obstacles::CollidingVehicle;
 use crate::zombie::randomized_world::vehicle_story::ReadyStory;
 use crate::zombie::randomized_world::vehicle_story_bodies::randomize_vehicle_story;
@@ -98,6 +99,8 @@ pub struct VehicleHost {
     db: Option<SqlStore>,
     /// and to write
     store: VehicleStore,
+    /// The game writes its save, the chunks too: the session's map can read them
+    writes: bool,
     /// Bullet.physicsShapeNameToIndex, once, for the scene to make the levels' commands again
     pub mesh_names: Option<HashMap<String, i32>>,
     /// IsoCell.putInVehicle is done
@@ -153,6 +156,7 @@ impl VehicleHost {
             mesh_names: None,
             db,
             store,
+            writes,
             seated: false,
             taken: HashSet::new(),
             read: HashSet::new(),
@@ -181,10 +185,19 @@ impl VehicleHost {
     pub fn step(&mut self, m: &mut MenuSession, mut f: VehicleFrame) {
         let s = Rc::clone(&m.lm.statics);
         let player = m.world_load.player0.clone().map(|p| p as Chr);
+        let wanted = s.state.vehicles.wanted_chunks.take();
+        let brought = m.bring_chunks(wanted);
         let cx = &mut Cx {
             s: &s,
             t: &mut m.lm.thread,
         };
+        match brought {
+            Ok(mut still) => {
+                still.retain(|c| cx.world().chunks.borrow().contains(c));
+                cx.world().wanted_chunks.borrow_mut().extend(still);
+            }
+            Err(e) => log(cx, format!("a chunk of the session's map: {e}")),
+        }
         cx.world().now_ms.set(f.now_ms);
         cx.world().keys.set(f.keys);
         *cx.world().pedestrians.borrow_mut() = std::mem::take(&mut f.pedestrians);
@@ -230,8 +243,14 @@ impl VehicleHost {
                 }
             }
         }
+        // a story reads and changes the session's squares: the newest chunk files first
+        if self.writes {
+            let chunks = f.stories.iter().flat_map(ReadyStory::chunks);
+            cx.world().wanted_chunks.borrow_mut().extend(chunks);
+        }
         self.stories.extend(f.stories);
         self.run_stories(cx);
+        super::keys::hide_keys(cx);
         for id in cx.world().deleted.take() {
             self.store.remove(id);
         }
@@ -272,9 +291,17 @@ impl VehicleHost {
         // the story goes with its chunk
         self.stories
             .retain(|s| here.contains(&(s.chunk.wx, s.chunk.wy)));
-        let (ready, waiting) = std::mem::take(&mut self.stories)
-            .into_iter()
-            .partition(|s: &ReadyStory| s.chunks().all(|c| here.contains(&c)));
+        let (ready, waiting) =
+            std::mem::take(&mut self.stories)
+                .into_iter()
+                .partition(|s: &ReadyStory| {
+                    let there = |c| {
+                        !self.writes
+                            || (has_chunk(&cx.s.state, c)
+                                && !cx.world().wanted_chunks.borrow().contains(&c))
+                    };
+                    s.chunks().all(|c| here.contains(&c) && there(c))
+                });
         self.stories = waiting;
         for mut s in ready {
             let class = s.story.class_name().to_string();

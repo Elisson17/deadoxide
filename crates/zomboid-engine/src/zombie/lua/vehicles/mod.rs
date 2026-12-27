@@ -126,6 +126,17 @@ impl HitObject {
     }
 }
 
+/// A container of the map as the search for a key's hiding place looks at it
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SquareContainer {
+    /// The index of its object on the square
+    pub index: usize,
+    pub kind: String,
+    pub looted: bool,
+    /// The full types of its items, those inside its bags too
+    pub items: Vec<String>,
+}
+
 /// The loaded world under the vehicles, given by the host that holds the chunks.
 pub trait Ground {
     fn square(&self, x: i32, y: i32, z: i32) -> Option<GroundSquare>;
@@ -140,6 +151,8 @@ pub trait Ground {
     fn is_valid_chunk(&self, wx: i32, wy: i32) -> bool;
     /// The objects of a square (IsoWorldInventoryObject left out), added to `out`
     fn hit_objects(&self, at: (i32, i32, i32), out: &mut Vec<HitObject>);
+    /// `object.container` of the square's objects that have one, added to `out`
+    fn containers(&self, at: (i32, i32, i32), out: &mut Vec<SquareContainer>);
     /// zombie.audio.parameters.ParameterVehicleRoadMaterial.getMaterial: its label
     fn road_material(&self, x: i32, y: i32, z: i32) -> f32;
     /// PolygonalMap2.lineClearCollide against the squares (true: blocked); flags 1 ignore doors, 2 close to walls
@@ -341,6 +354,25 @@ impl Cx<'_> {
         let item = super::new_game_player::create_item(self.s, self.t, item_type)?;
         item.map(loose_item).transpose()
     }
+    /// Whether the session's map has the chunks of the squares beside (x, y) too; those it has not are asked for.
+    pub fn has_squares_around(&self, (x, y, _): (i32, i32, i32)) -> bool {
+        let mut here = true;
+        for (x, y) in [
+            (x - 1, y - 1),
+            (x + 1, y - 1),
+            (x - 1, y + 1),
+            (x + 1, y + 1),
+        ] {
+            let chunk = (x.div_euclid(8), y.div_euclid(8));
+            // the edge of the scene: nothing will come
+            let loaded = self.world().chunks.borrow().contains(&chunk);
+            if loaded && !super::session_world::has_chunk(&self.s.state, chunk) {
+                self.world().wanted_chunks.borrow_mut().insert(chunk);
+                here = false;
+            }
+        }
+        here
+    }
     pub fn world(&self) -> &VehicleWorld {
         &self.s.state.vehicles
     }
@@ -394,6 +426,10 @@ pub struct VehicleWorld {
     pub now_ms: Cell<i64>,
     /// The chunks the world scene has loaded
     pub chunks: RefCell<BTreeSet<(i32, i32)>>,
+    /// The chunks asked of the session's map (`MenuSession::bring_chunks`)
+    pub wanted_chunks: RefCell<BTreeSet<(i32, i32)>>,
+    /// The keys whose hiding place is chosen, until the session's map has its square
+    pub hidden_keys: RefCell<Vec<keys::HiddenKey>>,
     pub world_sounds: RefCell<Vec<VehicleWorldSound>>,
     /// What to send to the physics library, in order
     pub bullet: RefCell<Vec<BulletCall>>,

@@ -8,19 +8,22 @@ use std::rc::Rc;
 use zomboid_engine::zombie::iso::zones::zone::Zone;
 use zomboid_engine::zombie::lua::client_boot::MenuSession;
 use zomboid_engine::zombie::lua::vehicles::host::{VehicleFrame, VehicleHost};
-use zomboid_engine::zombie::lua::vehicles::{Ground, GroundSquare, HitObject, NearBuilding};
+use zomboid_engine::zombie::lua::vehicles::{
+    Ground, GroundSquare, HitObject, NearBuilding, SquareContainer,
+};
 use zomboid_engine::zombie::randomized_world::registry::{RandomizedWorldRegistry, StoryList};
 use zomboid_engine::zombie::randomized_world::story::KindFields;
 use zomboid_engine::zombie::randomized_world::vehicle_story::{
     ReadyStory, StoryBuilding, StoryChunk, StoryRoom,
 };
 
-/// A street without end
-struct Street;
+/// A street of the scene's 13x13 chunks around `0`: past it there is no square, as in the game
+struct Street((i32, i32));
 
 impl Ground for Street {
-    fn square(&self, _: i32, _: i32, z: i32) -> Option<GroundSquare> {
-        (z == 0).then(|| GroundSquare {
+    fn square(&self, x: i32, y: i32, z: i32) -> Option<GroundSquare> {
+        let near = |v: i32, at: i32| (v.div_euclid(8) - at).abs() <= 6;
+        (z == 0 && near(x, self.0 .0) && near(y, self.0 .1)).then(|| GroundSquare {
             has_floor: true,
             outside: true,
             free: true,
@@ -44,6 +47,7 @@ impl Ground for Street {
         true
     }
     fn hit_objects(&self, _: (i32, i32, i32), _: &mut Vec<HitObject>) {}
+    fn containers(&self, _: (i32, i32, i32), _: &mut Vec<SquareContainer>) {}
     fn road_material(&self, _: i32, _: i32, _: i32) -> f32 {
         0.0
     }
@@ -154,7 +158,7 @@ impl Scene {
             let m = &p.character.moving;
             ((m.x as i32).div_euclid(8), (m.y as i32).div_euclid(8))
         };
-        *s.lm.statics.state.vehicles.ground.borrow_mut() = Some(Rc::new(Street));
+        *s.lm.statics.state.vehicles.ground.borrow_mut() = Some(Rc::new(Street(at)));
         let mut scene = Scene {
             s,
             host: VehicleHost::new(&root, &save, false),

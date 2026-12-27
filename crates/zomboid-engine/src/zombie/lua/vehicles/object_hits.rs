@@ -111,6 +111,14 @@ pub(super) fn look(cx: &Cx, o: &MapObjectObject) -> Result<Look, Fail> {
 pub fn apply_object_hits(cx: &mut Cx) {
     let hits = std::mem::take(&mut *cx.world().object_hits.borrow_mut());
     for h in hits {
+        let at = h.object.square;
+        if !cx.has_squares_around(at) {
+            let chunk = (at.0.div_euclid(8), at.1.div_euclid(8));
+            if cx.world().chunks.borrow().contains(&chunk) {
+                cx.world().object_hits.borrow_mut().push(h);
+            }
+            continue;
+        }
         if let Err(e) = hit(cx, &h) {
             let line = format!("IsoObject.HitByVehicle {:?}: {e:?}", h.object.square);
             cx.world().log.borrow_mut().push(line);

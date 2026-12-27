@@ -4,12 +4,16 @@ use std::cell::RefCell;
 
 use zomboid_engine::zombie::audio::footstep::road_material;
 use zomboid_engine::zombie::audio::meta_sounds::get_nearest_building;
+use zomboid_engine::zombie::inventory::inventory_item::ItemKind;
+use zomboid_engine::zombie::inventory::item_container::ItemContainer;
 use zomboid_engine::zombie::iso::iso_grid_square::GetSquare;
 use zomboid_engine::zombie::iso::iso_object::{IsoObject, ObjectKind};
 use zomboid_engine::zombie::iso::sprite::iso_sprite::IsoSprite;
 use zomboid_engine::zombie::iso::sprite_details::iso_flag_type::IsoFlagType as F;
 use zomboid_engine::zombie::iso::sprite_details::iso_object_type::IsoObjectType as T;
-use zomboid_engine::zombie::lua::vehicles::{Ground, GroundSquare, HitObject, NearBuilding};
+use zomboid_engine::zombie::lua::vehicles::{
+    Ground, GroundSquare, HitObject, NearBuilding, SquareContainer,
+};
 use zomboid_engine::zombie::pathfind::line_clear_collide_main::is_not_clear_old;
 
 use crate::scene::SceneState;
@@ -57,6 +61,16 @@ fn hit_object(st: &SceneState, at: (i32, i32, i32), index: usize, o: &IsoObject)
         .iter()
         .any(|t| tileset.eq_ignore_ascii_case(t));
     h
+}
+
+/// The full types of the items, those inside the bags too (`getFirstTagRecurse` looks there)
+fn item_types(c: &ItemContainer, out: &mut Vec<String>) {
+    for i in &c.items {
+        out.push(i.full_type.clone());
+        if let ItemKind::Container(bag) = &i.kind {
+            item_types(&bag.container, out);
+        }
+    }
 }
 
 impl Ground for SceneGround {
@@ -169,6 +183,31 @@ impl Ground for SceneGround {
                 out.push(HitObject {
                     square_collides: collides,
                     ..h
+                });
+            }
+        }
+    }
+    fn containers(&self, at: (i32, i32, i32), out: &mut Vec<SquareContainer>) {
+        let st = self.0.borrow();
+        let sq = st
+            .as_ref()
+            .and_then(|s| s.get_grid_square(at.0, at.1, at.2));
+        for (index, o) in sq.iter().flat_map(|s| s.objects.iter().enumerate()) {
+            let saved = o.save.as_ref().and_then(|v| v.containers.first());
+            if let Some(c) = saved {
+                let mut items = Vec::new();
+                item_types(c, &mut items);
+                out.push(SquareContainer {
+                    index,
+                    kind: c.r#type.clone(),
+                    looted: c.has_been_looted,
+                    items,
+                });
+            } else if let Some(c) = o.containers.first() {
+                out.push(SquareContainer {
+                    index,
+                    kind: c.type_name.clone(),
+                    ..SquareContainer::default()
                 });
             }
         }

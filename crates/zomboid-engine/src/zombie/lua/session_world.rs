@@ -3,8 +3,8 @@
 //! those files as Continue does, so both sides hold the same containers without sharing sprite or room indexes.
 //! Ownership restructured: in the original both are the one IsoWorld. The session's IsoChunkMap follows the player
 //! (IsoChunkMap.ProcessChunkPos moves it one chunk at a time there); only the 3x3 chunks around the player are read
-//! again, as nothing in the UI looks further.
-use std::collections::HashMap;
+//! again, as nothing in the UI looks further, and those the vehicles and the stories ask for (`bring_chunks`).
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -125,6 +125,36 @@ impl MenuSession {
             break;
         }
         Ok(())
+    }
+
+    /// Reads the asked chunks that are not here, or whose file changed: at most one a call, the others are given back.
+    /// NOT the original's: there every loaded chunk is in the one IsoWorld.
+    pub fn bring_chunks(
+        &mut self,
+        mut wanted: BTreeSet<(i32, i32)>,
+    ) -> Result<BTreeSet<(i32, i32)>, String> {
+        if wanted.is_empty() || !matches!(*self.world_load.chunk_tables.borrow(), Some(Ok(_))) {
+            return Ok(wanted);
+        }
+        let map = PathBuf::from(GameLoadingHost::current_save_dir(self)).join("map");
+        for (wx, wy) in wanted.clone() {
+            let file = map.join(wx.to_string()).join(format!("{wy}.bin"));
+            let Some(now) = stamp(&file) else {
+                continue;
+            };
+            wanted.remove(&(wx, wy));
+            if self.world_load.follow.chunks.get(&(wx, wy)) == Some(&now) {
+                continue;
+            }
+            self.world_load.follow.chunks.insert((wx, wy), now);
+            let data = crate::vfs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+            self.take_meta_grid();
+            let replaced = self.replace_chunk(wx, wy, &data);
+            self.lend_meta_grid();
+            replaced?;
+            break;
+        }
+        Ok(wanted)
     }
 
     /// The chunk loads' tables; a new game's were made before the world scene wrote `WorldDictionary.bin`.
@@ -261,6 +291,22 @@ impl MenuSession {
         super::appliances::chunk_loaded(&self.lm.statics.state, (wx, wy));
         Ok(())
     }
+}
+
+/// Whether the session's map has the chunk at (wx, wy).
+pub(super) fn has_chunk(state: &super::exposed_methods::State, (wx, wy): (i32, i32)) -> bool {
+    let grid = state.world_grid.borrow();
+    grid.as_ref().is_some_and(|g| {
+        let g = g.borrow();
+        let w = g.chunks.chunk_grid_width;
+        let Some(map) = g.cell.as_ref().map(|c| &c.chunk_map[0]) else {
+            return false;
+        };
+        let place = (wx - map.world_x + w / 2, wy - map.world_y + w / 2);
+        (0..w).contains(&place.0)
+            && (0..w).contains(&place.1)
+            && g.chunks.shared_chunks.contains_key(&shared_key(wx, wy))
+    })
 }
 
 fn place(map: &mut IsoChunkMap, w: i32, x: i32, y: i32, c: usize) {

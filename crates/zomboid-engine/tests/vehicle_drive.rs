@@ -10,7 +10,9 @@ use zomboid_engine::zombie::iso::lighting_lights::MovingLights;
 use zomboid_engine::zombie::lua::client_boot::MenuSession;
 use zomboid_engine::zombie::lua::vehicles::car_controller::DrivingKeys;
 use zomboid_engine::zombie::lua::vehicles::host::{ChunkShape, VehicleFrame, VehicleHost};
-use zomboid_engine::zombie::lua::vehicles::{Ground, GroundSquare, HitObject, NearBuilding};
+use zomboid_engine::zombie::lua::vehicles::{
+    Ground, GroundSquare, HitObject, NearBuilding, SquareContainer,
+};
 use zomboid_engine::zombie::scripting::script_manager::ScriptManager;
 use zomboid_engine::zombie::vehicles::spawned_vehicle::SpawnedVehicle;
 
@@ -42,6 +44,7 @@ impl Ground for Street {
         true
     }
     fn hit_objects(&self, _: (i32, i32, i32), _: &mut Vec<HitObject>) {}
+    fn containers(&self, _: (i32, i32, i32), _: &mut Vec<SquareContainer>) {}
     fn road_material(&self, _: i32, _: i32, _: i32) -> f32 {
         0.0
     }

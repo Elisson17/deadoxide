@@ -1,25 +1,25 @@
 //! zombie.vehicles.BaseVehicle: the keys (where a new vehicle's key lies), the locks and the ignition.
 use std::rc::Rc;
 
+use super::object_hits::objects_of;
 use super::part::{Item, VehiclePartObject};
 use super::vehicle::{Chr, VehicleObject};
-use super::Cx;
+use super::{Cx, SquareContainer};
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
 use crate::se::krka::kahlua::vm::object::{Object, TableRef, Userdata};
 use crate::zombie::core::color::Color;
 use crate::zombie::inventory::inventory_item::InventoryItem;
 use crate::zombie::inventory::item_picker_roll::has_tag;
 use crate::zombie::lua::container_items::{have_this_key_id, inner, with_script_and_all};
-use crate::zombie::lua::container_search::item_has_tag;
 use crate::zombie::lua::exposed_doors::{as_player, map_object};
 use crate::zombie::lua::exposed_inventory_item::write_item;
 use crate::zombie::lua::exposed_methods::{npe, translator_get_text};
-use crate::zombie::lua::exposed_player::{square_object, MapObjectObject};
 use crate::zombie::lua::exposer::Fail;
 use crate::zombie::lua::item_place::{
     add_item, container_of, containing_item, do_remove_item, id_of, is_bag, item_of, read_item,
     values_of,
 };
+use crate::zombie::lua::new_game_player::{client, shared};
 use crate::zombie::scripting::item::Value;
 
 const KEY_RING: &str = "Base.KeyRing";
@@ -160,6 +160,46 @@ const HIDING_PLACES: [&str; 13] = [
     "wardrobe",
     "dresser",
 ];
+
+/// A key on its way to the container of `objects[index]`, or to the ground
+pub struct HiddenKey {
+    pub at: (i32, i32, i32),
+    pub index: Option<usize>,
+    pub item: Item,
+}
+
+fn waiting_key(cx: &Cx, at: (i32, i32, i32), index: usize) -> bool {
+    let all = cx.world().hidden_keys.borrow();
+    all.iter().any(|k| k.at == at && k.index == Some(index))
+}
+
+/// Puts the keys at the places chosen for them, those whose square the session's map has.
+pub fn hide_keys(cx: &mut Cx) {
+    for k in cx.world().hidden_keys.take() {
+        let chunk = (k.at.0.div_euclid(8), k.at.1.div_euclid(8));
+        // a chunk that left the scene can come back
+        let loaded = cx.world().chunks.borrow().contains(&chunk);
+        if !cx.has_squares_around(k.at) || !loaded {
+            cx.world().hidden_keys.borrow_mut().push(k);
+        } else if let Err(e) = hide_key(cx, &k) {
+            let line = format!("the car key at {:?}: {e:?}", k.at);
+            cx.world().log.borrow_mut().push(line);
+        }
+    }
+}
+
+fn hide_key(cx: &mut Cx, k: &HiddenKey) -> Result<(), Fail> {
+    let Some(index) = k.index else {
+        return cx.drop_item(k.at, &k.item);
+    };
+    let objects = objects_of(cx, k.at)?;
+    let container = match objects.get(index) {
+        Some(u) => map_object(u)?.containers(cx.s)?.first().cloned(),
+        None => None,
+    };
+    let container: Rc<dyn Userdata> = container.ok_or_else(npe)?;
+    add_item(cx.s, cx.t, &container, &k.item).map(|_| ())
+}
 
 /// zombie.iso.areas.IsoRoom.isShop: `ItemPickerJava.rooms.get(name).isShop`, read from the table it is made of
 pub(super) fn is_shop_room(cx: &Cx, name: &str) -> bool {
@@ -455,7 +495,11 @@ impl VehicleObject {
                     if cx.square(x, y, sz).as_ref().is_some_and(clear) {
                         // putKeyToWorld
                         if let Some(item) = self.key_to_hide(cx, None)? {
-                            cx.drop_item((x, y, sz), &item)?;
+                            cx.world().hidden_keys.borrow_mut().push(HiddenKey {
+                                at: (x, y, sz),
+                                index: None,
+                                item,
+                            });
                         }
                         return Ok(true);
                     }
@@ -612,12 +656,12 @@ impl VehicleObject {
         if room.is_some_and(|r| is_shop_room(cx, &r)) {
             return Ok(false);
         }
-        let list = square_object(&cx.s.state, at.0, at.1, at.2).objects(cx.s)?;
-        let objects: Vec<Object> = list.0.borrow().iter().cloned().collect();
-        for o in objects {
-            let Object::Userdata(u) = o else { continue };
-            let Ok(o) = map_object(&u) else { continue };
-            if self.try_spawn_vehicle_key_in_object(cx, o)? {
+        let mut all = Vec::new();
+        if let Some(g) = cx.ground() {
+            g.containers(at, &mut all);
+        }
+        for c in all {
+            if self.try_spawn_vehicle_key_in_object(cx, at, &c)? {
                 return Ok(true);
             }
         }
@@ -625,28 +669,26 @@ impl VehicleObject {
     }
 
     /// zombie.vehicles.BaseVehicle.trySpawnVehicleKeyInObject and putKeyToContainer. The port fills a new chunk's
-    /// containers when it loads, so `hasBeenLooted` stands for `isExplored` here. NOT PORTED: the key of the building
-    /// the vehicle itself stands in.
+    /// containers when it loads, so `hasBeenLooted` stands for `isExplored` here. The place is found in the scene's
+    /// squares, all of the loaded ones; the key goes in once the session's map has the square (`hide_keys`). NOT PORTED:
+    /// the key of the building the vehicle itself stands in.
     fn try_spawn_vehicle_key_in_object(
         &self,
         cx: &mut Cx,
-        o: &MapObjectObject,
+        at: (i32, i32, i32),
+        place: &SquareContainer,
     ) -> Result<bool, Fail> {
-        let Some(container) = o.containers(cx.s)?.first().cloned() else {
-            return Ok(false);
-        };
-        let fits = {
-            let c = container.c.borrow();
-            !c.has_been_looted && HIDING_PLACES.contains(&c.r#type.as_str())
-        };
-        let container: Rc<dyn Userdata> = container;
-        if !fits {
+        if place.looted || !HIDING_PLACES.contains(&place.kind.as_str()) {
             return Ok(false);
         }
-        for i in values_of(&container)? {
-            if item_has_tag(cx.s, &i, "base:carkey")? {
-                return Ok(false);
-            }
+        let all = client(cx.s)?;
+        let scripts = &shared(&all)?.scripts;
+        let is_key = |i: &String| {
+            let script = scripts.item(i);
+            script.is_some_and(|s| has_tag(s, "base:carkey"))
+        };
+        if place.items.iter().any(is_key) || waiting_key(cx, at, place.index) {
+            return Ok(false);
         }
         if let Some(key) = self.create_vehicle_key(cx)? {
             self.key_spawned.set(1);
@@ -655,13 +697,18 @@ impl VehicleObject {
             } else {
                 None
             };
-            match ring {
+            let item = match ring {
                 Some(ring) => {
                     add_item(cx.s, cx.t, &inner(&ring)?, &key)?;
-                    add_item(cx.s, cx.t, &container, &ring)?;
+                    ring
                 }
-                None => add_item(cx.s, cx.t, &container, &key).map(|_| ())?,
-            }
+                None => key,
+            };
+            cx.world().hidden_keys.borrow_mut().push(HiddenKey {
+                at,
+                index: Some(place.index),
+                item,
+            });
         }
         // the draw of addBuildingKeyToGloveBox
         self.key_chance(cx)?;
