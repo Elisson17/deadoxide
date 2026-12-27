@@ -544,6 +544,7 @@ impl SaveFiles {
         chunk: &mut IsoChunk,
         sprites: &zomboid_engine::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager,
         alias: &zomboid_engine::zombie::core::tile_property_alias_map::TilePropertyAliasMap,
+        rand: &mut RandAbstract<java::Random>,
     ) {
         let mut made = self.entities.borrow_mut();
         let known = made.not_ported.len();
@@ -554,6 +555,7 @@ impl SaveFiles {
             &self.scripts,
             &self.dictionary,
             &mut made,
+            rand,
         );
         for m in &made.not_ported[known..] {
             log::warn!("a map entity stays without components, not ported: {m}");
@@ -1134,7 +1136,7 @@ fn load_region_from_save_internal(
                                 log::warn!("chunk {wx},{wy}: {e}");
                             }
                             if let Some(sv) = &save {
-                                sv.create_iso_entities(&mut ch, ctx.sprites, ctx.alias);
+                                sv.create_iso_entities(&mut ch, ctx.sprites, ctx.alias, ctx.rand);
                             }
                             ch.population_new = true;
                             #[cfg(not(target_arch = "wasm32"))]
@@ -3134,7 +3136,12 @@ impl Scene {
                             log::warn!("stream chunk {wx},{wy}: {e}");
                         }
                         if let Some(sv) = &stream.save {
-                            sv.create_iso_entities(&mut generated_chunk, ctx.sprites, ctx.alias);
+                            sv.create_iso_entities(
+                                &mut generated_chunk,
+                                ctx.sprites,
+                                ctx.alias,
+                                ctx.rand,
+                            );
                         }
                         generated_chunk.population_new = true;
                         #[cfg(not(target_arch = "wasm32"))]

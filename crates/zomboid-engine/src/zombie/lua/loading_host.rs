@@ -1045,8 +1045,9 @@ impl GameLoadingHost for MenuSession {
     fn init_physics_meshes(&mut self) -> Result<(), String> {
         self.stub("core.physics.Bullet.initPhysicsMeshes")
     }
+    /// RBTableStoryBase.initStories fills the list of the stories and their weights: a constant here (`table_stories`)
     fn init_table_stories(&mut self) -> Result<(), String> {
-        self.stub("randomizedWorld.randomizedDeadSurvivor.RDSTableStory.init")
+        Ok(())
     }
     fn visit_players_on_game_loading(&mut self) -> Result<(), String> {
         self.stub("savefile.PlayerDBHelper.visitPlayers")

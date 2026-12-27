@@ -259,8 +259,10 @@ pub(in crate::zombie::lua) fn entity_components(
     sprite: Option<&str>,
 ) -> Result<Vec<(i16, Vec<u8>)>, Fail> {
     let o = own::<EntityObject>(script)?;
+    let client = crate::zombie::lua::new_game_player::client(s)?;
+    let rand = &mut client.rand_standard.borrow_mut();
     crate::zombie::lua::exposed_sprites::with_sprites(s, |t| {
-        create_entity(o.0.get(), &t.dictionary, sprite)
+        create_entity(o.0.get(), &t.dictionary, sprite, rand)
             .map_err(|e| crate::zombie::lua::item_place::not_ported(&e))
     })
 }

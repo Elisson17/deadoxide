@@ -190,7 +190,7 @@ impl FluidScript {
     }
 
     /// FluidContainerScript.load for the keys that matter here, then `OnScriptsLoaded`.
-    fn load(block: &script_parser::Block) -> Result<Self, String> {
+    pub(crate) fn load(block: &script_parser::Block) -> Result<Self, String> {
         let mut f = FluidScript::new();
         let float = |v: &str| {
             parse_float(v).ok_or_else(|| {

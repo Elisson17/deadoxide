@@ -5,13 +5,16 @@
 //! without any, and those of a `CustomItem` sprite.
 use std::collections::HashMap;
 
+use crate::java::JavaRandom;
 use crate::java_nio::{write_string, ByteBufferWriter};
 use crate::zombie::core::properties::iso_property_type::ENTITY_SCRIPT_NAME;
+use crate::zombie::core::random::rand_abstract::RandAbstract;
 use crate::zombie::core::tile_property_alias_map::TilePropertyAliasMap;
 use crate::zombie::entity::components::component_save::{
     save_drying, save_overlay, save_resources, LogicSave, DRYING_ID, RESOURCES_ID,
     SPRITE_OVERLAY_ID,
 };
+use crate::zombie::inventory::runtime::components::fluid_container;
 use crate::zombie::iso::iso_chunk::IsoChunk;
 use crate::zombie::iso::sprite::iso_sprite_manager::{IsoSpriteManager, SpriteRef};
 use crate::zombie::iso::sprite_details::iso_flag_type::IsoFlagType;
@@ -20,7 +23,8 @@ use crate::zombie::scripting::sprite_config::SpriteConfigScript;
 use crate::zombie::world::dictionary_data::DictionaryData;
 
 /// The component types an entity can have here, with their ComponentType ids.
-pub const COMPONENTS: [(&str, i16); 9] = [
+pub const COMPONENTS: [(&str, i16); 10] = [
+    ("FluidContainer", 2),
     ("SpriteConfig", 3),
     ("UiConfig", 11),
     ("CraftBench", 19),
@@ -52,10 +56,11 @@ fn is_multi_square_master(config: &SpriteConfigScript, sprite: Option<&str>) -> 
 /// zombie.entity.GameEntityFactory.createEntity of an IsoObject with this sprite. `instanceComponents` puts
 /// SpriteConfig first, then the script's others in its order, those only on the master tile (every ComponentScript but
 /// SpriteConfig is isoMasterOnly); EntityScriptInfo is last.
-pub fn create_entity(
+pub fn create_entity<R: JavaRandom>(
     e: &GameEntityScript,
     dictionary: &DictionaryData,
     sprite: Option<&str>,
+    rand: &mut RandAbstract<R>,
 ) -> Result<Components, String> {
     let full_type = format!("{}.{}", e.module, e.name);
     let mut out = Vec::new();
@@ -127,6 +132,14 @@ pub fn create_entity(
                 };
                 w.put_bytes(&save_drying(&l, &[])?);
             }
+            "FluidContainer" => {
+                let c = e.fluid.as_ref();
+                let c = c.ok_or("FluidContainer without its script")?;
+                if c.has_filter {
+                    return Err(format!("the fluid filter of {full_type}"));
+                }
+                w.put_bytes(&fluid_container(c, rand)?.save()?);
+            }
             "SpriteOverlayConfig" => w.put_bytes(&save_overlay(dictionary, &full_type, None)),
             _ => {}
         }
@@ -150,21 +163,23 @@ pub struct MadeEntities {
 }
 
 /// zombie.entity.GameEntityFactory.CreateIsoEntityFromCellLoading for the objects CellLoader made for a new chunk whose
-/// sprite is an entity's. The original calls it before each object goes on its square; what it makes for the entities
-/// ported here draws no random number and is not looked at while the chunk loads.
-pub fn create_iso_entities(
+/// sprite is an entity's. The original calls it before each object goes on its square; nothing looks at what it makes
+/// while the chunk loads. NOT PORTED: the place of the draws for a well's, a dispenser's and a fuel pump's fluid among
+/// the chunk's other draws (here they come after them).
+pub fn create_iso_entities<R: JavaRandom>(
     chunk: &mut IsoChunk,
     sprites: &IsoSpriteManager,
     alias: &TilePropertyAliasMap,
     scripts: &ScriptManager,
     dictionary: &DictionaryData,
     made: &mut MadeEntities,
+    rand: &mut RandAbstract<R>,
 ) {
-    let of_sprite = |r: SpriteRef, not_ported: &mut Vec<String>| {
+    let mut of_sprite = |r: SpriteRef, not_ported: &mut Vec<String>| {
         let sprite = sprites.sprite(r);
         let name = sprite.properties.get(alias, ENTITY_SCRIPT_NAME)?;
         let e = scripts.entities.iter().find(|e| e.name == name)?;
-        match create_entity(e, dictionary, sprite.name.as_deref()) {
+        match create_entity(e, dictionary, sprite.name.as_deref(), rand) {
             Ok(v) => Some(v),
             Err(m) => {
                 if !not_ported.contains(&m) {
@@ -187,13 +202,23 @@ pub fn create_iso_entities(
                 let Some(r) = o.sprite.filter(entity) else {
                     continue;
                 };
-                let components = made.by_sprite.entry(r);
                 let not_ported = &mut made.not_ported;
-                let components = components.or_insert_with(|| of_sprite(r, not_ported));
+                let components = match made.by_sprite.get(&r) {
+                    Some(v) => v.clone(),
+                    None => {
+                        let v = of_sprite(r, not_ported);
+                        // a fluid's amount is drawn for each object
+                        let own = |v: &Components| v.iter().any(|(id, _)| *id == 2);
+                        if !v.as_ref().is_some_and(own) {
+                            made.by_sprite.insert(r, v.clone());
+                        }
+                        v
+                    }
+                };
                 if let Some(components) = components {
                     let save = o.save.get_or_insert_default();
                     if save.components.is_empty() {
-                        save.components = components.clone();
+                        save.components = components;
                     }
                 }
             }

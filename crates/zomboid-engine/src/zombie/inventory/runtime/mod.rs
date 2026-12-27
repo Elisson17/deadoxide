@@ -9,7 +9,7 @@
 //! sound, the network) is not modelled: an operation that needs it returns `Err("not ported: ...")` instead of a value.
 pub mod alarm_clock;
 pub mod clothing;
-mod components;
+pub(crate) mod components;
 pub mod container;
 pub mod corpse_inventory;
 pub mod dress_up;

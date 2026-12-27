@@ -1439,6 +1439,23 @@ fn with_script<R>(
     item: &Rc<dyn Userdata>,
     f: impl FnOnce(&FluidScript) -> R,
 ) -> Result<Option<R>, Fail> {
+    if item.as_any().is::<LooseFluid>() {
+        return Ok(None);
+    }
+    if let Some(o) = item.as_any().downcast_ref::<MapObjectObject>() {
+        if o.floor_item.borrow().is_none() {
+            // an entity of the map: its script's component
+            let name = o.property(
+                s,
+                crate::zombie::core::properties::iso_property_type::ENTITY_SCRIPT_NAME,
+            )?;
+            let client = s.state.client.borrow().clone().ok_or_else(npe)?;
+            let shared = client.shared.get().ok_or_else(npe)?;
+            let mut all = shared.scripts.entities.iter();
+            let e = all.find(|e| Some(&e.name) == name.as_ref());
+            return Ok(e.and_then(|e| e.fluid.as_ref()).map(f));
+        }
+    }
     super::container_items::with_script_and_all(s, item, |_, script, _| {
         script.fluid.as_ref().map(f)
     })
