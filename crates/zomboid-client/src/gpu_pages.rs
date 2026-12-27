@@ -387,7 +387,10 @@ fn page_bytes(width: u32, height: u32) -> Result<usize, String> {
     Ok(bytes)
 }
 
-/// Pure LRU eviction planner. Only inactive generations can be removed.
+/// Pure LRU eviction planner. Only inactive generations can be removed. The budget is what the unused pages may fill: the
+/// scene's own pages are drawn whatever their size (Rosewood's centre with 19x19 chunks has 1.8 GB), as the original loads
+/// every page it draws.
+/// shortcut: a card without room for the scene's own pages fails in wgpu; draw a smaller map there when one is seen.
 fn eviction_plan<K: Clone + Eq + std::hash::Hash>(
     records: impl IntoIterator<Item = (K, usize, u64)>,
     pinned: &HashSet<K>,
@@ -395,10 +398,7 @@ fn eviction_plan<K: Clone + Eq + std::hash::Hash>(
     incoming: usize,
     budget: usize,
 ) -> Result<Vec<K>, String> {
-    if incoming > budget {
-        return Err("one GPU source page exceeds residency budget".into());
-    }
-    let target = budget - incoming;
+    let target = budget.saturating_sub(incoming);
     let mut total = resident;
     let mut candidates = records
         .into_iter()
@@ -414,9 +414,6 @@ fn eviction_plan<K: Clone + Eq + std::hash::Hash>(
             .checked_sub(bytes)
             .ok_or("invalid GPU residency byte accounting")?;
         out.push(key);
-    }
-    if total > target {
-        return Err("GPU page budget cannot fit pinned active and staged pages".into());
     }
     Ok(out)
 }
@@ -643,12 +640,12 @@ impl GpuPages {
             .checked_add(extra)
             .is_none_or(|n| n > self.stats.budget_bytes)
         {
-            return Err(format!(
-                "GPU source page budget {} MiB cannot fit active and staged pages ({} + {} bytes)",
-                self.stats.budget_bytes / (1024 * 1024),
+            log::info!(
+                "the scene's source pages ({} + {} bytes) pass the {} MiB kept for them",
                 pinned_bytes,
-                extra
-            ));
+                extra,
+                self.stats.budget_bytes / (1024 * 1024)
+            );
         }
         self.epoch = epoch;
         self.stage = Some(Stage {
@@ -1057,7 +1054,13 @@ mod tests {
             eviction_plan(records, &pinned, 90, 40, 100).unwrap(),
             vec![1, 3]
         );
-        assert!(eviction_plan(records, &pinned, 90, 70, 100).is_err());
+        // a scene larger than the budget: every unused page goes, the pinned one stays
+        for incoming in [70, 140] {
+            assert_eq!(
+                eviction_plan(records, &pinned, 90, incoming, 100).unwrap(),
+                vec![1, 3]
+            );
+        }
         assert_eq!(
             eviction_plan(records, &pinned, 90, 10, 100).unwrap(),
             Vec::<i32>::new()

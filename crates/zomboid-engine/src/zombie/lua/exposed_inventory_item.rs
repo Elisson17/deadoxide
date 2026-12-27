@@ -79,7 +79,7 @@ impl ItemsRoot {
             }
             ItemsRoot::Map(m) => {
                 let m = m.upgrade().ok_or_else(npe)?;
-                m.changed.set(true);
+                m.flag_changed();
                 let mut c = m.c.borrow_mut();
                 Ok(f(&mut c))
             }

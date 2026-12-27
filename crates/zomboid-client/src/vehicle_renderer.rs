@@ -89,7 +89,12 @@ struct Alpha {
     now: f32,
     /// The frame that drew the vehicle last
     frame: u64,
+    /// what `lights` gave last
+    lights: Option<VehicleLights>,
 }
+
+/// The ambient colour, and the directions and colours of the square's lights
+type VehicleLights = ([f32; 4], [[f32; 4]; 5], [[f32; 4]; 5]);
 
 struct Draw {
     mesh: Arc<Mesh>,
@@ -184,7 +189,9 @@ fn zones(v: &VehicleDraw) -> ([[f32; 4]; 27], [[f32; 4]; 27]) {
 }
 
 /// The lit, ambient part: BaseVehicle.updateLights and ModelSlotRenderData.init's local lights.
-fn lights(v: &VehicleDraw, view: &VehicleView) -> ([f32; 4], [[f32; 4]; 5], [[f32; 4]; 5]) {
+/// `last`: its light a frame ago. The light map comes from another thread: the square a fast car has just reached can be
+/// missing in it, or not looked at yet, for some frames; the car the player sits in keeps its light until it is there.
+fn lights(v: &VehicleDraw, view: &VehicleView, last: Option<VehicleLights>) -> VehicleLights {
     let mut dir = [[0.0, 1.0, 0.0, 0.0]; 5];
     let mut col = [[0.0; 4]; 5];
     let Some(map) = view.lights else {
@@ -192,7 +199,11 @@ fn lights(v: &VehicleDraw, view: &VehicleView) -> ([f32; 4], [[f32; 4]; 5], [[f3
     };
     let [x, y, z] = v.at;
     let (sx, sy) = (x.floor(), y.floor());
-    let Some(l) = map.get(&(sx as i32, sy as i32, z.floor() as i32)) else {
+    let square = map.get(&(sx as i32, sy as i32, z.floor() as i32));
+    if let Some(last) = last.filter(|_| v.force_seen && square.is_none_or(|l| l.vis & 1 == 0)) {
+        return last;
+    }
+    let Some(l) = square else {
         return ([0.0; 4], dir, col);
     };
     let verts = [l.verts[0], l.verts[1], l.verts[2], l.verts[3]].map(|c| c as i32);
@@ -579,10 +590,11 @@ impl VehicleRenderer {
         // couldSeeIntersectedSquare
         let could_see = v.squares.iter().any(|&[x, y]| vis(under(x, y)) & 4 != 0);
         let target = f32::from(u8::from(v.force_seen || could_see));
-        let a = self
-            .alphas
-            .entry(v.id)
-            .or_insert(Alpha { now: 0.0, frame: 0 });
+        let a = self.alphas.entry(v.id).or_insert(Alpha {
+            now: 0.0,
+            frame: 0,
+            lights: None,
+        });
         a.frame = self.frame;
         let shown = a.now;
         let step = multiplier * 0.28;
@@ -690,7 +702,12 @@ impl VehicleRenderer {
             if alpha <= 0.0 {
                 continue;
             }
-            let (ambient, light_dir, light_col) = lights(v, &view);
+            let kept = self.alphas.get_mut(&v.id).map(|a| &mut a.lights);
+            let lit = lights(v, &view, kept.as_ref().and_then(|l| **l));
+            if let Some(kept) = kept {
+                *kept = Some(lit);
+            }
+            let (ambient, light_dir, light_col) = lit;
             let (zone_a, zone_b) = zones(v);
             for m in &v.models {
                 let script = &m.model;

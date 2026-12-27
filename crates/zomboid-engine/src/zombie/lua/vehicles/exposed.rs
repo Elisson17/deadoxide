@@ -292,6 +292,13 @@ fn method(name: &str) -> Option<Imp> {
         "getZ" => m!(0, |v, cx, cf| ret_float(cf, v.xyz().2)),
         "getSquare" | "getCurrentSquare" => m!(0, |v, cx, cf| ret_square(cx, cf, v.square_at())),
         "getObjectName" => m!(0, |v, cx, cf| ret_str(cf, Some("Vehicle"))),
+        // zombie.iso.IsoObject.isPropaneBBQ / isFireInteractionObject: a vehicle is no barbecue and no fireplace
+        "isPropaneBBQ" | "isFireInteractionObject" => m!(0, |v, cx, cf| ret_bool(cf, false)),
+        // zombie.iso.IsoObject.getName: `name`, which nothing gives a vehicle
+        "getName" => m!(0, |v, cx, cf| ret_str(cf, None)),
+        // zombie.iso.IsoObject.getSprite. PLACEHOLDER: null, where the original has a new sprite without a name or
+        // properties (`IsoSprite.CreateSprite`)
+        "getSprite" => m!(0, |v, cx, cf| ret(cf, Object::Nil)),
         "getId" => m!(0, |v, cx, cf| ret_int(cf, v.vehicle_id.get().into())),
         "getSqlId" => get!(ret_int, sql_id),
         "getKeyId" => get!(ret_int, key_id),

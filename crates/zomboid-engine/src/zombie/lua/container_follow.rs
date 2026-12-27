@@ -1,6 +1,8 @@
 //! What the menu session's Lua changed in the containers of the map and of the player, on its way to the world scene
 //! and the save (in the original both are the one IsoWorld), and the sprite a filled shelf shows
 //! (zombie.iso.ContainerOverlays.updateContainerOverlaySprite).
+use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use super::client_boot::MenuSession;
@@ -33,17 +35,37 @@ pub type GivenInventory = (
     Vec<(ResourceLocation, usize)>,
 );
 
+thread_local! {
+    /// The squares where a container was flagged as changed or a table was asked for since the last look: only they
+    /// are looked at each frame, not every square Lua knows
+    static TOUCHED: RefCell<BTreeSet<(i32, i32, i32)>> = const { RefCell::new(BTreeSet::new()) };
+}
+
+/// The square at `at` has something for the next `changed_containers`.
+pub(super) fn touch(at: (i32, i32, i32)) {
+    TOUCHED.with_borrow_mut(|t| t.insert(at));
+}
+
 /// Every container of the map that changed since the last call becomes a request to the world scene.
 pub(super) fn changed_containers(s: &Rc<JavaStatics>) {
     let mut found = Vec::new();
-    for (at, q) in s.state.squares.borrow().iter() {
+    let touched: Vec<_> = {
+        let squares = s.state.squares.borrow();
+        let touched = TOUCHED.take().into_iter();
+        touched
+            .filter_map(|at| Some((at, squares.get(&at)?.clone())))
+            .collect()
+    };
+    for (at, q) in &touched {
         let mut here = Vec::new();
         q.changed_containers(&mut here);
         found.extend(here.into_iter().map(|c| (*at, c)));
     }
     changed_corpses(s);
-    if let Err(e) = super::building::changed_mod_data(s) {
+    if let Err(e) = super::building::changed_mod_data(s, &touched) {
         eprintln!("a table of the map is not written: {e:?}");
+        // the squares after the failed one are looked at the next time
+        touched.iter().for_each(|(at, _)| touch(*at));
     }
     for (at, (index, number, c)) in found {
         let mut not_written = Vec::new();

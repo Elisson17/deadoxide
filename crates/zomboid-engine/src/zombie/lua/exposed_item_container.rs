@@ -151,6 +151,13 @@ pub(super) fn custom_temperature(u: &Rc<dyn Userdata>) -> Option<&std::cell::Cel
 }
 
 impl MapContainerObject {
+    /// Something may have changed it: its square is looked at (`container_follow`).
+    pub(super) fn flag_changed(&self) {
+        self.changed.set(true);
+        if let Some(o) = self.parent.upgrade() {
+            super::container_follow::touch(o.at);
+        }
+    }
     pub fn new(c: ItemContainer, parent: Weak<MapObjectObject>) -> Rc<MapContainerObject> {
         Rc::new_cyclic(|me| MapContainerObject {
             c: RefCell::new(c),
@@ -264,7 +271,7 @@ fn with_container_of<R>(
         let before = (c.explored, c.has_been_looted);
         let r = f(&mut c, Owner::None);
         if before != (c.explored, c.has_been_looted) {
-            m.changed.set(true);
+            m.flag_changed();
         }
         return Ok(r);
     }

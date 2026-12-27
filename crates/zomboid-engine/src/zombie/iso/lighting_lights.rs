@@ -288,6 +288,8 @@ pub fn check_lights(
         }
     }
     let mut seen_rooms: Vec<usize> = Vec::new();
+    // asked once: nearly every object is turned away by it
+    let red = alias.get_id_from_property_name(pt::RED_LIGHT);
     for c in &chunks {
         let mut chunk_rooms: Vec<usize> = Vec::new();
         for x in 0..8 {
@@ -306,6 +308,7 @@ pub fn check_lights(
                             sq,
                             sm,
                             alias,
+                            red,
                             get,
                             power,
                             &chunks,
@@ -315,12 +318,12 @@ pub fn check_lights(
                         );
                     }
                     if let Some(r) = sq.room {
-                        let def = meta.room(meta.iso_rooms[r].def);
-                        if def.objects.iter().any(|m| m.r#type == 7) {
-                            with_switch.insert(r);
-                        }
                         if !chunk_rooms.contains(&r) {
                             chunk_rooms.push(r);
+                            let def = meta.room(meta.iso_rooms[r].def);
+                            if def.objects.iter().any(|m| m.r#type == 7) {
+                                with_switch.insert(r);
+                            }
                         }
                     }
                 }
@@ -367,6 +370,7 @@ fn collect_object(
     sq: &IsoGridSquare,
     sm: &IsoSpriteManager,
     alias: &TilePropertyAliasMap,
+    red: Option<usize>,
     get: &dyn GetSquare,
     power: LightPower,
     chunks: &[&IsoChunk],
@@ -377,7 +381,7 @@ fn collect_object(
     let Some(sprite) = o.sprite else { return };
     let props = &sm.sprite(sprite).properties;
     let has_rgb = || {
-        props.has_str(alias, pt::RED_LIGHT)
+        red.is_some_and(|red| props.has_id(red))
             && props.has_str(alias, pt::GREEN_LIGHT)
             && props.has_str(alias, pt::BLUE_LIGHT)
     };

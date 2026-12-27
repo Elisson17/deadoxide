@@ -456,6 +456,19 @@ fn binding_sets_table(s: &Rc<JavaStatics>, sets: &[CharacterInputBindingSet]) ->
 /// The instance methods this module owns.
 pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     Some(match (class, name) {
+        // org.joml.Vector3f.x / y / z
+        ("org.joml.Vector3f", "x") => |_, _, cf, n| {
+            want_self_args(n, 0)?;
+            with_this!(cf, Vector3fObject, o, ret_float(cf, o.0.borrow().x))
+        },
+        ("org.joml.Vector3f", "y") => |_, _, cf, n| {
+            want_self_args(n, 0)?;
+            with_this!(cf, Vector3fObject, o, ret_float(cf, o.0.borrow().y))
+        },
+        ("org.joml.Vector3f", "z") => |_, _, cf, n| {
+            want_self_args(n, 0)?;
+            with_this!(cf, Vector3fObject, o, ret_float(cf, o.0.borrow().z))
+        },
         // ---- MusicIntensityConfig / MusicThreatConfig ----
         ("zombie.audio.MusicIntensityConfig", "initEvents") => |_, _, cf, n| {
             want_self_args(n, 1)?;

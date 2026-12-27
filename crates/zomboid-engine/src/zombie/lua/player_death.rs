@@ -1,7 +1,7 @@
 //! IsoPlayer.OnDeath on the session: what the player held falls, the music, and the event that puts the death screen
 //! (ISPostDeathUI) up in place of the HUD.
 //! The corpse is made once the host says the player lies on the ground (`take_corpse`). NOT PORTED: the zombie it may turn
-//! into, leaving a vehicle. The save the original forces here is the one leaving the game writes.
+//! into. The save the original forces here is the one leaving the game writes.
 use std::rc::Rc;
 
 use super::client_boot::MenuSession;
@@ -11,6 +11,8 @@ use super::exposed_player::{object, square_object, with_tables, IsoPlayerObject}
 use super::exposer::{Fail, JavaStatics};
 use super::item_place::{hand, set_hand};
 use super::session_player::SimulatedPlayerState;
+use super::vehicles::vehicle::Chr;
+use super::vehicles::Cx;
 use super::world_object::call;
 use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
 use crate::se::krka::kahlua::vm::object::{Object, Userdata};
@@ -154,6 +156,14 @@ fn on_death(m: &mut MenuSession, p: &Rc<IsoPlayerObject>) -> Result<(), Fail> {
     // allPlayersDead(): the one player just died
     super::sound_host::play_music(&s, "PlayerDied")?;
     trigger(m, "OnPlayerDeath", &[me])?;
+    let vehicle = s.state.vehicles.player_vehicle.borrow().clone();
+    if let Some(v) = vehicle {
+        let cx = &mut Cx {
+            s: &s,
+            t: &mut m.lm.thread,
+        };
+        v.exit(cx, Some(&(p.clone() as Chr)))?;
+    }
     // getCell().setDrag(null, getIndex())
     let cell = ud(Rc::new(super::exposed_player::IsoCellObject));
     let args = [cell, Object::Nil, Object::Number(0.0)];

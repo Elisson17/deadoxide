@@ -353,6 +353,7 @@ impl MapObjectObject {
         s: &JavaStatics,
     ) -> Result<crate::se::krka::kahlua::vm::object::TableRef, Fail> {
         self.mod_data_read.set(true);
+        super::container_follow::touch(self.at);
         if let Some(t) = &*self.mod_data.borrow() {
             return Ok(t.clone());
         }
@@ -491,6 +492,7 @@ impl GridSquareObject {
         s: &JavaStatics,
     ) -> Result<crate::se::krka::kahlua::vm::object::TableRef, Fail> {
         self.mod_data_read.set(true);
+        super::container_follow::touch((self.x, self.y, self.z));
         if let Some(t) = &*self.mod_data.borrow() {
             return Ok(t.clone());
         }

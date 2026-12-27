@@ -1141,6 +1141,8 @@ struct Flow<'a, 'b> {
     root: std::path::PathBuf,
     /// `prefetch_world` ran for this load
     prefetched: bool,
+    /// Why the world scene could not be made before the click
+    not_made: Option<String>,
     /// `--start-phases`: the start of the last menu redraw and the longest time between two of them since the loading
     /// screen began (what a player sees as a frozen loading screen)
     last_redraw: Option<std::time::Instant>,
@@ -1271,7 +1273,11 @@ impl Flow<'_, '_> {
         };
         let booted = (self.boot)(modes, true, Some(session)).and_then(|mut app| {
             app.session.client_assets_loading = self.preload;
-            window.set_title("zomboid-rs: main menu (port)");
+            let title = match self.not_made.take() {
+                Some(e) => format!("zomboid-rs | world not opened: {e}"),
+                None => "zomboid-rs: main menu (port)".into(),
+            };
+            window.set_title(&title);
             app.adopt_window = Some(window.clone());
             app.resumed(el);
             if let Some(reason) = reason {
@@ -1518,8 +1524,8 @@ impl ApplicationHandler for Flow<'_, '_> {
                         Ok(true) => menu.session.client_assets_loading = false,
                         Ok(false) => {}
                         Err(e) => {
-                            // the click makes it as before
                             eprintln!("world scene before the click: {e}");
+                            self.not_made = Some(e.to_string());
                             menu.session.client_assets_loading = false;
                         }
                     }
@@ -1531,6 +1537,12 @@ impl ApplicationHandler for Flow<'_, '_> {
         let Some(start) = menu.session.world_start.clone() else {
             return;
         };
+        // making it again here would hold the window for half a minute and fail the same way: back to the menu
+        if let (Some(_), Some(live)) = (&self.not_made, &menu.live) {
+            let window = live.window.clone();
+            self.reboot(window, None);
+            return;
+        }
         // the menu's surface goes; the window stays for the world scene's own
         let Some(live) = menu.live.take() else {
             el.exit();
@@ -1832,6 +1844,7 @@ pub fn run(
         ui: Default::default(),
         root: root.to_path_buf(),
         prefetched: false,
+        not_made: None,
         cache_dir: cache_dir.to_owned(),
         last_redraw: None,
         longest_frame: Default::default(),

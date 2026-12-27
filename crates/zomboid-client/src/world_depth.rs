@@ -302,6 +302,17 @@ fn after(slot: usize) -> usize {
 
 /// The chunks a frame rebuilds for a changed light or cutaway: the light of a whole window can change at once.
 const CUT_PER_FRAME: usize = 32;
+/// The same of the chunks out of view, in a frame that has none in view to rebuild.
+const CUT_OUT_OF_VIEW: usize = 4;
+
+/// Where the sprites of a chunk can be drawn, with room for the tallest trees; what is out of it is out of view.
+fn chunk_reach((wx, wy): ChunkKey, min_level: i32, max_level: i32) -> Bounds {
+    let (x, y) = ((wx - wy) as f32 * 512., (wx + wy) as f32 * 256.);
+    Bounds {
+        min: [x - 768., y - max_level as f32 * 192. - 768.],
+        max: [x + 768., y - min_level as f32 * 192. + 768.],
+    }
+}
 struct PageSpriteBinding {
     handle: PageHandle,
     uv: [f32; 4],
@@ -1118,10 +1129,12 @@ impl WorldDepth {
     }
     /// Rebuild the chunk tiles of walls that were cut or restored. Page mode rebuilds only those chunks; the atlas mode
     /// publishes the whole scene again (its FBO cache keeps the rasters of unchanged chunks). Page mode takes the
-    /// `CUT_PER_FRAME` chunks nearest to `player`'s; the others wait for the next frames.
+    /// `CUT_PER_FRAME` chunks in `view` nearest to `player`'s; the others wait for the next frames, as the original keeps
+    /// the levels of a chunk dirty until it is on screen.
     pub fn refresh_cutaway(
         &mut self,
         player: ChunkKey,
+        view: (Camera, (u32, u32)),
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         color: &wgpu::Texture,
@@ -1134,12 +1147,26 @@ impl WorldDepth {
         let mut later = HashSet::new();
         let all = std::mem::take(&mut self.cut_all);
         let done = if self.uses_gpu_pages() {
-            if !all && self.cut_dirty.len() > CUT_PER_FRAME {
-                let mut near: Vec<ChunkKey> = self.cut_dirty.drain().collect();
+            if !all {
+                let view = Bounds::viewport(view.0, view.1);
+                let in_view = |k: &ChunkKey| {
+                    let chunk = scene.state.as_ref().and_then(|s| s.chunk_at(k.0, k.1));
+                    chunk.is_none_or(|c| {
+                        chunk_reach(*k, c.get_min_level(), c.get_max_level()).visible(view)
+                    })
+                };
+                let (mut near, mut out): (Vec<ChunkKey>, Vec<ChunkKey>) =
+                    self.cut_dirty.drain().partition(in_view);
+                let mut most = CUT_PER_FRAME;
+                if near.is_empty() {
+                    most = CUT_OUT_OF_VIEW;
+                    std::mem::swap(&mut near, &mut out);
+                }
                 near.sort_unstable_by_key(|k| {
                     ((k.0 - player.0).abs().max((k.1 - player.1).abs()), *k)
                 });
-                later.extend(near.drain(CUT_PER_FRAME..));
+                later.extend(near.drain(most.min(near.len())..));
+                later.extend(out);
                 self.cut_dirty.extend(near);
             }
             self.cut_refresh = true;
@@ -2686,6 +2713,25 @@ impl WorldDepth {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_chunk_under_the_camera_is_in_view_and_a_far_one_is_not() {
+        // the middle of the ground of chunk (3, 1), at twice the size
+        let cam = Camera {
+            center: [2. * 512., 4. * 256. + 256.],
+            zoom: 2.,
+            max_level: 0,
+            ambient: 1.,
+            light_rgb: [1.; 3],
+            fog: 0.,
+        };
+        let view = Bounds::viewport(cam, (1920, 1080));
+        let seen = |key, max_level| chunk_reach(key, 0, max_level).visible(view);
+        assert!(seen((3, 1), 0));
+        assert!(!seen((9, 1), 0));
+        // too far south for its ground, but not for its tenth floor
+        assert!(!seen((7, 5), 0));
+        assert!(seen((7, 5), 10));
+    }
     #[test]
     fn depth_usage_index_tracks_exact_earliest_painter_order_and_removal() {
         let use_at = |x, y, z, ordinal, kind| FboDepthUsage {

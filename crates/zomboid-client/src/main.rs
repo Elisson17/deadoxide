@@ -2154,7 +2154,14 @@ impl Gfx {
                 let hours = scene.blood_age().unwrap_or(0.0);
                 d.apply_ground(&self.device, &self.queue, scene, decals, hours);
                 let chunk = ((p.x / 8.0).floor() as i32, (p.y / 8.0).floor() as i32);
-                d.refresh_cutaway(chunk, &self.device, &self.queue, &self.atlas_tex, scene)?;
+                d.refresh_cutaway(
+                    chunk,
+                    (cam, size),
+                    &self.device,
+                    &self.queue,
+                    &self.atlas_tex,
+                    scene,
+                )?;
             }
         }
         self.update_sight(scene, player, animals.as_deref(), sample);

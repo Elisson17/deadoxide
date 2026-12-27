@@ -147,7 +147,12 @@ impl PropertyContainer {
     pub fn has_str(&self, alias: &TilePropertyAliasMap, name: &str) -> bool {
         alias
             .get_id_from_property_name(name)
-            .is_some_and(|p| self.find(p as u16).is_ok())
+            .is_some_and(|p| self.has_id(p))
+    }
+
+    /// `has_str` of a name whose id (`get_id_from_property_name`) the caller asked for before
+    pub fn has_id(&self, id: usize) -> bool {
+        self.find(id as u16).is_ok()
     }
 
     /// zombie.core.properties.PropertyContainer.getFlagsList

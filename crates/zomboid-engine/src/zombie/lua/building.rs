@@ -420,6 +420,8 @@ pub(super) fn renumber(list: &ArrayListObject, from: usize) {
         if let Object::Userdata(u) = o {
             if let Some(m) = u.as_any().downcast_ref::<MapObjectObject>() {
                 m.index.set(i);
+                // it may come with a change made while it was on no square
+                super::container_follow::touch(m.at);
             }
         }
     }
@@ -446,10 +448,13 @@ fn transmit_mod_data(s: &JavaStatics, o: &MapObjectObject) -> Result<(), Fail> {
 
 /// The tables of squares and objects that Lua asked for since the last call and left different from the saved ones: in
 /// the original they are the squares' and objects' own, saved with them.
+/// `squares`: those where one was asked for (`container_follow::touch`).
 /// shortcut: a table Lua keeps and changes in a later frame is seen the next time it asks for it.
-pub(super) fn changed_mod_data(s: &JavaStatics) -> Result<(), Fail> {
-    let squares: Vec<_> = s.state.squares.borrow().values().cloned().collect();
-    for q in squares {
+pub(super) fn changed_mod_data(
+    s: &JavaStatics,
+    squares: &[((i32, i32, i32), Rc<GridSquareObject>)],
+) -> Result<(), Fail> {
+    for (_, q) in squares {
         for o in q.objects_with_mod_data() {
             if o.corpse.is_some() || o.loose.object.borrow().is_some() {
                 continue;
@@ -871,7 +876,7 @@ pub(super) fn instance_method(class: &str, name: &str) -> Option<Imp> {
             let c = u.as_any().downcast_ref::<MapContainerObject>();
             let c = c.ok_or_else(|| not_ported("ItemContainer.setType of an item's container"))?;
             c.c.borrow_mut().r#type = kind;
-            c.changed.set(true);
+            c.flag_changed();
             Ok(0)
         }),
         _ if class == "zombie.iso.IsoObject" || class == THUMPABLE => object_method(name),
