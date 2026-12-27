@@ -540,9 +540,9 @@ pub(super) fn can_use_item(
     t: &mut KahluaThread,
     input: Io,
     item: &Value,
-    p: &Player,
+    p: Option<&Player>,
 ) -> Result<bool, Fail> {
-    can_use_item_info(s, t, &*input_info(s, input)?, item, Some(p))
+    can_use_item_info(s, t, &*input_info(s, input)?, item, p)
 }
 
 /// CraftRecipeManager.getAllValidInputScriptsForItem
@@ -551,7 +551,7 @@ pub(super) fn all_valid_input_scripts(
     t: &mut KahluaThread,
     recipe: usize,
     item: &Value,
-    p: &Player,
+    p: Option<&Player>,
 ) -> Result<Vec<Io>, Fail> {
     let mut out = Vec::new();
     for io in &recipe_info(s, recipe)?.inputs {
@@ -954,7 +954,7 @@ fn unique_recipe_items(
     let mut out = Vec::new();
     for r in all {
         if is_valid_recipe_for_character(s, r, p, Some(containers))?
-            && !all_valid_input_scripts(s, t, r, item, p)?.is_empty()
+            && !all_valid_input_scripts(s, t, r, item, Some(p))?.is_empty()
             && recipe_info(s, r)?.on_test_item(s, t, item, Some(p))?
         {
             logic.set_recipe_from_context_click(s, t, r, item)?;
@@ -1018,7 +1018,7 @@ pub(super) fn static_method(class: &str, name: &str) -> Option<Imp> {
             let p = player_of(&cf.get(3))?.ok_or_else(npe)?;
             let out = list_arg(&cf.get(2))?;
             for i in values(&*list_arg(&cf.get(1))?) {
-                if !all_valid_input_scripts(s, t, r, &i, &p)?.is_empty() {
+                if !all_valid_input_scripts(s, t, r, &i, Some(&p))?.is_empty() {
                     out.0.borrow_mut().push(Object::Userdata(i));
                 }
             }
@@ -1030,7 +1030,7 @@ pub(super) fn static_method(class: &str, name: &str) -> Option<Imp> {
             let p = player_of(&cf.get(2))?.ok_or_else(npe)?;
             let item = item_arg(cf, 1)?;
             for io in &recipe_info(s, r)?.inputs {
-                if can_use_item(s, t, *io, &item, &p)? {
+                if can_use_item(s, t, *io, &item, Some(&p))? {
                     return ret(cf, io_object(s, Some(*io))?);
                 }
             }
@@ -1041,7 +1041,7 @@ pub(super) fn static_method(class: &str, name: &str) -> Option<Imp> {
             let r = recipe_arg(cf, 0)?.ok_or_else(npe)?;
             let p = player_of(&cf.get(2))?.ok_or_else(npe)?;
             let mut out = Vec::new();
-            for io in all_valid_input_scripts(s, t, r, &item_arg(cf, 1)?, &p)? {
+            for io in all_valid_input_scripts(s, t, r, &item_arg(cf, 1)?, Some(&p))? {
                 out.push(io_object(s, Some(io))?);
             }
             ret(cf, as_list(out))

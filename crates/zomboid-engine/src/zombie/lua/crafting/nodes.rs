@@ -277,6 +277,8 @@ java_class!(InputNode, INPUT_NODE);
 /// zombie.entity.components.crafting.recipe.InputItemNodeCollection (`filterItemsByRecipe` true, `startExpanded` false)
 #[derive(Default)]
 pub(super) struct InputNodes {
+    /// The other way round: the items of a slot, also those that are no line's, and the nodes start expanded
+    of_resource: bool,
     nodes: Rc<ArrayListObject>,
     dirty: Cell<bool>,
     recipe: Cell<Option<usize>>,
@@ -284,6 +286,13 @@ pub(super) struct InputNodes {
 }
 
 impl InputNodes {
+    pub fn of_resource() -> InputNodes {
+        InputNodes {
+            of_resource: true,
+            ..InputNodes::default()
+        }
+    }
+
     /// InputItemNodeCollection.setRecipe
     pub fn set_recipe(&self, recipe: Option<usize>) {
         self.recipe.set(recipe);
@@ -301,7 +310,7 @@ impl InputNodes {
         &self,
         s: &Js,
         t: &mut KahluaThread,
-        character: &Rc<IsoPlayerObject>,
+        character: Option<&Rc<IsoPlayerObject>>,
     ) -> Result<Rc<ArrayListObject>, Fail> {
         if !self.dirty.get() {
             return Ok(self.nodes.clone());
@@ -315,34 +324,41 @@ impl InputNodes {
             let items = self.items.borrow().clone();
             for item in &items {
                 let script = super::script_index(s, item)?;
-                for input in super::manager::all_valid_input_scripts(s, t, recipe, item, character)?
-                {
+                let valid = super::manager::all_valid_input_scripts(s, t, recipe, item, character)?;
+                let mut valid: Vec<Option<Io>> = valid.into_iter().map(Some).collect();
+                if valid.is_empty() && self.of_resource {
+                    valid.push(None);
+                }
+                for input in valid {
                     let known = made
                         .iter_mut()
-                        .find(|(n, _)| n.input == Some(input) && n.item == script);
+                        .find(|(n, _)| n.input == input && n.item == script);
                     if let Some((_, of)) = known {
                         of.push(Object::Userdata(item.clone()));
                         continue;
                     }
-                    let info = super::script_objects::input_info(s, input)?;
-                    let before = old
-                        .iter()
-                        .rfind(|n| n.input == Some(input) && n.item == script);
+                    let info = match input {
+                        Some(io) => Some(super::script_objects::input_info(s, io)?),
+                        None => None,
+                    };
+                    let info = info.as_ref();
+                    let start = self.of_resource;
+                    let before = old.iter().rfind(|n| n.input == input && n.item == script);
                     let node = InputNode {
                         items: Rc::new(ArrayListObject::default()),
-                        input: Some(input),
+                        input,
                         recipe: Some(recipe),
                         item: script,
                         name: super::scripts(s)?.items[script].full_name(),
-                        expanded_used: Cell::new(before.is_some_and(|n| n.expanded_used.get())),
+                        expanded_used: Cell::new(before.map_or(start, |n| n.expanded_used.get())),
                         expanded_available: Cell::new(
-                            before.is_some_and(|n| n.expanded_available.get()),
+                            before.map_or(start, |n| n.expanded_available.get()),
                         ),
-                        tool_left: info.has_flag(in_flag!("ToolLeft")),
-                        tool_right: info.has_flag(in_flag!("ToolRight")),
-                        tool: info.is_tool(),
-                        keep: info.is_keep(),
-                        item_count: info.is_item_count(),
+                        tool_left: info.is_some_and(|i| i.has_flag(in_flag!("ToolLeft"))),
+                        tool_right: info.is_some_and(|i| i.has_flag(in_flag!("ToolRight"))),
+                        tool: info.is_some_and(|i| i.is_tool()),
+                        keep: info.is_some_and(|i| i.is_keep()),
+                        item_count: info.is_some_and(|i| i.is_item_count()),
                     };
                     made.push((node, vec![Object::Userdata(item.clone())]));
                 }
@@ -363,7 +379,7 @@ impl InputNodes {
         &self,
         s: &Js,
         t: &mut KahluaThread,
-        character: &Rc<IsoPlayerObject>,
+        character: Option<&Rc<IsoPlayerObject>>,
         input: Option<Io>,
     ) -> Result<Vec<Object>, Fail> {
         let all = self.nodes(s, t, character)?;

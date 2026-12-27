@@ -975,7 +975,7 @@ fn saved_fluid(s: &Rc<JavaStatics>, of: &Rc<dyn Userdata>) -> Result<Option<Load
 pub(super) fn store(s: &Rc<JavaStatics>, live: &Live, item: &Rc<dyn Userdata>) -> Result<(), Fail> {
     let bytes = live.c.save().map_err(|e| not_ported(&e))?;
     if let Some(o) = item.as_any().downcast_ref::<MapObjectObject>() {
-        return o.set_fluid_bytes(s, bytes);
+        return o.set_component_bytes(s, 2, bytes);
     }
     write_item(&item_of(item)?.place(), |i| {
         let components = i.components.iter_mut().flatten();

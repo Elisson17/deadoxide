@@ -61,10 +61,11 @@ pub enum WorldRequest {
         number: usize,
         container: Box<crate::zombie::inventory::item_container::ItemContainer>,
     },
-    /// The FluidContainer component of the object at `objects[index]`, changed.
-    Fluid {
+    /// The component `id` of the object at `objects[index]` (a FluidContainer, a rack's Resources), changed.
+    Component {
         at: (i32, i32, i32),
         index: usize,
+        id: i16,
         bytes: Vec<u8>,
     },
     /// The fields of the class of the object at `objects[index]` (a stove's state), changed.

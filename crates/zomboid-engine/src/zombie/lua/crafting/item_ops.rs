@@ -907,7 +907,7 @@ fn user_create_item(s: &Js, t: &mut KahluaThread, full_type: &str) -> Result<Vec
 }
 
 /// The square an item lies on: its world item's, when that is still in the world.
-fn lies_on(u: &Value) -> Result<Option<Rc<MapObjectObject>>, Fail> {
+pub(super) fn lies_on(u: &Value) -> Result<Option<Rc<MapObjectObject>>, Fail> {
     Ok(world_item(u)?.filter(|w| w.index.get() != usize::MAX))
 }
 

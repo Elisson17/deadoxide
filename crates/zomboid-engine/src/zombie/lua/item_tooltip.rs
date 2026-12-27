@@ -2100,27 +2100,42 @@ pub(super) fn do_tooltip(
     if bag {
         ui.render()?;
     }
-    do_tooltip_embedded(s, t, u, &item, &ui)?;
+    do_tooltip_embedded(s, t, u, &item, &ui, None)?;
     if bag {
         container_icons(s, u, &ui)?;
     }
     Ok(())
 }
 
-/// zombie.inventory.InventoryItem.DoTooltipEmbedded(tooltipUI, null, 0)
+/// `item.DoTooltipEmbedded(tooltipUI, layoutOverride, offsetY)` of a Lua value: its rows go to that layout, which the
+/// caller draws. Returns the layout's `offsetY`.
+pub(super) fn do_tooltip_in(
+    s: &Rc<JavaStatics>,
+    t: &mut KahluaThread,
+    u: &Value,
+    ui: &Tooltip,
+    layout: &Rc<LayoutObject>,
+    offset_y: i32,
+) -> Result<i32, Fail> {
+    let item = read_item(u, |i| Ok(i.clone()))?;
+    do_tooltip_embedded(s, t, u, &item, ui, Some((layout, offset_y)))
+}
+
+/// zombie.inventory.InventoryItem.DoTooltipEmbedded(tooltipUI, layoutOverride, offsetY): `y` where the rows start
 fn do_tooltip_embedded(
     s: &Rc<JavaStatics>,
     t: &mut KahluaThread,
     u: &Value,
     item: &InventoryItem,
     ui: &Tooltip,
-) -> Result<(), Fail> {
+    embedded: Option<(&Rc<LayoutObject>, i32)>,
+) -> Result<i32, Fail> {
     let client = s.state.client.borrow().clone().ok_or_else(npe)?;
     let shared = client.shared.get().ok_or_else(npe)?;
     let script = (shared.scripts.item(&item.full_type)).ok_or_else(npe)?;
     ui.render()?;
     let spacing = ui.line_spacing();
-    let mut y = ui.pad_top();
+    let mut y = ui.pad_top() + embedded.map_or(0, |(_, offset)| offset);
     let name = item_name(s, item)?;
     let left = ui.pad_left();
     ui.draw_text(&name, (f64::from(left), f64::from(y)), LABEL)?;
@@ -2143,8 +2158,14 @@ fn do_tooltip_embedded(
         icon_row(ui, t, "Tooltip_item_Spices", y, spices, &|_| false, shared)?;
         y = y + spacing + 5;
     }
-    let layout = ui.begin_layout();
-    layout.set_min_widths(80, 80);
+    let layout = match embedded {
+        Some((layout, _)) => layout.clone(),
+        None => {
+            let layout = ui.begin_layout();
+            layout.set_min_widths(80, 80);
+            layout
+        }
+    };
     let tip = Tip {
         s,
         ui,
@@ -2168,13 +2189,16 @@ fn do_tooltip_embedded(
     tip.after_ammo_rows()?;
     tip.class_rows(t)?;
     tip.last_rows()?;
+    if embedded.is_some() {
+        return Ok(y);
+    }
     // the paddings as beginLayout set them; `y` still starts from the old ones
     let y = tip.layout.render(ui.pad_left(), y, ui)? + ui.pad_bottom();
     ui.set_height(f64::from(y));
     if ui.width() < 150.0 {
         ui.set_width(150.0);
     }
-    Ok(())
+    Ok(y)
 }
 
 /// The rest of zombie.inventory.types.InventoryContainer.DoTooltip(ObjectTooltip): the icons of what the bag holds,

@@ -127,6 +127,7 @@ pub struct CraftingState {
     pub(super) object_infos: RefCell<Option<Rc<Vec<Rc<super::build::ObjectInfo>>>>>,
     /// CraftRecipeManager.RecipeList
     pub(super) unique: Rc<ArrayListObject>,
+    pub(super) drying: super::drying::DryingState,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -397,6 +398,17 @@ fn entity_icon(
         }
     }
     Ok(icon.or(own))
+}
+
+/// CraftRecipeComponentScript.getIconTexture of an entity script by its full name
+pub(super) fn icon_of_entity(s: &Js, name: &str) -> Result<Object, Fail> {
+    let recipe = {
+        let scripts = scripts(s)?;
+        let mut all = scripts.entities.iter();
+        let e = all.find(|e| format!("{}.{}", e.module, e.name) == name);
+        e.and_then(|e| e.craft_recipe).ok_or_else(npe)?
+    };
+    recipe_icon(s, recipe)
 }
 
 // ---- CraftRecipeGroup ----

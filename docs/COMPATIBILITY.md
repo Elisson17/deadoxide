@@ -4229,7 +4229,8 @@ and `PlayerCraftHistory`, and the recipes' Lua-named Java functions (`recipe_cod
   runs `OnCreate` as the game does) and is written with it (`InventoryItem.save`'s texture; tested by a drop and a pick-up).
 - CORRECTED: an item picked up from the ground lost its map object as soon as the square let go of it, and `transferItem` stopped with
   an error when nothing else held it. The item keeps it until `setWorldItem(nil)`, as in the original.
-- Workbenches: see "Workbenches (2026-12-26)". NOT PORTED: `CraftLogic` (drying racks, furnaces) and its windows; live animals as items;
+- Workbenches: see "Workbenches (2026-12-26)". Drying racks: "Drying racks (2026-12-27)". NOT PORTED: the other
+  `CraftLogic` (furnaces, the masher); live animals as items;
   `setKnowAllRecipes`, `isFavouriteRecipe`, `makeCoffee`, `shotgunSawnoff`, the cut from a can, sitting on the ground; the titles,
   authors and recipes most `ItemCodeOnCreate` functions write (books, magazines, photos). PLACEHOLDER: it is never too dark to
   read, and no open fire is near.
@@ -5223,12 +5224,31 @@ COMPILED ONLY, NOT RUN: no test, no oracle, no window.
   `getMasterObject`, `setUsingPlayer`, ...); `CraftBench.getRecipes`; `GameEntityFactory.CreateIsoEntityFromCellLoading` and `TransferComponents`
   (moved furniture). `lua/crafting/skin.rs`: `XuiSkin.EntityUiStyle` and `ComponentUiStyle`. `logic.rs`: `craftBench` and the test of the workstation
   a recipe asks for.
-- NOT PORTED: the drying racks and every other entity with `Resources` or a `CraftLogic` (they get no components, one line in the log for each script);
+- CORRECTED (2026-12-27): `SpriteConfig.save` writes two marks before the script's number; the first version wrote and read one, so a bench saved by the
+  original could not be read, nor one of the port by the original.
+- NOT PORTED: every other entity with a `CraftLogic` (furnaces, the masher: no components, one line in the log for each script);
   the entity of a `CustomItem` sprite; moving a fluid container with `TransferComponents`.
 - A chunk already in a save keeps what the save has: benches of a world made by an earlier build of the port have no components.
 - TO TEST: right click on a workbench in a NEW world opens its window; a recipe that needs the bench is made at it and refused away from it; the window
   closes over 4 squares away; a two-square bench opens from either half; a bench picked up and put down still works; save, load, open again; a
   neighbouring window or door still opens (`is_map_entity` in `saved_static`).
+
+## Drying racks (2026-12-27, 42.23, Windows)
+
+COMPILED ONLY, NOT RUN: no test, no oracle, no window. Leather and herb racks.
+
+- A new rack gets `Resources`, `DryingCraftLogic` and `SpriteOverlayConfig` with its other components, in the bytes `Component.save` writes
+  (`entity/components/component_save.rs`), and is read back from them.
+- `lua/crafting/drying.rs`: `CraftLogic` and `DryingCraftLogic` on every tick (start, stop, several crafts at once, how fast each dries by sun, rain, snow
+  and roof, the end, the items left in the slots), with `resources.rs` for the slots and `data/automation.rs` for the recipe that takes from and gives to them.
+- `craft_logic_ui.rs`: `CraftLogicUILogic`, everything the rack's window asks. `sprite_overlay.rs`: the skins and herbs seen on the rack.
+- Every method of these classes that the game's own Lua calls exists; the rest of their public methods (`sendStartRequest`, fluid and energy slots) fail
+  with one line in the log.
+- DIFFERENT: a rack whose chunk has left the loaded area stops until the chunk is back (the original keeps it drying, `MetaEntity`); the seconds of a craft
+  under way are saved once in 100 ticks.
+- TO TEST, in a NEW world or with a rack built there: the window opens; a wet skin goes in, starts, dries and comes out as in the original in the same time;
+  the same in rain and under a roof; stop half way gives the item back; what is seen on the rack; save and load half way; the rack taken down with items
+  in it leaves them on the ground; a save of the original with a drying rack, and one of the port opened by the original.
 
 ## The player's death (2026-12-26, 42.23, Windows)
 

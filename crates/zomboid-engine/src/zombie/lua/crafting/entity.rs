@@ -2,8 +2,9 @@
 //! spriteconfig.SpriteConfig, sounds.CraftBenchSounds and script.EntityScriptInfo, read from the bytes the object is
 //! saved with, and what zombie.entity.GameEntity tells about them.
 //!
-//! NOT PORTED: the components with a state of their own (Resources, DryingCraftLogic and the other CraftLogics,
-//! Durability), whose getters fail; CraftBench.setRecipeTagQuery; the fluid and energy channels of a CraftBench (no
+//! The Resources and the DryingCraftLogic of a drying rack have a state of their own (`drying`).
+//!
+//! NOT PORTED: the other CraftLogics (the furnace, the masher) and Durability, whose getters fail; CraftBench.setRecipeTagQuery; the fluid and energy channels of a CraftBench (no
 //! script of the game names any).
 use std::rc::Rc;
 
@@ -13,6 +14,9 @@ use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::object::{Object, Userdata};
 use crate::zombie::core::properties::iso_property_type::ENTITY_SCRIPT_NAME;
 use crate::zombie::entity::component_type::ComponentType;
+use crate::zombie::entity::components::component_save::{
+    DRYING_ID, RESOURCES_ID, SPRITE_OVERLAY_ID,
+};
 use crate::zombie::entity::game_entity_factory::create_entity;
 use crate::zombie::inventory::inventory_item::ItemKind;
 use crate::zombie::iso::iso_grid_square::GetSquare;
@@ -29,7 +33,9 @@ use crate::zombie::lua::item_place::{not_ported, read_item};
 
 use super::build::{game_entity_script, object_infos, FaceInfo, ObjectInfo, TileInfo};
 use super::item_ops::write;
-use super::{as_list, enum_field, list_arg, manager, own, scripts, skin, Js};
+use super::{
+    as_list, drying, enum_field, list_arg, manager, own, scripts, skin, sprite_overlay, Js,
+};
 
 const COMPONENT: &str = "zombie.entity.Component";
 const UI_CONFIG: &str = "zombie.entity.components.ui.UiConfig";
@@ -38,6 +44,10 @@ const CRAFT_RECIPE: &str = "zombie.entity.components.crafting.CraftRecipeCompone
 const SPRITE_CONFIG: &str = "zombie.entity.components.spriteconfig.SpriteConfig";
 const SOUNDS: &str = "zombie.entity.components.sounds.CraftBenchSounds";
 const CONTEXT_MENU: &str = "zombie.entity.components.contextmenuconfig.ContextMenuConfig";
+const RESOURCES: &str = "zombie.entity.components.resources.Resources";
+pub(super) const DRYING: &str = "zombie.entity.components.crafting.DryingCraftLogic";
+const CRAFT_LOGIC: &str = "zombie.entity.components.crafting.CraftLogic";
+const SPRITE_OVERLAY: &str = "zombie.entity.components.spriteconfig.SpriteOverlayConfig";
 const SCRIPT_INFO: &str = "zombie.entity.components.script.EntityScriptInfo";
 const TYPE: &str = "zombie.entity.ComponentType";
 /// GameEntity.DEFAULT_ENTITY_DISPLAY_NAME
@@ -63,14 +73,17 @@ fn class_of(id: i16) -> &'static str {
         20 => CRAFT_RECIPE,
         23 => CONTEXT_MENU,
         25 => SOUNDS,
+        RESOURCES_ID => RESOURCES,
+        DRYING_ID => DRYING,
+        SPRITE_OVERLAY_ID => SPRITE_OVERLAY,
         _ => COMPONENT,
     }
 }
 
 /// A component of a map object: the object and the component's id
 pub struct EntityComponent {
-    owner: Owner,
-    id: i16,
+    pub(super) owner: Owner,
+    pub(super) id: i16,
 }
 
 impl Userdata for EntityComponent {
@@ -104,7 +117,7 @@ fn component(owner: &Owner, id: i16) -> Result<Object, Fail> {
 }
 
 /// The ids of the object's components, in their container's order
-fn ids(s: &Js, o: &MapObjectObject) -> Result<Vec<i16>, Fail> {
+pub(super) fn ids(s: &Js, o: &MapObjectObject) -> Result<Vec<i16>, Fail> {
     on(s, o, |_, o, _, _| {
         let all = o.save.as_ref().map_or(&[][..], |v| &v.components);
         Ok(all.iter().map(|(id, _)| *id).collect())
@@ -112,14 +125,14 @@ fn ids(s: &Js, o: &MapObjectObject) -> Result<Vec<i16>, Fail> {
 }
 
 /// What `Component.save` wrote for the object's component; None without it
-fn saved(s: &Js, o: &MapObjectObject, id: i16) -> Result<Option<Vec<u8>>, Fail> {
+pub(super) fn saved(s: &Js, o: &MapObjectObject, id: i16) -> Result<Option<Vec<u8>>, Fail> {
     on(s, o, |_, o, _, _| {
         let all = o.save.as_ref().map_or(&[][..], |v| &v.components);
         Ok(all.iter().find(|(i, _)| *i == id).map(|(_, b)| b.clone()))
     })
 }
 
-fn bad(e: String) -> Fail {
+pub(super) fn bad(e: String) -> Fail {
     not_ported(&format!("a component's saved bytes: {e}"))
 }
 
@@ -165,8 +178,15 @@ fn entity_script(s: &Js, o: &MapObjectObject) -> Result<Object, Fail> {
     }
 }
 
+/// GameEntity.getEntityFullTypeDebug of a map object
+pub(super) fn full_type_debug(s: &Js, owner: &Owner) -> Result<String, Fail> {
+    let v = script_info(s, map_object(owner)?)?;
+    let name = v.and_then(|(name, _)| name);
+    Ok(name.unwrap_or_else(|| "<anonymous>".into()))
+}
+
 /// The index of the object's entity script in `ScriptManager::entities`
-fn script_index(s: &Js, o: &MapObjectObject) -> Result<Option<usize>, Fail> {
+pub(super) fn script_index(s: &Js, o: &MapObjectObject) -> Result<Option<usize>, Fail> {
     let Some((Some(name), false)) = script_info(s, o)? else {
         return Ok(None);
     };
@@ -200,17 +220,21 @@ pub(super) fn craft_bench_arg(cf: &FrameRef, i: i32) -> Result<Object, Fail> {
 
 /// SpriteConfig's objectInfo, faceInfo and tileInfo, as initObjectInfo finds them. None: the config is not valid
 /// (resetObjectInfo).
-struct SpriteInfo {
+pub(super) struct SpriteInfo {
     object: Rc<ObjectInfo>,
-    face: Rc<FaceInfo>,
-    tile: Rc<TileInfo>,
+    pub(super) face: Rc<FaceInfo>,
+    pub(super) tile: Rc<TileInfo>,
 }
 
-fn sprite_info(s: &Js, o: &MapObjectObject) -> Result<Option<SpriteInfo>, Fail> {
+pub(super) fn sprite_info(s: &Js, o: &MapObjectObject) -> Result<Option<SpriteInfo>, Fail> {
     let Some(bytes) = saved(s, o, SPRITE_CONFIG_ID)? else {
         return Ok(None);
     };
     let mut b = ByteBuffer::wrap(&bytes);
+    if b.get().map_err(bad)? == 0 {
+        return Ok(None);
+    }
+    // ScriptsDictionary.spriteConfigs.loadScript has a byte of its own first
     if b.get().map_err(bad)? == 0 {
         return Ok(None);
     }
@@ -316,7 +340,7 @@ fn multi_square_master(s: &Js, me: &Owner) -> Result<Object, Fail> {
 }
 
 /// SpriteConfig.findAllMultiSquareObjects: false, with what was found so far, when a part is missing
-fn all_multi_square(s: &Js, me: &Owner) -> Result<(bool, Vec<Object>), Fail> {
+pub(super) fn all_multi_square(s: &Js, me: &Owner) -> Result<(bool, Vec<Object>), Fail> {
     let o = map_object(me)?;
     let mut out = Vec::new();
     let Some(info) = sprite_info(s, o)? else {
@@ -436,7 +460,7 @@ pub(in crate::zombie::lua) fn transfer_components(
         write(u, |i| i.components = Some(v).filter(|v| !v.is_empty()))
     }
     // `source != null && target != null && source.hasComponents()`
-    let (Some(from), Some(mut to)) = (of(s, source)?, of(s, target)?) else {
+    let (Some(mut from), Some(mut to)) = (of(s, source)?, of(s, target)?) else {
         return Ok(());
     };
     let Object::Userdata(u) = source else {
@@ -450,6 +474,8 @@ pub(in crate::zombie::lua) fn transfer_components(
         if sprite_info(s, o)?.is_some_and(|i| i.face.is_multi_square()) {
             return Ok(());
         }
+        drying::leave(s, u)?;
+        from = of(s, source)?.unwrap_or_default();
     } else {
         let sprite = read_item(u, |i| {
             Ok(match &i.kind {
@@ -541,9 +567,8 @@ pub(in crate::zombie::lua) fn map_object_method(name: &str) -> Option<Imp> {
         },
         "getEntityFullTypeDebug" => |s, _, cf, n| {
             want_args(n, true, 0)?;
-            let v = script_info(s, map_object(&receiver(cf)?)?)?;
-            let v = v.and_then(|(name, _)| name);
-            ret_str(cf, Some(v.as_deref().unwrap_or("<anonymous>")))
+            let v = full_type_debug(s, &receiver(cf)?)?;
+            ret_str(cf, Some(&v))
         },
         "getEntityDisplayName" => |s, _, cf, n| {
             want_args(n, true, 0)?;
@@ -606,7 +631,7 @@ fn using_player(s: &Js, used: bool) -> Object {
     player_object(s, used.then_some(PLAYER))
 }
 
-fn me(cf: &FrameRef) -> Result<Rc<EntityComponent>, Fail> {
+pub(super) fn me(cf: &FrameRef) -> Result<Rc<EntityComponent>, Fail> {
     own::<EntityComponent>(&cf.get(0))
 }
 
@@ -649,13 +674,24 @@ fn component_method(name: &str) -> Option<Imp> {
             let target = player_arg(cf, 1)?.is_some();
             ret_bool(cf, target && map_object(&me(cf)?.owner)?.used.get())
         },
-        "isNoContainerOrEmpty" => |_, _, cf, n| {
+        "isNoContainerOrEmpty" => |s, _, cf, n| {
             want_args(n, true, 0)?;
             let c = me(cf)?;
-            if matches!(c.id, 12 | 13 | 15 | 16 | 18 | 22) {
+            if matches!(c.id, RESOURCES_ID | DRYING_ID) {
+                let v = drying::rack(s, cf, 0)?.is_empty(c.id);
+                return ret_bool(cf, v);
+            }
+            if matches!(c.id, 12 | 13 | 15 | 16) {
                 return Err(not_ported("Component.isNoContainerOrEmpty of a CraftLogic"));
             }
             ret_bool(cf, true)
+        },
+        "dumpContentsInSquare" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            if matches!(me(cf)?.id, RESOURCES_ID | DRYING_ID) {
+                drying::dump(s, cf)?;
+            }
+            Ok(0)
         },
         "toString" => |_, _, cf, n| {
             want_args(n, true, 0)?;
@@ -834,6 +870,9 @@ pub(super) fn method(class: &str, name: &str) -> Option<Imp> {
         SPRITE_CONFIG => sprite_method(name),
         SOUNDS => sounds_method(name),
         SCRIPT_INFO => info_method(name),
+        RESOURCES => drying::resources_method(name),
+        DRYING | CRAFT_LOGIC => drying::logic_method(name),
+        SPRITE_OVERLAY => sprite_overlay::method(name),
         CRAFT_RECIPE | COMPONENT => None,
         _ => return None,
     }

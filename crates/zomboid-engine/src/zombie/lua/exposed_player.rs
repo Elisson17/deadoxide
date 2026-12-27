@@ -302,16 +302,27 @@ impl MapObjectObject {
                 .next())
         })
     }
-    pub(super) fn set_fluid_bytes(&self, s: &JavaStatics, bytes: Vec<u8>) -> Result<(), Fail> {
+    /// The bytes of a component the object already has, changed, also in the world scene
+    pub(super) fn set_component_bytes(
+        &self,
+        s: &JavaStatics,
+        id: i16,
+        bytes: Vec<u8>,
+    ) -> Result<(), Fail> {
         let grid = s.state.world_grid.borrow().clone().ok_or_else(npe)?;
         let mut grid = grid.borrow_mut();
         let sq = grid.square_mut(self.at).ok_or_else(npe)?;
         let o = sq.objects.get_mut(self.index.get()).ok_or_else(npe)?;
         let mut all = o.save.iter_mut().flat_map(|v| &mut v.components);
-        let old = all.find(|(id, _)| *id == 2).ok_or_else(npe)?;
+        let old = all.find(|(i, _)| *i == id).ok_or_else(npe)?;
         old.1.clone_from(&bytes);
         let (at, index) = (self.at, self.index.get());
-        let r = super::exposed_doors::WorldRequest::Fluid { at, index, bytes };
+        let r = super::exposed_doors::WorldRequest::Component {
+            at,
+            index,
+            id,
+            bytes,
+        };
         s.state.world_requests.borrow_mut().push(r);
         Ok(())
     }

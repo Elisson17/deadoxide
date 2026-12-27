@@ -366,7 +366,7 @@ impl HandcraftLogic {
             .remove_if(&mut |r| Ok(recipe_info(s, r)?.has_tag("RightClickOnly")))
     }
 
-    /// BaseCraftingLogic.filterAndSortRecipeList
+    /// BaseCraftingLogic.filterAndSortRecipeList with its CachedRecipeComparator
     fn filter_and_sort(
         &self,
         s: &Js,
@@ -377,7 +377,6 @@ impl HandcraftLogic {
         player: &Rc<IsoPlayerObject>,
     ) -> Result<(), Fail> {
         let list = &self.filtered;
-        list.clear();
         let mut keys = HashMap::new();
         for r in source {
             keys.insert(*r, self.sort_key(s, t, *r)?);
@@ -387,164 +386,7 @@ impl HandcraftLogic {
             (Some(a), Some(b)) => a.compare(b, mode),
             _ => Ordering::Equal,
         };
-        if blank(filter.as_deref()) && blank(category.as_deref()) {
-            list.add_all(s, source)?;
-            return list.sort(&compare);
-        }
-        let mut of_category = Vec::new();
-        match category.as_deref().filter(|c| !blank(Some(c))) {
-            Some(category) => {
-                for r in source {
-                    let keep = if category == "*" {
-                        manager::is_favourite_recipe(s, player, *r)?
-                    } else {
-                        java::equals_ignore_case(recipe_info(s, *r)?.category(), category)
-                    };
-                    if keep {
-                        of_category.push(*r);
-                    }
-                }
-            }
-            None => of_category.extend_from_slice(source),
-        }
-        let Some(mut text) = filter.filter(|f| !blank(Some(f))) else {
-            list.add_all(s, &of_category)?;
-            return list.sort(&compare);
-        };
-        let mut mode = FilterMode::Name;
-        let mut full_name = false;
-        if let Some(rest) = text.strip_prefix('!') {
-            text = rest.to_string();
-            full_name = true;
-        }
-        if let Some(rest) = text.strip_prefix('@') {
-            mode = FilterMode::ModName;
-            text = rest.to_string();
-        } else if let Some(rest) = text.strip_prefix('$') {
-            mode = FilterMode::Tags;
-            text = rest.to_string();
-        } else if text.contains("-@-") {
-            let split: Vec<String> = java_split(&text, "-@-");
-            let index = |i: usize| {
-                split.get(i).cloned().ok_or_else(|| {
-                    Fail::Java(Throwable::Java {
-                        class: "java.lang.ArrayIndexOutOfBoundsException",
-                        message: None,
-                    })
-                })
-            };
-            text = index(0)?;
-            if java::equals_ignore_case(&index(1)?, "InputName") {
-                mode = FilterMode::InputName;
-            }
-            if java::equals_ignore_case(&index(1)?, "OutputName") {
-                mode = FilterMode::OutputName;
-            }
-        }
-        let text = text.to_lowercase();
-        // FluidType.FromNameLower
-        let fluid_search = crate::zombie::lua::fluid_container::is_fluid_type_lower(&text);
-        let parts = java_split(&text, " ");
-        let test = |name: &str, exactly: bool| match_type(&text, name, &parts, exactly);
-        let mut results: [Vec<usize>; 5] = Default::default();
-        if mode == FilterMode::Tags {
-            let mut approved = Vec::new();
-            for tag in manager::all_recipe_tags(s)? {
-                let m = test(&tag, false);
-                if m != Match::None {
-                    approved.push((tag, m));
-                }
-            }
-            for (ixx, r) in of_category.iter().enumerate() {
-                let mut best = Match::None;
-                for _ in 0..approved.len() {
-                    // `approvedTags.get(ixx)`: the recipe's index, not the tag's, as in the original
-                    let (tag, m) = approved.get(ixx).ok_or_else(|| {
-                        Fail::Java(Throwable::Java {
-                            class: "java.lang.IndexOutOfBoundsException",
-                            message: Some(format!(
-                                "Index {ixx} out of bounds for length {}",
-                                approved.len()
-                            )),
-                        })
-                    })?;
-                    if recipe_info(s, *r)?.has_tag_value(tag)? && *m < best {
-                        best = *m;
-                    }
-                }
-                if best != Match::None {
-                    results[best as usize].push(*r);
-                }
-            }
-        } else {
-            for r in &of_category {
-                let info = recipe_info(s, *r)?;
-                let mut best = Match::None;
-                let mut see = |m: Match| {
-                    if m < best {
-                        best = m;
-                    }
-                };
-                match mode {
-                    FilterMode::Name => {
-                        if let Some(name) = &info.translation_name {
-                            see(test(&name.to_lowercase(), false));
-                        }
-                    }
-                    FilterMode::InputName if fluid_search => {
-                        for io in info.input_lines(s)? {
-                            let i = input_info(s, io)?;
-                            if i.r#type() == ResourceType::Fluid {
-                                for f in i.possible_fluids(s)?.iter() {
-                                    let name = fluid_translated_name(s, f)?.to_lowercase();
-                                    see(test(&name, full_name));
-                                }
-                            }
-                        }
-                    }
-                    FilterMode::InputName => {
-                        for io in &info.inputs {
-                            for item in input_info(s, *io)?.items.iter() {
-                                see(test(&item_text(s, *item, full_name)?, full_name));
-                            }
-                        }
-                    }
-                    FilterMode::OutputName => {
-                        for io in &info.outputs {
-                            if !fluid_search {
-                                for item in output_info(s, *io)?.result_items(s)? {
-                                    see(test(&item_text(s, item, full_name)?, full_name));
-                                }
-                                continue;
-                            }
-                            for io in info.output_lines(s)? {
-                                let o = output_info(s, io)?;
-                                if o.r#type() == ResourceType::Fluid {
-                                    for f in o.possible_fluids() {
-                                        let name = fluid_translated_name(s, &f)?.to_lowercase();
-                                        see(test(&name, full_name));
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    FilterMode::ModName => {
-                        if let Some(name) = info.mod_name(s)? {
-                            see(test(&name.to_lowercase(), false));
-                        }
-                    }
-                    FilterMode::Tags => {}
-                }
-                if best != Match::None {
-                    results[best as usize].push(*r);
-                }
-            }
-        }
-        for mut of in results {
-            of.sort_by(|a, b| compare(*a, *b));
-            list.add_all(s, &of)?;
-        }
-        Ok(())
+        filter_and_sort_list(s, list, &compare, filter, category, source, player)
     }
 
     /// What BaseCraftingLogic.CachedRecipeComparator compares of a recipe.
@@ -1054,7 +896,7 @@ impl HandcraftLogic {
         }
         for item in &consumed {
             if position(&list, item).is_none()
-                && manager::can_use_item(s, t, input, item, &self.player)?
+                && manager::can_use_item(s, t, input, item, Some(&self.player))?
                 && types.contains(&super::script_index(s, item)?)
             {
                 list.push(item.clone());
@@ -1213,6 +1055,177 @@ impl SortKey {
             })
             .then(name)
     }
+}
+
+/// BaseCraftingLogic.filterAndSortRecipeList: `list` gets the recipes of `source` that match, sorted by `compare`
+pub(super) fn filter_and_sort_list(
+    s: &Js,
+    list: &Collection,
+    compare: &dyn Fn(usize, usize) -> Ordering,
+    filter: Option<String>,
+    category: Option<String>,
+    source: &[usize],
+    player: &Rc<IsoPlayerObject>,
+) -> Result<(), Fail> {
+    list.clear();
+    if blank(filter.as_deref()) && blank(category.as_deref()) {
+        list.add_all(s, source)?;
+        return list.sort(compare);
+    }
+    let mut of_category = Vec::new();
+    match category.as_deref().filter(|c| !blank(Some(c))) {
+        Some(category) => {
+            for r in source {
+                let keep = if category == "*" {
+                    manager::is_favourite_recipe(s, player, *r)?
+                } else {
+                    java::equals_ignore_case(recipe_info(s, *r)?.category(), category)
+                };
+                if keep {
+                    of_category.push(*r);
+                }
+            }
+        }
+        None => of_category.extend_from_slice(source),
+    }
+    let Some(mut text) = filter.filter(|f| !blank(Some(f))) else {
+        list.add_all(s, &of_category)?;
+        return list.sort(compare);
+    };
+    let mut mode = FilterMode::Name;
+    let mut full_name = false;
+    if let Some(rest) = text.strip_prefix('!') {
+        text = rest.to_string();
+        full_name = true;
+    }
+    if let Some(rest) = text.strip_prefix('@') {
+        mode = FilterMode::ModName;
+        text = rest.to_string();
+    } else if let Some(rest) = text.strip_prefix('$') {
+        mode = FilterMode::Tags;
+        text = rest.to_string();
+    } else if text.contains("-@-") {
+        let split: Vec<String> = java_split(&text, "-@-");
+        let index = |i: usize| {
+            split.get(i).cloned().ok_or_else(|| {
+                Fail::Java(Throwable::Java {
+                    class: "java.lang.ArrayIndexOutOfBoundsException",
+                    message: None,
+                })
+            })
+        };
+        text = index(0)?;
+        if java::equals_ignore_case(&index(1)?, "InputName") {
+            mode = FilterMode::InputName;
+        }
+        if java::equals_ignore_case(&index(1)?, "OutputName") {
+            mode = FilterMode::OutputName;
+        }
+    }
+    let text = text.to_lowercase();
+    // FluidType.FromNameLower
+    let fluid_search = crate::zombie::lua::fluid_container::is_fluid_type_lower(&text);
+    let parts = java_split(&text, " ");
+    let test = |name: &str, exactly: bool| match_type(&text, name, &parts, exactly);
+    let mut results: [Vec<usize>; 5] = Default::default();
+    if mode == FilterMode::Tags {
+        let mut approved = Vec::new();
+        for tag in manager::all_recipe_tags(s)? {
+            let m = test(&tag, false);
+            if m != Match::None {
+                approved.push((tag, m));
+            }
+        }
+        for (ixx, r) in of_category.iter().enumerate() {
+            let mut best = Match::None;
+            for _ in 0..approved.len() {
+                // `approvedTags.get(ixx)`: the recipe's index, not the tag's, as in the original
+                let (tag, m) = approved.get(ixx).ok_or_else(|| {
+                    Fail::Java(Throwable::Java {
+                        class: "java.lang.IndexOutOfBoundsException",
+                        message: Some(format!(
+                            "Index {ixx} out of bounds for length {}",
+                            approved.len()
+                        )),
+                    })
+                })?;
+                if recipe_info(s, *r)?.has_tag_value(tag)? && *m < best {
+                    best = *m;
+                }
+            }
+            if best != Match::None {
+                results[best as usize].push(*r);
+            }
+        }
+    } else {
+        for r in &of_category {
+            let info = recipe_info(s, *r)?;
+            let mut best = Match::None;
+            let mut see = |m: Match| {
+                if m < best {
+                    best = m;
+                }
+            };
+            match mode {
+                FilterMode::Name => {
+                    if let Some(name) = &info.translation_name {
+                        see(test(&name.to_lowercase(), false));
+                    }
+                }
+                FilterMode::InputName if fluid_search => {
+                    for io in info.input_lines(s)? {
+                        let i = input_info(s, io)?;
+                        if i.r#type() == ResourceType::Fluid {
+                            for f in i.possible_fluids(s)?.iter() {
+                                let name = fluid_translated_name(s, f)?.to_lowercase();
+                                see(test(&name, full_name));
+                            }
+                        }
+                    }
+                }
+                FilterMode::InputName => {
+                    for io in &info.inputs {
+                        for item in input_info(s, *io)?.items.iter() {
+                            see(test(&item_text(s, *item, full_name)?, full_name));
+                        }
+                    }
+                }
+                FilterMode::OutputName => {
+                    for io in &info.outputs {
+                        if !fluid_search {
+                            for item in output_info(s, *io)?.result_items(s)? {
+                                see(test(&item_text(s, item, full_name)?, full_name));
+                            }
+                            continue;
+                        }
+                        for io in info.output_lines(s)? {
+                            let o = output_info(s, io)?;
+                            if o.r#type() == ResourceType::Fluid {
+                                for f in o.possible_fluids() {
+                                    let name = fluid_translated_name(s, &f)?.to_lowercase();
+                                    see(test(&name, full_name));
+                                }
+                            }
+                        }
+                    }
+                }
+                FilterMode::ModName => {
+                    if let Some(name) = info.mod_name(s)? {
+                        see(test(&name.to_lowercase(), false));
+                    }
+                }
+                FilterMode::Tags => {}
+            }
+            if best != Match::None {
+                results[best as usize].push(*r);
+            }
+        }
+    }
+    for mut of in results {
+        of.sort_by(|a, b| compare(*a, *b));
+        list.add_all(s, &of)?;
+    }
+    Ok(())
 }
 
 /// `String.split` by a plain separator: no trailing empty parts.
@@ -1738,14 +1751,14 @@ pub(super) fn method(class: &str, name: &str) -> Option<Imp> {
         "getInputItemNodes" => |s, t, cf, n| {
             want_args(n, true, 0)?;
             let l = logic(cf)?;
-            let v = l.input_nodes.nodes(s, t, &l.player)?;
+            let v = l.input_nodes.nodes(s, t, Some(&l.player))?;
             ret(cf, ud(v))
         },
         "getInputItemNodesForInput" => |s, t, cf, n| {
             want_args(n, true, 1)?;
             let input = input_arg(cf, 1)?;
             let l = logic(cf)?;
-            let v = l.input_nodes.nodes_for(s, t, &l.player, input)?;
+            let v = l.input_nodes.nodes_for(s, t, Some(&l.player), input)?;
             ret(cf, as_list(v))
         },
         "getInputUses" => |s, _, cf, n| {

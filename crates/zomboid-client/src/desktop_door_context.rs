@@ -178,7 +178,7 @@ impl DesktopPlayer {
             | WorldRequest::Overlay { .. }
             | WorldRequest::Class { .. }
             | WorldRequest::Unplugged { .. }
-            | WorldRequest::Fluid { .. }
+            | WorldRequest::Component { .. }
             | WorldRequest::Corpse { .. }
             | WorldRequest::AddCorpse { .. }
             | WorldRequest::RemoveCorpse { .. }

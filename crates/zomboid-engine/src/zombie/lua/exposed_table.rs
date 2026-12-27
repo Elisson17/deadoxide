@@ -89,13 +89,15 @@
 //! Windows luaexpose measurement (java classes 516-529).
 //! HAND-SPLICED (2026-12-26, branch feat/oficios): the classes of tools/lua_expose_classes.d/perk-info.txt, from the same
 //! Windows luaexpose measurement (java classes 530-530).
+//! HAND-SPLICED (2026-12-26, branch feat/oficios): the classes of tools/lua_expose_classes.d/drying.txt, from the same
+//! Windows luaexpose measurement (java classes 531-538).
 
 use super::exposer::{Exposed, Static as S};
 use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 531] = [
+pub static JAVA_CLASSES: [JavaClass; 539] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -620,19 +622,27 @@ pub static JAVA_CLASSES: [JavaClass; 531] = [
     JavaClass { name: "zombie.entity.components.ui.UiConfig", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.entity.components.crafting.CraftBench", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.entity.components.crafting.CraftRecipeComponent", superclass: Some(&OBJECT), interfaces: &[] },
-    JavaClass { name: "zombie.entity.components.crafting.DryingCraftLogic", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.entity.components.crafting.DryingCraftLogic", superclass: Some(&JAVA_CLASSES[533]), interfaces: &[] },
     JavaClass { name: "zombie.entity.components.resources.Resource", superclass: Some(&OBJECT), interfaces: &[] },
-    JavaClass { name: "zombie.entity.components.resources.ResourceItem", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.entity.components.resources.ResourceItem", superclass: Some(&JAVA_CLASSES[525]), interfaces: &[] },
     JavaClass { name: "zombie.entity.components.resources.Resources", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.entity.components.script.EntityScriptInfo", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.entity.components.sounds.CraftBenchSounds", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.entity.components.spriteconfig.SpriteConfig", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.entity.components.spriteconfig.SpriteOverlayConfig", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.IsoGameCharacter$PerkInfo", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.entity.components.crafting.CraftLogic", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.entity.components.crafting.CraftLogicUILogic", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.entity.components.crafting.CraftUtil", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.entity.components.crafting.StartMode", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.entity.components.resources.ResourceChannel", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.entity.util.enums.EnumBitStore", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.entity.components.resources.ResourceFlag", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.entity.components.resources.ResourceIO", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 490] = [
+pub static CLASSES: [Exposed; 497] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -4063,6 +4073,55 @@ pub static CLASSES: [Exposed; 490] = [
         has_metatable: true,
         statics: &[("class", S::Class), ("new", S::Method(1))],
         methods: &[("getLevel", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 531,
+        global: Some("CraftLogic"),
+        has_metatable: true,
+        statics: &[("class", S::Class)],
+        methods: &[("start", 1), ("stop", 2), ("isValid", 1), ("onStart", 1), ("setRecipe", 1), ("getRecipes", 2), ("onStop", 1), ("onUpdate", 1), ("canStart", 1), ("returnConsumedItemsToResourcesOrSquare", 1), ("dumpContentsInSquare", 1), ("isNoContainerOrEmpty", 1), ("isRunning", 1), ("getOutputResources", 1), ("getStartMode", 1), ("getInputsGroupName", 1), ("getOutputsGroupName", 1), ("getRecipeTagQuery", 1), ("setRecipeTagQuery", 1), ("getInputResources", 1), ("sendCraftLogicSync", 1), ("isStartRequested", 1), ("isStopRequested", 1), ("isDoAutomaticCraftCheck", 1), ("getPossibleRecipe", 1), ("getFreeOutputSlotCount", 1), ("sendStartRequest", 1), ("getProgress", 1), ("willInputsAccommodate", 1), ("getActionAnimOverride", 1), ("getRequestingPlayer", 1), ("debugCanStart", 1), ("sendStopRequest", 1), ("getActiveCraftCount", 1), ("getCurrentRecipe", 1), ("canStartWithInventoryItems", 1), ("doProgressTooltip", 1), ("getStatusIconsForInputItem", 1), ("finaliseRecipe", 1), ("toString", 1), ("getComponentType", 1), ("getOwner", 1), ("getComponent", 1), ("isQualifiesForMetaStorage", 1), ("isAddedToEngine", 1), ("getGameEntity", 1), ("isRenderLast", 1), ("isRunningInMeta", 1), ("isValidOwnerType", 1), ("sendServerPacketTo", 1), ("getRenderLastPriority", 1), ("getUsingPlayer", 1), ("isUsingPlayer", 1), ("DoTooltip", 2), ("equals", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 532,
+        global: Some("CraftLogicUILogic"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("setRecipe", 1), ("getEntity", 1), ("onResourceSlotContentsChanged", 1), ("shouldShowManualSelectInputs", 1), ("getManualSelectInputScriptFilter", 1), ("getInventoryItemsToTransfer", 1), ("getStatusIconsForItemInProgress", 1), ("cachedCanPerformCurrentRecipe", 1), ("setManualSelectInputScriptFilter", 1), ("getRecipe", 1), ("getContainers", 1), ("offerInputItem", 1), ("removeInputItem", 1), ("getRecipeData", 1), ("getPossibleCraftCount", 1), ("areAllInputItemsSatisfied", 1), ("filterRecipeList", 3), ("setContainers", 1), ("getRecipeSortMode", 1), ("setSelectedRecipeStyle", 1), ("setRecipeSortMode", 1), ("getSelectedRecipeStyle", 1), ("getRecipeList", 1), ("addEventListener", 2), ("getInputItemNodesForInput", 1), ("clearManualInputsFor", 1), ("sortRecipeList", 1), ("setShowManualSelectInputs", 1), ("getInputItemNodes", 1), ("doPreviewSlotTooltip", 1), ("getOutputItems", 1), ("setCraftQuantity", 1), ("cachedCanStart", 1), ("doProgressSlotTooltip", 1), ("getEntityIcon", 1), ("getResourceItemNodes", 1), ("getManualSelectItemSlot", 1), ("getCraftLogic", 1), ("getItemsInProgress", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 533,
+        global: Some("CraftUtil"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("canStart", S::Method(2)), ("findResourceOrEmpty", S::Method(4)), ("canResourceFitItem", S::Method(6)), ("canItemsStack", S::Method(3)), ("canPerformRecipe", S::Method(2)), ("getPossibleRecipe", S::Method(2)), ("debugCanStart", S::Method(1)), ("getEntityTemperature", S::Method(1)), ("AllocResourceList", S::Method(1)), ("ReleaseResourceList", S::Method(1)), ("new", S::Method(1))],
+        methods: &[("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 534,
+        global: Some("StartMode"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("values", S::Method(1)), ("valueOf", S::Method(2)), ("fromByteId", S::Method(1)), ("Manual", S::Enum(534, "Manual", 0)), ("Automatic", S::Enum(534, "Automatic", 1)), ("Passive", S::Enum(534, "Passive", 2))],
+        methods: &[("getBits", 1), ("getByteId", 1), ("name", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("compareTo", 2), ("describeConstable", 1), ("getDeclaringClass", 1), ("ordinal", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 535,
+        global: Some("ResourceChannel"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("values", S::Method(1)), ("valueOf", S::Method(2)), ("fromId", S::Method(1)), ("NO_CHANNEL", S::Enum(535, "NO_CHANNEL", 0)), ("Channel_Red", S::Enum(535, "Channel_Red", 1)), ("Channel_Yellow", S::Enum(535, "Channel_Yellow", 2)), ("Channel_Blue", S::Enum(535, "Channel_Blue", 3)), ("Channel_Orange", S::Enum(535, "Channel_Orange", 4)), ("Channel_Green", S::Enum(535, "Channel_Green", 5)), ("Channel_Purple", S::Enum(535, "Channel_Purple", 6)), ("Channel_Cyan", S::Enum(535, "Channel_Cyan", 7)), ("Channel_Magenta", S::Enum(535, "Channel_Magenta", 8)), ("BitStoreAll", S::Object(536, ""))],
+        methods: &[("getBits", 1), ("getByteId", 1), ("getColor", 1), ("name", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("compareTo", 2), ("describeConstable", 1), ("getDeclaringClass", 1), ("ordinal", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 537,
+        global: Some("ResourceFlag"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("values", S::Method(1)), ("valueOf", S::Method(2)), ("fromByteId", S::Method(1)), ("AutoDecay", S::Enum(537, "AutoDecay", 0)), ("Temporary", S::Enum(537, "Temporary", 1))],
+        methods: &[("getBits", 1), ("getByteId", 1), ("name", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("compareTo", 2), ("describeConstable", 1), ("getDeclaringClass", 1), ("ordinal", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 538,
+        global: Some("ResourceIO"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("values", S::Method(1)), ("valueOf", S::Method(2)), ("fromId", S::Method(1)), ("Input", S::Enum(538, "Input", 0)), ("Output", S::Enum(538, "Output", 1)), ("Any", S::Enum(538, "Any", 2))],
+        methods: &[("getId", 1), ("name", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("compareTo", 2), ("describeConstable", 1), ("getDeclaringClass", 1), ("ordinal", 1), ("getClass", 1)],
     },
 ];
 

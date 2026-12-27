@@ -2,10 +2,10 @@
 //! (`script_objects`), what an item satisfies and what a craft does to it (`manager`, `item_ops`), the state of one
 //! craft (`data`), the window's logic and its lists (`logic`, `nodes`).
 //!
-//! The workbenches are map objects with components (`entity`).
+//! The workbenches are map objects with components (`entity`); the drying racks work on their own (`drying`, with
+//! their slots in `resources` and their looks in `sprite_overlay`).
 //!
-//! NOT PORTED: the resources and what works with them (zombie.entity.components.crafting.CraftLogic: the dryer, the
-//! furnace, the masher), CraftRecipeMonitor (a debug aid), the saves of a craft under way, the server.
+//! NOT PORTED: the other CraftLogics (the furnace, the masher), CraftRecipeMonitor (a debug aid), the server.
 use std::cmp::Ordering;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -19,15 +19,19 @@ use crate::zombie::scripting::script_manager::ScriptManager;
 
 mod build;
 mod character;
+mod craft_logic_ui;
 mod data;
+pub(super) mod drying;
 mod entity;
 pub(super) mod item_ops;
 mod logic;
 pub(in crate::zombie::lua) mod manager;
 mod nodes;
 mod recipe_code;
+mod resources;
 mod script_objects;
 pub(super) mod skin;
+mod sprite_overlay;
 
 pub use character::player_method;
 pub use entity::EntityComponent;
@@ -177,8 +181,10 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     }
     script_objects::method(class, name)
         .or_else(|| nodes::method(class, name))
+        .or_else(|| resources::method(class, name))
         .or_else(|| data::method(class, name))
         .or_else(|| logic::method(class, name))
+        .or_else(|| craft_logic_ui::method(class, name))
         .or_else(|| build::method(class, name))
         .or_else(|| entity::method(class, name))
         .or_else(|| skin::method(class, name))
@@ -200,6 +206,7 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
     }
     manager::static_method(class, name)
         .or_else(|| logic::static_method(class, name))
+        .or_else(|| craft_logic_ui::static_method(class, name))
         .or_else(|| build::static_method(class, name))
         .or_else(|| entity::static_method(class, name))
         .or_else(|| skin::static_method(class, name))

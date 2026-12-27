@@ -6202,7 +6202,7 @@ impl Scene {
         | R::Overlay { at, index, .. }
         | R::Class { at, index, .. }
         | R::Unplugged { at, index, .. }
-        | R::Fluid { at, index, .. } = r
+        | R::Component { at, index, .. } = r
         {
             return self.change_container(*at, *index, r);
         }
@@ -6312,9 +6312,9 @@ impl Scene {
                 save.overlay_sprite = name.as_deref().map(|n| st.world.sprites.get_sprite(n));
                 save.overlay_sprite_color = None;
             }
-            R::Fluid { bytes, .. } => {
-                let of = save.components.iter_mut().find(|(id, _)| *id == 2);
-                of.ok_or("object without a fluid container")?.1 = bytes.clone();
+            R::Component { id, bytes, .. } => {
+                let of = save.components.iter_mut().find(|(i, _)| i == id);
+                of.ok_or("object without that component")?.1 = bytes.clone();
             }
             _ => return Err("not a change of a container".into()),
         }

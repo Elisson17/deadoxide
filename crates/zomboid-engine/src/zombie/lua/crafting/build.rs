@@ -90,7 +90,7 @@ java_class!(TileInfo, TILE_INFO);
 
 /// SpriteConfigManager.FaceInfo
 pub(super) struct FaceInfo {
-    name: String,
+    pub(super) name: String,
     /// width, height, zLayers
     pub(super) size: [i32; 3],
     /// `tileInfos[z][x][y]`

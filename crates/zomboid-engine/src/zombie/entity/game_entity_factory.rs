@@ -1,13 +1,17 @@
 //! zombie.entity.GameEntityFactory: the components of the map's entities, as the bytes `Component.save` writes (a map
 //! object keeps its components so, see `chunk_save::ObjectSave::components`).
 //!
-//! NOT PORTED: the entities with a component outside `COMPONENTS` (the drying racks: Resources, DryingCraftLogic,
-//! SpriteOverlayConfig), which stay without any, and those of a `CustomItem` sprite.
+//! NOT PORTED: the entities with a component outside `COMPONENTS` (the furnaces and the other CraftLogics), which stay
+//! without any, and those of a `CustomItem` sprite.
 use std::collections::HashMap;
 
 use crate::java_nio::{write_string, ByteBufferWriter};
 use crate::zombie::core::properties::iso_property_type::ENTITY_SCRIPT_NAME;
 use crate::zombie::core::tile_property_alias_map::TilePropertyAliasMap;
+use crate::zombie::entity::components::component_save::{
+    save_drying, save_overlay, save_resources, LogicSave, DRYING_ID, RESOURCES_ID,
+    SPRITE_OVERLAY_ID,
+};
 use crate::zombie::iso::iso_chunk::IsoChunk;
 use crate::zombie::iso::sprite::iso_sprite_manager::{IsoSpriteManager, SpriteRef};
 use crate::zombie::iso::sprite_details::iso_flag_type::IsoFlagType;
@@ -16,13 +20,16 @@ use crate::zombie::scripting::sprite_config::SpriteConfigScript;
 use crate::zombie::world::dictionary_data::DictionaryData;
 
 /// The component types an entity can have here, with their ComponentType ids.
-pub const COMPONENTS: [(&str, i16); 6] = [
+pub const COMPONENTS: [(&str, i16); 9] = [
     ("SpriteConfig", 3),
     ("UiConfig", 11),
     ("CraftBench", 19),
     ("CraftRecipe", 20),
     ("ContextMenuConfig", 23),
     ("CraftBenchSounds", 25),
+    ("Resources", RESOURCES_ID),
+    ("DryingCraftLogic", DRYING_ID),
+    ("SpriteOverlayConfig", SPRITE_OVERLAY_ID),
 ];
 pub const SCRIPT_COMPONENT: i16 = 9;
 
@@ -56,6 +63,7 @@ pub fn create_entity(
     if let Some(config) = &e.sprite_config {
         master = is_multi_square_master(config, sprite);
         let mut w = ByteBufferWriter::new();
+        w.put(1);
         // ScriptsDictionary.spriteConfigs.saveScript
         let registers = &dictionary.script_registers;
         let all = registers.iter().find(|r| r.name == "SpriteConfigs");
@@ -65,10 +73,13 @@ pub fn create_entity(
                 w.put(1);
                 w.put_short(info.registry_id);
                 w.put_long(info.version);
-                w.put(i8::from(master));
             }
-            None => w.put(0),
+            None => {
+                w.put(0);
+                w.put_long(-1);
+            }
         }
+        w.put(i8::from(master));
         out.push((3, w.bytes().to_vec()));
     }
     for name in e.components.iter().filter(|_| master) {
@@ -92,6 +103,31 @@ pub fn create_entity(
                 w.put_int(c.fluid_input_channels);
                 w.put_int(c.energy_input_channels);
             }
+            "Resources" => {
+                let c = e.resources.as_ref();
+                let c = c.ok_or("Resources without its script")?;
+                // CompressIdenticalItems.save of no items
+                let empty = &mut |(): &(), w: &mut ByteBufferWriter| {
+                    w.put_short(0);
+                    Ok(())
+                };
+                w.put_bytes(&save_resources(&c.new_resources()?, empty)?);
+            }
+            "DryingCraftLogic" => {
+                let c = e.craft_logic.as_ref();
+                let c = c.ok_or("DryingCraftLogic without its script")?;
+                if c.start_mode.as_deref().is_some_and(|m| m != "Manual") {
+                    return Err(format!("the start mode of {full_type}"));
+                }
+                let l = LogicSave {
+                    recipe_tag_query: c.recipe_tag_query.clone(),
+                    inputs_group: c.inputs_group.clone(),
+                    outputs_group: c.outputs_group.clone(),
+                    action_anim: c.action_anim.clone(),
+                };
+                w.put_bytes(&save_drying(&l, &[])?);
+            }
+            "SpriteOverlayConfig" => w.put_bytes(&save_overlay(dictionary, &full_type, None)),
             _ => {}
         }
         let id = COMPONENTS.iter().find(|(n, _)| n == name);

@@ -35,6 +35,7 @@ use super::object_power::{check_object_powered, have_electricity};
 use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
 use crate::se::krka::kahlua::vm::object::{Object, Userdata};
 use crate::zombie::audio::audio_system::EmitterOwner;
+use crate::zombie::entity::components::component_save::DRYING_ID;
 use crate::zombie::inventory::inventory_item::{InventoryItem, ItemKind};
 use crate::zombie::inventory::item_picker_roll::{
     script_bool, script_complex, script_float, script_int, script_str,
@@ -1387,13 +1388,14 @@ pub(super) fn chunk_loaded(state: &super::exposed_methods::State, (wx, wy): (i32
     super::iso_trap::chunk_gone(state, (wx, wy));
     super::laundry::chunk_gone(state, (wx, wy));
     super::fire::chunk_gone(state, (wx, wy));
+    super::crafting::drying::chunk_gone(state, (wx, wy));
     a.new_chunks.borrow_mut().push((wx, wy));
 }
 
 /// zombie.iso.objects.IsoStove.addToWorld of the chunk's stoves that are on. The others start with the first use: their
 /// addToWorld only makes the first maximum temperature (`stove_state`).
 fn add_to_world(s: &Js, (wx, wy): (i32, i32)) -> Result<(), Fail> {
-    let (found, generators, machines, fires, heaters, traps) =
+    let (found, generators, machines, fires, heaters, traps, driers) =
         super::exposed_player::with_tables(s, |g, _| {
             use crate::zombie::iso::iso_grid_square::GetSquare;
             let mut found: Vec<(At, usize)> = Vec::new();
@@ -1402,6 +1404,7 @@ fn add_to_world(s: &Js, (wx, wy): (i32, i32)) -> Result<(), Fail> {
             let mut fires: Vec<At> = Vec::new();
             let mut heaters: Vec<At> = Vec::new();
             let mut traps: Vec<(At, usize)> = Vec::new();
+            let mut driers: Vec<(At, usize)> = Vec::new();
             for z in -32..32 {
                 for (x, y) in (0..64).map(|i| (wx * 8 + i % 8, wy * 8 + i / 8)) {
                     let Some(q) = g.get_grid_square(x, y, z) else {
@@ -1424,6 +1427,10 @@ fn add_to_world(s: &Js, (wx, wy): (i32, i32)) -> Result<(), Fail> {
                         ) {
                             heaters.push((x, y, z));
                         }
+                        let components = o.save.iter().flat_map(|v| &v.components);
+                        if components.into_iter().any(|(id, _)| *id == DRYING_ID) {
+                            driers.push(((x, y, z), i));
+                        }
                         if matches!(o.kind, ObjectKind::IsoTrap) {
                             traps.push(((x, y, z), i));
                         }
@@ -1444,7 +1451,7 @@ fn add_to_world(s: &Js, (wx, wy): (i32, i32)) -> Result<(), Fail> {
                     }
                 }
             }
-            Ok((found, generators, machines, fires, heaters, traps))
+            Ok((found, generators, machines, fires, heaters, traps, driers))
         })?;
     for (at, index) in found {
         let Object::Userdata(u) = object_at(s, at, Some(index))? else {
@@ -1459,6 +1466,7 @@ fn add_to_world(s: &Js, (wx, wy): (i32, i32)) -> Result<(), Fail> {
     }
     super::fire::chunk_loaded(s, &fires, &heaters)?;
     super::iso_trap::chunk_loaded(s, &traps)?;
+    super::crafting::drying::chunk_loaded(s, &driers)?;
     super::laundry::add_to_world(s, &machines)?;
     super::generator::chunk_loaded(s, (wx, wy), &generators)
 }
@@ -1551,6 +1559,8 @@ impl MenuSession {
             }
         }
         note("FishSchoolManager.update", super::fishing::update(&s, t));
+        let racks = super::crafting::drying::update_all(&s, t);
+        note("CraftLogicSystem.update", racks);
         note("IsoTrap.update", super::iso_trap::update_all(&s, t));
         note("IsoGenerator.update", super::generator::update_all(&s, t));
         note("IsoFireManager.Update", super::fire::update_all(&s, t));

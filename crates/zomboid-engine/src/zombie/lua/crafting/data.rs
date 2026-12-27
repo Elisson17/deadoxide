@@ -1,8 +1,9 @@
 //! zombie.entity.components.crafting.recipe.CraftRecipeData as the hand-crafting window makes it (`Handcraft`, items
 //! in, resources and items out): which of the offered items fill each line, and what the craft makes and wears down.
 //!
-//! NOT PORTED: the resources of a workbench, the lines applied on each tick, the monitor, save and load, the counters
-//! and the fluid sample only they read.
+//! `automation` has the other way, of the drying racks: from and to the slots of the workbench, with save and load.
+//!
+//! NOT PORTED: the lines applied on each tick, the monitor, the counters and the fluid sample only they read.
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -25,8 +26,11 @@ use crate::zombie::lua::fluid_container::container_amount;
 use crate::zombie::lua::item_place::{hand, not_ported, read_item, set_hand};
 use crate::zombie::lua::item_uses::current_uses;
 
+mod automation;
+
 use super::item_ops as ops;
 use super::manager::{self, is_smithing};
+use super::resources::Res;
 use super::script_objects::{
     in_flag, input_arg, input_info, io_object, out_flag, output_info, recipe_arg, recipe_info,
     recipe_object, InputInfo, Io, OutputInfo,
@@ -164,6 +168,7 @@ struct OutputData {
 /// ItemDataList.ItemData: an item script (a test) or an item, already in the player's hands when `existing`
 struct ItemData {
     item: Option<Value>,
+    script: usize,
     processed: bool,
     existing: bool,
 }
@@ -173,9 +178,10 @@ struct ItemData {
 pub(super) struct ItemDataList(Vec<ItemData>);
 
 impl ItemDataList {
-    fn add(&mut self, item: Option<Value>, existing: bool) {
+    fn add(&mut self, item: Option<Value>, script: usize, existing: bool) {
         self.0.push(ItemData {
             item,
+            script,
             processed: existing,
             existing,
         });
@@ -210,6 +216,10 @@ pub(super) struct RecipeData {
     calculated_ratio: Rc<Cell<f32>>,
     /// `variableInputOverfilledItems`
     overfilled: RefCell<Vec<(Io, Vec<Value>)>>,
+    /// `variableInputOverfilledResources`, a HashMap by identity in the original: here in the order they went in
+    overfilled_slots: RefCell<Vec<(Io, Vec<(Res, Value)>)>>,
+    /// `elapsedTime`
+    pub elapsed: Cell<f64>,
     eat_percentage: Cell<i32>,
     mod_data: RefCell<Option<TableRef>>,
 }
@@ -239,6 +249,8 @@ impl RecipeData {
             target_ratio: Cell::new(f32::MAX),
             calculated_ratio: Rc::new(Cell::new(1.0)),
             overfilled: RefCell::default(),
+            overfilled_slots: RefCell::default(),
+            elapsed: Cell::new(0.0),
             eat_percentage: Cell::new(0),
             mod_data: RefCell::new(None),
         })
@@ -284,6 +296,7 @@ impl RecipeData {
         }
         self.calculated_ratio.set(1.0);
         self.overfilled.borrow_mut().clear();
+        self.overfilled_slots.borrow_mut().clear();
     }
 
     /// CraftRecipeData.setRecipe
@@ -741,7 +754,7 @@ impl RecipeData {
     }
 
     /// CraftRecipeData.luaCallOnStart, luaCallOnUpdate, luaCallOnCreate, luaCallOnFailed: `this` and the rest
-    fn lua_call(
+    pub fn lua_call(
         &self,
         s: &Js,
         t: &mut KahluaThread,
@@ -1063,13 +1076,26 @@ impl RecipeData {
         test_only: bool,
         character: Option<&Player>,
     ) -> Result<bool, Fail> {
+        // craftMode is Handcraft
+        let skip = |o: &OutputInfo| o.has_flag(out_flag!("AutomationOnly"));
+        self.create_recipe_outputs_of(s, t, test_only, character, skip)
+    }
+
+    fn create_recipe_outputs_of(
+        &self,
+        s: &Js,
+        t: &mut KahluaThread,
+        test_only: bool,
+        character: Option<&Player>,
+        skip: impl Fn(&OutputInfo) -> bool,
+    ) -> Result<bool, Fail> {
         if self.recipe.get().is_none() {
             return Ok(false);
         }
         self.to_output.borrow_mut().0.clear();
         let outputs = self.outputs.borrow().clone();
         for d in &outputs {
-            if d.info.has_flag(out_flag!("AutomationOnly")) || d.info.apply_on_tick() {
+            if skip(&d.info) || d.info.apply_on_tick() {
                 continue;
             }
             if d.info.r#type() != ResourceType::Item
@@ -1082,7 +1108,8 @@ impl RecipeData {
         for d in self.inputs() {
             if d.is_item() && d.cache.move_to_outputs.get() {
                 for i in d.cache.applied() {
-                    self.to_output.borrow_mut().add(Some(i), true);
+                    let script = script_index(s, &i)?;
+                    self.to_output.borrow_mut().add(Some(i), script, true);
                 }
             }
         }
@@ -1126,7 +1153,7 @@ impl RecipeData {
         }
         if test_only {
             for _ in 0..count {
-                self.to_output.borrow_mut().add(None, false);
+                self.to_output.borrow_mut().add(None, item, false);
             }
             return Ok(true);
         }
@@ -1139,7 +1166,8 @@ impl RecipeData {
                 return Ok(true);
             }
             if let Some(made) = d.cache.most_recent() {
-                self.to_output.borrow_mut().add(Some(made.clone()), false);
+                let made_script = script_index(s, &made)?;
+                (self.to_output.borrow_mut()).add(Some(made.clone()), made_script, false);
                 self.inherit(s, t, output, &made, character)?;
             }
         }

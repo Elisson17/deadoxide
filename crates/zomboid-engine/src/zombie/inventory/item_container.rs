@@ -101,6 +101,22 @@ impl ItemContainer {
         factory: &dyn ItemFactory,
         not_written: &mut Vec<String>,
     ) -> Result<(Vec<u8>, Vec<usize>), String> {
+        let (groups, saved) = self.save_identical_items(factory, not_written)?;
+        let mut output = ByteBufferWriter::new();
+        write_string(&mut output, Some(&self.r#type));
+        output.put(i8::from(self.explored));
+        output.put_bytes(&groups);
+        output.put(i8::from(self.has_been_looted));
+        output.put_int(self.capacity);
+        Ok((output.bytes().to_vec(), saved))
+    }
+
+    /// zombie.inventory.CompressIdenticalItems.save of the container's items, the middle of `save_items`
+    pub fn save_identical_items(
+        &self,
+        factory: &dyn ItemFactory,
+        not_written: &mut Vec<String>,
+    ) -> Result<(Vec<u8>, Vec<usize>), String> {
         let mut types: Vec<&str> = Vec::new();
         let mut by_type: Vec<Vec<(usize, Vec<u8>)>> = Vec::new();
         for (i, item) in self.items.iter().enumerate() {
@@ -156,12 +172,8 @@ impl ItemContainer {
                 count = count.checked_add(1).ok_or("too many item groups")?;
             }
         }
-        write_string(&mut output, Some(&self.r#type));
-        output.put(i8::from(self.explored));
         output.put_short(count);
         output.put_bytes(groups.bytes());
-        output.put(i8::from(self.has_been_looted));
-        output.put_int(self.capacity);
         Ok((output.bytes().to_vec(), saved))
     }
 

@@ -25,9 +25,10 @@ use super::sprite_config::SpriteConfigScript;
 use super::sprite_overlay_config::SpriteOverlayConfigScript;
 use super::ui::xui_manager::{XuiManager, XuiScripts};
 use super::ui::xui_script_type::XuiScriptType;
-use crate::java;
+use crate::java::{self, JavaHashMap};
 use crate::zombie::core::colors::Colors;
 use crate::zombie::core::translator::Translator;
+use crate::zombie::entity::components::component_save::{Groups, ResourceIo, ResourceSave};
 use crate::zombie::entity::components::crafting::recipe::output_mapper::Lookups;
 use crate::zombie::game_sounds::GameSounds;
 use crate::zombie::util::string_utils;
@@ -50,6 +51,9 @@ pub struct GameEntityScript {
     /// `componentScripts`: the names of the component types, in the order they were first loaded
     pub components: Vec<String>,
     pub craft_bench: Option<CraftBenchScript>,
+    pub resources: Option<ResourcesScript>,
+    /// The DryingCraftLogic's
+    pub craft_logic: Option<CraftLogicScript>,
     /// `CraftBenchSoundsScript.sounds`
     pub craft_bench_sounds: Vec<CraftBenchSound>,
     /// The last `component CraftRecipe` block: each load makes the recipe anew
@@ -72,6 +76,27 @@ pub struct CraftBenchScript {
     /// The EnumBitStores of ResourceChannel
     pub fluid_input_channels: i32,
     pub energy_input_channels: i32,
+}
+
+/// zombie.scripting.entity.components.resources.ResourcesScript: `groupLines`
+#[derive(Clone, Debug, Default)]
+pub struct ResourcesScript(pub JavaHashMap<Vec<String>>);
+
+impl PartialEq for ResourcesScript {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.iter().eq(other.0.iter())
+    }
+}
+
+/// zombie.scripting.entity.components.crafting.CraftLogicScript
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct CraftLogicScript {
+    pub recipe_tag_query: Option<String>,
+    /// The constant of StartMode; None: `Manual`
+    pub start_mode: Option<String>,
+    pub inputs_group: Option<String>,
+    pub outputs_group: Option<String>,
+    pub action_anim: Option<String>,
 }
 
 /// zombie.scripting.entity.components.ui.UiConfigScript
@@ -1296,7 +1321,8 @@ impl GameEntityScript {
     }
 
     /// zombie.scripting.entity.GameEntityScript.LoadComponentBlock, for the component types ported so far
-    /// (SpriteConfig, SpriteOverlayConfig, UiConfig, WallCoveringConfig and CraftRecipe).
+    /// (SpriteConfig, SpriteOverlayConfig, UiConfig, WallCoveringConfig, CraftRecipe, CraftBench, Resources and
+    /// DryingCraftLogic).
     fn load_component_block(&mut self, block: &Block) {
         if java::equals_ignore_case(&block.r#type, "component") {
             if let Some(id) = &block.id {
@@ -1339,6 +1365,14 @@ impl GameEntityScript {
                     .get_or_insert_with(WallCoveringConfigScript::default)
                     .load(block),
                 Some("CraftRecipe") => self.recipe_block = Some(block.clone()),
+                Some("Resources") => self
+                    .resources
+                    .get_or_insert_with(ResourcesScript::default)
+                    .load(block),
+                Some("DryingCraftLogic") => self
+                    .craft_logic
+                    .get_or_insert_with(CraftLogicScript::default)
+                    .load(block),
                 _ => {}
             }
         }
@@ -1375,6 +1409,98 @@ impl CraftBenchScript {
                 self.fluid_input_channels |= bits(val);
             } else if java::equals_ignore_case(key, "energyInputChannels") {
                 self.energy_input_channels |= bits(val);
+            }
+        }
+    }
+}
+
+impl ResourcesScript {
+    /// zombie.scripting.entity.components.resources.ResourcesScript.load
+    fn load(&mut self, block: &Block) {
+        self.load_resource_block("resources", block);
+        for child in &block.children {
+            if java::equals_ignore_case(&child.r#type, "group") {
+                // a group without a name throws, and the entity is left out
+                let name = child.id.as_deref().filter(|n| !java::trim(n).is_empty());
+                if let Some(name) = name {
+                    self.load_resource_block(name, child);
+                }
+            }
+        }
+    }
+
+    /// ResourcesScript.loadResourceBlock
+    fn load_resource_block(&mut self, group: &str, block: &Block) {
+        if self.0.get(group).is_none() {
+            self.0.put(group.to_string(), Vec::new());
+        }
+        let Some(list) = self.0.get_mut(group) else {
+            return;
+        };
+        for value in &block.values {
+            let line = java::trim(&value.string);
+            if !line.contains('@') {
+                continue;
+            }
+            let (key, val) = (java::trim(value.get_key()), java::trim(value.get_value()));
+            list.push(if !key.is_empty() && !val.is_empty() {
+                format!("{key}@{val}")
+            } else {
+                format!("{group}_{}@{line}", list.len())
+            });
+        }
+    }
+
+    /// The new resources of each group that has any (Resources.readFromScript, ResourceBlueprint.Deserialize). An error
+    /// for what `ResourceSave` does not hold.
+    pub fn new_resources(&self) -> Result<Groups<()>, String> {
+        let mut groups: Groups<()> = Vec::new();
+        for (name, lines) in self.0.iter() {
+            let mut resources = Vec::new();
+            for line in lines {
+                let not_ported = || format!("the resource {line}");
+                let e = java::split_char(line, '@');
+                if !matches!(e.len(), 4 | 5) || e[1] != "Item" {
+                    return Err(not_ported());
+                }
+                resources.push(ResourceSave {
+                    id: e[0].to_string(),
+                    io: ResourceIo::from_name(e[2]).ok_or_else(not_ported)?,
+                    locked: false,
+                    progress: 0.0,
+                    capacity: e[3].parse::<i32>().map_err(|_| not_ported())? as f32,
+                    stack_any: e
+                        .get(4)
+                        .is_some_and(|v| java::equals_ignore_case(v, "StackAny")),
+                    items: (),
+                });
+            }
+            if !resources.is_empty() {
+                groups.push((name.to_string(), resources));
+            }
+        }
+        Ok(groups)
+    }
+}
+
+impl CraftLogicScript {
+    /// zombie.scripting.entity.components.crafting.CraftLogicScript.load
+    fn load(&mut self, block: &Block) {
+        for value in &block.values {
+            let (key, val) = (java::trim(value.get_key()), java::trim(value.get_value()));
+            if key.is_empty() || val.is_empty() {
+                continue;
+            }
+            if java::equals_ignore_case(key, "recipes") {
+                self.recipe_tag_query = Some(format_query_string(val));
+            } else if java::equals_ignore_case(key, "startMode") {
+                self.start_mode = Some(val.to_string());
+            } else if java::equals_ignore_case(key, "inputGroup") {
+                self.inputs_group = Some(val.to_string());
+            } else if java::equals_ignore_case(key, "outputGroup") {
+                self.outputs_group = Some(val.to_string());
+            } else if java::equals_ignore_case(key, "actionAnim") {
+                self.action_anim = Some(val.to_string());
             }
         }
     }
