@@ -1463,15 +1463,10 @@ fn mannequin_from_item(s: &Rc<JavaStatics>, _: &mut KahluaThread, cf: &FrameRef,
     let Some(item) = item_arg(cf, 1)? else {
         return Ok(0);
     };
-    let (id, has) = read_item(&item, |i| Ok((i.id, i.byte_data.is_some())))?;
-    if !has {
+    if !read_item(&item, |i| Ok(i.byte_data.is_some()))? {
         return Ok(0);
     }
-    let saved = MANNEQUINS.with(|m| m.borrow().get(&id).cloned());
-    let saved = match saved {
-        Some(v) => v,
-        None => mannequin_from_bytes(s, &item)?,
-    };
+    let saved = mannequin_in_item(s, &item)?;
     let o = map_object(&u)?;
     change(s, o, |o| {
         let v = save(o);
@@ -1481,7 +1476,20 @@ fn mannequin_from_item(s: &Rc<JavaStatics>, _: &mut KahluaThread, cf: &FrameRef,
         Ok(())
     })?;
     *o.containers.borrow_mut() = None;
+    super::mannequin::forget(s, o);
     Ok(0)
+}
+
+/// The mannequin an item holds: the one it was made from, else the one its bytes give
+pub(super) fn mannequin_in_item(
+    s: &Rc<JavaStatics>,
+    item: &Rc<dyn Userdata>,
+) -> Result<ObjectSave, Fail> {
+    let id = read_item(item, |i| Ok(i.id))?;
+    match MANNEQUINS.with(|m| m.borrow().get(&id).cloned()) {
+        Some(v) => Ok(v),
+        None => mannequin_from_bytes(s, item),
+    }
 }
 
 /// zombie.iso.objects.IsoMannequin.getCustomSettingsFromItem of an item saved and read back: `getByteData()` is the

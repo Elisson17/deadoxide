@@ -156,6 +156,7 @@ pub struct State {
     pub traps: super::iso_trap::Traps,
     pub chargers: super::battery_charger::Chargers,
     pub attached_lists: super::wall_corner::AttachedLists,
+    pub mannequins: super::mannequin::Mannequins,
     pub seating: RefCell<Option<Rc<crate::zombie::seating::SeatingManager>>>,
     /// ZomboidRadio.devices, the televisions' screens and lights, and the radio the player carries
     pub radio_devices: super::radio_devices::RadioDevices,
@@ -1400,6 +1401,7 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
         .or_else(|| super::misc_extra::static_method(class, name))
         .or_else(|| super::seats::static_method(class, name))
         .or_else(|| super::wall_corner::static_method(class, name))
+        .or_else(|| super::mannequin::static_method(class, name))
         .or_else(|| super::square_extra::static_method(class, name))
     {
         return Some(f);
@@ -1747,6 +1749,9 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         return Some(f);
     }
     if let Some(f) = super::object_picker::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::mannequin::instance_method(class, name) {
         return Some(f);
     }
     if let Some(f) = super::exposed_inventory_item::instance_method(class, name) {

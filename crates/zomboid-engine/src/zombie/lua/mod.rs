@@ -99,6 +99,7 @@ pub mod item_place;
 mod item_repair;
 mod item_state;
 mod item_swap;
+pub mod mannequin;
 mod item_tooltip;
 mod item_uses;
 mod item_weapon_parts;
