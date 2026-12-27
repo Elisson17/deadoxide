@@ -5,6 +5,7 @@ use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use super::exposed_boot::ColorObject;
 use super::exposed_doors::map_object;
 use super::exposed_inventory_item::item_arg;
 use super::exposed_methods::{
@@ -23,6 +24,7 @@ use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, TableRef, Throwable, Userdata};
 use crate::zombie::characters::iso_zombie_thump::recalc_all_with_neighbours;
+use crate::zombie::core::color::Color;
 use crate::zombie::core::math::pz_math;
 use crate::zombie::core::properties::iso_property_type::CUSTOM_NAME;
 use crate::zombie::inventory::inventory_item::{ItemKind, ItemType};
@@ -393,6 +395,17 @@ pub fn global(name: &str) -> Option<Imp> {
             int_arg(cf, 0)?;
             ret_bool(cf, false)
         },
+        // LuaManager.GlobalObject.deleteSandboxPreset: a name FileRoot refuses, or a file that is not there, is nothing
+        "deleteSandboxPreset" => |s, _, cf, n| {
+            want_args(n, false, 1)?;
+            // `name + ".cfg"`: "null.cfg" for a null
+            let name = string_arg(cf, 0)?.unwrap_or_else(|| "null".into());
+            if is_plain_folder_name(&format!("{name}.cfg")) {
+                // File.delete tells its failure by what it returns, which nobody reads
+                let _ = std::fs::remove_file(preset_path(s, &name)?);
+            }
+            Ok(0)
+        },
         _ => return None,
     })
 }
@@ -422,6 +435,33 @@ fn is_plain_folder_name(name: &str) -> bool {
 /// zombie.SandboxOptions.isValidPresetName
 fn is_valid_preset_name(name: &str) -> bool {
     is_plain_folder_name(name) && !name.contains([':', ';', '"', '.'])
+}
+
+/// java.awt.Color.RGBtoHSB
+fn rgb_to_hsb([r, g, b]: [i32; 3]) -> [f32; 3] {
+    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+    let brightness = max as f32 / 255.0;
+    let saturation = if max != 0 {
+        (max - min) as f32 / max as f32
+    } else {
+        0.0
+    };
+    if saturation == 0.0 {
+        return [0.0, saturation, brightness];
+    }
+    let c = |v: i32| (max - v) as f32 / (max - min) as f32;
+    let mut hue = if r == max {
+        c(b) - c(g)
+    } else if g == max {
+        2.0 + c(r) - c(b)
+    } else {
+        4.0 + c(g) - c(r)
+    };
+    hue /= 6.0;
+    if hue < 0.0 {
+        hue += 1.0;
+    }
+    [hue, saturation, brightness]
 }
 
 /// FileRoot.SANDBOX_PRESETS.resolveName(presetName + ".cfg")
@@ -591,6 +631,17 @@ fn weapon_type(swing: &str, ranged: bool, two_hand: bool, chainsaw: bool) -> &'s
 
 pub fn static_method(class: &str, name: &str) -> Option<Imp> {
     Some(match (class, name) {
+        // Mouse.isButtonDown(1), as the global isMouseButtonDown reads it
+        ("zombie.input.Mouse", "isRightDown") => |s, _, cf, n| {
+            want_args(n, false, 0)?;
+            let ui = s.state.ui_runtime.borrow();
+            let down = if ui.viewport.is_some() {
+                ui.buttons.get(1).copied().unwrap_or(false)
+            } else {
+                s.state.mouse.borrow().is_button_down(1)
+            };
+            ret_bool(cf, down)
+        },
         (SANDBOX, "isValidPresetName") => |_, _, cf, n| {
             want_args(n, false, 1)?;
             let name = string_arg(cf, 0)?;
@@ -811,6 +862,28 @@ fn player_method(name: &str) -> Option<Imp> {
             }
             Ok(0)
         },
+        // IsoGameCharacter.getAnimationTimeDelta: `animationTimeScale` stays 1 for a player who is seen
+        // (allowsInvisibleAnimationSkips is what skips frames)
+        "getAnimationTimeDelta" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            player_receiver(cf)?;
+            let mut v = 0.0;
+            super::exposed_game_time::with_game_time(s, |g| v = g.get_time_delta());
+            ret_float(cf, v)
+        },
+        // IsoGameCharacter.setFireMode does nothing in the original
+        "setFireMode" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            player_receiver(cf)?;
+            string_arg(cf, 1)?;
+            Ok(0)
+        },
+        // IsoGameCharacter.updateEquippedRadioFreq: `invRadioFreq` is only sent to a server and printed
+        "updateEquippedRadioFreq" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player_receiver(cf)?;
+            Ok(0)
+        },
         // IsoGameCharacter.autoWalk. PLACEHOLDER: kept for the scripts, the walking body (the client's) does not read it
         "isAutoWalk" => |s, _, cf, n| {
             want_args(n, true, 0)?;
@@ -832,6 +905,22 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         return player_method(name);
     }
     Some(match (class, name) {
+        ("zombie.core.Color", "changeHSBValue") => |_, _, cf, n| {
+            want_args(n, true, 3)?;
+            let by = [float_arg(cf, 1)?, float_arg(cf, 2)?, float_arg(cf, 3)?];
+            let u = this::<ColorObject>(cf)?;
+            let c = u.as_any().downcast_ref::<ColorObject>();
+            let mut c = c.ok_or_else(npe)?.0.borrow_mut();
+            // getRedByte: `(int)(r * 255.0F)`
+            let [h, sat, b] = rgb_to_hsb([c.r, c.g, c.b].map(|v| (v * 255.0) as i32));
+            let v = Color::hsb_to_rgb(h * by[0], sat * by[1], b * by[2]);
+            // HSBtoRGB packs the three in an int: more than 255 goes into the next one
+            let [r, g, b] = [v.r, v.g, v.b].map(|v| (v * 255.0).round() as i32);
+            let packed = r << 16 | g << 8 | b;
+            let byte = |shift: i32| (packed >> shift & 0xFF) as f32 / 255.0;
+            (c.r, c.g, c.b) = (byte(16), byte(8), byte(0));
+            Ok(0)
+        },
         (HISTORY, "addCraftHistoryCraftedEvent") => |s, t, cf, n| {
             want_args(n, true, 1)?;
             let recipe = string_arg_nn(cf, 1)?;
