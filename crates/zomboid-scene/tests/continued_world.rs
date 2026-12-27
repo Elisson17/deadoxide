@@ -306,6 +306,41 @@ fn a_change_is_saved_while_the_game_runs() {
     remove(&save);
 }
 
+/// The picture on the screen of the kitchen's television is loaded for the scene and writes no file
+/// (IsoTelevision.load forgets it); that of a television out of the window waits for its chunk.
+#[test]
+fn a_television_shows_its_picture_and_writes_nothing() {
+    let save = temporary("tv");
+    let Some(root) = continued(&save) else {
+        return;
+    };
+    let mut scene = load(&root, &save);
+    assert_eq!(scene.hot_save_chunks().expect("save"), 0);
+    let at = (PLAYER.0 + 1, PLAYER.1 - 2, 0);
+    let square = scene.square(at).expect("kitchen");
+    let is_tv = |o: &IsoObject| matches!(o.kind, ObjectKind::IsoTelevision);
+    let index = square.objects.iter().position(is_tv).expect("television");
+    let name = "appliances_television_01_24";
+    let shows = |at, index| R::Overlay {
+        at,
+        index,
+        name: Some(name.into()),
+    };
+    assert!(!scene.atlas.sprites.contains_key(name));
+    scene
+        .set_object_unrebuilt(&shows(at, index))
+        .expect("the picture");
+    assert!(scene.atlas.sprites.contains_key(name));
+    let save_of = scene.square(at).expect("kitchen").objects[index]
+        .save
+        .as_ref();
+    assert!(save_of.expect("save").overlay_sprite.is_some());
+    assert_eq!(scene.hot_save_chunks().expect("save"), 0);
+    let far = (PLAYER.0 + 300, PLAYER.1, 0);
+    scene.set_object_unrebuilt(&shows(far, 0)).expect("waits");
+    remove(&save);
+}
+
 /// A wall built in the garden: `isoregiondata` as the original wrote it for the same wall on the same save, captured in its
 /// window (42.23, 2026-12-25: `IsoThumpable.new(cell, square, "carpentry_02_101", true, {})`, `AddSpecialObject`). Its
 /// sha256 is over each file's name, a line feed and its bytes, in the names' order.

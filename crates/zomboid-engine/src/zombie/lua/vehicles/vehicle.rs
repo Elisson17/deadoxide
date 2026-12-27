@@ -658,7 +658,7 @@ impl VehicleObject {
     /// zombie.vehicles.VehicleParts.updatePart
     pub fn update_part(&self, cx: &mut Cx, part: &Rc<VehiclePartObject>) -> Result<bool, Fail> {
         if let Some(device) = part.get_device_data() {
-            device.update_signal_device(cx)?;
+            crate::zombie::lua::radio_devices::update_signal_device(cx, part, &device)?;
         }
         let is_headlight = part.get_id().is_some_and(|id| id.contains("Headlight"));
         if part.light.get().is_some() && is_headlight {
@@ -1203,6 +1203,7 @@ impl VehicleObject {
         self.removed_from_world.set(true);
         self.added_to_world.set(false);
         self.remove_sounds(cx);
+        crate::zombie::lua::radio_devices::vehicle_gone(&cx.s.state, self);
         let (w, id) = (cx.world(), self.vehicle_id.get());
         if self.physics.get() {
             w.call(BulletCall::RemoveVehicle(id));

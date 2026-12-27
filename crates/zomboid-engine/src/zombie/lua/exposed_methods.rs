@@ -152,6 +152,8 @@ pub struct State {
     /// The stoves and the foods that change with the clock
     pub appliances: super::appliances::Appliances,
     pub traps: super::iso_trap::Traps,
+    /// ZomboidRadio.devices, the televisions' screens and lights, and the radio the player carries
+    pub radio_devices: super::radio_devices::RadioDevices,
     /// IsoGenerator.AllGenerators
     pub generators: super::generator::Generators,
     /// IsoCell.processIsoObject, its washers and dryers
@@ -1371,6 +1373,9 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
     {
         return Some(f);
     }
+    if let Some(f) = super::vehicles::device::static_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::moveables::static_method(class, name) {
         return Some(f);
     }
@@ -1633,6 +1638,9 @@ fn location_arg(cf: &FrameRef, i: i32) -> Object {
 }
 
 fn instance_method(class: &str, name: &str) -> Option<Imp> {
+    if let Some(f) = super::radio_devices::instance_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::animals::instance_method(class, name) {
         return Some(f);
     }

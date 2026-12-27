@@ -1386,13 +1386,9 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         "zombie.vehicles.VehicleDoor" => super::exposed_part::door_method(name),
         "zombie.vehicles.VehicleWindow" => super::exposed_part::window_method(name),
         "zombie.vehicles.VehicleLight" => super::exposed_part::light_method(name),
-        "zombie.radio.devices.DeviceData" => super::device::method(name),
-        "zombie.inventory.types.Radio" if name == "getDeviceData" => Some(|s, t, cf, n| {
-            want_args(n, true, 0)?;
-            let item = item_arg(cf, 0)?.ok_or_else(npe)?;
-            let d = super::device::item_device(&mut Cx { s, t }, &item)?;
-            ret(cf, ud(d))
-        }),
+        super::device::DEVICE => super::device::method(name),
+        super::device::PRESETS => super::device::presets_method(name),
+        super::device::ENTRY => super::device::entry_method(name),
         "zombie.characters.IsoPlayer" => super::exposed_player::player_method(name),
         "zombie.iso.sprite.IsoSpriteInstance" => super::exposed_player::sprite_method(name),
         "zombie.vehicles.VehicleType" => super::exposed_player::type_method(name),

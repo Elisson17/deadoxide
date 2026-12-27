@@ -1,6 +1,6 @@
 //! What picking up, placing, rotating and scrapping furniture calls (media/lua/shared/Moveables): the constructors of
-//! the map objects, the members of IsoObject and IsoThumpable they set, the Moveable and Radio items, DeviceData and
-//! the TextDrawObject of the info window.
+//! the map objects, the members of IsoObject and IsoThumpable they set, the Moveable and Radio items and the
+//! TextDrawObject of the info window. The devices of the radios and televisions are radio_devices.rs's.
 //!
 //! NOT PORTED: IsoBrokenGlass.new (its square is set later), the feeding trough constructor, the transfer of entity
 //! components. The generator's constructor is generator.rs's.
@@ -22,6 +22,7 @@ use super::exposed_sprites::{sprite_ref, with_sprites};
 use super::exposed_world::TileOverlaysObject;
 use super::exposer::{class_named, Fail, Imp, JavaEnum, JavaStatics, Ret};
 use super::item_place::{not_ported, read_item};
+use super::vehicles::Cx;
 use super::world_init_host::ChunkTables;
 use crate::java;
 use crate::java_nio::ByteBuffer;
@@ -49,12 +50,10 @@ use crate::zombie::iso::iso_object::{
 use crate::zombie::iso::sprite::iso_sprite::get_sprite_offset;
 use crate::zombie::iso::sprite::iso_sprite_manager::SpriteRef;
 use crate::zombie::iso::sprite_details::iso_flag_type::IsoFlagType as F;
-use crate::zombie::radio::devices::device_data::DeviceData;
 use crate::zombie::ui::text_draw_object::{TextDrawHorizontal, TextDrawObject};
 
 const SQUARE: &str = "zombie.iso.IsoGridSquare";
 const ISO_OBJECT: &str = "zombie.iso.IsoObject";
-const DEVICE: &str = "zombie.radio.devices.DeviceData";
 const TEXT: &str = "zombie.ui.TextDrawObject";
 const FACTORY: &str = "zombie.entity.GameEntityFactory";
 
@@ -261,53 +260,6 @@ fn new_window(
     ))
 }
 
-/// zombie.iso.objects.IsoWaveSignal.init(false): the device of the sprite's `CustomItem`, or an empty one.
-/// shortcut: the presets are the ones the item's creation made (Java makes them again here).
-fn init_device(
-    s: &Rc<JavaStatics>,
-    t: &mut KahluaThread,
-    sprite: Option<SpriteRef>,
-    radio: bool,
-) -> Result<DeviceData, Fail> {
-    let custom = property(s, sprite, "CustomItem")?;
-    let mut data = None;
-    if let Some(custom) = custom {
-        let made = super::instance_item::instance_session_item(s, t, &custom)?;
-        if let Object::Userdata(u) = made {
-            data = read_item(&u, |i| {
-                Ok(match &i.kind {
-                    ItemKind::Radio(_, r) => r.device_data.clone(),
-                    _ => None,
-                })
-            })
-            .ok()
-            .flatten();
-        }
-    }
-    let Some(mut d) = data else {
-        return Ok(DeviceData::new());
-    };
-    let client = s.state.client.borrow().clone().ok_or_else(npe)?;
-    let mut r = client.rand_standard.borrow_mut();
-    d.device_volume = r.next_float(0.1, 1.0);
-    // setRandomChannel
-    let presets = d.presets.as_ref().map_or(&[][..], |p| &p.presets);
-    d.channel = if presets.is_empty() {
-        let channel = r.next_range(d.min_channel_range, d.max_channel_range);
-        channel - channel % 200
-    } else {
-        presets[r.next_range(0, presets.len() as i32) as usize].1
-    };
-    if r.next(101) <= 35 {
-        d.is_turned_on = true;
-        // setInitialPower: NOT PORTED for the minutes stamp of a new world
-        if radio && d.is_battery_powered && d.power_delta <= 0.0 {
-            d.is_turned_on = false;
-        }
-    }
-    Ok(d)
-}
-
 /// zombie.iso.objects.IsoLightSwitch(IsoCell, IsoGridSquare, IsoSprite, long)
 fn new_light_switch(
     s: &Rc<JavaStatics>,
@@ -460,7 +412,8 @@ fn construct(
             } else {
                 ObjectKind::IsoTelevision
             });
-            let d = init_device(s, t, sprite, radio)?;
+            let custom = property(s, sprite, "CustomItem")?;
+            let d = super::radio_devices::init_device(&mut Cx { s, t }, custom, radio)?;
             save(&mut o).class = ClassSave::WaveSignal(Some(d));
             o
         }
@@ -589,7 +542,6 @@ pub(super) fn global_method(name: &str) -> Option<Imp> {
 pub(super) fn instance_method(class: &str, name: &str) -> Option<Imp> {
     match class {
         SQUARE => square_method(name),
-        DEVICE => device_method(name),
         TEXT => text_method(name),
         "zombie.characters.IsoPlayer" if name == "transmitHaloNote" => Some(|s, _, cf, n| {
             // (String), (String, float), (String, int, int, int, float)
@@ -1421,42 +1373,6 @@ fn object_method(class: &str, name: &str) -> Option<Imp> {
             Ok(0)
         },
 
-        // ---- IsoRadio, IsoTelevision ----
-        ("IsoRadio" | "IsoTelevision", "getDeviceData") => |s, t, cf, n| {
-            want_args(n, true, 0)?;
-            let u = receiver(cf)?;
-            let o = map_object(&u)?;
-            let (saved, sprite, radio) = on(s, o, |_, o, _, _| {
-                let saved = match o.save.as_ref().map(|v| &v.class) {
-                    Some(ClassSave::WaveSignal(d)) => d.clone(),
-                    _ => None,
-                };
-                Ok((saved, o.sprite, matches!(o.kind, ObjectKind::IsoRadio)))
-            })?;
-            // made from the map: its device is made now and kept
-            let data = match saved {
-                Some(d) => d,
-                None => {
-                    let d = init_device(s, t, sprite, radio)?;
-                    change(s, o, |o| {
-                        save(o).class = ClassSave::WaveSignal(Some(d.clone()));
-                        Ok(())
-                    })?;
-                    d
-                }
-            };
-            ret(cf, ud(Rc::new(DeviceObject::new(data, Some(o.at)))))
-        },
-        ("IsoRadio" | "IsoTelevision", "setDeviceData") => |s, _, cf, n| {
-            want_args(n, true, 1)?;
-            let data = device_arg(cf, 1)?.unwrap_or_else(DeviceData::new);
-            let u = receiver(cf)?;
-            change(s, map_object(&u)?, |o| {
-                save(o).class = ClassSave::WaveSignal(Some(data));
-                Ok(())
-            })?;
-            Ok(0)
-        },
         _ => return None,
     })
 }
@@ -1752,39 +1668,6 @@ pub(super) fn item_method(name: &str) -> Option<Imp> {
             })?;
             Ok(0)
         },
-        // Radio.getDeviceData. shortcut: a copy, which `setDeviceData` puts back
-        "getDeviceData" => |s, _, cf, n| {
-            want_args(n, true, 0)?;
-            let u = item_arg(cf, 0)?.ok_or_else(npe)?;
-            let data = read_item(&u, |i| {
-                Ok(match &i.kind {
-                    ItemKind::Radio(_, r) => r.device_data.clone(),
-                    _ => return Err(npe()),
-                })
-            })?;
-            // the square of an item in an inventory is the player's
-            let player = s.state.iso_players.borrow().first().cloned();
-            let at = match player {
-                Some(Some(Object::Userdata(p))) => p
-                    .as_any()
-                    .downcast_ref::<super::exposed_player::IsoPlayerObject>()
-                    .map(super::exposed_player::square_of),
-                _ => None,
-            };
-            let v = data.map(|d| ud(Rc::new(DeviceObject::new(d, at))));
-            ret(cf, v.unwrap_or(Object::Nil))
-        },
-        "setDeviceData" => |_, _, cf, n| {
-            want_args(n, true, 1)?;
-            let u = item_arg(cf, 0)?.ok_or_else(npe)?;
-            let data = device_arg(cf, 1)?;
-            write(&u, |i| {
-                if let ItemKind::Radio(_, r) = &mut i.kind {
-                    r.device_data = data;
-                }
-            })?;
-            Ok(0)
-        },
         "hasComponents" => |_, _, cf, n| {
             want_args(n, true, 0)?;
             let u = item_arg(cf, 0)?.ok_or_else(npe)?;
@@ -1792,81 +1675,6 @@ pub(super) fn item_method(name: &str) -> Option<Imp> {
                 Ok(i.components.as_ref().is_some_and(|c| !c.is_empty()))
             })?;
             ret_bool(cf, b)
-        },
-        _ => return None,
-    })
-}
-
-// ---- DeviceData ----
-
-/// A zombie.radio.devices.DeviceData: its saved fields, and the square of the device it was read from.
-struct DeviceObject {
-    data: RefCell<DeviceData>,
-    at: Option<At>,
-}
-
-impl DeviceObject {
-    fn new(data: DeviceData, at: Option<At>) -> DeviceObject {
-        DeviceObject {
-            data: RefCell::new(data),
-            at,
-        }
-    }
-}
-
-impl Userdata for DeviceObject {
-    fn class(&self) -> &'static JavaClass {
-        class_named(DEVICE)
-    }
-    fn java_to_string(&self) -> String {
-        DEVICE.into()
-    }
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-}
-
-fn device_arg(cf: &FrameRef, i: i32) -> Result<Option<DeviceData>, Fail> {
-    Ok(match cf.get(i) {
-        Object::Nil => None,
-        Object::Userdata(u) => {
-            let d = u.as_any().downcast_ref::<DeviceObject>();
-            Some(d.ok_or_else(npe)?.data.borrow().clone())
-        }
-        o => return Err(type_error(DEVICE, &o)),
-    })
-}
-
-fn device_method(name: &str) -> Option<Imp> {
-    Some(match name {
-        "getIsTurnedOn" => |_, _, cf, n| {
-            want_args(n, true, 0)?;
-            let u = this::<DeviceObject>(cf)?;
-            let d = u.as_any().downcast_ref::<DeviceObject>().ok_or_else(npe)?;
-            let on = d.data.borrow().is_turned_on;
-            ret_bool(cf, on)
-        },
-        // DeviceData.setIsTurnedOn. NOT PORTED: generators, the player's radio frequency, updateGenerator
-        "setIsTurnedOn" => |s, _, cf, n| {
-            want_args(n, true, 1)?;
-            let on = bool_arg(cf, 1)?;
-            let u = this::<DeviceObject>(cf)?;
-            let d = u.as_any().downcast_ref::<DeviceObject>().ok_or_else(npe)?;
-            let battery = d.data.borrow().is_battery_powered;
-            // canBePoweredHere: without a battery, grid power in a room
-            let powered = battery
-                || match d.at {
-                    Some(at) => {
-                        let room = with_tables(s, |g, _| {
-                            Ok(g.get_grid_square(at.0, at.1, at.2).and_then(room_index))
-                        })?;
-                        room.is_some() && super::world_object::grid_power(s, at)?
-                    }
-                    None => false,
-                };
-            let mut data = d.data.borrow_mut();
-            data.is_turned_on = powered && on && (!battery || data.power_delta > 0.0);
-            Ok(0)
         },
         _ => return None,
     })

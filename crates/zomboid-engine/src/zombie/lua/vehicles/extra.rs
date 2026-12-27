@@ -1,10 +1,7 @@
 //! What the vehicles' Lua calls of other classes and nothing else ported yet: the fuel pumps, the cut of a smashed
-//! window, the region of a square, the presets of a radio, the name of an item.
-use std::rc::Rc;
-
-use super::device::DeviceObject;
+//! window, the region of a square, the name of an item.
 use super::story_host::add_vehicle_debug;
-use super::Cx;
+use super::{Cx, Rc};
 use crate::java_formatter::FormatArg;
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, Userdata};
@@ -13,8 +10,7 @@ use crate::zombie::iso::iso_directions::IsoDirections;
 use crate::zombie::iso::iso_grid_square::GetSquare;
 use crate::zombie::lua::exposed_character::{owner, part_object, BODY_DAMAGE, BODY_PART};
 use crate::zombie::lua::exposed_methods::{
-    float_arg, int_arg, npe, ret, ret_opt, ret_str, string_arg, string_arg_nn, this, want_args,
-    ArrayListObject,
+    float_arg, int_arg, npe, ret, ret_str, string_arg, string_arg_nn, want_args, ArrayListObject,
 };
 use crate::zombie::lua::exposed_player::{has_trait, square_arg, square_xyz, xyz, MapObjectObject};
 use crate::zombie::lua::exposed_world::direction_or_null;
@@ -22,28 +18,11 @@ use crate::zombie::lua::exposer::{class_named, Fail, Imp};
 use crate::zombie::lua::item_place::not_ported;
 use crate::zombie::lua::new_game_player::{client, shared};
 use crate::zombie::lua::world_object::grid_power;
-use crate::zombie::radio::devices::device_data::DevicePresets;
 use crate::zombie::randomized_world::vehicle_story_bodies::StoryZombie;
 use crate::zombie::randomized_world::zone_story_bodies::StoryPerson;
 
-const PRESETS: &str = "zombie.radio.devices.DevicePresets";
 /// `IsoPropertyType.FUEL_AMOUNT.getName()`
 const FUEL_AMOUNT: &str = "fuelAmount";
-
-/// zombie.radio.devices.DevicePresets, a copy: the Lua here only hands it to `cloneDevicePresets`
-struct PresetsObject(DevicePresets);
-
-impl Userdata for PresetsObject {
-    fn class(&self) -> &'static JavaClass {
-        class_named(PRESETS)
-    }
-    fn java_to_string(&self) -> String {
-        super::java_name(PRESETS, self)
-    }
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-}
 
 /// A zombie that `addZombiesInOutfit` gives the Lua. The scene owns the zombies and makes this one in its next step:
 /// NOT PORTED: every method of it.
@@ -239,32 +218,6 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             })?;
             let cut = cut.map_err(|e| not_ported(&e))?;
             ret(cf, part_object(&p, BODY_PART, cut))
-        },
-        ("zombie.radio.devices.DeviceData", "getDevicePresets") => |_, _, cf, n| {
-            want_args(n, true, 0)?;
-            let u = this::<DeviceObject>(cf)?;
-            let o = u.as_any().downcast_ref::<DeviceObject>().ok_or_else(npe)?;
-            let presets = o.data.borrow().presets.clone();
-            ret_opt(cf, presets.map(|p| Rc::new(PresetsObject(p))))
-        },
-        // zombie.radio.devices.DeviceData.cloneDevicePresets: DevicePresets.addPreset stops at `maxPresets`
-        ("zombie.radio.devices.DeviceData", "cloneDevicePresets") => |_, _, cf, n| {
-            want_args(n, true, 1)?;
-            let u = this::<DeviceObject>(cf)?;
-            let o = u.as_any().downcast_ref::<DeviceObject>().ok_or_else(npe)?;
-            let from = match cf.get(1) {
-                Object::Userdata(p) => {
-                    let p = p.as_any().downcast_ref::<PresetsObject>();
-                    p.ok_or_else(npe)?.0.presets.clone()
-                }
-                _ => Vec::new(),
-            };
-            if let Some(own) = o.data.borrow_mut().presets.as_mut() {
-                own.presets = from;
-                own.presets.truncate(own.max_presets.max(0) as usize);
-            }
-            o.keep()?;
-            Ok(0)
         },
         _ => return None,
     })

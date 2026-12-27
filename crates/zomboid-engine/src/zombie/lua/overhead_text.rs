@@ -4,7 +4,7 @@
 //! IsoGameCharacter.renderlast places them; IngameState.renderframetext draws them.
 //!
 //! NOT PORTED: DoSneezeText and doSleepSpeech, the car key over a player beside their car (`userName` is only drawn for
-//! it in single player), the lines of a radio (SayRadio) and `Say`'s profanity filter (off outside the tutorial).
+//! it in single player) and `Say`'s profanity filter (off outside the tutorial). SayRadio is radio_devices.rs's.
 use std::rc::Rc;
 
 use super::client_boot::MenuSession;
@@ -98,7 +98,7 @@ pub(super) fn with_overhead<T>(
 }
 
 /// zombie.characters.IsoGameCharacter.chatElement, with the 5 lines initTextObjects gives a player
-fn chat<'a>(
+pub(super) fn chat<'a>(
     o: &'a mut Overhead,
     tm: &TextManager,
     texture: SharedTexture<'_>,
@@ -331,7 +331,10 @@ impl MenuSession {
         let Some(([x, y, z], [off_x, off_y, zoom])) = self.camera_view() else {
             return;
         };
-        let mut o = self.lm.statics.state.overhead.borrow_mut();
+        let s = &self.lm.statics;
+        super::radio_devices::render_last(s, [off_x, off_y, zoom]);
+        let ignore_radio = super::radio_devices::ignore_radio_lines(s);
+        let mut o = s.state.overhead.borrow_mut();
         let sx = (x_to_screen(x, y, 2) - off_x) / zoom;
         let mut sy = (y_to_screen(x, y, z, 0, 2) - off_y - 128.0) / zoom;
         if let Some(b) = o.progress_bar.as_ref().filter(|b| b.bar.element.visible) {
@@ -349,7 +352,7 @@ impl MenuSession {
             o.halo_batch = Some((sx as i32, sy as i32, alp));
         }
         o.chat_batched = match &mut o.chat {
-            Some(c) => c.render_batched(sx as i32, sy as i32, false),
+            Some(c) => c.render_batched(sx as i32, sy as i32, ignore_radio),
             None => false,
         };
     }
@@ -404,6 +407,12 @@ impl MenuSession {
     pub(super) fn render_chat_batch(&mut self) {
         let s = &self.lm.statics;
         let o = &mut *s.state.overhead.borrow_mut();
+        super::radio_devices::render_batch(
+            s,
+            &mut s.state.sprite_renderer.borrow_mut(),
+            core_size(s),
+            o.backdrop.as_deref(),
+        );
         if !std::mem::take(&mut o.chat_batched) {
             return;
         }
