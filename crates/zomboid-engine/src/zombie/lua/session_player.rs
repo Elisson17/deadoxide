@@ -80,6 +80,8 @@ pub struct SimulatedPlayerState {
     pub walk: Option<(u32, BehaviorResult)>,
     /// The dead player lies (PlayerOnGroundState), or has no fall to wait for: the host sets both
     pub fallen: bool,
+    /// how many of the player's blows landed on a car's window: the host sets it
+    pub car_blows: u32,
     /// isDeathDragDown or isKilledByFall: no `DeathAlone`
     pub silent_death: bool,
 }
@@ -119,6 +121,7 @@ impl SimulatedPlayerState {
             pressed_movement: false,
             walk: None,
             fallen: false,
+            car_blows: 0,
             silent_death: false,
         }
     }
@@ -509,6 +512,11 @@ impl MenuSession {
             if let Some(me) = me {
                 self.fire("OnClothingUpdated", &[me])?;
             }
+        }
+        let extra = &self.lm.statics.state.player_extra;
+        if extra.car_blows.replace(live.car_blows) != live.car_blows {
+            super::vehicles::smash::blow(&self.lm.statics, &mut self.lm.thread)
+                .map_err(|e| format!("the car's window: {e:?}"))?;
         }
         super::window_items::follow_read_books(&p);
         super::exposed_map_symbols::follow_symbols(&self.lm.statics);

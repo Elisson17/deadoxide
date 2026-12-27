@@ -154,6 +154,8 @@ pub struct DesktopPlayer {
     door_context_job: Option<DoorContextJob>,
     /// The walk a script asked for last, by its number, and how it stands.
     pub lua_walk: Option<(u32, BehaviorResult)>,
+    /// A script's climb or blow, and for how many ticks it still waits for the player to stand still
+    script_move: Option<(zomboid_engine::zombie::lua::exposed_doors::PlayerMove, u32)>,
     pending_metal: Option<zomboid_scene::scene::metal_barricade::MetalBarricadeAction>,
     metal_publication: Option<zomboid_scene::scene::metal_barricade::MetalBarricadeMutation>,
     pending_lock: Option<(
@@ -642,6 +644,7 @@ impl DesktopPlayer {
             door_metal_job: None,
             door_context_job: None,
             lua_walk: None,
+            script_move: None,
             seated: None,
             vehicle: None,
             mechanics_item: None,

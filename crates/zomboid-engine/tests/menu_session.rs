@@ -1914,6 +1914,7 @@ fn simulated(s: &MenuSession) -> zomboid_engine::zombie::lua::session_player::Si
         pressed_movement: false,
         walk: None,
         fallen: false,
+        car_blows: 0,
         silent_death: false,
     }
 }
@@ -2897,5 +2898,73 @@ fn a_placed_trap_is_saved() {
     assert_eq!(saved(&cache), [false, false]);
     let errors = s.save_game();
     assert_eq!(saved(&cache), [true, true], "{errors:?}");
+    let _ = std::fs::remove_dir_all(cache);
+}
+
+/// The game's Lua sends the player through, or at, the first window of a house nearby; the scene gets the order.
+/// Not covered: the climb itself (the controller's tests) and a rope, which this save has not.
+#[test]
+fn a_script_moves_the_player_through_a_window() {
+    use zomboid_engine::zombie::iso::iso_grid_square::GetSquare;
+    use zomboid_engine::zombie::iso::iso_object::ObjectKind;
+    use zomboid_engine::zombie::lua::exposed_doors::{PlayerMove, WorldRequest};
+    let Some((mut s, cache, _)) = in_the_real_save("moves") else {
+        return;
+    };
+    let mut live = simulated(&s);
+    let (px, py) = (live.position.0 as i32, live.position.1 as i32);
+    let grid = s.lm.statics.state.world_grid.borrow().clone();
+    let grid = grid.expect("the map");
+    let mut windows = Vec::new();
+    for (x, y) in (-12..12).flat_map(|y| (-12..12).map(move |x| (px + x, py + y))) {
+        let grid = grid.borrow();
+        let Some(q) = grid.get_grid_square(x, y, 0) else {
+            continue;
+        };
+        let whole = |o: &ObjectKind| matches!(o, ObjectKind::IsoWindow(w) if !w.open && !w.smashed);
+        let found = q.objects.iter().position(|o| whole(&o.kind));
+        windows.extend(found.map(|i| ((x, y, 0), i)));
+    }
+    assert!(!windows.is_empty(), "no window near the player");
+    let mut moves = |s: &mut MenuSession, at: (i32, i32, i32), index: usize, lua: &str| {
+        live.position = (at.0 as f32 + 0.5, at.1 as f32 + 0.5, at.2 as f32);
+        s.sync_player(&live).expect("sync");
+        s.take_world_requests();
+        s.run_lua(&format!(
+            "local p = getSpecificPlayer(0) \
+             local w = getSquare({}, {}, {}):getObjects():get({index}) {lua}",
+            at.0, at.1, at.2
+        ))
+        .expect(lua);
+        let all = s.take_world_requests().into_iter();
+        all.filter_map(|r| match r {
+            WorldRequest::Move(m) => Some(m),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+    };
+    let mut climbed = 0;
+    for (at, index) in windows {
+        let smash = vec![PlayerMove::Smash { at, index }];
+        assert_eq!(moves(&mut s, at, index, "p:smashWindow(w)"), smash);
+        // shut: canClimbThrough says no
+        assert_eq!(moves(&mut s, at, index, "p:climbThroughWindow(w)"), []);
+        // open: the order follows canClimbThrough
+        let open = "if not w:IsOpen() then w:ToggleWindow(p) end \
+                    CAN = w:IsOpen() and w:canClimbThrough(p) \
+                    p:climbThroughWindow(w)";
+        let went = moves(&mut s, at, index, open);
+        let said = s.run_lua("assert(CAN)").is_ok();
+        assert_eq!(went == [PlayerMove::Window { at, index }], said);
+        climbed += usize::from(said);
+        // no rope and no wall of the kind here: nothing happens, and nothing fails
+        let rest = "p:climb() \
+                    for _, d in ipairs({'N', 'S', 'W', 'E'}) do \
+                    local dir = IsoDirections[d] \
+                    if p:hopFence(dir, true) or p:canClimbOverWall(dir) then FENCE = true end \
+                    if not p:canClimbOverWall(dir) then assert(not p:climbOverWall(dir)) end end";
+        moves(&mut s, at, index, rest);
+    }
+    assert!(climbed > 0, "no window could be climbed");
     let _ = std::fs::remove_dir_all(cache);
 }

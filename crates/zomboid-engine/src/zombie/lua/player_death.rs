@@ -59,24 +59,23 @@ fn is_heavy(s: &Rc<JavaStatics>, item: &Rc<dyn Userdata>) -> Result<bool, Fail> 
 
 /// zombie.characters.IsoGameCharacter.tryDropHandItem of one hand, with onDroppedHandItem and performDropItemOnSquare
 fn drop_hand_item(
-    m: &mut MenuSession,
+    s: &Rc<JavaStatics>,
+    t: &mut KahluaThread,
     p: &Rc<IsoPlayerObject>,
     primary: bool,
     at: (i32, i32, i32),
 ) -> Result<(), Fail> {
-    let s = m.lm.statics.clone();
     let Some(item) = hand(p, primary)? else {
         return Ok(());
     };
-    let t = &mut m.lm.thread;
-    set_hand(&s, t, p, primary, None)?;
+    set_hand(s, t, p, primary, None)?;
     if hand(p, !primary)?.is_some_and(|o| Rc::ptr_eq(&o, &item)) {
-        set_hand(&s, t, p, !primary, None)?;
+        set_hand(s, t, p, !primary, None)?;
     }
     let it = Object::Userdata(item);
     let inventory = Object::Userdata(p.inventory.clone());
     let container = "zombie.inventory.ItemContainer";
-    call(&s, t, container, "DoRemoveItem", &[inventory, it.clone()])?;
+    call(s, t, container, "DoRemoveItem", &[inventory, it.clone()])?;
     let (x, y) = {
         let client = s.state.client.borrow().clone().ok_or_else(npe)?;
         let mut rand = client.rand_standard.borrow_mut();
@@ -85,16 +84,23 @@ fn drop_hand_item(
     let square = ud(square_object(&s.state, at.0, at.1, at.2));
     let (dx, dy) = (Object::Number(f64::from(x)), Object::Number(f64::from(y)));
     let args = [square.clone(), dx.clone(), dy.clone()];
-    let Object::Number(z) = call(&s, t, SQUARE, "getApparentZ", &args)? else {
+    let Object::Number(z) = call(s, t, SQUARE, "getApparentZ", &args)? else {
         return Err(npe());
     };
     let dz = Object::Number(f64::from(z as f32 - at.2 as f32));
     let args = [square, it.clone(), dx, dy, dz];
-    call(&s, t, SQUARE, "AddWorldInventoryItem", &args)?;
-    trigger(m, "OnContainerUpdate", &[])?;
-    trigger(m, "onItemFall", std::slice::from_ref(&it))?;
+    call(s, t, SQUARE, "AddWorldInventoryItem", &args)?;
+    let env = s.env()?;
+    for (name, args) in [
+        ("OnContainerUpdate", &[][..]),
+        ("onItemFall", std::slice::from_ref(&it)),
+    ] {
+        s.events
+            .trigger_event(name, &env, t, args)
+            .map_err(Fail::Lua)?;
+    }
     let args = [object(p), it];
-    call(&s, &mut m.lm.thread, PLAYER, "playDropItemSound", &args)?;
+    call(s, t, PLAYER, "playDropItemSound", &args)?;
     Ok(())
 }
 
@@ -103,25 +109,36 @@ fn trigger(m: &mut MenuSession, name: &str, args: &[Object]) -> Result<(), Fail>
         .map_err(|e| Fail::Lua(crate::se::krka::kahlua::vm::object::Throwable::runtime(e)))
 }
 
-/// zombie.characters.IsoGameCharacter.dropHandItems (single player)
-fn drop_hand_items(m: &mut MenuSession, p: &Rc<IsoPlayerObject>) -> Result<(), Fail> {
-    let s = m.lm.statics.clone();
-    if s.state.game.borrow().game_mode == "Tutorial" {
-        return Ok(());
-    }
-    // dropHeavyItems, then what is still held
-    if let Some(at) = drop_on_square(&s, p)? {
+/// zombie.characters.IsoGameCharacter.dropHeavyItems
+pub(super) fn drop_heavy_items(
+    s: &Rc<JavaStatics>,
+    t: &mut KahluaThread,
+    p: &Rc<IsoPlayerObject>,
+) -> Result<(), Fail> {
+    if let Some(at) = drop_on_square(s, p)? {
         for primary in [true, false] {
             if let Some(item) = hand(p, primary)? {
-                if is_heavy(&s, &item)? {
-                    drop_hand_item(m, p, primary, at)?;
+                if is_heavy(s, &item)? {
+                    drop_hand_item(s, t, p, primary, at)?;
                 }
             }
         }
     }
+    Ok(())
+}
+
+/// zombie.characters.IsoGameCharacter.dropHandItems (single player)
+fn drop_hand_items(m: &mut MenuSession, p: &Rc<IsoPlayerObject>) -> Result<(), Fail> {
+    let s = m.lm.statics.clone();
+    let t = &mut m.lm.thread;
+    if s.state.game.borrow().game_mode == "Tutorial" {
+        return Ok(());
+    }
+    // dropHeavyItems, then what is still held
+    drop_heavy_items(&s, t, p)?;
     if let Some(at) = drop_on_square(&s, p)? {
         for primary in [true, false] {
-            drop_hand_item(m, p, primary, at)?;
+            drop_hand_item(&s, t, p, primary, at)?;
         }
     }
     Ok(())

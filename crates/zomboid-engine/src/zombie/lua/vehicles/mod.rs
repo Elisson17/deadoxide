@@ -26,6 +26,7 @@ pub mod pedestrians;
 pub(crate) mod place_stories;
 mod player;
 pub mod script_object;
+pub(in crate::zombie::lua) mod smash;
 pub mod sounds;
 pub mod stats;
 mod store;

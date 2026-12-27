@@ -2684,11 +2684,29 @@ impl Scene {
                     let other_handles = |square: &IsoGridSquare| {
                         let mut other = false;
                         for object in &square.objects {
-                            other |= object.save.is_none()
-                                && matches!(object.kind, ObjectKind::IsoWindow(_));
                             object_sprites(object, &mut |s| {
                                 other |= sprite_map.get(&s) != Some(&s)
                             });
+                            // or a window whose sprites have not their flags here yet
+                            if let (false, ObjectKind::IsoWindow(w)) = (other, &object.kind) {
+                                let flag = if w.north {
+                                    IsoFlagType::windowN
+                                } else {
+                                    IsoFlagType::windowW
+                                };
+                                let sprites = [
+                                    w.closed_sprite,
+                                    w.open_sprite,
+                                    w.smashed_sprite,
+                                    w.glass_removed_sprite,
+                                ];
+                                let sm = &state.world.sprites;
+                                other = object.save.is_none()
+                                    || sprites
+                                        .into_iter()
+                                        .flatten()
+                                        .any(|s| !sm.sprite(s).properties.has(flag));
+                            }
                         }
                         other
                     };
@@ -2723,40 +2741,24 @@ impl Scene {
                                 translate(&mut w.closed_sprite)?;
                                 translate(&mut w.smashed_sprite)?;
                                 translate(&mut w.glass_removed_sprite)?;
-                                // IsoWindow's map constructor mutates the shared
-                                // sprite definitions. A newly streamed window type
-                                // may not have run that constructor in the foreground.
-                                // Repeat the same normalization before querying it.
-                                if object.save.is_none() {
-                                    if let Some(closed) = w.closed_sprite {
-                                        let sm = &mut state.world.sprites;
-                                        let p = &mut sm.sprite_mut(closed).properties;
-                                        p.unset(IsoFlagType::cutN);
-                                        p.unset(IsoFlagType::cutW);
-                                        if w.north {
-                                            p.set(IsoFlagType::cutN);
-                                            p.set(IsoFlagType::windowN);
-                                        } else {
-                                            p.set(IsoFlagType::cutW);
-                                            p.set(IsoFlagType::windowW);
-                                        }
-                                        let base = sm.sprite(closed).clone();
-                                        for alternate in [
-                                            w.smashed_sprite,
-                                            w.open_sprite,
-                                            w.glass_removed_sprite,
-                                        ]
-                                        .into_iter()
-                                        .flatten()
-                                        {
-                                            if alternate != closed {
-                                                let sprite = sm.sprite_mut(alternate);
-                                                sprite.properties.add_properties(&base.properties);
-                                                sprite.tile_type = base.tile_type;
-                                            }
-                                        }
-                                    }
+                                // IsoWindow's constructor and its load change the shared sprites. The window came
+                                // from the worker, so here neither may have run.
+                                let sm = &mut state.world.sprites;
+                                if let Some(closed) =
+                                    w.closed_sprite.filter(|_| object.save.is_none())
+                                {
+                                    let p = &mut sm.sprite_mut(closed).properties;
+                                    p.unset(IsoFlagType::cutN);
+                                    p.unset(IsoFlagType::cutW);
                                 }
+                                let others =
+                                    [w.smashed_sprite, w.open_sprite, w.glass_removed_sprite];
+                                zomboid_engine::zombie::iso::chunk_save::window_sprites(
+                                    sm,
+                                    w.north,
+                                    w.closed_sprite,
+                                    others,
+                                );
                             }
                             ObjectKind::IsoCurtain(c) => {
                                 translate(&mut c.open_sprite)?;
@@ -4938,8 +4940,16 @@ fn checked_window_geometry(
                     let (Some(closed), Some(open)) = (c.closed_sprite, c.open_sprite) else {
                         return Err(reject("missing curtain sprite pair"));
                     };
+                    let own_data = |s: &zomboid_engine::zombie::iso::chunk_save::ObjectSave| {
+                        s.moved_thumpable
+                            || s.sheet_rope_health.is_some()
+                            || !s.components.is_empty()
+                            || s.mod_data.is_some()
+                            || !s.containers.is_empty()
+                            || s.sprite_model_name.is_some()
+                    };
                     if !o.special
-                        || o.save.is_some()
+                        || o.save.as_deref().is_some_and(own_data)
                         || c.north != north
                         || closed == open
                         || o.sprite != Some(if c.open { open } else { closed })
@@ -13818,6 +13828,36 @@ mod low_fence_tests {
         let removed = scene.observe_window(after).unwrap();
         assert!(after.mutation_observed(M::Unbarricade, removed));
         assert!(removed.curtain.is_some() && removed.barricade.is_none());
+    }
+
+    /// IsoWindow.load gives the shared sprites their window flags: without them no window of a save was usable.
+    #[test]
+    fn a_saved_window_from_the_worker_is_a_window() {
+        use zomboid_engine::zombie::iso::chunk_save::{ClassSave, ObjectSave};
+        let mut worker = streaming_window_fixture(true);
+        let mut main = streaming_window_fixture(true);
+        let st = worker.state.as_mut().unwrap();
+        let window = &mut st.square_mut(2, 2, 0).unwrap().objects[1];
+        let ObjectKind::IsoWindow(w) = &window.kind else {
+            panic!("no window");
+        };
+        window.save = Some(Box::new(ObjectSave {
+            class: ClassSave::Window {
+                health: w.health,
+                max_health: w.max_health,
+            },
+            ..Default::default()
+        }));
+        let sm = &mut main.state.as_mut().unwrap().world.sprites;
+        for name in ["window_closed", "window_open"] {
+            let sprite = sm.get_sprite(name);
+            sm.sprite_mut(sprite).properties.unset(F::windowN);
+        }
+        let mut cache = StreamSnapshotCache::default();
+        let snapshot = worker.stream_snapshot(&mut cache, StreamReport::default(), true);
+        main.accept_stream_snapshot(snapshot.unwrap()).unwrap();
+        assert!(main.window_in_direction((2, 2, 0), D::N).unwrap().is_some());
+        assert!(main.window_worked_from((2, 1, 0), (2, 2, 0), 1).is_ok());
     }
 
     #[test]

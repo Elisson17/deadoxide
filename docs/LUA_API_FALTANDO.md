@@ -58,6 +58,11 @@ Parte da queda são funções só de rede que agora respondem o que o original r
 | `getIgnoreMovement`, `isOnBed` | PLACEHOLDER: falso, falta o estado da animação |
 | `setReading` | guardado; a simulação do corpo ainda não lê (tédio e estresse durante a leitura) |
 | `setAutoWalk`/`isAutoWalk` | PLACEHOLDER: guardado; o corpo que anda não lê |
+| `climb` | a escada (só a corda de lençol) |
+| `climbOverFence` | cerca que entorta (`BentFences.checkDamageHoppableFence`) |
+| `climbThroughWindow`/`Frame` | cair onde não há piso; moldura sem janela com móvel atrás |
+| `smashCarWindow` | o boneco vira para o carro uma vez, não a cada quadro |
+| `faceThisObject` | outros personagens |
 | `Nutrition.setWeight` | o que um peso abaixo de 35 faz à saúde |
 | `getDotWithForwardDirection` | usa a direção do personagem, não o ângulo do corpo desenhado |
 | `loadPresetFile` | arquivos de versão anterior à 6 |
@@ -618,17 +623,11 @@ Parte da queda são funções só de rede que agora respondem o que o original r
 | `characters.IsoPlayer` | `setDoGrappleLetGo` | 4 / 4 | ISWorldObjectContextMenu, ISCampingMenu, ISDropCorpseAction +1 | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
 | `characters.IsoPlayer` | `setSitOnFurnitureObject` | 4 / 4 | ISRestAction, ISGetOnBedAction | não portada | sentar em móvel: getAdjacentPosition pede os quadros da animação e o modelo, e o estado PlayerSitOnFurnitureState é do cliente |
 | `characters.IsoPlayer` | `teleportTo` | 4 / 15 | ISInventoryPaneContextMenu, ISMiniMap, ISWorldMap +11 | não portada | não há pedido à cena para mudar o jogador de lugar; só mapa com trapaça |
-| `characters.IsoPlayer` | `climb` | 2 / 2 | ISClimbLadderAction, ISClimbSheetRopeAction | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
-| `characters.IsoPlayer` | `climbDown` | 2 / 2 | ISClimbLadderAction, ISClimbSheetRopeAction | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
-| `characters.IsoPlayer` | `climbOverWall` | 2 / 2 | ISButtonPrompt, ISClimbOverFence | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
-| `characters.IsoPlayer` | `hopFence` | 2 / 2 | ISButtonPrompt | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
+| `characters.IsoPlayer` | `climbDown` | 2 / 2 | ISClimbLadderAction, ISClimbSheetRopeAction | não portada | descer uma corda parado no topo dela: no port ninguém fica parado ali (a escada também falta) |
 | `characters.IsoPlayer` | `isDoShove` | 2 / 2 | ISReloadWeaponAction | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
 | `characters.IsoPlayer` | `setDoContinueGrapple` | 2 / 2 | ISButtonPrompt, ISWorldObjectContextMenu | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
 | `characters.IsoPlayer` | `addWorldSoundUnlessInvisible` | 1 / 1 | ISReloadWeaponAction | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
 | `characters.IsoPlayer` | `canClimbOverWall` | 1 / 1 | ISButtonPrompt | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
-| `characters.IsoPlayer` | `climbOverFence` | 1 / 1 | ISClimbOverFence | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
-| `characters.IsoPlayer` | `climbThroughWindow` | 1 / 1 | ISClimbThroughWindow | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
-| `characters.IsoPlayer` | `climbThroughWindowFrame` | 1 / 1 | ISClimbThroughWindow | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
 | `characters.IsoPlayer` | `findClosestCorpseOnGroundToPickup` | 1 / 1 | ISGrabCorpseAction | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
 | `characters.IsoPlayer` | `forceOpenWindowOrDoor` | 1 / 1 | ISForceOpen | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
 | `characters.IsoPlayer` | `getContextWorldContainersWithHumanCorpse` | 1 / 1 | corpseStorageCheck | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
@@ -649,8 +648,6 @@ Parte da queda são funções só de rede que agora respondem o que o original r
 | `characters.IsoPlayer` | `setOutlineHighlightCol` | 1 / 2 | ISPickCharacterCursor, ISDebugAnimationTextUI | não portada | segundo jogador na mesma tela, teclado na tela e escolha de outro personagem: pedem controle ou outro jogador |
 | `characters.IsoPlayer` | `setRangedWeaponEmpty` | 1 / 1 | ISReloadWeaponAction | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
 | `characters.IsoPlayer` | `setSpeakColourInfo` | 1 / 1 | MainOptions | fora: multijogador | só servidor, cliente de rede, Steam ou tela de administração |
-| `characters.IsoPlayer` | `smashCarWindow` | 1 / 1 | ISSmashWindow | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
-| `characters.IsoPlayer` | `smashWindow` | 1 / 1 | ISSmashWindow | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
 | `characters.IsoPlayer` | `startAttackLoopSound` | 1 / 1 | ISReloadWeaponAction | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
 | `characters.IsoPlayer` | `throwGrappledIntoInventory` | 1 / 1 | ISDropCorpseIntoContainer | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
 | `characters.IsoPlayer` | `throwGrappledOverFence` | 1 / 1 | ISThrowCorpseOverFence | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |

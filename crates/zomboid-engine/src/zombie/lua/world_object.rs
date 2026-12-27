@@ -871,6 +871,16 @@ fn ropes(q: &IsoGridSquare, o: &IsoObject, g: &CellSquares, t: &ChunkTables) -> 
 
 /// zombie.iso.objects.IsoWindow.canClimbThroughHelper(chr, sq, oppositeSq, north) for a single player
 fn climb_helper(s: &JavaStatics, p: &IsoPlayerObject, at: At, north: bool) -> Result<bool, Fail> {
+    climb_between(s, p, at, beyond(at, north), north)
+}
+
+pub(super) fn climb_between(
+    s: &JavaStatics,
+    p: &IsoPlayerObject,
+    at: At,
+    opposite: At,
+    north: bool,
+) -> Result<bool, Fail> {
     let (x, y) = {
         let p = p.player.borrow();
         (p.character.moving.x, p.character.moving.y)
@@ -878,13 +888,13 @@ fn climb_helper(s: &JavaStatics, p: &IsoPlayerObject, at: At, north: bool) -> Re
     let (mut test, mut dx, mut dy) = (at, 0.5f32, 0.5f32);
     if north {
         if y >= at.1 as f32 {
-            test = beyond(at, true);
+            test = opposite;
             dy = 0.7;
         } else {
             dy = 0.3;
         }
     } else if x >= at.0 as f32 {
-        test = beyond(at, false);
+        test = opposite;
         dx = 0.7;
     } else {
         dx = 0.3;
@@ -910,6 +920,32 @@ fn climb_helper(s: &JavaStatics, p: &IsoPlayerObject, at: At, north: bool) -> Re
             return Ok(!q.treat_as_solid_floor(&t.alias));
         }
         Ok(true)
+    })
+}
+
+/// zombie.characters.IsoGameCharacter.canClimbSheetRope: a rope from here up to its top
+pub(super) fn climb_rope_up(s: &JavaStatics, (x, y, z): At) -> Result<bool, Fail> {
+    with_tables(s, |g, t| {
+        let mut at = z;
+        while let Some(q) = g.get_grid_square(x, y, at) {
+            if !rope_here(q) || !can_climb_here(q) {
+                return Ok(false);
+            }
+            if q.treat_as_solid_floor(&t.alias) && at > z {
+                return Ok(false);
+            }
+            let tops = [
+                F::climbSheetTopN,
+                F::climbSheetTopS,
+                F::climbSheetTopW,
+                F::climbSheetTopE,
+            ];
+            if tops.iter().any(|f| q.has(*f)) {
+                return Ok(true);
+            }
+            at += 1;
+        }
+        Ok(false)
     })
 }
 
@@ -1972,7 +2008,7 @@ fn element_to(
 }
 
 /// `isWindowFrame(edge)`: `getWindowFrameDirection() == edge`, north first
-fn window_frame_edge(o: &IsoObject, north: bool, t: &ChunkTables) -> bool {
+pub(super) fn window_frame_edge(o: &IsoObject, north: bool, t: &ChunkTables) -> bool {
     let n = o.has_property(&t.sprites, F::WindowN);
     if north {
         n
@@ -2032,6 +2068,14 @@ fn ladder(q: &IsoGridSquare, t: &ChunkTables) -> Option<usize> {
     q.objects.iter().position(|o| {
         let is = |(_, p): &(D, &str)| o.has_property_str(&t.sprites, &t.alias, p);
         LADDERS.iter().any(is)
+    })
+}
+
+/// `getLadder() != null` of a square
+pub(super) fn ladder_near(s: &JavaStatics, (x, y, z): At) -> Result<bool, Fail> {
+    with_tables(s, |g, t| {
+        let q = g.get_grid_square(x, y, z);
+        Ok(q.is_some_and(|q| ladder(q, t).is_some()))
     })
 }
 
@@ -2364,29 +2408,7 @@ fn player_method(name: &str) -> Option<Imp> {
             if cf.get(1).is_nil() {
                 return ret_bool(cf, false);
             }
-            let (x, y, z) = xyz(&square_arg(cf, 1)?)?;
-            let b = with_tables(s, |g, t| {
-                let mut at = z;
-                while let Some(q) = g.get_grid_square(x, y, at) {
-                    if !rope_here(q) || !can_climb_here(q) {
-                        return Ok(false);
-                    }
-                    if q.treat_as_solid_floor(&t.alias) && at > z {
-                        return Ok(false);
-                    }
-                    let tops = [
-                        F::climbSheetTopN,
-                        F::climbSheetTopS,
-                        F::climbSheetTopW,
-                        F::climbSheetTopE,
-                    ];
-                    if tops.iter().any(|f| q.has(*f)) {
-                        return Ok(true);
-                    }
-                    at += 1;
-                }
-                Ok(false)
-            })?;
+            let b = climb_rope_up(s, xyz(&square_arg(cf, 1)?)?)?;
             ret_bool(cf, b)
         },
         // IsoGameCharacter.getClimbLadder: the ladder of a square with a floor

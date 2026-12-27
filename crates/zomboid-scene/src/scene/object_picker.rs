@@ -156,6 +156,46 @@ impl Scene {
         checked_window(st, start, dir, square, index)
     }
 
+    /// ClimbThroughWindowState through a window's empty frame, or a thumpable with a window, seen from `start`: the
+    /// script's canClimbThrough said yes. NOT PORTED: the fall where there is no floor, and furniture behind it.
+    pub fn frame_climb_span(
+        &self,
+        start: (i32, i32, i32),
+        (x, y, z): (i32, i32, i32),
+        index: usize,
+    ) -> std::result::Result<TraversalSpan, String> {
+        use zomboid_engine::zombie::iso::sprite_details::iso_flag_type::IsoFlagType as F;
+        let st = self.state.as_ref().ok_or("player world unavailable")?;
+        let object = st
+            .get_grid_square(x, y, z)
+            .and_then(|q| q.objects.get(index));
+        let north = match object.map(|o| &o.kind) {
+            Some(ObjectKind::IsoWindowFrame { north }) => *north,
+            Some(ObjectKind::IsoThumpable(t)) => t.north,
+            _ => return Err("not a window's frame".into()),
+        };
+        let other = if north { (x, y - 1, z) } else { (x - 1, y, z) };
+        let end = if start == (x, y, z) {
+            other
+        } else if start == other {
+            (x, y, z)
+        } else {
+            return Err("the player is not beside the frame".into());
+        };
+        let to = st
+            .get_grid_square(end.0, end.1, end.2)
+            .ok_or("the other side is not resident")?;
+        let blocked = [F::solid, F::solidtrans, F::water];
+        if blocked.iter().any(|f| to.has(*f))
+            || !to.treat_as_solid_floor(&st.world.alias)
+            || to.has_stairs()
+            || to.get_sloped_surface_direction(&st.world.alias).is_some()
+        {
+            return Err("no plain floor behind the frame".into());
+        }
+        Ok((start, end))
+    }
+
     /// zombie.iso.objects.IsoLightSwitch.switchLight of a script's request: the switch, and the room's light with its
     /// other switches.
     pub fn switch_light(

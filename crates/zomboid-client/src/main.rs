@@ -6467,6 +6467,7 @@ impl ApplicationHandler for App {
                                 fallen: p.controller.dead_on_ground()
                                     || p.vehicle.is_some()
                                     || self.player_failed,
+                                car_blows: p.controller.car_blows(),
                                 silent_death: p.controller.silent_death(),
                                 aiming_delay: p.aiming_delay(),
                                 aim_key: self

@@ -5517,3 +5517,13 @@ The user drove the port. Compiled and measured in the port alone; no oracle, tes
 - A dead player drove on: `OnDeath` takes the player out of the vehicle, as the original. NOT SEEN on screen since.
 - A world that cannot be prepared goes back to the menu instead of holding the window (path not exercised); the limit for source textures is soft.
 - TO RUN: `sh tools/oracle.sh wgveins cutaway lightingcolor lightingtorch zombieai` and the other `wg*` cases; the tests of `gpu_pages`, `desktop_zombie_paths` and `world_depth`.
+- Car keys, hits and house stories: `trySpawnKey` and `HitByVehicle` threw a NullPointerException, because the session's map has only 3x3 chunks around the
+  player. It now reads the chunks they ask for. A 26 s drive in town: no such error, two keys placed. No hit happened in it, so that part is NOT SEEN.
+- Moves that scripts ask of the player (`lua/player_moves.rs`): `climbOverFence`, `climbOverWall`, `canClimbOverWall`, `hopFence`, `climbThroughWindow`,
+  `climbThroughWindowFrame`, `climb` (a sheet rope up), `smashWindow`, `smashCarWindow`. A run in the port on a copy of a real save, through the game's own menu
+  functions: a window smashed and climbed, a fence climbed, a car's window from 100 to 0. The wall, the rope and the empty frame are NOT SEEN; no comparison with the
+  original. shortcut: the order waits up to a second for the player to stand still, the original also answers while walking. NOT PORTED: ladders, `climbDown`,
+  fences that bend, falling out of a window, `MoveDeltaModifiers`.
+- Found by that run: a save's windows had no `windowN`/`windowW` flags in the drawn scene (the sprite part of `IsoWindow.load`), and a saved curtain or a crouching
+  player was refused; none of the three is in the original. Still refused: of the 126 windows within 40 squares of that player (floors 0 and 1), 19 were usable.
+  "No floor" was 31, "save-backed window" 22, furniture (`solidtrans`) 16, the rest objects on the wall. `checked_window` is stricter than `IsoWindow`.

@@ -120,8 +120,11 @@ pub(crate) fn get_hoppable_to<'a>(
 }
 
 /// IsoGridSquare.hasNonHoppableWall(isNorth)
-fn has_non_hoppable_wall(rd: &SpRead, sq: &IsoGridSquare, north: bool) -> bool {
-    let sm = &*rd.world.sprites;
+pub(crate) fn has_non_hoppable_wall(
+    sm: &crate::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager,
+    sq: &IsoGridSquare,
+    north: bool,
+) -> bool {
     sq.objects.iter().any(|o| {
         let Some(s) = o.sprite else { return false };
         if o.is_wall_se(sm) {
@@ -261,10 +264,10 @@ impl IsoZombie {
             return Err("IsoGridSquare.isPlayerAbleToHopWallTo: on stairs (not ported)".into());
         }
         let wall = match dir {
-            IsoDirections::N => has_non_hoppable_wall(rd, current, true),
-            IsoDirections::S => has_non_hoppable_wall(rd, opposite, true),
-            IsoDirections::W => has_non_hoppable_wall(rd, current, false),
-            _ => has_non_hoppable_wall(rd, opposite, false),
+            IsoDirections::N => has_non_hoppable_wall(&rd.world.sprites, current, true),
+            IsoDirections::S => has_non_hoppable_wall(&rd.world.sprites, opposite, true),
+            IsoDirections::W => has_non_hoppable_wall(&rd.world.sprites, current, false),
+            _ => has_non_hoppable_wall(&rd.world.sprites, opposite, false),
         };
         if wall {
             return Ok(());

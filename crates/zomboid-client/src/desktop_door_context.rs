@@ -3,7 +3,7 @@
 use super::*;
 use std::collections::VecDeque;
 use zomboid_engine::zombie::iso::vector2::Vector2;
-use zomboid_engine::zombie::lua::exposed_doors::WorldRequest;
+use zomboid_engine::zombie::lua::exposed_doors::{PlayerMove, WorldRequest};
 use zomboid_scene::{
     async_stream::AsyncWorldStreamer,
     scene::locks::{LockAction, LockTarget},
@@ -246,6 +246,10 @@ impl DesktopPlayer {
                 self.window_target = Some(t);
                 Ok(false)
             }
+            WorldRequest::Move(m) => {
+                self.script_move = Some((*m, 30));
+                Ok(false)
+            }
             WorldRequest::Face(x, y) => {
                 let base = &mut self.controller.player.base;
                 base.set_forward_direction(*x, *y).map(|()| false)
@@ -329,6 +333,83 @@ impl DesktopPlayer {
             }
         }
     }
+    /// A script's climb or blow (player_moves): its tests are done, the body's state starts here.
+    /// shortcut: the original's walking player answers these events at once, here the walk ends first (a second at
+    /// most); when the controller starts climbs from the movement state, the wait can go.
+    fn step_script_move(&mut self, scene: &Scene) {
+        let Some((order, ticks)) = self.script_move.take() else {
+            return;
+        };
+        if self.controller.window_order_ignored() || !self.context_action_available() {
+            if ticks == 0 {
+                log::error!("a script's {order:?}: the player did not stand still");
+            } else {
+                self.script_move = Some((order, ticks - 1));
+            }
+        } else if let Err(e) = self.start_script_move(scene, order) {
+            log::error!("a script's {order:?}: {e}");
+        }
+    }
+    fn start_script_move(&mut self, scene: &Scene, order: PlayerMove) -> Result<(), String> {
+        let c = &mut self.controller;
+        let start = c.player.current_square.ok_or("no square to move from")?;
+        match order {
+            PlayerMove::Fence(dir) => {
+                let span = scene.low_fence_in_direction(start, dir)?;
+                let (start, end) = span.ok_or("no fence to climb there")?;
+                c.request_low_fence_climb(start, end)
+            }
+            PlayerMove::Wall(dir) => {
+                let span = scene.tall_wall_in_direction(start, dir)?;
+                let (start, end) = span.ok_or("no wall to climb there")?;
+                let actors = self.combat.actors.iter().flatten();
+                let near = actors.filter(|z| {
+                    let m = &z.character.moving;
+                    [m.x, m.y, m.z].map(|v| v.floor() as i32) == [start.0, start.1, start.2]
+                });
+                let penalty = near.count() as f32 * 7.0;
+                c.request_tall_wall_climb(start, end, penalty, &mut self.rng)
+            }
+            PlayerMove::RopeUp => {
+                let top = scene.sheet_rope_endpoint(start, true);
+                let target = scene.rope_target_from_top(top.ok_or("no rope here")?)?;
+                let t = target.ok_or("a rope the scene does not climb")?;
+                let exit = match t.exit {
+                    RopeTransition::Fence(_) => RopeExit::Fence,
+                    RopeTransition::Window(_) => RopeExit::OpenWindow,
+                };
+                let span = scene.rope_transition_span(t, t.exit)?;
+                c.request_rope(t.bottom, t.top, t.direction, span, exit, true)?;
+                self.rope_target = Some(t);
+                Ok(())
+            }
+            PlayerMove::Window { at, index } => {
+                if let Ok((start, end)) = scene.frame_climb_span(start, at, index) {
+                    return c.request_window_climb_with_glass(start, end, false);
+                }
+                let t = scene.window_worked_from(start, at, index)?;
+                let ((_, landing), counter) = scene.window_climb_positioning(t)?;
+                let (start, end) = t.span;
+                let glass = t.smashed && !t.glass_removed;
+                if counter {
+                    c.request_window_counter_climb(start, end, landing, glass)?;
+                } else {
+                    c.request_window_climb_with_glass(start, end, glass)?;
+                }
+                self.window_target = Some(t);
+                Ok(())
+            }
+            PlayerMove::Smash { at, index } => {
+                let t = scene.window_worked_from(start, at, index)?;
+                let glass = scene.window_smash_spawns_glass(t)?;
+                c.request_window_smash_with_floor_glass(t.span.0, t.span.1, glass)?;
+                self.window_target = Some(t);
+                Ok(())
+            }
+            PlayerMove::SmashCar { toward } => c.request_car_window_smash(toward),
+        }
+    }
+
     /// A script's walk to a vehicle: straight, or the shortest of the ways to `to`.
     fn walk_to_point(&mut self, scene: &Scene, number: u32, to: &[[f32; 3]], direct: bool) {
         let p = self.position();
@@ -478,6 +559,7 @@ impl DesktopPlayer {
         ui: Option<&mut crate::lua_inventory::LuaInventory>,
         cancel: bool,
     ) -> Result<bool, String> {
+        self.step_script_move(scene);
         let Some(mut job) = self.door_context_job.take() else {
             return Ok(false);
         };

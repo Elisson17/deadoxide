@@ -22,6 +22,7 @@ use super::exposed_player::{
 use super::exposed_sprites::{key_arg, Key};
 use super::exposer::{class_named, Fail, Imp, JavaStatics};
 use super::item_place::not_ported;
+use super::vehicles::vehicle::VehicleObject;
 use super::world_init_host::{ChunkTables, SessionRoom};
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
@@ -42,6 +43,23 @@ const PATH: &str = "zombie.pathfind.PathFindBehavior2";
 const RESULT: &str = "zombie.pathfind.PathFindBehavior2$BehaviorResult";
 
 pub(super) type At = (i32, i32, i32);
+
+/// What a script makes the player's body do (player_moves).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PlayerMove {
+    /// IsoGameCharacter.climbOverFence
+    Fence(IsoDirections),
+    /// IsoPlayer.climbOverWall
+    Wall(IsoDirections),
+    /// IsoGameCharacter.climb, of the rope of the player's square
+    RopeUp,
+    /// climbThroughWindow and climbThroughWindowFrame of the window, frame or thumpable at `objects[index]`
+    Window { at: At, index: usize },
+    /// smashWindow of the window at `objects[index]`
+    Smash { at: At, index: usize },
+    /// smashCarWindow, with the direction to the vehicle
+    SmashCar { toward: (f32, f32) },
+}
 
 /// What Lua changed in the world, for the scene that draws and saves it.
 #[derive(Clone, Debug, PartialEq)]
@@ -156,6 +174,8 @@ pub enum WorldRequest {
     },
     /// The ground item with this id is gone from the square.
     RemoveFloorItem { at: At, id: i32 },
+    /// A climb or a blow the player's state does.
+    Move(PlayerMove),
     /// IsoGameCharacter.setForwardDirection
     Face(f32, f32),
     /// PathFindBehavior2.pathToLocation, or `None` for cancel(); the number names the walk.
@@ -1317,14 +1337,31 @@ pub(super) fn set_forward(
     Ok(())
 }
 
-/// zombie.characters.IsoGameCharacter.faceThisObject, and faceThisObjectAlt with `alt`. NOT PORTED: vehicles and
+/// zombie.characters.IsoGameCharacter.faceThisObject, and faceThisObjectAlt with `alt`. NOT PORTED:
 /// characters, and the nearest part of an object of several squares.
-fn face_object(s: &JavaStatics, cf: &FrameRef, alt: bool) -> super::exposer::Ret {
+fn face_object(
+    s: &Rc<JavaStatics>,
+    t: &mut KahluaThread,
+    cf: &FrameRef,
+    alt: bool,
+) -> super::exposer::Ret {
     let me = this::<IsoPlayerObject>(cf)?;
     let p = as_player(&me)?;
     let u = match cf.get(1) {
         Object::Nil => return Ok(0),
         Object::Userdata(u) if u.as_any().is::<MapObjectObject>() => u,
+        Object::Userdata(u) if !alt && u.as_any().is::<VehicleObject>() => {
+            let car = u.as_any().downcast_ref::<VehicleObject>().ok_or_else(npe)?;
+            let (x, y) = {
+                let m = &p.player.borrow().character.moving;
+                (m.x, m.y)
+            };
+            let to = car.get_facing_position(&super::vehicles::Cx { s, t }, x, y)?;
+            let mut v = Vector2::new(to.x - x, to.y - y);
+            v.normalize();
+            set_forward(s, p, v.x, v.y)?;
+            return Ok(0);
+        }
         o => return Err(type_error("zombie.iso.IsoObject", &o)),
     };
     let o = map_object(&u)?;
@@ -1403,13 +1440,13 @@ fn player_method(name: &str) -> Option<Imp> {
                 .push(WorldRequest::NullifyAiming);
             Ok(0)
         },
-        "faceThisObject" => |s, _, cf, n| {
+        "faceThisObject" => |s, t, cf, n| {
             want_args(n, true, 1)?;
-            face_object(s, cf, false)
+            face_object(s, t, cf, false)
         },
-        "faceThisObjectAlt" => |s, _, cf, n| {
+        "faceThisObjectAlt" => |s, t, cf, n| {
             want_args(n, true, 1)?;
-            face_object(s, cf, true)
+            face_object(s, t, cf, true)
         },
         // IsoGameCharacter.faceLocation: the middle of the square; faceLocationF: the point
         "faceLocation" | "faceLocationF" => {
@@ -1771,6 +1808,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             .or_else(|| super::fire::square_method(name)),
         "zombie.characters.IsoPlayer" => player_method(name)
             .or_else(|| super::world_click::player_method(name))
+            .or_else(|| super::player_moves::player_method(name))
             .or_else(|| super::fire::player_method(name)),
         ROOM => room_method(name),
         PATH => path_method(name),

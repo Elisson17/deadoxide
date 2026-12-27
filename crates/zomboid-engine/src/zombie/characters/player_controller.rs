@@ -571,6 +571,8 @@ struct WindowAction {
     target_present: bool,
     smashed_it: bool,
     spawn_floor_glass: bool,
+    /// SmashWindowState.VEHICLE_WINDOW: the direction to the car
+    car: Option<(f32, f32)>,
     glass_remaining: bool,
     scratch_rolled: bool,
     scratch_pending: bool,
@@ -586,6 +588,13 @@ struct WindowAction {
 }
 
 impl WindowAction {
+    /// The player turns to the window, or to the car
+    fn face(&self, p: &mut LocalPlayer) -> Result<(), String> {
+        match self.car {
+            Some((x, y)) => p.base.set_forward_direction(x, y),
+            None => p.base.set_forward_iso_direction(self.span.dir),
+        }
+    }
     fn new(start: Square, end: Square, kind: AiState) -> Result<Self, String> {
         Ok(Self::with_span(LowFenceClimb::new(start, end)?, kind))
     }
@@ -604,6 +613,7 @@ impl WindowAction {
             target_present: true,
             smashed_it: false,
             spawn_floor_glass: false,
+            car: None,
             glass_remaining: false,
             scratch_rolled: false,
             scratch_pending: false,
@@ -1059,6 +1069,8 @@ struct AnimState {
     skeleton_flips: Vec<(u32, String)>,
     window: Option<WindowAction>,
     window_mutation: Option<(Square, Square, WindowMutation)>,
+    /// the blows of SmashWindowState that landed on a car's window
+    car_blows: u32,
     floor_glass_pickup: Option<(Square, Square)>,
     requires_slow_idle_blend: Option<bool>,
     bump_side: Option<BumpSide>,
@@ -1170,6 +1182,7 @@ impl Default for AnimState {
             skeleton_flips: Vec::new(),
             window: None,
             window_mutation: None,
+            car_blows: 0,
             floor_glass_pickup: None,
             requires_slow_idle_blend: None,
             bump_side: None,
@@ -2819,21 +2832,35 @@ impl AnimatorOwner for Owner<'_> {
                     // IsoWindow.addBrokenGlass -> IsoBrokenGlass constructor runs
                     // before the hand injury, using the same original Rand.
                     let floor_glass = w.spawn_floor_glass.then(|| rand.next(4) as u8);
-                    self.state.window_mutation = Some((
-                        w.span.start,
-                        w.span.end,
-                        WindowMutation::Smash { floor_glass },
-                    ));
-                    let fast = self.player.has_trait("FastHealer");
-                    let slow = self.player.has_trait("SlowHealer");
-                    self.player.body_damage.set_scratched_window(
-                        rand,
-                        fast,
-                        slow,
-                        self.injury_severity,
-                    )?;
-                    // DummyCharacterSoundEmitter.playVocals has no RNG draw.
-                    self.state.sound_cues.voice_always("PainFromGlassCut");
+                    if w.car.is_some() {
+                        self.state.car_blows += 1;
+                    } else {
+                        self.state.window_mutation = Some((
+                            w.span.start,
+                            w.span.end,
+                            WindowMutation::Smash { floor_glass },
+                        ));
+                    }
+                    // isNotHoldingHandWeapon
+                    let inv = &self.player.inventory;
+                    let e = inv.equipment();
+                    let armed = [e.primary(), e.secondary()].into_iter().flatten().any(|i| {
+                        use crate::zombie::inventory::runtime::item::Kind;
+                        let kind = inv.items().get(i).map(|i| &i.kind);
+                        matches!(kind, Some(Kind::WindowTool | Kind::HandWeapon(_)))
+                    });
+                    if !armed {
+                        let fast = self.player.has_trait("FastHealer");
+                        let slow = self.player.has_trait("SlowHealer");
+                        self.player.body_damage.set_scratched_window(
+                            rand,
+                            fast,
+                            slow,
+                            self.injury_severity,
+                        )?;
+                        // DummyCharacterSoundEmitter.playVocals has no RNG draw.
+                        self.state.sound_cues.voice_always("PainFromGlassCut");
+                    }
                 }
             }
             "attackcollisioncheck" if _track.is_some_and(|t| t.name == "Bob_WindowSmash") => {
@@ -3603,7 +3630,7 @@ impl PlayerController {
                     // actual square center, not the cardinal window-edge normal.
                     face_floor_glass(&mut self.player, w.span.end)?;
                 } else {
-                    self.player.base.set_forward_iso_direction(w.span.dir)?;
+                    w.face(&mut self.player)?;
                 }
                 let dir = self.player.base.forward_direction;
                 self.animation_player.set_target_direction(dir.x, dir.y);
@@ -3998,7 +4025,7 @@ impl PlayerController {
                 w.operating = false;
             }
             if w.operating {
-                self.player.base.set_forward_iso_direction(w.span.dir)?;
+                w.face(&mut self.player)?;
             }
             if w.kind == AiState::SmashWindow {
                 if let Some(t) = self.player.body_damage.thermoregulator.as_mut() {
@@ -5091,7 +5118,7 @@ impl PlayerController {
     }
     /// Caller has already validated an actual low hoppable object and both
     /// resident, unobstructed same-level floor squares. Only ordinary
-    /// stationary, unarmed, non-sneaking initiation is currently supported.
+    /// stationary, unarmed initiation is currently supported; a crouching player climbs as in the original.
     pub fn request_low_fence_climb(&mut self, start: Square, end: Square) -> Result<(), String> {
         self.validate_stationary_adjacent_action(start)?;
         self.state.fence = Some(LowFenceClimb::new(start, end)?);
@@ -5124,7 +5151,6 @@ impl PlayerController {
             || self.player.current_square != Some(start)
             || self.player.player_moving
             || self.player.aiming
-            || self.player.sneaking
             || self.player.is_running()
             || self.player.is_sprinting()
             || self.player.force_aim
@@ -5582,6 +5608,24 @@ impl PlayerController {
             .ok_or("missing requested window")?
             .spawn_floor_glass = spawn_floor_glass;
         Ok(())
+    }
+    /// IsoGameCharacter.smashCarWindow, `toward` the vehicle: no window of the map, so no scene change.
+    pub fn request_car_window_smash(&mut self, toward: (f32, f32)) -> Result<(), String> {
+        let start = self.player.current_square.ok_or("no square")?;
+        let dir = if toward.0.abs() > toward.1.abs() {
+            (toward.0.signum() as i32, 0)
+        } else {
+            (0, if toward.1 < 0.0 { -1 } else { 1 })
+        };
+        let end = (start.0 + dir.0, start.1 + dir.1, start.2);
+        self.request_window_action(start, end, AiState::SmashWindow)?;
+        let w = self.state.window.as_mut().ok_or("missing window params")?;
+        w.car = Some(toward);
+        Ok(())
+    }
+    /// How many of them landed: `window.hit(owner)` is the session's.
+    pub fn car_blows(&self) -> u32 {
+        self.state.car_blows
     }
     pub fn request_window_remove_glass(
         &mut self,
@@ -7919,6 +7963,26 @@ mod tests {
         assert_eq!(mutations, 1);
         assert!(!c.window_action_pending_or_active());
         assert!(!c.player.ignore_movement);
+        // a car's window: one blow told, the player turned to the car, nothing of the map changed
+        assert_eq!(c.car_blows(), 0);
+        c.player.sneaking = true;
+        c.request_car_window_smash((0.6, -0.8)).unwrap();
+        for _ in 0..300 {
+            step(&mut c, LocalPlayerInput::default(), &mut rand);
+            assert!(c.take_window_mutation().is_none());
+            if !c.window_action_pending_or_active() {
+                break;
+            }
+        }
+        assert_eq!(c.car_blows(), 1);
+        assert!(!c.window_action_pending_or_active());
+        let f = c.player.base.forward_direction;
+        assert!(
+            (f.x - 0.6).abs() < 0.01 && (f.y + 0.8).abs() < 0.01,
+            "{f:?}"
+        );
+        c.player.sneaking = false;
+        c.player.base.set_forward_direction(0.0, -1.0).unwrap();
         for (action, clip) in [
             (WindowAuxAction::RemoveGlass, "Bob_IdleLooting_Mid"),
             (WindowAuxAction::AddSheet, "Bob_IdleLooting_High"),

@@ -42,9 +42,13 @@ pub struct PlayerExtra {
     pub(super) auto_walk: Cell<bool>,
     /// IsoGameCharacter.sitOnFurnitureDirection
     sit_direction: RefCell<Option<Object>>,
+    /// SmashWindowState.VEHICLE_PART, until the blow
+    pub(super) smashing: RefCell<Option<Rc<super::vehicles::part::VehiclePartObject>>>,
+    /// how many blows on car windows the scene's player told of
+    pub(super) car_blows: Cell<u32>,
 }
 
-fn direction_arg(cf: &FrameRef, i: i32) -> Result<Option<D>, Fail> {
+pub(super) fn direction_arg(cf: &FrameRef, i: i32) -> Result<Option<D>, Fail> {
     let o = enum_arg(cf, i, DIRECTIONS, "IsoDirections")?;
     let o = o
         .as_ref()
@@ -246,7 +250,13 @@ fn modify_xp_boost(s: &Js, p: &IsoPlayerObject, cf: &FrameRef) -> Result<(), Fai
 
 /// zombie.characters.IsoGameCharacter.triggerContextualAction: the Lua's hook `ContextualAction`, unless the player is
 /// at something else and the action cannot go on beside it
-fn contextual_action(s: &Js, t: &mut KahluaThread, cf: &FrameRef, n: i32) -> Ret {
+pub(super) fn trigger_contextual(
+    s: &Js,
+    t: &mut KahluaThread,
+    me: &Held,
+    action: &str,
+    more: &[Object],
+) -> Result<(), Fail> {
     const CONCURRENT: [&str; 9] = [
         "OpenDoor",
         "CloseDoor",
@@ -258,24 +268,29 @@ fn contextual_action(s: &Js, t: &mut KahluaThread, cf: &FrameRef, n: i32) -> Ret
         "CloseWindow",
         "OpenWindow",
     ];
-    if !(2..=6).contains(&n) {
-        want_args(n, true, 1)?;
-    }
-    let me: Held = player_receiver(cf)?;
-    let action = string_arg(cf, 1)?;
-    let concurrent = action.as_deref().is_some_and(|a| CONCURRENT.contains(&a));
-    if !concurrent {
-        let busy = method(s, t, &me, "isDoingActionThatCanBeCancelled", &[])?;
+    if !CONCURRENT.contains(&action) {
+        let busy = method(s, t, me, "isDoingActionThatCanBeCancelled", &[])?;
         if matches!(busy, Object::Boolean(true)) {
-            return Ok(0);
+            return Ok(());
         }
     }
-    let mut args = vec![cf.get(1), Object::Userdata(me)];
-    args.extend((2..n).map(|i| cf.get(i)));
+    let mut args = vec![Object::str(action), Object::Userdata(me.clone())];
+    args.extend_from_slice(more);
     let hook = s.state.hooks.borrow().clone();
     if let Some(hook) = hook.and_then(|h| h.get("ContextualAction")) {
         hook.trigger(t, &args).map_err(Fail::Lua)?;
     }
+    Ok(())
+}
+
+fn contextual_action(s: &Js, t: &mut KahluaThread, cf: &FrameRef, n: i32) -> Ret {
+    if !(2..=6).contains(&n) {
+        want_args(n, true, 1)?;
+    }
+    let me: Held = player_receiver(cf)?;
+    let action = string_arg(cf, 1)?.ok_or_else(npe)?;
+    let more: Vec<_> = (2..n).map(|i| cf.get(i)).collect();
+    trigger_contextual(s, t, &me, &action, &more)?;
     Ok(0)
 }
 
