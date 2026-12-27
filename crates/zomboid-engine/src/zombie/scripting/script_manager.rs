@@ -56,6 +56,8 @@ pub struct GameEntityScript {
     pub craft_logic: Option<CraftLogicScript>,
     /// `CraftBenchSoundsScript.sounds`
     pub craft_bench_sounds: Vec<CraftBenchSound>,
+    /// The FluidContainer's (None too when it could not be read)
+    pub fluid: Option<super::item::FluidScript>,
     /// The last `component CraftRecipe` block: each load makes the recipe anew
     recipe_block: Option<Block>,
 }
@@ -1372,8 +1374,8 @@ impl GameEntityScript {
     }
 
     /// zombie.scripting.entity.GameEntityScript.LoadComponentBlock, for the component types ported so far
-    /// (SpriteConfig, SpriteOverlayConfig, UiConfig, WallCoveringConfig, CraftRecipe, CraftBench, Resources and
-    /// DryingCraftLogic).
+    /// (SpriteConfig, SpriteOverlayConfig, UiConfig, WallCoveringConfig, CraftRecipe, CraftBench, Resources,
+    /// DryingCraftLogic and FluidContainer).
     fn load_component_block(&mut self, block: &Block) {
         if java::equals_ignore_case(&block.r#type, "component") {
             if let Some(id) = &block.id {
@@ -1416,6 +1418,9 @@ impl GameEntityScript {
                     .get_or_insert_with(WallCoveringConfigScript::default)
                     .load(block),
                 Some("CraftRecipe") => self.recipe_block = Some(block.clone()),
+                Some("FluidContainer") => {
+                    self.fluid = super::item::FluidScript::load(block).ok();
+                }
                 Some("Resources") => self
                     .resources
                     .get_or_insert_with(ResourcesScript::default)

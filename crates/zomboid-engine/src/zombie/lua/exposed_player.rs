@@ -2152,6 +2152,7 @@ fn object_name(k: &ObjectKind) -> &'static str {
         ObjectKind::IsoAnimalTrack => "IsoAnimalTrack",
         ObjectKind::IsoButcherHook => "ButcherHook",
         ObjectKind::IsoTrap => "IsoTrap",
+        ObjectKind::IsoCarBatteryCharger => "IsoCarBatteryCharger",
     }
 }
 

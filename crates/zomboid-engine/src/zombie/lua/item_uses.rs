@@ -57,7 +57,8 @@ pub(super) fn set_uses_field(
     update_weight(s, item)
 }
 
-fn update_weight(s: &Rc<JavaStatics>, item: &Rc<dyn Userdata>) -> Result<(), Fail> {
+/// zombie.inventory.types.DrainableComboItem.updateWeight
+pub(super) fn update_weight(s: &Rc<JavaStatics>, item: &Rc<dyn Userdata>) -> Result<(), Fail> {
     if read_item(item, |i| Ok(i.item_type == ItemType::Drainable))? {
         let at = item_of(item)?.place();
         if let Some(w) = drainable_weight(s, item)? {
@@ -280,6 +281,13 @@ pub(super) fn use_item(
                 full("replaceOnDeplete"),
             )
         })?;
+    let id = read_item(item, |i| Ok(i.id))?;
+    let set = |deplete: bool, script: Option<String>| {
+        let all = s.state.item_replacements.borrow();
+        all.get(&(id, deplete)).cloned().unwrap_or(script)
+    };
+    let replace_on_use = set(false, replace_on_use);
+    let replace_on_deplete = set(true, replace_on_deplete);
     if read_item(item, |i| Ok(i.item_type == ItemType::Drainable))? {
         if item_of(item)?.world_item.borrow().is_some() {
             return Err(not_ported("ItemUser.UseItem of an item on the floor"));

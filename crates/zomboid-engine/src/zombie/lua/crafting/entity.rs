@@ -415,8 +415,10 @@ pub(in crate::zombie::lua) fn create_iso_entity_from_cell_loading(
     let Some(e) = scripts.entities.iter().find(|e| e.name == name) else {
         return Ok(());
     };
+    let client = crate::zombie::lua::new_game_player::client(s)?;
     let made = with_sprites(s, |t| {
-        Ok(create_entity(e, &t.dictionary, sprite.as_deref()))
+        let rand = &mut client.rand_standard.borrow_mut();
+        Ok(create_entity(e, &t.dictionary, sprite.as_deref(), rand))
     })?;
     if let Ok(components) = made {
         change(s, o, |obj| {

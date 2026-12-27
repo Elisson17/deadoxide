@@ -156,7 +156,7 @@ pub(super) fn item_object(s: &Rc<JavaStatics>, i: usize) -> Object {
 
 /// Runs `f` on an Item receiver's script.
 /// A colour of the script item, over 255
-fn script_color(s: &Rc<JavaStatics>, cf: &FrameRef, n: i32, field: &str) -> Ret {
+pub(super) fn script_color(s: &Rc<JavaStatics>, cf: &FrameRef, n: i32, field: &str) -> Ret {
     want_args(n, true, 0)?;
     let v = with_item(s, cf, |i| Ok(script_int(i, field)))?;
     ret_float(cf, v as f32 / 255.0)
@@ -226,7 +226,7 @@ fn wrap_text(
     Ok(out.join("\n"))
 }
 
-fn with_item<R>(
+pub(super) fn with_item<R>(
     s: &Rc<JavaStatics>,
     cf: &FrameRef,
     f: impl FnOnce(&crate::zombie::scripting::item::Item) -> Result<R, Fail>,
@@ -432,6 +432,36 @@ fn sandbox_option_method(name: &str) -> Option<Imp> {
         "getValueAsString" => |s, _, cf, n| {
             want_args(n, true, 0)?;
             with_sandbox_option(s, cf, |o, i| ret_str(cf, Some(&o.value_as_string(i))))
+        },
+        // Boolean/Double/Integer/StringConfigOption.isValidString (an enum's is the integer's, from 1; a text option of
+        // the sandbox has no list of `values`)
+        "isValidString" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = string_arg(cf, 1)?;
+            with_sandbox_option(s, cf, |o, i| {
+                let is_int = |min: i32, max: i32| {
+                    v.as_deref()
+                        .and_then(crate::java::parse_int)
+                        .is_some_and(|v| (min..=max).contains(&v))
+                };
+                let b = match o.defs()[i].kind {
+                    SandboxKind::Boolean(_) => v.as_deref().is_some_and(|v| {
+                        ["true", "false", "1", "0"]
+                            .iter()
+                            .any(|k| v.eq_ignore_ascii_case(k))
+                    }),
+                    SandboxKind::Double { min, max, .. } => match v.as_deref() {
+                        // Double.parseDouble(null): not the exception the original catches
+                        None => return Err(npe()),
+                        Some(v) => crate::zombie::sandbox_options::parse_double(v)
+                            .is_some_and(|v| v >= min && v <= max),
+                    },
+                    SandboxKind::Integer { min, max, .. } => is_int(min, max),
+                    SandboxKind::Enum { num_values, .. } => is_int(1, num_values),
+                    SandboxKind::Str { .. } => true,
+                };
+                ret_bool(cf, b)
+            })
         },
         // isCustom: only CustomSandboxOptions (mods) sets it
         "isCustom" => |s, _, cf, n| {
@@ -1163,6 +1193,26 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                     .collect::<Vec<_>>())
             })?;
             ret(cf, string_list(&names))
+        },
+        ("zombie.scripting.objects.Item", "researchRecipes") => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            if cf.get(1).is_nil() {
+                return Ok(0);
+            }
+            let p = super::timed_action::character_arg(cf, 1)?;
+            let client = s.state.client.borrow().clone().ok_or_else(npe)?;
+            let shared = client.shared.get().ok_or_else(npe)?;
+            let mut found = Vec::new();
+            with_item(s, cf, |i| {
+                found = super::item_tooltip::researchable(s, shared, i, &p);
+                Ok(0)
+            })?;
+            for i in found {
+                if let Some(name) = &shared.scripts.craft_recipes[i].name {
+                    super::new_game_player::learn_researched(s, &p, name)?;
+                }
+            }
+            Ok(0)
         },
         ("zombie.scripting.objects.Item", "isHidden") => |s, _, cf, n| {
             want_args(n, true, 0)?;

@@ -155,6 +155,11 @@ pub fn object_at(s: &Rc<JavaStatics>, at: Option<Square>) -> Result<Object, Fail
     Ok(Object::Nil)
 }
 
+/// zombie.iso.objects.IsoHutch.getHutch(x, y, z)
+pub fn first_hutch(s: &Rc<JavaStatics>, at: Square) -> Result<Option<Rc<dyn Userdata>>, Fail> {
+    Ok(square_hutches(s, at)?.into_iter().next())
+}
+
 /// The hutch objects of a square, in order
 fn square_hutches(s: &Rc<JavaStatics>, at: Square) -> Result<Vec<Rc<dyn Userdata>>, Fail> {
     use crate::zombie::iso::iso_grid_square::GetSquare;

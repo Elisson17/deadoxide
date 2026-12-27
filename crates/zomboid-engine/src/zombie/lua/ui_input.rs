@@ -949,6 +949,12 @@ pub fn ui_manager_update(
         // IsoPlayer.numPlayers
         m.fades.update(1);
     }
+    let lock_fps = s.state.performance_settings.borrow().lock_fps;
+    let mut seconds = 0.0;
+    super::exposed_game_time::with_game_time(s, |g| {
+        seconds = 0.016_666_668 * g.fps_multiplier;
+    });
+    s.state.ui_blink.update(lock_fps, seconds);
     if do_tick {
         let now = s.platform.current_time_millis.get();
         let mut m = ui_manager(s).borrow_mut();

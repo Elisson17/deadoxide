@@ -304,6 +304,9 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             };
             let f = u.as_any().downcast_ref::<FluidContainerObject>();
             let item = f.ok_or_else(npe)?.item.clone();
+            if item.as_any().is::<super::fluid_container::LooseFluid>() {
+                return ret(cf, Object::Nil);
+            }
             ret(cf, Object::Userdata(item))
         },
         _ => return None,

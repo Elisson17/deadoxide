@@ -35,6 +35,8 @@ pub struct CorpseFields {
     pub(super) animal: RefCell<Option<Box<AnimalBody>>>,
     pub(super) animal_rot_stage_at_death: Cell<i32>,
     pub(super) death_time: Cell<f32>,
+    /// `x`, `y`, `z`
+    pub(super) pos: Cell<[f32; 3]>,
     pub(super) on_hook: Cell<bool>,
     /// `createdCorpseItem`
     pub(super) item: RefCell<Option<Rc<dyn crate::se::krka::kahlua::vm::object::Userdata>>>,
@@ -48,12 +50,18 @@ impl CorpseFields {
     pub(super) fn body(&self) -> &IsoDeadBody {
         &self.body
     }
+    /// IsoDeadBody.place of the corpse where it lies now
+    pub(super) fn place(&self) -> [f32; 4] {
+        let [x, y, z] = self.pos.get();
+        [x, y, z, self.body.angle]
+    }
     /// `body` with what changed since, but for its container and its mod data
     pub(super) fn now(&self) -> IsoDeadBody {
         let mut body = self.body.clone();
         body.animal.clone_from(&self.animal.borrow());
         body.animal_rot_stage_at_death = self.animal_rot_stage_at_death.get();
         body.death_time = self.death_time.get();
+        [body.moving.x, body.moving.y, body.moving.z] = self.pos.get();
         body
     }
     /// Nothing of the corpse goes to the world scene while that makes its loot.
@@ -112,6 +120,7 @@ pub(super) fn made(body: IsoDeadBody) -> Rc<MapObjectObject> {
             animal: RefCell::new(body.animal.clone()),
             animal_rot_stage_at_death: Cell::new(body.animal_rot_stage_at_death),
             death_time: Cell::new(body.death_time),
+            pos: Cell::new([body.moving.x, body.moving.y, body.moving.z]),
             on_hook: Cell::new(false),
             item: RefCell::new(None),
             body,
@@ -140,7 +149,7 @@ impl MenuSession {
             let mut now = Vec::new();
             for body in bodies {
                 let same = |o: &Rc<MapObjectObject>| {
-                    (o.corpse.as_ref()).is_some_and(|c| c.body.place() == body.place())
+                    (o.corpse.as_ref()).is_some_and(|c| c.place() == body.place())
                 };
                 let Some(i) = before.iter().position(same) else {
                     dirty = true;
@@ -184,7 +193,7 @@ pub(super) fn fill_container(s: &JavaStatics, container: &Object) -> Result<(), 
         .borrow_mut()
         .push(WorldRequest::FillCorpse {
             at: o.at,
-            place: corpse.body.place(),
+            place: corpse.place(),
         });
     Ok(())
 }
@@ -199,6 +208,11 @@ fn receiver<R>(
     };
     let o = map_object(&u)?;
     Ok(f(o, &o.corpse.as_ref().ok_or_else(npe)?.body))
+}
+
+fn position(cf: &FrameRef) -> Result<[f32; 3], Fail> {
+    let at = receiver(cf, |o, _| o.corpse.as_ref().map(|c| c.pos.get()))?;
+    at.ok_or_else(npe)
 }
 
 macro_rules! getter {
@@ -222,14 +236,15 @@ fn dist_to_squared(cf: &FrameRef, n: i32) -> Ret {
             (p.character.moving.x, p.character.moving.y)
         } else {
             let o = map_object(&u)?;
-            let m = &o.corpse.as_ref().ok_or_else(npe)?.body.moving;
-            (m.x, m.y)
+            let [x, y, _] = o.corpse.as_ref().ok_or_else(npe)?.pos.get();
+            (x, y)
         }
     } else {
         want_args(n, true, 2)?;
         (float_arg(cf, 1)?, float_arg(cf, 2)?)
     };
-    let (dx, dy) = receiver(cf, |_, b| (b.moving.x - x, b.moving.y - y))?;
+    let [bx, by, _] = position(cf)?;
+    let (dx, dy) = (bx - x, by - y);
     ret_float(cf, dx * dx + dy * dy)
 }
 
@@ -242,9 +257,18 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     }
     Some(match name {
         // IsoMovingObject.getX / getY / getZ
-        "getX" => getter!(ret_float, |b: &IsoDeadBody| b.moving.x),
-        "getY" => getter!(ret_float, |b: &IsoDeadBody| b.moving.y),
-        "getZ" => getter!(ret_float, |b: &IsoDeadBody| b.moving.z),
+        "getX" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            ret_float(cf, position(cf)?[0])
+        },
+        "getY" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            ret_float(cf, position(cf)?[1])
+        },
+        "getZ" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            ret_float(cf, position(cf)?[2])
+        },
         "isFemale" => getter!(ret_bool, |b: &IsoDeadBody| b.female),
         // IsoDeadBody.isZombie: `wasZombie`
         "isZombie" => getter!(ret_bool, |b: &IsoDeadBody| b.was_zombie),

@@ -260,6 +260,125 @@ pub(super) fn add_hole(
     Ok(added)
 }
 
+/// The outermost worn item with a visual whose blood parts have `part` and that `passes`
+fn worn_on(
+    s: &Rc<JavaStatics>,
+    p: &Rc<IsoPlayerObject>,
+    part: usize,
+    passes: impl Fn(&ItemVisual) -> bool,
+) -> Result<Option<Value>, Fail> {
+    for u in worn_visuals(p)? {
+        let on = with_script_and_all(s, &u, |i, script, _| {
+            let covers = blood_parts(script)?.is_some_and(|parts| parts.contains(&part));
+            Ok::<_, Fail>(covers && i.visual.as_ref().is_some_and(&passes))
+        })??;
+        if on {
+            return Ok(Some(u));
+        }
+    }
+    Ok(None)
+}
+
+/// zombie.characterTextures.BloodClothingType.addBasicPatch
+pub(super) fn add_basic_patch(
+    s: &Rc<JavaStatics>,
+    p: &Rc<IsoPlayerObject>,
+    part: usize,
+) -> Result<(), Fail> {
+    let bare = |v: &ItemVisual| part_byte(v.basic_patches.as_ref(), part) == 0.0;
+    if let Some(u) = worn_on(s, p, part, bare)? {
+        write_visual(&u, |v| {
+            clear_part(&mut v.holes, part);
+            set_part(&mut v.basic_patches, part);
+        })?;
+    }
+    Ok(())
+}
+
+/// `setDirt(part, getDirt(part) + intensity)`, then BloodClothingType.calcTotalDirtLevel of a Clothing
+fn soil(s: &Rc<JavaStatics>, u: &Value, part: usize, intensity: f32) -> Result<f32, Fail> {
+    let dirt = write_visual(u, |v| {
+        let now = part_byte(v.dirt.as_ref(), part) + intensity;
+        set_part_byte(&mut v.dirt, part, now);
+        v.dirt
+    })?;
+    let parts = with_script_and_all(s, u, |_, script, _| blood_parts(script))??;
+    ops::write(u, |i| {
+        if let ItemKind::Clothing(c, _) = &mut i.kind {
+            let parts = parts.unwrap_or_default();
+            let total: f32 = (parts.iter())
+                .map(|&p| part_byte(dirt.as_ref(), p) * 100.0f32)
+                .sum();
+            c.dirtyness = Some(if parts.is_empty() {
+                0.0
+            } else {
+                total / parts.len() as f32
+            });
+        }
+    })?;
+    Ok(part_byte(dirt.as_ref(), part))
+}
+
+/// zombie.characterTextures.BloodClothingType.addDirt(part, humanVisual, itemVisuals, allLayers)
+pub(super) fn add_dirt(
+    s: &Rc<JavaStatics>,
+    p: &Rc<IsoPlayerObject>,
+    part: usize,
+    all_layers: bool,
+) -> Result<(), Fail> {
+    let degradation = super::appliances::sandbox_int(s, "ClothingDegradation")?;
+    let intensity = {
+        let mut rng = s.state.outfit_rng.borrow_mut();
+        match degradation {
+            2 => rng.next_float(0.001, 0.01),
+            3 => rng.next_float(0.05, 0.1),
+            4 => rng.next_float(0.01, 0.05),
+            _ => 0.0,
+        }
+    };
+    let whole = |v: &ItemVisual| part_byte(v.holes.as_ref(), part) == 0.0;
+    // HumanVisual.setDirt(part, getDirt(part) + 0.05)
+    let skin = || {
+        let bytes = &mut p.player.borrow_mut().character.visual.dirt;
+        let now = f32::from(bytes[part] as u8) / 255.0f32 + 0.05f32;
+        bytes[part] = (now.clamp(0.0, 1.0) * 255.0f32) as i32 as i8;
+        f32::from(bytes[part] as u8) / 255.0f32
+    };
+    if !all_layers {
+        match worn_on(s, p, part, whole)? {
+            Some(u) if intensity > 0.0 => {
+                soil(s, &u, part, intensity)?;
+            }
+            Some(_) => {}
+            None => {
+                skin();
+            }
+        }
+        return Ok(());
+    }
+    let mut current = skin();
+    let stops = |v: f32| ops::next_bool(s, ((v * 100.0f32) as i32 - 100).abs());
+    if stops(current)? {
+        return Ok(());
+    }
+    for u in worn_visuals(p)?.into_iter().rev() {
+        let on = with_script_and_all(s, &u, |i, script, _| {
+            let covers = blood_parts(script)?.is_some_and(|parts| parts.contains(&part));
+            Ok::<_, Fail>(covers && i.visual.as_ref().is_some_and(whole))
+        })??;
+        if !on {
+            continue;
+        }
+        if intensity > 0.0 {
+            current = soil(s, &u, part, intensity)?;
+        }
+        if stops(current)? {
+            break;
+        }
+    }
+    Ok(())
+}
+
 /// zombie.characters.IsoGameCharacter.addHoleFromZombieAttacks(part, false)
 pub(super) fn add_hole_from_zombie_attacks(
     s: &Rc<JavaStatics>,

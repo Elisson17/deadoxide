@@ -293,6 +293,8 @@ pub enum ClassSave {
     /// zombie.iso.objects.IsoFire
     Fire(Box<super::iso_fire::IsoFire>),
     Trap(Box<TrapSave>),
+    /// zombie.iso.objects.IsoCarBatteryCharger
+    Charger(Box<ChargerSave>),
     /// zombie.iso.objects.IsoFeedingTrough
     FeedingTrough(super::objects::animal_objects::FeedingTroughSave),
     /// zombie.iso.objects.IsoHutch
@@ -428,6 +430,70 @@ fn load_trap<R: JavaRandom>(
         }
     }
     Ok(v)
+}
+
+/// An item an object keeps, and the bytes `saveWithSize` writes of it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SavedItem {
+    pub item: InventoryItem,
+    pub raw: Vec<u8>,
+}
+
+/// The saved fields of a zombie.iso.objects.IsoCarBatteryCharger.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChargerSave {
+    pub item: Option<SavedItem>,
+    pub battery: Option<SavedItem>,
+    pub activated: bool,
+    pub last_update: f32,
+    pub charge_rate: f32,
+}
+
+impl Default for ChargerSave {
+    /// The field initialisers.
+    fn default() -> Self {
+        ChargerSave {
+            item: None,
+            battery: None,
+            activated: false,
+            last_update: -1.0,
+            charge_rate: 0.166_666_67,
+        }
+    }
+}
+
+impl ChargerSave {
+    /// zombie.iso.objects.IsoCarBatteryCharger.save, after IsoObject's part
+    pub fn save(&self, w: &mut ByteBufferWriter) {
+        for item in [&self.item, &self.battery] {
+            match item {
+                Some(v) => {
+                    w.put(1);
+                    w.put_bytes(&v.raw);
+                }
+                None => w.put(0),
+            }
+        }
+        w.put(i8::from(self.activated));
+        w.put_float(self.last_update);
+        w.put_float(self.charge_rate);
+    }
+}
+
+/// `if (bb.get() != 0) InventoryItem.loadItem(bb, worldVersion)`
+fn load_saved_item<R: JavaRandom>(
+    b: &mut ByteBuffer,
+    world_version: i32,
+    ctx: &mut SaveLoadContext<R>,
+) -> Result<Option<SavedItem>, String> {
+    if b.get()? == 0 {
+        return Ok(None);
+    }
+    let start = b.position();
+    let factory = RandItems::new(ctx.items, &mut *ctx.rand);
+    let item = InventoryItem::load_item(b, world_version, &factory)?;
+    let raw = b.array()[start..b.position()].to_vec();
+    Ok(item.map(|item| SavedItem { item, raw }))
 }
 
 /// The saved fields of a zombie.iso.objects.IsoGenerator.
@@ -660,6 +726,7 @@ impl IsoObject {
             18 => ObjectKind::IsoThumpable(Box::default()),
             20 => ObjectKind::IsoBrokenGlass,
             19 => ObjectKind::IsoTrap,
+            21 => ObjectKind::IsoCarBatteryCharger,
             22 => ObjectKind::IsoGenerator,
             32 => ObjectKind::IsoFire,
             23 => ObjectKind::IsoCompost,
@@ -1210,6 +1277,14 @@ impl IsoObject {
                 last_hour: b.get_int()?,
             }),
             ObjectKind::IsoTrap => ClassSave::Trap(Box::new(load_trap(b, world_version, ctx)?)),
+            // zombie.iso.objects.IsoCarBatteryCharger.load
+            ObjectKind::IsoCarBatteryCharger => ClassSave::Charger(Box::new(ChargerSave {
+                item: load_saved_item(b, world_version, ctx)?,
+                battery: load_saved_item(b, world_version, ctx)?,
+                activated: b.get()? != 0,
+                last_update: b.get_float()?,
+                charge_rate: b.get_float()?,
+            })),
             // zombie.iso.objects.IsoFeedingTrough.load: a slave has no container
             ObjectKind::IsoFeedingTrough => {
                 let v = super::objects::animal_objects::FeedingTroughSave::load(b)?;

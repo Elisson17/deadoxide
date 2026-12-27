@@ -519,6 +519,13 @@ fn trough_method(name: &str) -> Option<Imp> {
             want_args(n, true, 0)?;
             Ok(0)
         },
+        // the fields setMaxWater, setMaxFeed and setDef write are read from the sprite's definition, the one the game's
+        // scripts give them. PLACEHOLDER: other numbers of a mod
+        "setMaxWater" | "setMaxFeed" | "setDef" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            receiver(cf)?;
+            Ok(0)
+        },
         "setNorth" => |s, _, cf, n| {
             want_args(n, true, 1)?;
             let north = bool_arg(cf, 1)?;

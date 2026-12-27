@@ -42,6 +42,11 @@ pub(super) fn attributes(u: &Value) -> Result<Attributes, Fail> {
 }
 
 /// `Rand.NextBool(int)`
+/// `Rand.Next(max)`
+pub(in crate::zombie::lua) fn next(s: &Js, max: i32) -> Result<i32, Fail> {
+    Ok(client(s)?.rand_standard.borrow_mut().next(max))
+}
+
 pub(in crate::zombie::lua) fn next_bool(s: &Js, inv_probability: i32) -> Result<bool, Fail> {
     Ok(client(s)?
         .rand_standard

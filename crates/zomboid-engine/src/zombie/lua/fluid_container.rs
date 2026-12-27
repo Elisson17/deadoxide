@@ -530,6 +530,7 @@ fn type_id(name: &str) -> Option<i8> {
 }
 
 /// A FluidContainer with its fluids' definitions and what recalculateCaches keeps.
+#[derive(Clone)]
 pub(super) struct Live {
     c: LoadedFluid,
     defs: Vec<FluidDef>,
@@ -819,6 +820,9 @@ pub struct FluidContainerObject {
     pub item: Rc<dyn Userdata>,
 }
 
+/// Who `FluidContainer.copy()` belongs to: nobody (`getOwner` is null). The copy's bytes, as `save` writes them.
+pub(super) struct LooseFluid(RefCell<Vec<u8>>);
+
 /// A Fluid as a Lua value: one per fluid (`Fluid.Get`, the static fields).
 struct FluidObject {
     name: String,
@@ -842,6 +846,8 @@ macro_rules! userdata {
         }
     };
 }
+userdata!(LooseFluid, CONTAINER, |f| identity(CONTAINER, f));
+
 fn identity<T>(class: &str, o: &T) -> String {
     format!("{class}@{:x}", std::ptr::from_ref(o) as usize as u32)
 }
@@ -941,13 +947,21 @@ fn read<R>(
     i: i32,
     f: impl FnOnce(&mut Live, &Rc<dyn Userdata>) -> Result<R, Fail>,
 ) -> Result<R, Fail> {
-    let item = match cf.get(i) {
+    read_object(s, &cf.get(i), f)
+}
+
+fn read_object<R>(
+    s: &Rc<JavaStatics>,
+    o: &Object,
+    f: impl FnOnce(&mut Live, &Rc<dyn Userdata>) -> Result<R, Fail>,
+) -> Result<R, Fail> {
+    let item = match o {
         Object::Userdata(u) if u.as_any().is::<FluidContainerObject>() => {
             let c = u.as_any().downcast_ref::<FluidContainerObject>();
             c.ok_or_else(npe)?.item.clone()
         }
         Object::Nil => return Err(npe()),
-        o => return Err(type_error("FluidContainer", &o)),
+        o => return Err(type_error("FluidContainer", o)),
     };
     let c = saved_fluid(s, &item)?.ok_or_else(npe)?;
     f(&mut Live::new(s, c)?, &item)
@@ -964,6 +978,10 @@ fn write(s: &Rc<JavaStatics>, cf: &FrameRef, f: impl FnOnce(&mut Live) -> Result
 
 /// The FluidContainer component of an item or of an object of the world
 fn saved_fluid(s: &Rc<JavaStatics>, of: &Rc<dyn Userdata>) -> Result<Option<LoadedFluid>, Fail> {
+    if let Some(loose) = of.as_any().downcast_ref::<LooseFluid>() {
+        let c = LoadedFluid::load(&mut ByteBuffer::wrap(&loose.0.borrow()));
+        return c.map(Some).map_err(|e| not_ported(&e));
+    }
     let Some(o) = of.as_any().downcast_ref::<MapObjectObject>() else {
         return read_item(of, |i| Ok(fluid_of(i)));
     };
@@ -974,6 +992,10 @@ fn saved_fluid(s: &Rc<JavaStatics>, of: &Rc<dyn Userdata>) -> Result<Option<Load
 
 pub(super) fn store(s: &Rc<JavaStatics>, live: &Live, item: &Rc<dyn Userdata>) -> Result<(), Fail> {
     let bytes = live.c.save().map_err(|e| not_ported(&e))?;
+    if let Some(loose) = item.as_any().downcast_ref::<LooseFluid>() {
+        *loose.0.borrow_mut() = bytes;
+        return Ok(());
+    }
     if let Some(o) = item.as_any().downcast_ref::<MapObjectObject>() {
         return o.set_component_bytes(s, 2, bytes);
     }
@@ -1021,6 +1043,146 @@ pub(super) fn can_transfer(
         equal += usize::from(b.contains(name));
     }
     Ok(a.c.fluids.len() + b.c.fluids.len() - equal <= MAX_FLUIDS)
+}
+
+/// zombie.entity.components.fluids.FluidContainer.Transfer(source, target, amount, keepSource); None: the whole amount
+pub(super) fn transfer(
+    s: &Rc<JavaStatics>,
+    source: &Object,
+    target: &Object,
+    amount: Option<f32>,
+    keep_source: bool,
+) -> Result<(), Fail> {
+    if amount.is_none() && source.is_nil() {
+        return Err(npe());
+    }
+    if !can_transfer(s, source, target)? {
+        return Ok(());
+    }
+    let (from, mut source) = read_object(s, source, |c, u| Ok((u.clone(), c.clone())))?;
+    let (to, mut target) = read_object(s, target, |c, u| Ok((u.clone(), c.clone())))?;
+    let transfer = java::math_min_f32(amount.unwrap_or(source.amount), source.amount);
+    let available = target.c.capacity - target.amount;
+    let transfer = java::math_min_f32(transfer, available);
+    for i in (0..source.c.fluids.len()).rev() {
+        let fluid_transfer = transfer * source.percentage[i];
+        let (name, now) = source.c.fluids[i].clone();
+        target.add(&name, &source.defs[i], source.c.colors[i], fluid_transfer)?;
+        if !keep_source {
+            source.set_amount(i, now - fluid_transfer);
+        }
+    }
+    if !keep_source {
+        source.recalculate();
+        store(s, &source, &from)?;
+    }
+    target.recalculate();
+    store(s, &target, &to)
+}
+
+/// zombie.entity.components.fluids.FluidContainer.GetTransferReason: the key of the text
+fn transfer_reason(
+    s: &Rc<JavaStatics>,
+    cf: &FrameRef,
+    test_first: bool,
+) -> Result<&'static str, Fail> {
+    if test_first && can_transfer(s, &cf.get(0), &cf.get(1))? {
+        return Ok("Fluid_Reason_Allowed");
+    }
+    if cf.get(0).is_nil() {
+        return Ok("Fluid_Reason_Source_Null");
+    }
+    if cf.get(1).is_nil() {
+        return Ok("Fluid_Reason_Target_Null");
+    }
+    let (from, source) = read(s, cf, 0, |c, u| Ok((u.clone(), c.clone())))?;
+    let (to, target) = read(s, cf, 1, |c, u| Ok((u.clone(), c.clone())))?;
+    if Rc::ptr_eq(&from, &to) {
+        return Ok("Fluid_Reason_Equal");
+    }
+    if source.is_empty() {
+        return Ok("Fluid_Reason_Source_Empty");
+    }
+    if target.is_full() {
+        return Ok("Fluid_Reason_Target_Full");
+    }
+    if target.c.input_locked {
+        return Ok("Fluid_Reason_Target_Locked");
+    }
+    for ((name, _), def) in source.c.fluids.iter().zip(&source.defs) {
+        let allows = |f: &Option<FluidFilter>| f.as_ref().is_none_or(|f| f.allows(name, def));
+        if !allows(&target.c.whitelist) || !allows(&target.c.blacklist) {
+            return Ok("Fluid_Reason_Target_Filter");
+        }
+    }
+    Ok("Fluid_Reason_Mixing_Locked")
+}
+
+/// zombie.entity.components.fluids.FluidContainer.copy: the capacity, the fluids added one by one, the filters, the
+/// name. The copy keeps CreateContainer's other fields (`inputLocked` false, `canPlayerEmpty` true).
+fn copy(s: &Rc<JavaStatics>, cf: &FrameRef) -> Result<Object, Fail> {
+    let from = read(s, cf, 0, |c, _| Ok(c.clone()))?;
+    let mut to = new_live(s, from.c.capacity)?;
+    for (((name, amount), color), def) in from.c.fluids.iter().zip(&from.c.colors).zip(&from.defs) {
+        to.add(name, def, *color, *amount)?;
+    }
+    to.c.whitelist.clone_from(&from.c.whitelist);
+    to.c.blacklist.clone_from(&from.c.blacklist);
+    to.c.container_name.clone_from(&from.c.container_name);
+    to.recalculate();
+    loose(s, &to)
+}
+
+/// `FluidContainer.CreateContainer()` with a capacity: no owner, no filter
+fn new_live(s: &Rc<JavaStatics>, capacity: f32) -> Result<Live, Fail> {
+    let bytes = empty_container(capacity, 0.0, &[]).map_err(|e| not_ported(&e))?;
+    let c = LoadedFluid::load(&mut ByteBuffer::wrap(&bytes)).map_err(|e| not_ported(&e))?;
+    let mut to = Live::new(s, c)?;
+    to.c.whitelist = None;
+    to.c.blacklist = None;
+    Ok(to)
+}
+
+fn loose(s: &Rc<JavaStatics>, c: &Live) -> Result<Object, Fail> {
+    let item: Rc<dyn Userdata> = Rc::new(LooseFluid(RefCell::default()));
+    store(s, c, &item)?;
+    Ok(Object::Userdata(Rc::new(FluidContainerObject { item })))
+}
+
+/// `FluidContainer.CreateContainer()` and `setCapacity`
+pub(super) fn create_container(s: &Rc<JavaStatics>, capacity: f32) -> Result<Object, Fail> {
+    // setCapacity: at least 0.05
+    loose(s, &new_live(s, java::math_max_f32(capacity, 0.05))?)
+}
+
+/// zombie.iso.IsoObject.createSampleAndPurifyWater: `amount` of the source's mixture, its tainted water made clean, in
+/// a container of the default capacity (1.0). The sample is the mixture scaled to 1.
+pub(super) fn purified_sample(
+    s: &Rc<JavaStatics>,
+    source: &Object,
+    amount: f32,
+) -> Result<Object, Fail> {
+    let from = read_object(s, source, |c, _| Ok(c.clone()))?;
+    let mut to = new_live(s, 1.0)?;
+    let amount = clamp(amount, 0.0, from.amount);
+    for ((name, held), part) in from.c.fluids.iter().zip(&from.percentage) {
+        // FluidSample.scaleToAmount(1.0)
+        let held = if from.amount == 1.0 { held } else { part };
+        // `addFluid(FluidType, float)`: Modded is no fluid's type
+        if type_id(name).is_none() {
+            continue;
+        }
+        let name = if name == "TaintedWater" {
+            "Water"
+        } else {
+            name
+        };
+        if let Some(def) = fluid_def(s, name)? {
+            to.add(name, &def, None, amount * held)?;
+        }
+    }
+    to.recalculate();
+    loose(s, &to)
 }
 
 /// The item (or object of the world) a FluidContainer belongs to; None for anything else
@@ -1277,6 +1439,23 @@ fn with_script<R>(
     item: &Rc<dyn Userdata>,
     f: impl FnOnce(&FluidScript) -> R,
 ) -> Result<Option<R>, Fail> {
+    if item.as_any().is::<LooseFluid>() {
+        return Ok(None);
+    }
+    if let Some(o) = item.as_any().downcast_ref::<MapObjectObject>() {
+        if o.floor_item.borrow().is_none() {
+            // an entity of the map: its script's component
+            let name = o.property(
+                s,
+                crate::zombie::core::properties::iso_property_type::ENTITY_SCRIPT_NAME,
+            )?;
+            let client = s.state.client.borrow().clone().ok_or_else(npe)?;
+            let shared = client.shared.get().ok_or_else(npe)?;
+            let mut all = shared.scripts.entities.iter();
+            let e = all.find(|e| Some(&e.name) == name.as_ref());
+            return Ok(e.and_then(|e| e.fluid.as_ref()).map(f));
+        }
+    }
     super::container_items::with_script_and_all(s, item, |_, script, _| {
         script.fluid.as_ref().map(f)
     })
@@ -1343,6 +1522,44 @@ fn color_object([r, g, b]: [f32; 3]) -> Object {
 
 fn container_method(name: &str) -> Option<Imp> {
     Some(match name {
+        "copy" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            ret(cf, copy(s, cf)?)
+        },
+        // Component.getOwner: its item or object
+        "getOwner" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let Object::Userdata(u) = cf.get(0) else {
+                return Err(npe());
+            };
+            let item = item_of_container(&u).ok_or_else(npe)?;
+            let loose = item.as_any().is::<LooseFluid>();
+            ret(
+                cf,
+                if loose {
+                    Object::Nil
+                } else {
+                    Object::Userdata(item)
+                },
+            )
+        },
+        "setCapacity" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let capacity = float_arg(cf, 1)?;
+            write(s, cf, |c| {
+                let old = c.c.capacity;
+                c.c.capacity = java::math_max_f32(capacity, 0.05);
+                // getAmount() of the caches, which the new capacity does not renew
+                if c.amount > c.c.capacity {
+                    for i in (0..c.c.fluids.len()).rev() {
+                        let ratio = c.c.fluids[i].1 / old;
+                        c.set_amount(i, c.c.capacity * ratio);
+                    }
+                }
+                c.recalculate();
+                Ok(())
+            })
+        },
         "getAmount" => get!(ret_float, |c| c.amount),
         "getCapacity" => get!(ret_float, |c| c.c.capacity),
         "getFreeCapacity" => get!(ret_float, |c| {
@@ -1733,6 +1950,65 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
                 None => Object::Nil,
             };
             ret(cf, v)
+        },
+        (CONTAINER, "CanTransfer") => |s, _, cf, n| {
+            want_args(n, false, 2)?;
+            let v = can_transfer(s, &cf.get(0), &cf.get(1))?;
+            ret_bool(cf, v)
+        },
+        // (source, target[, amount[, keepSource]])
+        (CONTAINER, "Transfer") => |s, _, cf, n| {
+            let amount = if n > 2 { Some(float_arg(cf, 2)?) } else { None };
+            let keep = if n == 4 {
+                bool_arg(cf, 3)?
+            } else {
+                if n != 3 {
+                    want_args(n, false, 2)?;
+                }
+                false
+            };
+            transfer(s, &cf.get(0), &cf.get(1), amount, keep)?;
+            Ok(0)
+        },
+        // (source, target[, testFirst])
+        (CONTAINER, "GetTransferReason") => |s, _, cf, n| {
+            let test_first = if n == 3 {
+                bool_arg(cf, 2)?
+            } else {
+                want_args(n, false, 2)?;
+                false
+            };
+            let key = transfer_reason(s, cf, test_first)?;
+            let text = super::exposed_inventory_item::script_fluid_text(s, key)?;
+            ret_str(cf, Some(&text))
+        },
+        // ComponentType.ReleaseComponent: back to the pool, emptied. Scripts give it only the containers `copy` and
+        // moveFluidToTemporaryContainer made.
+        (CONTAINER, "DisposeContainer") => |_, _, cf, n| {
+            want_args(n, false, 1)?;
+            if cf.get(0).is_nil() {
+                return Err(npe());
+            }
+            Ok(0)
+        },
+        // FluidType.fluidNames: every constant's name in lower case, sorted
+        (FLUID_TYPE, "getAllFluidName") => |_, _, cf, n| {
+            want_args(n, false, 0)?;
+            let names = FLUID_TYPES.iter().map(|t| t.1).chain(["Modded", "None"]);
+            let mut names: Vec<String> = names.map(str::to_lowercase).collect();
+            names.sort();
+            let list = super::exposed_methods::ArrayListObject::default();
+            *list.0.borrow_mut() = names.iter().map(|n| Object::str(n)).collect();
+            ret(cf, ud(Rc::new(list)))
+        },
+        // FluidType.fluidNameMap: the names of the types, by their lower case
+        (FLUID_TYPE, "FromNameLower") => |s, _, cf, n| {
+            want_args(n, false, 1)?;
+            let name = string_arg(cf, 0)?.ok_or_else(npe)?;
+            let of = |t: &&(i8, &'static str)| t.1.eq_ignore_ascii_case(&name);
+            let others = [(127, "Modded"), (-1, "None")];
+            let v = FLUID_TYPES.iter().chain(&others).find(of);
+            ret(cf, v.map_or(Object::Nil, |t| s.field(FLUID_TYPE, t.1)))
         },
         _ => return None,
     })

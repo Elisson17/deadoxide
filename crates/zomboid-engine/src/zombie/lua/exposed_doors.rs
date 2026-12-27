@@ -221,6 +221,12 @@ pub struct PathObject {
 /// A zombie.iso.areas.IsoRoom: its index in `IsoMetaGrid::iso_rooms`.
 pub struct RoomObject(usize);
 
+impl RoomObject {
+    pub(super) fn index(&self) -> usize {
+        self.0
+    }
+}
+
 macro_rules! userdata {
     ($t:ty, $class:expr) => {
         impl Userdata for $t {
@@ -1323,10 +1329,10 @@ fn face_object(s: &JavaStatics, cf: &FrameRef, alt: bool) -> super::exposer::Ret
     };
     let o = map_object(&u)?;
     if let Some(corpse) = &o.corpse {
-        let b = &corpse.body().moving;
+        let [x, y, _] = corpse.pos.get();
         let v = {
             let m = &p.player.borrow().character.moving;
-            Vector2::new(b.x - m.x, b.y - m.y)
+            Vector2::new(x - m.x, y - m.y)
         };
         if v.get_length() > 0.0 {
             set_forward(s, p, v.x, v.y)?;
@@ -1776,6 +1782,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 Some("IsoLightSwitch") => light_switch_method(name),
                 Some("IsoStove") => super::appliances::stove_method(name),
                 Some("IsoTrap") => super::iso_trap::trap_method(name),
+                Some("IsoCarBatteryCharger") => super::battery_charger::charger_method(name),
                 Some("IsoGenerator") => super::generator::generator_method(name),
                 Some("IsoClothingWasher" | "IsoClothingDryer" | "IsoCombinationWasherDryer") => {
                     super::laundry::machine_method(name)

@@ -18,6 +18,7 @@ use crate::zombie::core::skinnedmodel::population::beard_styles::{BeardStyle, Be
 use crate::zombie::core::skinnedmodel::population::hair_styles::{HairStyle, HairStyles};
 use crate::zombie::core::skinnedmodel::population::outfit_rng::OutfitRng;
 use crate::zombie::core::skinnedmodel::visual::human_visual::{LiveHumanVisual, VisualRefs};
+use crate::zombie::core::skinnedmodel::visual::item_visual::ItemVisual;
 use crate::zombie::game_window::Shared;
 
 /// Which list of the instance a style comes from.
@@ -447,6 +448,66 @@ fn ret_imm(cf: &FrameRef, c: ImmutableColor) -> super::exposer::Ret {
     )
 }
 
+/// zombie.core.skinnedmodel.visual.HumanVisual.addBodyVisualFromItemType with addBodyVisualFromClothingItemName (the
+/// item of the clothing asset is taken to be the one asked for), ClothingItemReference.randomize of a reference without
+/// sub items and ItemVisual.synchWithOutfit: the stubble of the character creation.
+fn add_body_visual(s: &Rc<JavaStatics>, cf: &FrameRef, item_type: &str) -> Result<(), Fail> {
+    let index = {
+        let client = s.state.client.borrow().clone().ok_or_else(npe)?;
+        let shared = client.shared.get().ok_or_else(npe)?;
+        shared.item_by_full_type.get(item_type).copied()
+    };
+    let Some(index) = index else { return Ok(()) };
+    super::exposed_boot::load_clothing_assets(s)?;
+    let assets = s.state.menu_clothing_assets.borrow();
+    let Some((assets, decals)) = assets.as_ref() else {
+        return Ok(());
+    };
+    let Some(asset) = assets.get(index).and_then(Option::as_ref) else {
+        return Ok(());
+    };
+    let name = asset.mame.clone().unwrap_or_default();
+    with_visual(s, cf, |v, _, rng, _| {
+        if v.body_visuals.iter().any(|x| x.clothing_item_name == name) {
+            return Ok(());
+        }
+        // `active`: a draw nothing here reads
+        rng.next_float(0.0, 1.0);
+        let mut visual = ItemVisual {
+            full_type: item_type.into(),
+            clothing_item_name: name,
+            ..ItemVisual::default()
+        };
+        if asset.allow_random_hue {
+            visual.hue = rng.next(200) as f32 / 100.0 - 1.0;
+        }
+        if asset.allow_random_tint {
+            return Err(VisualFail::NotPorted(
+                "not ported: a body visual with a random tint".into(),
+            ));
+        }
+        visual.tint = Some([255; 3]);
+        let mut pick = |all: &[String]| {
+            let one = rng.pick_random(all);
+            let at = one.and_then(|o| all.iter().position(|x| *x == o));
+            at.map_or(-1, |i| i as i32)
+        };
+        visual.base_texture = pick(&asset.base_textures);
+        visual.texture_choice = pick(&asset.texture_choices);
+        let group = asset.decal_group.as_deref().unwrap_or("");
+        if !crate::zombie::util::string_utils::is_null_or_whitespace(Some(group)) {
+            let decals = decals
+                .as_ref()
+                .ok_or_else(|| VisualFail::NotPorted("not ported: ClothingDecals".into()))?;
+            visual.decal = decals
+                .get_random_decal(group, rng)
+                .map_err(VisualFail::NotPorted)?;
+        }
+        v.body_visuals.push(visual);
+        Ok(())
+    })
+}
+
 /// HumanVisual's color setters assign the nullable ImmutableColor argument without another random draw.
 fn set_visual_color(
     s: &Rc<JavaStatics>,
@@ -523,20 +584,30 @@ pub fn human_visual_method(name: &str) -> Option<Imp> {
             })?;
             Ok(0)
         },
-        // hasBodyVisualFromItemType: a body visual of that item type (the port's visual has none yet: adding one,
-        // addBodyVisualFromItemType, is not ported)
+        // addBodyVisualFromItemType. NOT PORTED: the ItemVisual it gives back (no script reads it)
+        "addBodyVisualFromItemType" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let t = string_arg(cf, 1)?.ok_or_else(npe)?;
+            add_body_visual(s, cf, &t)?;
+            ret(cf, Object::Nil)
+        },
+        // hasBodyVisualFromItemType: a body visual of that item type
         "hasBodyVisualFromItemType" => |s, _, cf, n| {
             want_args(n, true, 1)?;
             let t = string_arg(cf, 1)?.ok_or_else(npe)?;
-            let v = with_visual(s, cf, |v, _, _, _| Ok(v.body_visuals.contains(&t)))?;
+            let v = with_visual(s, cf, |v, _, _, _| {
+                Ok(v.body_visuals.iter().any(|x| x.full_type == t))
+            })?;
             ret_bool(cf, v)
         },
-        // removeBodyVisualFromItemType: the body visuals of that item type removed
+        // removeBodyVisualFromItemType: the first one of that item type; the ItemVisual it gives back is NOT PORTED
         "removeBodyVisualFromItemType" => |s, _, cf, n| {
             want_args(n, true, 1)?;
             let t = string_arg(cf, 1)?.ok_or_else(npe)?;
             with_visual(s, cf, |v, _, _, _| {
-                v.body_visuals.retain(|x| *x != t);
+                if let Some(i) = v.body_visuals.iter().position(|x| x.full_type == t) {
+                    v.body_visuals.remove(i);
+                }
                 Ok(())
             })?;
             Ok(0)
@@ -619,9 +690,8 @@ pub fn human_visual_method(name: &str) -> Option<Imp> {
             want_args(n, true, 1)?;
             let m = string_arg(cf, 1)?;
             with_visual(s, cf, |v, _, _, _| {
-                v.non_attached_hair = m.filter(|m| {
-                    !crate::zombie::util::string_utils::is_null_or_whitespace(Some(m))
-                });
+                v.non_attached_hair = m
+                    .filter(|m| !crate::zombie::util::string_utils::is_null_or_whitespace(Some(m)));
                 Ok(())
             })?;
             Ok(0)

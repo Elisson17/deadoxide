@@ -1,6 +1,6 @@
 //! zombie.entity.GameEntityFactory.createEntity for an item script: the components of a new item, each as its `save`
 //! writes it.
-use crate::java::{self, Random};
+use crate::java::{self, JavaRandom, Random};
 use crate::java_nio::{write_string, BitHeaderWrite, ByteBufferWriter, HeaderSize};
 use crate::zombie::core::random::rand_abstract::RandAbstract;
 use crate::zombie::lua::fluid_container::LoadedFluid;
@@ -130,9 +130,9 @@ fn attributes(script: &Item) -> Result<Vec<u8>, String> {
 
 /// zombie.entity.components.fluids.FluidContainer.readFromScript. No item of the game has a whitelist or a blacklist,
 /// and none starts with two fluids at once.
-fn fluid_container(
+pub(crate) fn fluid_container<R: JavaRandom>(
     f: &FluidScript,
-    rand: &mut RandAbstract<Random>,
+    rand: &mut RandAbstract<R>,
 ) -> Result<LoadedFluid, String> {
     let mut c = LoadedFluid {
         container_name: (f.container_name.clone()).unwrap_or_else(|| "FluidContainer".to_string()),
@@ -147,7 +147,7 @@ fn fluid_container(
         rain_catcher: f.rain_catcher,
     };
     // FluidContainerScript.getInitialAmount draws at each call
-    let initial_amount = |rand: &mut RandAbstract<Random>| {
+    let initial_amount = |rand: &mut RandAbstract<R>| {
         if !f.initial_amount_set {
             f.capacity
         } else if f.initial_amount_min == f.initial_amount_max {

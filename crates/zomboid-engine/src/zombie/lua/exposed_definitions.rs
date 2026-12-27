@@ -142,6 +142,33 @@ pub(super) fn profession_xp_boosts(
     .ok_or_else(npe)
 }
 
+/// The XP boosts of the definition of a CharacterTrait argument, none without one.
+pub(super) fn trait_xp_boosts(
+    s: &Rc<JavaStatics>,
+    o: &Object,
+) -> Result<Vec<(&'static str, i32)>, Fail> {
+    let Object::Userdata(u) = o else {
+        return Err(npe());
+    };
+    if let Some(d) = u.as_any().downcast_ref::<DefinitionObject>() {
+        return with_shared(s, |sh| {
+            let d = sh.traits.definitions.get(d.index);
+            d.map(|d| d.xp_boosts.clone())
+        })
+        .flatten()
+        .ok_or_else(npe);
+    }
+    let id = u.as_any().downcast_ref::<super::exposer::JavaObject>();
+    let id = id.ok_or_else(|| type_error("CharacterTrait", o))?.id;
+    let id = ResourceLocation::of(id).map_err(|_| npe())?;
+    let boosts = with_shared(s, |sh| {
+        let mut all = sh.traits.definitions.iter();
+        all.find(|d| d.character_trait_type == id)
+            .map(|d| d.xp_boosts.clone())
+    });
+    Ok(boosts.flatten().unwrap_or_default())
+}
+
 /// `new ArrayList<>(list)` of trait constants (a null stays null).
 fn trait_list(s: &Rc<JavaStatics>, l: &[TraitRef]) -> Object {
     let v = l

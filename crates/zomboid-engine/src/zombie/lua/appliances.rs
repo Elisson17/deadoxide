@@ -115,7 +115,7 @@ pub(super) fn told(s: &Js, what: &'static str) {
     }
 }
 
-fn sandbox_int(s: &Js, name: &str) -> Result<i32, Fail> {
+pub(super) fn sandbox_int(s: &Js, name: &str) -> Result<i32, Fail> {
     let o = s.state.sandbox_options.borrow().clone().ok_or_else(npe)?;
     let v = o.0.borrow().get_int(name);
     v.ok_or_else(npe)
@@ -1386,6 +1386,7 @@ pub(super) fn chunk_loaded(state: &super::exposed_methods::State, (wx, wy): (i32
     });
     super::generator::chunk_gone(state, (wx, wy));
     super::iso_trap::chunk_gone(state, (wx, wy));
+    super::battery_charger::chunk_gone(state, (wx, wy));
     super::laundry::chunk_gone(state, (wx, wy));
     super::fire::chunk_gone(state, (wx, wy));
     super::crafting::drying::chunk_gone(state, (wx, wy));
@@ -1396,7 +1397,7 @@ pub(super) fn chunk_loaded(state: &super::exposed_methods::State, (wx, wy): (i32
 /// zombie.iso.objects.IsoStove.addToWorld of the chunk's stoves that are on. The others start with the first use: their
 /// addToWorld only makes the first maximum temperature (`stove_state`).
 fn add_to_world(s: &Js, t: &mut KahluaThread, (wx, wy): (i32, i32)) -> Result<(), Fail> {
-    let (found, generators, machines, fires, heaters, traps, driers, waves) =
+    let (found, generators, machines, fires, heaters, traps, driers, waves, chargers) =
         super::exposed_player::with_tables(s, |g, _| {
             use crate::zombie::iso::iso_grid_square::GetSquare;
             let mut found: Vec<(At, usize)> = Vec::new();
@@ -1405,6 +1406,7 @@ fn add_to_world(s: &Js, t: &mut KahluaThread, (wx, wy): (i32, i32)) -> Result<()
             let mut fires: Vec<At> = Vec::new();
             let mut heaters: Vec<At> = Vec::new();
             let mut traps: Vec<(At, usize)> = Vec::new();
+            let mut chargers: Vec<(At, usize)> = Vec::new();
             let mut driers: Vec<(At, usize)> = Vec::new();
             let mut waves: Vec<(At, usize)> = Vec::new();
             for z in -32..32 {
@@ -1436,6 +1438,9 @@ fn add_to_world(s: &Js, t: &mut KahluaThread, (wx, wy): (i32, i32)) -> Result<()
                         if matches!(o.kind, ObjectKind::IsoTrap) {
                             traps.push(((x, y, z), i));
                         }
+                        if matches!(o.kind, ObjectKind::IsoCarBatteryCharger) {
+                            chargers.push(((x, y, z), i));
+                        }
                         if matches!(o.kind, ObjectKind::IsoRadio | ObjectKind::IsoTelevision) {
                             waves.push(((x, y, z), i));
                         }
@@ -1457,7 +1462,7 @@ fn add_to_world(s: &Js, t: &mut KahluaThread, (wx, wy): (i32, i32)) -> Result<()
                 }
             }
             Ok((
-                found, generators, machines, fires, heaters, traps, driers, waves,
+                found, generators, machines, fires, heaters, traps, driers, waves, chargers,
             ))
         })?;
     for (at, index) in found {
@@ -1473,6 +1478,7 @@ fn add_to_world(s: &Js, t: &mut KahluaThread, (wx, wy): (i32, i32)) -> Result<()
     }
     super::fire::chunk_loaded(s, &fires, &heaters)?;
     super::iso_trap::chunk_loaded(s, &traps)?;
+    super::battery_charger::chunk_loaded(s, &chargers)?;
     super::crafting::drying::chunk_loaded(s, &driers)?;
     super::laundry::add_to_world(s, &machines)?;
     super::generator::chunk_loaded(s, (wx, wy), &generators)?;
@@ -1570,6 +1576,10 @@ impl MenuSession {
         let racks = super::crafting::drying::update_all(&s, t);
         note("CraftLogicSystem.update", racks);
         note("IsoTrap.update", super::iso_trap::update_all(&s, t));
+        note(
+            "IsoCarBatteryCharger.update",
+            super::battery_charger::update_all(&s, t),
+        );
         note(
             "IsoWaveSignal.update",
             super::radio_devices::update_all(&mut super::vehicles::Cx { s: &s, t }),

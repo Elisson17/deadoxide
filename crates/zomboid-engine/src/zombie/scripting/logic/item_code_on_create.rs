@@ -44,6 +44,9 @@ pub fn on_create<R: JavaRandom>(
         return match name {
             // media/lua/shared/Fishing/fishing_properties.lua: names the item, draws nothing
             "Fishing.onCreateChum" => Ok(None),
+            // the same file: they draw with ZombRand, which is RandLua, not this generator. NOT PORTED here: the rod's
+            // line and hook (mod data), the fish's size with its weight, food values and name
+            "Fishing.onCreateFishingRod" | "Fishing.onCreateFish" => Ok(None),
             _ => Err(format!("not ported: OnCreate {name}")),
         };
     };

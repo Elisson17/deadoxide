@@ -37,6 +37,7 @@ pub mod sandbox_options;
 pub mod sandbox_options_table;
 pub mod savefile;
 pub mod scripting;
+pub mod seating;
 pub mod statistics;
 pub mod system_disabler;
 pub mod text;

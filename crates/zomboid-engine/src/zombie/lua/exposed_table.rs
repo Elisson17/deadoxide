@@ -93,13 +93,15 @@
 //! Windows luaexpose measurement (java classes 531-538).
 //! HAND-SPLICED (2026-12-26): ChooseGameInfo.Mod and GameVersion (java classes 539-540) likewise, via
 //! tools/lua_expose_classes.d/mods.txt.
+//! HAND-SPLICED (2026-12-27, branch feat/funcoes-lua): the classes of tools/lua_expose_classes.d/misc-extra.txt, from the
+//! same Windows luaexpose measurement.
 
 use super::exposer::{Exposed, Static as S};
 use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 541] = [
+pub static JAVA_CLASSES: [JavaClass; 555] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -643,10 +645,24 @@ pub static JAVA_CLASSES: [JavaClass; 541] = [
     JavaClass { name: "zombie.entity.components.resources.ResourceIO", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.gameStates.ChooseGameInfo$Mod", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.core.GameVersion", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.entity.components.fluids.FluidUtil", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.iso.IsoDirectionSet", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.iso.IsoChunkMap", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "[I", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "java.util.concurrent.locks.ReentrantLock", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.core.profiling.PerformanceProfileProbe", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.inventory.types.Clothing$ClothingPatchFabricType", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.characters.PlayerCraftHistory", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.characters.Position3D", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.iso.BuildingDef", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "java.lang.Math", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.characters.AttachedItems.AttachedItems", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.iso.objects.IsoCarBatteryCharger", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.seating.SeatingManager", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 499] = [
+pub static CLASSES: [Exposed; 510] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -4141,6 +4157,83 @@ pub static CLASSES: [Exposed; 499] = [
         statics: &[("class", S::Class), ("parse", S::Method(2)), ("new", S::Method(1))],
         methods: &[("equals", 1), ("toString", 1), ("hashCode", 1), ("getInt", 1), ("isGreaterThanOrEqualTo", 1), ("isGreaterThan", 1), ("isLessThanOrEqualTo", 1), ("getMajor", 1), ("getMinor", 1), ("getPatch", 1), ("getSuffix", 1), ("isLessThan", 1), ("getClass", 1)],
     },
+    Exposed {
+        class: 541,
+        global: Some("FluidUtil"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("getMinUnit", S::Method(1)), ("getTransferActionTimePerLiter", S::Method(1)), ("getFractionFormatted", S::Method(1)), ("getAmountFormatted", S::Method(1)), ("getAmountLiter", S::Method(1)), ("getUnitCentiLiter", S::Method(1)), ("getUnitCentiMilliLiter", S::Method(1)), ("getUnitMicroLiter", S::Method(1)), ("getAmountLiter10", S::Method(1)), ("getAmountLiter1000", S::Method(1)), ("getUnitDeciLiter", S::Method(1)), ("getMinContainerCapacity", S::Method(1)), ("getUnitLiter", S::Method(1)), ("getUnitMilliLiter", S::Method(1)), ("getMinTransferActionTime", S::Method(1)), ("getUnitDeciMilliLiter", S::Method(1)), ("getAmountMilli", S::Method(1)), ("roundTransfer", S::Method(1)), ("UNIT_L", S::Object(126, "")), ("UNIT_dL", S::Object(126, "")), ("UNIT_cL", S::Object(126, "")), ("UNIT_mL", S::Object(126, "")), ("UNIT_dmL", S::Object(126, "")), ("UNIT_cmL", S::Object(126, "")), ("UNIT_uL", S::Object(126, "")), ("MIN_UNIT", S::Object(126, "")), ("MIN_CONTAINER_CAPACITY", S::Object(126, "")), ("TRANSFER_ACTION_TIME_PER_LITER", S::Object(126, "")), ("MIN_TRANSFER_ACTION_TIME", S::Object(126, "")), ("new", S::Method(1))],
+        methods: &[("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 542,
+        global: Some("IsoDirectionSet"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("rotate", S::Method(1)), ("new", S::Method(1))],
+        methods: &[("getNext", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 543,
+        global: Some("IsoChunkMap"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("removeChunk", S::Method(1)), ("setWorldStartPos", S::Method(1)), ("isGridSquareOutOfRangeZ", S::Method(1)), ("CalcChunkWidth", S::Method(1)), ("LEVELS", S::Object(124, "")), ("GROUND_LEVEL", S::Object(124, "")), ("TOP_LEVEL", S::Object(124, "")), ("BOTTOM_LEVEL", S::Object(124, "")), ("OLD_CHUNKS_PER_WIDTH", S::Object(124, "")), ("CHUNKS_PER_WIDTH", S::Object(124, "")), ("CHUNK_SIZE_IN_SQUARES", S::Object(124, "")), ("SharedChunks", S::Object(134, "")), ("mpWorldXa", S::Object(124, "")), ("mpWorldYa", S::Object(124, "")), ("mpWorldZa", S::Object(124, "")), ("worldXa", S::Object(124, "")), ("worldYa", S::Object(124, "")), ("worldZa", S::Object(124, "")), ("SWorldX", S::Object(544, "")), ("SWorldY", S::Object(544, "")), ("chunkStore", S::Object(128, "")), ("bSettingChunk", S::Object(545, "")), ("chunkGridWidth", S::Object(124, "")), ("chunkWidthInTiles", S::Object(124, "")), ("ppp_update", S::Object(546, "IsoChunkMap.update")), ("new", S::Method(1))],
+        methods: &[("update", 1), ("copy", 1), ("LoadChunk", 1), ("getGridSquareDirect", 1), ("setGridSquare", 1), ("getWidthInTiles", 1), ("setChunkDirect", 1), ("SwapChunkBuffers", 1), ("checkIntegrity", 1), ("drawDebugChunkMap", 1), ("checkIntegrityThread", 1), ("getChunkCurrent", 1), ("setInitialPos", 1), ("processAllLoadGridSquare", 1), ("LoadChunkForLater", 1), ("calculateZExtentsForChunkMap", 1), ("getChunkForGridSquare", 1), ("getRoom", 1), ("getWorldXMin", 1), ("ProcessChunkPos", 1), ("getWorldYMin", 1), ("getChunk", 1), ("getChunks", 1), ("Unload", 1), ("getGridSquare", 1), ("Dispose", 1), ("getWorldYMaxTiles", 1), ("getWorldYMinTiles", 1), ("getWorldXMinTiles", 1), ("getWorldXMaxTiles", 1), ("Save", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 547,
+        global: Some("ClothingPatchFabricType"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("values", S::Method(1)), ("valueOf", S::Method(2)), ("fromIndex", S::Method(1)), ("fromType", S::Method(1)), ("Cotton", S::Enum(547, "Cotton", 0)), ("Denim", S::Enum(547, "Denim", 1)), ("Leather", S::Enum(547, "Leather", 2))],
+        methods: &[("getType", 1), ("name", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("compareTo", 2), ("describeConstable", 1), ("getDeclaringClass", 1), ("ordinal", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 548,
+        global: Some("PlayerCraftHistory"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("load", 1), ("save", 1), ("addCraftHistoryCraftedEvent", 1), ("cleanupHistory", 1), ("getCraftHistoryFor", 1), ("setCraftHistoryFor", 1), ("getCraftTypes", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 549,
+        global: Some("Position3D"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(2))],
+        methods: &[("x", 1), ("set", 1), ("z", 1), ("y", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 550,
+        global: Some("BuildingDef"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(2))],
+        methods: &[("getTable", 1), ("getID", 1), ("getZone", 1), ("intersects", 1), ("getW", 1), ("getX", 1), ("getY", 1), ("getRooms", 1), ("getArea", 1), ("isShop", 1), ("getChunkY", 1), ("getChunkX", 1), ("getCellY", 1), ("getCellX", 1), ("isRural", 1), ("getSquares", 1), ("getEmptyOutside", 1), ("isFullyStreamedIn", 1), ("isAnyChunkNewlyLoaded", 1), ("getFreeSquareInRoom", 1), ("calculateCollapseRect", 1), ("resetMinMaxLevel", 1), ("isUserDefined", 1), ("isHasBeenVisited", 1), ("getFirstRoom", 1), ("containsXYZ", 1), ("setUserDefined", 1), ("addRoomToCollapseRect", 1), ("getRoofRoomID", 1), ("overlapsChunk", 1), ("setInvalidateCacheForAllChunks", 1), ("invalidateOverlappedChunkLevelsAbove", 1), ("getKeyId", 1), ("isAlarmed", 1), ("setKeyId", 1), ("getObjects", 1), ("getRoom", 2), ("setAlarmed", 1), ("setAllExplored", 1), ("getClosestPoint", 1), ("getIDString", 1), ("CalculateBounds", 1), ("calculateMetaID", 1), ("getMaxLevel", 1), ("getMinLevel", 1), ("getH", 1), ("getRoomsNumber", 1), ("getRandomRoom", 3), ("getKeySpawned", 1), ("setKeySpawned", 1), ("containsRoom", 1), ("recalculate", 1), ("isEntirelyEmptyOutside", 1), ("isResidential", 1), ("isAllExplored", 1), ("refreshSquares", 1), ("getCellY2", 1), ("isBasement", 1), ("getCellX2", 1), ("overlaps", 1), ("addRoomsOf", 1), ("isAdjacent", 3), ("Dispose", 1), ("getY2", 1), ("getX2", 1), ("setHasBeenVisited", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 551,
+        global: Some("Math"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("abs", S::Method(4)), ("sin", S::Method(1)), ("cos", S::Method(1)), ("tan", S::Method(1)), ("atan2", S::Method(1)), ("sqrt", S::Method(1)), ("log", S::Method(1)), ("log10", S::Method(1)), ("pow", S::Method(1)), ("exp", S::Method(1)), ("min", S::Method(4)), ("max", S::Method(4)), ("floor", S::Method(1)), ("ceil", S::Method(1)), ("rint", S::Method(1)), ("round", S::Method(2)), ("sinh", S::Method(1)), ("tanh", S::Method(1)), ("cbrt", S::Method(1)), ("addExact", S::Method(2)), ("decrementExact", S::Method(2)), ("incrementExact", S::Method(2)), ("multiplyExact", S::Method(3)), ("multiplyHigh", S::Method(1)), ("unsignedMultiplyHigh", S::Method(1)), ("negateExact", S::Method(2)), ("subtractExact", S::Method(2)), ("fma", S::Method(2)), ("copySign", S::Method(2)), ("signum", S::Method(2)), ("clamp", S::Method(4)), ("scalb", S::Method(2)), ("getExponent", S::Method(2)), ("floorMod", S::Method(3)), ("asin", S::Method(1)), ("acos", S::Method(1)), ("atan", S::Method(1)), ("IEEEremainder", S::Method(1)), ("floorDiv", S::Method(3)), ("ceilDiv", S::Method(3)), ("ceilMod", S::Method(3)), ("cosh", S::Method(1)), ("asinh", S::Method(1)), ("acosh", S::Method(1)), ("atanh", S::Method(1)), ("hypot", S::Method(1)), ("expm1", S::Method(1)), ("log1p", S::Method(1)), ("unsignedMultiplyExact", S::Method(3)), ("toRadians", S::Method(1)), ("toDegrees", S::Method(1)), ("random", S::Method(1)), ("divideExact", S::Method(2)), ("floorDivExact", S::Method(2)), ("ceilDivExact", S::Method(2)), ("toIntExact", S::Method(1)), ("multiplyFull", S::Method(1)), ("absExact", S::Method(2)), ("ulp", S::Method(2)), ("nextAfter", S::Method(2)), ("nextUp", S::Method(2)), ("nextDown", S::Method(2)), ("powExact", S::Method(2)), ("unsignedPowExact", S::Method(2)), ("E", S::Number(0x4005bf0a8b145769)), ("PI", S::Number(0x400921fb54442d18)), ("TAU", S::Number(0x401921fb54442d18))],
+        methods: &[("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 552,
+        global: Some("AttachedItems"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(2))],
+        methods: &[("remove", 1), ("size", 1), ("clear", 1), ("isEmpty", 1), ("get", 1), ("contains", 1), ("getLocation", 1), ("forEach", 1), ("copyFrom", 1), ("getItem", 1), ("getItemByIndex", 1), ("getGroup", 1), ("setItem", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 553,
+        global: Some("IsoCarBatteryCharger"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("factoryGetClassID", S::Method(1)), ("setLastRenderedRendered", S::Method(1)), ("getFactoryVehicle", S::Method(1)), ("getLastRenderedRendered", S::Method(1)), ("factoryClassFromFileInput", S::Method(1)), ("factoryFromFileInput_OLD", S::Method(1)), ("getLastRendered", S::Method(1)), ("setLastRendered", S::Method(1)), ("getNew", S::Method(2)), ("factoryFromFileInput", S::Method(2)), ("FindExternalWaterSource", S::Method(2)), ("FindWaterSourceOnSquare", S::Method(1)), ("getDefaultEntityDisplayName", S::Method(1)), ("MAX_WALL_SPLATS", S::Object(124, "")), ("THUMP_STRESS_THUMPABLE", S::Object(126, "")), ("THUMP_STRESS_DEFAULT", S::Object(126, "")), ("THUMP_STRESS_FENCES", S::Object(126, "")), ("THUMP_STRESS_TRANSPARENT_FENCES", S::Object(126, "")), ("rmod", S::Object(126, "")), ("gmod", S::Object(126, "")), ("bmod", S::Object(126, "")), ("lowLightingQualityHack", S::Bool(false)), ("fireColor", S::Object(29, "")), ("DEFAULT_ENTITY_DISPLAY_NAME", S::Str("EC_Entity_DisplayName_Default")), ("new", S::Method(2))],
+        methods: &[("update", 1), ("load", 2), ("save", 2), ("setBattery", 1), ("setChargeRate", 1), ("getChargeRate", 1), ("getBattery", 1), ("renderObjectPicker", 1), ("render", 1), ("getItem", 1), ("isActivated", 1), ("getObjectName", 1), ("hasAnimatedAttachments", 1), ("couldBePoweredByGenerator", 1), ("renderAnimatedAttachments", 1), ("setActivated", 1), ("removeFromWorld", 2), ("addToWorld", 1), ("syncIsoObjectSend", 1), ("syncIsoObjectReceive", 1), ("getTexture", 1), ("getGeneratorPowerConsumption", 1), ("reset", 1), ("getProperty", 2), ("toString", 1), ("getName", 1), ("getProperties", 1), ("setName", 1), ("isDestroyed", 1), ("getType", 1), ("isType", 1), ("sync", 2), ("getTable", 1), ("isCharacter", 1), ("getPosition", 2), ("setType", 1), ("getX", 1), ("getZ", 1), ("setSquare", 1), ("getY", 1), ("getDir", 1), ("isMaskClicked", 2), ("getPrimaryFluid", 1), ("isAlphaAndTargetZero", 2), ("isSpriteInvisible", 1), ("getDoRender", 1), ("isAlphaZero", 2), ("getTargetAlpha", 2), ("Hit", 1), ("getAlpha", 2), ("getKeyId", 1), ("AttachAnim", 2), ("setDir", 2), ("DirtySlice", 1), ("saveChange", 1), ("setKeyId", 1), ("loadChange", 1), ("hasModData", 1), ("transmitUpdatedSpriteToClients", 2), ("softReset", 1), ("getCell", 1), ("setSprite", 2), ("getSprite", 1), ("getSquare", 1), ("getModData", 1), ("isZombie", 1), ("setSceneCulled", 1), ("getContainers", 1), ("setForwardIsoDirection", 2), ("getForwardIsoDirection", 1), ("getForwardMovementIsoDirection", 1), ("getObjectIndex", 1), ("syncIsoObject", 1), ("sendObjectChange", 3), ("hasGridPower", 1), ("checkHaveElectricity", 1), ("setExplored", 1), ("isNorthHoppable", 1), ("canAddSheetRope", 1), ("getHighlightColor", 2), ("getMaskClickedY", 1), ("setCustomColor", 2), ("loadFromRemoteBuffer", 2), ("haveSheetRope", 1), ("renderWallTileOnly", 1), ("setAlphaToTarget", 1), ("isUseSnowSprite", 1), ("removeSheetRope", 1), ("addSheetRope", 1), ("countAddSheetRope", 1), ("getRenderEffectMaster", 1), ("removeFromWorldToMeta", 1), ("getContainerByType", 1), ("getRenderEffectObjectCount", 1), ("isOutlineHlAttached", 2), ("isOutlineHlBlink", 2), ("getStressModFromThumping", 1), ("checkLightSourceActive", 1), ("getCustomColor", 1), ("checkAmbientSound", 1), ("getContainerByEitherType", 1), ("clearOnOverlay", 1), ("getSpriteGridObjects", 2), ("setHighlightColor", 4), ("removeAllContainers", 1), ("setHighlightRenderOnce", 2), ("getOnOverlay", 1), ("getOutlineHighlightCol", 1), ("checkObjectPowered", 1), ("getRenderInfo", 1), ("setAnimating", 1), ("hasAdjacentCanStandSquare", 1), ("spawnItemToObjectSurface", 3), ("getSpriteModel", 1), ("setOnOverlay", 1), ("getSurfaceOffsetNoTable", 1), ("getRenderSquare", 1), ("addItemToObjectSurface", 4), ("shouldShowOnOverlay", 1), ("getLightSource", 1), ("getWindowFrameDirection", 1), ("isWindowFrame", 1), ("dumpContentsInSquare", 1), ("hasPropaneTank", 1), ("isPropaneBBQ", 1), ("isFridgeOrFreezer", 1), ("isStairsObject", 1), ("isTallHoppable", 1), ("isAttachedOrOverlaySprite", 1), ("afterRotated", 1), ("setChildSprites", 1), ("setContainer", 1), ("GetVehicleSlowFactor", 1), ("replaceItem", 1), ("getRerouteMask", 1), ("setNoPicking", 1), ("setSpriteFromName", 1), ("customHashCode", 1), ("getRerouteMaskObject", 1), ("isTableTopObject", 1), ("getIsSurfaceNormalOffset", 1), ("getSurfaceNormalOffset", 1), ("UnCollision", 1), ("getContainerClickedOn", 1), ("debugPrintout", 1), ("setUsesExternalWaterSource", 1), ("getChildSprites", 1), ("setRerouteMask", 1), ("hasExternalWaterSource", 1), ("isNoPicking", 1), ("getScriptName", 1), ("onMouseRightReleased", 1), ("propertyEqualsIgnoreCase", 1), ("hasAttachedAnimSprites", 1), ("setRenderYOffset", 1), ("AttackObject", 1), ("setPipedFuelAmount", 1), ("setRerouteCollide", 1), ("clearAttachedAnimSprite", 1), ("getTextureName", 1), ("getRerouteCollide", 1), ("RemoveAttachedAnim", 1), ("getSurfaceOffset", 1), ("setOutlineHlAttached", 2), ("setSatChair", 1), ("hasOverlaySprite", 1), ("getObjectRenderEffects", 1), ("setOutlineThickness", 1), ("getStaticMovingObjectIndex", 1), ("renderFxMask", 1), ("getGameEntityType", 1), ("getEntityNetID", 1), ("reuseGridSquare", 1), ("isEntityValid", 1), ("getMasterObject", 1), ("isHighlighted", 2), ("getWindRenderEffects", 1), ("getOutlineThickness", 1), ("getTileName", 1), ("isHighlightRenderOnce", 2), ("writeToRemoteBuffer", 1), ("cleanWallBlood", 1), ("isItemAllowedInContainer", 1), ("setOutlineHighlightCol", 4), ("setOutlineHlBlink", 2), ("getThumpCondition", 1), ("unsetOutlineHighlight", 1), ("TestPathfindCollide", 1), ("renderWallTile", 1), ("getCurrentFrameTex", 1), ("TestCollide", 1), ("removeRenderEffect", 1), ("getSpecialObjectIndex", 1), ("transmitUpdatedSprite", 1), ("renderFloorTile", 1), ("getWorldObjectIndex", 1), ("isGrassLike", 1), ("isObjectNoContainerOrEmpty", 1), ("getBlockedEdgeDirection", 1), ("onAnimationFinished", 1), ("setSpriteModelName", 1), ("handleBurning", 1), ("isAnimating", 1), ("isFireInteractionObject", 1), ("getFasciaAttachedSquare", 1), ("isHoppableOrWindowFrame", 1), ("setIsUnplugged", 1), ("isFurnitureOccupied", 1), ("setLightSource", 1), ("isSceneCulled", 1), ("onMouseLeftClick", 1), ("hasSpriteGrid", 1), ("getFacingPositionAlt", 1), ("getClosestSpriteGridObject", 1), ("getFacingPosition", 1), ("getMovingObjectIndex", 1), ("setHighlighted", 4), ("setDoRender", 1), ("setTargetAlpha", 2), ("isGenericCraftingSurface", 1), ("isConnectedSpriteGridObject", 1), ("getChunk", 1), ("getSpriteName", 1), ("RemoveAttachedAnims", 1), ("AttachExistingAnim", 2), ("getItemContainer", 1), ("getContainerIndex", 1), ("removeFromSquare", 1), ("getContainer", 1), ("setLit", 1), ("isGrass", 1), ("isLit", 1), ("Thump", 2), ("getDamage", 1), ("DoTooltip", 1), ("setOffsetY", 1), ("HasTooltip", 1), ("setOffsetX", 1), ("setModData", 1), ("loadState", 1), ("getTile", 1), ("addChild", 1), ("setDamage", 1), ("setTable", 1), ("SetName", 1), ("setTile", 1), ("getOffsetX", 1), ("isFloor", 1), ("Damage", 1), ("saveState", 1), ("getOffsetY", 1), ("Collision", 1), ("setBlink", 2), ("isWall", 1), ("TestVision", 1), ("isOnScreen", 1), ("isCanPath", 1), ("useItemOn", 1), ("isBush", 1), ("Serialize", 1), ("canUnplug", 1), ("setAlpha", 2), ("addFluid", 1), ("hasWater", 1), ("isHoppable", 2), ("getFacing", 1), ("useFluid", 1), ("emptyFluid", 1), ("hasFluid", 1), ("isWallSE", 1), ("isWallW", 1), ("isBlink", 2), ("isWallN", 1), ("isSatChair", 1), ("flagForHotSave", 1), ("isTaintedWater", 1), ("isStairsNorth", 1), ("isStairsWest", 1), ("doFindExternalWaterSource", 1), ("getFluidUiName", 1), ("getFluidAmount", 1), ("canTransferFluidFrom", 1), ("transferFluidFrom", 1), ("canTransferFluidTo", 1), ("transmitModData", 1), ("transferFluidTo", 1), ("isFluidInputLocked", 1), ("propertyEquals", 1), ("isTableSurface", 1), ("getPipedFuelAmount", 1), ("getHoppableDirection", 1), ("getRenderYOffset", 1), ("getECSComponentMap", 1), ("setOutlineHighlight", 2), ("isOutlineHighlight", 2), ("setRenderEffect", 2), ("getThumpableFor", 2), ("onMouseRightClick", 1), ("setAlphaAndTarget", 2), ("hasProperty", 3), ("isUnplugged", 1), ("isExistInTheWorld", 1), ("isUnbentObject", 1), ("syncFluidContainerSend", 1), ("setOutlineOnMouseover", 1), ("syncFluidContainerReceive", 1), ("addSecondaryContainer", 1), ("setSpecialTooltip", 1), ("setOverlaySpriteColor", 1), ("getOverlaySprite", 1), ("getAttachedAnimSprite", 1), ("setAttachedAnimSprite", 1), ("getAttachedAnimSpriteCount", 1), ("isOutlineOnMouseover", 1), ("addAttachedAnimSprite", 1), ("getSpriteGrid", 1), ("isTargetAlphaZero", 1), ("isAttachedAnimSprite", 1), ("setOverlaySprite", 4), ("getContainerByIndex", 1), ("haveSpecialTooltip", 1), ("getOverlaySpriteColor", 1), ("isMovedThumpable", 1), ("HitByVehicle", 1), ("getContainerCount", 1), ("setMovedThumpable", 1), ("destroyFence", 1), ("invalidateRenderChunkLevel", 1), ("getUsesExternalWaterSource", 1), ("getFluidCapacity", 1), ("FindExternalWaterSource", 1), ("DoSpecialTooltip", 1), ("isTent", 1), ("isOre", 1), ("isWindow", 1), ("isOres", 1), ("WeaponHit", 1), ("isStump", 1), ("turnOn", 1), ("isFascia", 1), ("isGrave", 1), ("addAttachedAnimSpriteInstance", 1), ("transmitUpdatedSpriteToServer", 1), ("createContainersFromSpriteProperties", 1), ("getSpriteGridObjectsIncludingSelf", 1), ("getRenderEffectObjectByIndex", 1), ("getObjectRenderEffectsToApply", 1), ("invalidateVispolyChunkLevel", 1), ("moveFluidToTemporaryContainer", 1), ("addAttachedAnimSpriteByName", 1), ("transmitCompleteItemToClients", 1), ("isRemoveItemAllowedFromContainer", 1), ("getSpriteGridObjectsExcludingSelf", 1), ("renderAttachedAndOverlaySprites", 1), ("transmitCustomColorToClients", 1), ("getAttributes", 1), ("getComponent", 1), ("attrib", 1), ("getFluidContainer", 1), ("hasComponent", 1), ("renderlast", 1), ("isOutside", 1), ("getXi", 1), ("getYi", 1), ("getZi", 1), ("getSpriteConfig", 1), ("getComponentForIndex", 1), ("componentSize", 1), ("hasRenderers", 1), ("getEntityDisplayName", 1), ("isScheduledForBucketUpdate", 1), ("getComponentAny", 1), ("isValidEngineEntity", 1), ("getEntityFullTypeDebug", 1), ("getDurabilityComponent", 1), ("hasComponents", 1), ("hasComponentAny", 1), ("containsComponent", 1), ("getComponentFromID", 1), ("getUsingPlayer", 1), ("renderlastComponents", 1), ("isUsingPlayer", 1), ("setUsingPlayer", 1), ("getEntityScript", 1), ("isRemovingFromEngine", 1), ("sendSyncEntity", 1), ("sendRequestSyncGameEntity", 1), ("onFluidContainerUpdate", 1), ("loadEntity", 2), ("saveEntity", 1), ("requiresEntitySave", 1), ("isMeta", 1), ("onEquip", 2), ("onUnEquip", 1), ("isAddedOrScheduledForEngine", 1), ("isScheduledForEngineRemoval", 1), ("getExceptionCompatibleString", 1), ("equals", 1), ("hashCode", 1), ("getClass", 1), ("frameStep", 1), ("registerECSComponents", 1), ("setECSComponent", 1), ("getECSComponent", 1), ("tryGetECSComponent", 1), ("hasECSComponent", 2), ("getFrameNo", 1), ("onInGameStateEnter", 1), ("visitAllComponents", 2), ("removeECSComponent", 2), ("onGameLoadingStateEnter", 1)],
+    },
+    Exposed {
+        class: 554,
+        global: Some("SeatingManager"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("getInstance", S::Method(1))],
+        methods: &[("init", 1), ("write", 1), ("getFacingDirection", 4), ("Reset", 1), ("initModData", 1), ("getTileProperty", 2), ("getOrCreateTile", 1), ("setTileProperty", 1), ("initGameData", 1), ("fixDefaultPositions", 1), ("getTilePositionCount", 3), ("mergeAfterEditing", 1), ("removeTilePosition", 1), ("getTilePositionProperty", 1), ("setTilePositionProperty", 1), ("hasTilePositionWithID", 1), ("getAnimationTrackFraction", 1), ("addTilePosition", 1), ("getTilePositionTranslate", 1), ("getTilePositionID", 1), ("getAdjacentPosition", 2), ("getTranslation", 4), ("getDeferredMovement", 1), ("getModIDs", 1), ("getTile", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
 ];
 
 /// RandomizedWorldBase's `ArrayList<String> getX()` getters of its static lists, from the decompiled class.
@@ -4203,7 +4296,7 @@ pub fn randomized_world_base_list(getter: &str) -> Option<super::exposer::Imp> {
 pub static RANDOMIZED_WORLD_BASE_LISTS: [&str; 49] = ["bbqClutter", "barnClutter", "bathroomSinkClutter", "beachPartyClutter", "bedClutter", "carpentryToolClutter", "cafeClutter", "deadEndClutter", "dormClutter", "farmStorageClutter", "footballNightDrinks", "footballNightSnacks", "garageStorageClutter", "gigamartClutter", "groceryClutter", "hairSalonClutter", "hallClutter", "henDoDrinks", "henDoSnacks", "hoedownClutter", "housePartyClutter", "judgeClutter", "kidClutter", "kitchenCounterClutter", "kitchenSinkClutter", "kitchenStoveClutter", "laundryRoomClutter", "livingRoomClutter", "medicalClutter", "murderSceneClutter", "nastyMattressClutter", "oldShelterClutter", "officeCarDealerClutter", "officePaperworkClutter", "officePenClutter", "officeOtherClutter", "officeTreatClutter", "ovenFoodClutter", "pillowClutter", "pokerNightClutter", "richJerkClutter", "sadCampsiteClutter", "sidetableClutter", "survivalistCampsiteClutter", "twiggyClutter", "utilityToolClutter", "vanCampClutter", "watchClutter", "woodcraftClutter"];
 
 /// LuaManager.GlobalObject's `@LuaMethod(global = true)` functions in environment order, with their overload counts.
-pub static GLOBALS: [(&str, u8); 728] = [
+pub static GLOBALS: [(&str, u8); 729] = [
     ("showGlobalObjectDebugger", 1),
     ("showAnimationViewer", 1),
     ("showAttachmentEditor", 1),
@@ -4845,6 +4938,7 @@ pub static GLOBALS: [(&str, u8); 728] = [
     ("getFriendsList", 1),
     ("getSteamScoreboard", 1),
     ("acceptMedicalCheck", 1),
+    ("rejectMedicalCheck", 1),
     ("getTwoLetters", 1),
     ("getHostByName", 1),
     ("testSound", 1),

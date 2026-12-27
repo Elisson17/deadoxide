@@ -217,6 +217,7 @@ fn write_object(
         ObjectKind::IsoThumpable(_) => 18,
         ObjectKind::IsoBrokenGlass => 20,
         ObjectKind::IsoTrap => 19,
+        ObjectKind::IsoCarBatteryCharger => 21,
         ObjectKind::IsoGenerator => 22,
         ObjectKind::IsoFire => 32,
         ObjectKind::IsoCompost => 23,
@@ -823,6 +824,10 @@ fn write_object(
         ObjectKind::IsoTrap => match &s.class {
             ClassSave::Trap(v) => v.save(w),
             _ => return Err("trap saved class is incompatible".into()),
+        },
+        ObjectKind::IsoCarBatteryCharger => match &s.class {
+            ClassSave::Charger(v) => v.save(w),
+            _ => return Err("charger saved class is incompatible".into()),
         },
         // zombie.iso.objects.IsoCompost.save
         ObjectKind::IsoCompost => {

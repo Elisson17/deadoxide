@@ -351,6 +351,7 @@ pub(super) fn add_object(
             "adding an object to another square than its own",
         ));
     }
+    super::wall_corner::take_attached(s, o, &mut object)?;
     // what Lua holds of it: `table`, `modData` and the containers
     if let ObjectKind::IsoThumpable(t) = &mut object.kind {
         let table = o.loose.table.borrow();
@@ -377,6 +378,9 @@ pub(super) fn add_object(
         ObjectKind::IsoRadio | ObjectKind::IsoTelevision
     ) {
         super::radio_devices::placed(&s.state, u);
+    }
+    if matches!(object.kind, ObjectKind::IsoFire) {
+        super::fire::permanent_added(s, at);
     }
     let index = with_sprites(s, |t| {
         let mut grid = grid.borrow_mut();

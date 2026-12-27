@@ -23,13 +23,13 @@ use crate::zombie::iso::iso_object::{IsoObject, ObjectKind};
 use crate::zombie::iso::sprite_details::iso_flag_type::IsoFlagType as F;
 use crate::zombie::iso::sprite_details::iso_object_type::IsoObjectType as T;
 
-/// getSpriteEdge(false) of a door, or of an IsoThumpable that is a door or a window, and IsOpen.
+/// getSpriteEdge(ignore_open) of a door, or of an IsoThumpable that is a door or a window, and IsOpen.
 /// zombie.iso.objects.IsoThumpable.getSpriteEdge knows no garage door.
-fn edge_of(o: &IsoObject, t: &ChunkTables) -> Option<(D, bool)> {
+pub(super) fn edge_of(o: &IsoObject, t: &ChunkTables, ignore_open: bool) -> Option<(D, bool)> {
     match &o.kind {
-        ObjectKind::IsoDoor(d) => Some((sprite_edge(o, d, t, false), d.open)),
+        ObjectKind::IsoDoor(d) => Some((sprite_edge(o, d, t, ignore_open), d.open)),
         ObjectKind::IsoThumpable(h) if h.is_door || is_window(o, t) => {
-            let edge = if !h.open {
+            let edge = if !h.open || ignore_open {
                 if h.north {
                     D::N
                 } else {
@@ -58,7 +58,8 @@ pub(super) fn is_window(o: &IsoObject, t: &ChunkTables) -> bool {
 /// zombie.iso.IsoGridSquare.hasDoorOnEdge(edge, false); with `open`, hasOpenDoorOnEdge and hasClosedDoorOnEdge.
 fn has_door_on_edge(q: &IsoGridSquare, t: &ChunkTables, edge: D, open: Option<bool>) -> bool {
     q.objects.iter().filter(|o| o.special).any(|o| {
-        edge_of(o, t).is_some_and(|(e, is_open)| e == edge && open.is_none_or(|v| v == is_open))
+        edge_of(o, t, false)
+            .is_some_and(|(e, is_open)| e == edge && open.is_none_or(|v| v == is_open))
     })
 }
 
@@ -71,7 +72,7 @@ pub(super) fn is_adjacent_to_square(
     g: &CellSquares,
     t: &ChunkTables,
 ) -> Result<bool, Fail> {
-    let (edge, is_open) = edge_of(o, t).ok_or_else(npe)?;
+    let (edge, is_open) = edge_of(o, t, false).ok_or_else(npe)?;
     let closed = !is_open;
     let near = |dx: i32, dy: i32| g.get_grid_square(square1.x + dx, square1.y + dy, square1.z);
     let sq = |s: Option<&'_ IsoGridSquare>| s.map(|s| (s.x, s.y, s.z));
@@ -198,21 +199,46 @@ pub(super) fn is_invincible(
     }) || o.has_property(&t.sprites, F::makeWindowInvincible)
 }
 
-/// zombie.iso.objects.IsoLightSwitch.toggle: setActive(!activated), with canSwitchLight and switchLight (the room's
-/// other switches follow). NOT PORTED: the objects of the same sprite grid.
+/// zombie.iso.objects.IsoLightSwitch.toggle: setActive(!activated)
 fn toggle_light(s: &JavaStatics, o: &MapObjectObject) -> Result<bool, Fail> {
+    let on = on(s, o, |_, o, _, _| match o.save.as_ref().map(|v| &v.class) {
+        Some(ClassSave::LightSwitch(l)) => Ok(l.activated),
+        // refused in `set_active`
+        _ => Ok(false),
+    })?;
+    set_active(s, o, !on, false, false)
+}
+
+/// zombie.iso.objects.IsoLightSwitch.setActive(active, setActiveBoolOnly, ignoreSwitchCheck), with canSwitchLight and
+/// switchLight (the room's other switches follow). NOT PORTED: the objects of the same sprite grid.
+pub(super) fn set_active(
+    s: &JavaStatics,
+    o: &MapObjectObject,
+    active: bool,
+    only: bool,
+    ignore: bool,
+) -> Result<bool, Fail> {
     let (l, room) = on(s, o, |q, o, _, _| match o.save.as_ref().map(|v| &v.class) {
         Some(ClassSave::LightSwitch(l)) => Ok((l.clone(), room_index(q))),
         _ => Err(super::item_place::not_ported(
             "IsoLightSwitch.toggle of a switch that was never saved",
         )),
     })?;
-    let active = !l.activated && l.bulb_item.is_some();
+    let active = active && l.bulb_item.is_some();
     if active == l.activated
         || (room.is_none() && !l.can_be_modified)
-        || !super::exposed_doors::can_switch_light(s, o)?
+        || !(ignore || super::exposed_doors::can_switch_light(s, o)?)
     {
         return Ok(l.activated);
+    }
+    if only {
+        super::building::change(s, o, |o| {
+            if let Some(ClassSave::LightSwitch(l)) = o.save.as_mut().map(|v| &mut v.class) {
+                l.activated = active;
+            }
+            Ok(())
+        })?;
+        return Ok(active);
     }
     let mut same = vec![(o.at, o.index.get())];
     if let Some(room) = room.filter(|_| l.light_room) {

@@ -154,6 +154,10 @@ pub struct State {
     /// The stoves and the foods that change with the clock
     pub appliances: super::appliances::Appliances,
     pub traps: super::iso_trap::Traps,
+    pub chargers: super::battery_charger::Chargers,
+    pub attached_lists: super::wall_corner::AttachedLists,
+    pub mannequins: super::mannequin::Mannequins,
+    pub seating: RefCell<Option<Rc<crate::zombie::seating::SeatingManager>>>,
     /// ZomboidRadio.devices, the televisions' screens and lights, and the radio the player carries
     pub radio_devices: super::radio_devices::RadioDevices,
     /// IsoGenerator.AllGenerators
@@ -221,6 +225,14 @@ pub struct State {
     pub forage_items: RefCell<HashMap<usize, (bool, std::collections::BTreeSet<String>)>>,
     /// `Item.actualWeight` of the Moveable scripts an InstanceItem changed, by item index
     pub item_weights: RefCell<HashMap<usize, f32>>,
+    /// The global `Hook`'s events (LuaHookManager)
+    pub hooks: RefCell<Option<Rc<super::lua_event_manager::EventRegistry>>>,
+    pub player_extra: super::player_extra::PlayerExtra,
+    pub flies: super::square_extra::Flies,
+    pub ui_blink: super::small_extra::BlinkInfo,
+    pub sat_chairs: super::wall_extra::SatChairs,
+    /// InventoryItem.setReplaceOnUse (false) and DrainableComboItem.setReplaceOnDeplete (true), by item id
+    pub item_replacements: RefCell<HashMap<(i32, bool), Option<String>>>,
     /// IsoWorld.instance.metaGrid's minX, minY, maxX and maxY (None: before CreateStep1)
     pub meta_grid_bounds: std::cell::Cell<Option<[i32; 4]>>,
     /// The Item objects handed to Lua, by item index.
@@ -869,6 +881,15 @@ pub fn global(name: &str) -> Option<Imp> {
     if name == "callLuaBool" {
         return Some(super::crafting::call_lua_bool);
     }
+    if let Some(f) = super::single_player::global(name) {
+        return Some(f);
+    }
+    if let Some(f) = super::object_extra::global(name) {
+        return Some(f);
+    }
+    if let Some(f) = super::misc_extra::global(name) {
+        return Some(f);
+    }
     if let Some(f) = super::vehicles::extra::global(name) {
         return Some(f);
     }
@@ -1362,6 +1383,9 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::fishing::static_method(class, name) {
         return Some(f);
     }
+    if class == super::battery_charger::CLASS {
+        return super::battery_charger::static_method(name);
+    }
     if class == super::iso_trap::CLASS {
         return super::iso_trap::static_method(name);
     }
@@ -1372,6 +1396,17 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
         return Some(f);
     }
     if let Some(f) = super::window_items::static_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::barricades::static_method(class, name)
+        .or_else(|| super::item_extra::static_method(class, name))
+        .or_else(|| super::small_extra::static_method(class, name))
+        .or_else(|| super::misc_extra::static_method(class, name))
+        .or_else(|| super::seats::static_method(class, name))
+        .or_else(|| super::wall_corner::static_method(class, name))
+        .or_else(|| super::mannequin::static_method(class, name))
+        .or_else(|| super::square_extra::static_method(class, name))
+    {
         return Some(f);
     }
     if let Some(f) = super::trees::static_method(class, name) {
@@ -1677,6 +1712,9 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::trees::instance_method(class, name) {
         return Some(f);
     }
+    if let Some(f) = super::wall_corner::instance_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::building::instance_method(class, name) {
         return Some(f);
     }
@@ -1714,6 +1752,9 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         return Some(f);
     }
     if let Some(f) = super::object_picker::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::mannequin::instance_method(class, name) {
         return Some(f);
     }
     if let Some(f) = super::exposed_inventory_item::instance_method(class, name) {
@@ -1817,6 +1858,21 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         return Some(f);
     }
     if let Some(f) = super::exposed_calendar::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::barricades::instance_method(class, name)
+        .or_else(|| super::object_state::instance_method(class, name))
+        .or_else(|| super::item_extra::instance_method(class, name))
+        .or_else(|| super::player_extra::instance_method(class, name))
+        .or_else(|| super::small_extra::instance_method(class, name))
+        .or_else(|| super::misc_extra::instance_method(class, name))
+        .or_else(|| super::seats::instance_method(class, name))
+        .or_else(|| super::item_swap::instance_method(class, name))
+        .or_else(|| super::object_extra::instance_method(class, name))
+        .or_else(|| super::fire::instance_method(class, name))
+        .or_else(|| super::square_extra::instance_method(class, name))
+        .or_else(|| super::wall_extra::instance_method(class, name))
+    {
         return Some(f);
     }
     if let Some(f) = super::exposed_server_settings::instance_method(class, name) {
