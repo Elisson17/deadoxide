@@ -2801,9 +2801,8 @@ impl DesktopPlayer {
         let elapsed = |t: Option<std::time::Instant>| t.map_or(0., crate::frame_profile::ms);
         let setup_start = timer();
         self.sync_combat_world(scene, false);
-        if self.combat.thump_waiting {
-            return Ok(());
-        }
+        // the scene has not shown the last blows yet: only who beats a door, window or barricade waits for it
+        let thump_waiting = self.combat.thump_waiting;
         let time = Self::frame_time(&self.assets, clock)?;
         let Some(world) = self.combat.world.as_mut() else {
             return Ok(());
@@ -2942,6 +2941,9 @@ impl DesktopPlayer {
                     .current_square(marker.x, marker.y, marker.z as f32)
                     .is_none()
                 {
+                    continue;
+                }
+                if thump_waiting && actor.current_state == Some(ZombieState::Thump) {
                     continue;
                 }
                 // Existing LOS is geometric, not the native LightingJNI couldSee
@@ -3250,16 +3252,19 @@ impl DesktopPlayer {
                 .ok_or("missing native live thump world")?
                 .thump
                 .clone();
-            let mut batch =
-                thump
-                    .borrow_mut()
-                    .take_live_mutations(st, &st.world.sprites, &st.world.alias)?;
             self.combat.shaken.append(&mut thump.borrow_mut().shaken);
             let now = Self::inventory_clock(clock);
-            batch.clock = (now.nights_survived, now.time_of_day);
-            if !batch.is_empty() {
-                self.combat.thump_waiting = true;
-                self.combat.thump_batch = Some(batch);
+            if !thump_waiting {
+                let mut batch = thump.borrow_mut().take_live_mutations(
+                    st,
+                    &st.world.sprites,
+                    &st.world.alias,
+                )?;
+                batch.clock = (now.nights_survived, now.time_of_day);
+                if !batch.is_empty() {
+                    self.combat.thump_waiting = true;
+                    self.combat.thump_batch = Some(batch);
+                }
             }
             self.collect_corpses(now.get_world_age_hours() as f32);
             self.spill_blood(now.get_world_age_hours() as f32);

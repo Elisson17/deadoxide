@@ -84,7 +84,7 @@ impl IsoZombie {
         Ok(())
     }
 
-    /// IsoGameCharacter.pathToSound: a live path to a resident square.
+    /// IsoGameCharacter.pathToSound, live. A square outside the loaded chunks is walked to in a straight line (pathToAux).
     pub fn request_live_sound_path(
         &mut self,
         world: &ZombieWorld,
@@ -102,8 +102,8 @@ impl IsoZombie {
 
     fn path_to_sound_live(&mut self, [x, y, z]: [i32; 3], rd: &SpRead) -> Result<(), String> {
         let m = &self.character.moving;
-        if !self.path.live_enabled || !rd.world.has_chunk_for_square(x, y) {
-            return Err("live sound path requires a resident goal".into());
+        if !self.path.live_enabled {
+            return Err("live sound path outside a live zombie".into());
         }
         self.path.path_to_sound((m.x, m.y, m.z), x, y, z);
         self.path_to_aux(x as f32 + 0.5, y as f32 + 0.5, z as f32, rd)
@@ -118,19 +118,9 @@ impl IsoZombie {
         squares: &dyn GetSquare,
         outcome: &HearingOutcome,
     ) -> Result<(), String> {
-        if let Some(sound) = outcome.path_to_sound {
-            // Validate the admitted scope before changing alert parameters.
-            let sp = world
-                .sp
-                .as_ref()
-                .ok_or("live sound requires single-player world")?;
-            if !self.path.live_enabled || self.is_dead() {
-                return Err("live hearing result outside a living resident zombie".into());
-            }
-            // NOT PORTED: a path to a square outside the loaded chunks (the path map holds the resident ones)
-            if !sp.has_chunk_for_square(sound[0], sound[1]) {
-                return Ok(());
-            }
+        // Validate the admitted scope before changing alert parameters.
+        if outcome.path_to_sound.is_some() && (!self.path.live_enabled || self.is_dead()) {
+            return Err("live hearing result outside a living resident zombie".into());
         }
         if let Some([x, y]) = outcome.turn_alerted {
             self.set_turn_alerted_values(x, y)?;

@@ -282,9 +282,8 @@ impl PathFindBehavior2 {
         result
     }
 
-    /// Runtime chunk publication invalidates cached routes; restart at the
-    /// actor's actual position, not the stale request origin. This is a
-    /// conservative host invalidation, not a port of native map knowledge.
+    /// A detached actor that returns with a cancelled request restarts at its
+    /// actual position, not the stale request origin.
     pub fn invalidate_live_route(&mut self, chr: (f32, f32, f32)) {
         if !self.live_enabled || self.finder_progress == PathFindProgress::NotRunning {
             return;
