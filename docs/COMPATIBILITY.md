@@ -5503,7 +5503,7 @@ The user drove the port. Compiled and measured in the port alone; no oracle, tes
   4 chunks a publication. Measured without a window, 6 s at 30 squares a second: everything loaded 0.1 s after the car stopped (before 17 to 20 s).
 - Slow in town. Changed containers and mod data are looked for only in squares that Lua touched (it walked every known square each frame: 3.9 ms); the
   chunks out of view wait to be rebuilt until they are in view (`refresh_cutaway`); the light list asks each sprite once. Measured in Rosewood, moving car,
-  with a compiler running beside it: frames over 25 ms 35% before, 19-20% after; over 50 ms 2.8% and 0.8%. Still not smooth: median 17 ms, 95% under 37-40 ms.
+  with a compiler running beside it: frames over 25 ms 35% before, 19-21% after; over 50 ms 2.8% and 0.7-1.8%. Still not smooth: median 17 ms, 95% under 37-40 ms.
   What is left: the cutaway (4 ms a frame), the session's Lua and vehicles (5 ms).
 - A player who left a vehicle could not get in again (the action bar stayed): `org.joml.Vector3f.x/y/z` were not exposed. Now: out, in, seated, queue empty
   (a run in the port). Also exposed on `BaseVehicle`: `isPropaneBBQ`, `isFireInteractionObject`, `getName`. PLACEHOLDER: `BaseVehicle.getSprite` is null.
@@ -5512,4 +5512,4 @@ The user drove the port. Compiled and measured in the port alone; no oracle, tes
 - A black vehicle while driving: the player's vehicle keeps its last light until its square is in the light map. NOT SEEN on screen since.
 - A dead player drove on: `OnDeath` takes the player out of the vehicle, as the original. NOT SEEN on screen since.
 - A world that cannot be prepared goes back to the menu instead of holding the window (path not exercised); the limit for source textures is soft.
-- TO RUN: `sh tools/oracle.sh wgveins worldgen lights cutaway zombieai`; the tests of `gpu_pages`, `desktop_zombie_paths` and `world_depth`.
+- TO RUN: `sh tools/oracle.sh wgveins cutaway lightingcolor lightingtorch zombieai` and the other `wg*` cases; the tests of `gpu_pages`, `desktop_zombie_paths` and `world_depth`.
