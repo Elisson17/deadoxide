@@ -13,7 +13,9 @@ use std::{
 };
 use zomboid_engine::zombie::core::skinnedmodel::{
     model::skinning_data::SkinningData,
+    population::beard_styles::BeardStyles,
     population::clothing_item::{ClothingItem, MASKS_FOLDER_DEFAULT},
+    population::hair_styles::HairStyles,
     visual::{human_visual::HumanVisual, item_visual::ItemVisual},
 };
 use zomboid_engine::zombie::util::pz_xml_util::parse_xml;
@@ -471,6 +473,8 @@ pub struct ZombieOutfitVisualLoader {
     textures: crate::byte_cache::ByteCache<String, Rc<Rgba>>,
     body_textures: crate::byte_cache::ByteCache<String, Rc<Rgba>>,
     geometry: crate::byte_cache::ByteCache<(bool, String, Option<String>), EquipmentVisual>,
+    /// `HairStyles.instance` and `BeardStyles.instance`, once asked for
+    styles: Option<(Option<HairStyles>, Option<BeardStyles>)>,
 }
 impl ZombieOutfitVisualLoader {
     pub fn new(root: &Path) -> Result<Self, String> {
@@ -483,7 +487,77 @@ impl ZombieOutfitVisualLoader {
             textures: crate::byte_cache::ByteCache::new(128 * 1024 * 1024, 4096),
             body_textures: crate::byte_cache::ByteCache::new(32 * 1024 * 1024, 256),
             geometry: crate::byte_cache::ByteCache::new(64 * 1024 * 1024, 1024),
+            styles: None,
         })
+    }
+    /// ModelManager.addHairAndBeard: the hair the hat leaves and the beard the mask leaves
+    pub fn hair(
+        &mut self,
+        female: bool,
+        human: &HumanVisual,
+        items: &[ItemVisual],
+        skinning: &SkinningData,
+    ) -> Vec<EquipmentVisual> {
+        let (mut hat, mut mask) = (None, None);
+        for item in items {
+            let Ok(c) = self.clothing(&item.clothing_item_name) else {
+                continue;
+            };
+            // a garment over the head hides both
+            if c.masks.contains(&0) {
+                return Vec::new();
+            }
+            if hat.is_none() && c.is_hat() {
+                hat.clone_from(&c.hat_category);
+            }
+            if mask.is_none() && c.is_mask() {
+                mask = c.hat_category;
+            }
+        }
+        if female && self.female.is_none() {
+            match EquipmentAssetLoader::new(&self.root, true) {
+                Ok(v) => self.female = Some(v),
+                Err(e) => {
+                    log::warn!("the hair of a corpse: {e}");
+                    return Vec::new();
+                }
+            }
+        }
+        let root = &self.root;
+        let (hairs, beards) = self
+            .styles
+            .get_or_insert_with(|| (HairStyles::init(root), BeardStyles::init(root)));
+        let name = human.hair_model.as_deref();
+        let hair = hairs.as_ref().and_then(|h| match &hat {
+            Some(category) => h.alternate_for_hat(female, name, category),
+            None if female => h.find_female_style(name),
+            None => h.find_male_style(name),
+        });
+        let shaved = female || mask.is_some_and(|c| c.contains("nobeard"));
+        let beard = beards.as_ref().filter(|_| !shaved);
+        let beard = beard.and_then(|b| b.find_style(human.beard_model.as_deref()));
+        let beard_color = human.beard_color.or(human.hair_color);
+        let features = [
+            hair.map(|s| (&s.model, &s.texture, human.hair_color)),
+            beard.map(|s| (&s.model, &s.texture, beard_color)),
+        ];
+        let loader = match (&self.female, female) {
+            (Some(f), true) => f,
+            _ => &self.male,
+        };
+        let mut out = Vec::new();
+        for (model, texture, color) in features.into_iter().flatten() {
+            let given = |v: &Option<String>| v.clone().filter(|v| !v.is_empty());
+            let (Some(model), Some(texture)) = (given(model), given(texture)) else {
+                continue;
+            };
+            let tint = color.unwrap_or([255; 3]).map(|v| v.clamp(0, 255) as u8);
+            match loader.load_menu_feature(&model, &texture, tint, skinning) {
+                Ok(v) => out.push(v),
+                Err(e) => log::warn!("the hair {model} of a corpse: {e}"),
+            }
+        }
+        out
     }
     pub(crate) fn cache_stats(&self) -> [crate::byte_cache::CacheStats; 3] {
         [

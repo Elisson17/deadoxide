@@ -4832,7 +4832,7 @@ except `mapclipper` (below). The code and its tests compile on Windows
 | HUD, tooltips, inventory menu | `item_menu.rs`, `item_tooltip.rs`, `window_items.rs`; vehicles' containers and seats (`vehicles/exposed.rs`); `getFreezerPosition` from the sprite; `doesVehicleDoorNeedOpening` | ammo per shot (PLACEHOLDER: `getAmmoPerShoot` stays 1, a burst spends one round) |
 | Item on the ground with the 3D cursor | `placement.rs`: offsets, extended placement, lines, circles; `Render3DItem`: the item of the cursor drawn with its model by the items-on-ground renderer (NOT seen in a window); `disableErosion` | the gizmos of `ISExtendedPlacementUI` |
 | Pause, load screen | `deleteSave`, `renameSavefile`, `manipulateSavefile`, `setSavefilePlayer1`, `loadCurrentGameBinFile` | `Core.ResetLua`, mods |
-| Death | `player_death.rs`: the events, what the hands drop, the music, `ISPostDeathUI`; `respawn.rs`: the new character of `ISPostDeathUI` in the same world (`setPlayerMouse(nil)`): the corpse with its inventory at the moment of death (the living model is no longer drawn), the new spawn's room and building explored, players.db row 1 replaced, the world scene made again at the new spawn | a second player; no fall animation; no reanimation; blood and hair of the corpse. RAN in both windows on 2026-12-26 (see "The two windows side by side") |
+| Death | `player_death.rs`: the events, what the hands drop, the music, `ISPostDeathUI`; `respawn.rs`: the new character of `ISPostDeathUI` in the same world (`setPlayerMouse(nil)`): the corpse with its inventory at the moment of death (the living model is no longer drawn), the new spawn's room and building explored, players.db row 1 replaced, the world scene made again at the new spawn | a second player; no reanimation; the fall, the hair and the blood of the corpse are compiled only (see "The player's death (2026-12-26)"). RAN in both windows before that on 2026-12-26 (see "The two windows side by side") |
 | Firearm radial | the menu; `firearm.rs`: jams, spent rounds, fire mode, `ReloadSpeed`; `setAimingDelay` reaches the scene's shot and `getAimingDelay` reads it back | the shot `ISReloadWeaponAction` starts itself (`Hook.Attack`, `DoAttack`, `startAttackLoopSound`): the scene's `desktop_firearm.rs` shoots and spends the round itself, so firing the Lua hook too would shoot twice |
 | Moving furniture | `moveables.rs`: pick up, place, rotate, scrap; radio devices; the info window's text; the generator (`generator.rs`) and tree constructors; a placed or removed object relights at once; a smashed window sounds; `removeBrokenGlass`/`setGlassRemoved`; `addFloor`'s roof check and the squares below; `haveRoofFull`; a mannequin item of an earlier session (read from the item's saved bytes, NOT RUN) | `IsoBrokenGlass.new` (no `media/lua` calls it), the feeding trough (animal troughs: no object kind, no save writer), entity components of placed furniture, the regions of `addFloor` (branch `integra/lua-saves`), squares made below it, `DesignationZoneAnimal`; a smashed window's alarm and zombie noise; UNKNOWN: whether a placed window reroutes the scene's collision (not measured) |
 
@@ -5219,3 +5219,17 @@ COMPILED ONLY, NOT RUN: no test, no oracle, no window.
 - TO TEST: right click on a workbench in a NEW world opens its window; a recipe that needs the bench is made at it and refused away from it; the window
   closes over 4 squares away; a two-square bench opens from either half; a bench picked up and put down still works; save, load, open again; a
   neighbouring window or door still opens (`is_map_entity` in `saved_static`).
+
+## The player's death (2026-12-26, 42.23, Windows)
+
+COMPILED ONLY, NOT RUN: no test, no oracle, no window. Meant to close the first differences listed under "Death, not as the original".
+
+- The corpse is made in the first step the player lies on the ground (`PlayerOnGroundState` -> `die` -> `becomeCorpse`), not at the moment of death: the
+  living model plays its fall first. A player in a vehicle, or whose simulation stopped, is a corpse at once. The events of `OnDeath` and `DeathAlone`
+  (`playDeadSound`, not for a drag down nor a deadly fall) stay at the moment of death.
+- The corpse takes `angle`, `fallOnFront` and `killedByFall` of the simulated player, and the blood, dirt and holes of its `HumanVisual`.
+- A person's corpse is drawn with its hair and beard, with the hair its hat leaves (`PopTemplateManager.addHairStyle`). A zombie's hair is still NOT PORTED.
+- NOT PORTED: leaving the vehicle at death (`getVehicle().exit`); the zombie voice prefix of the dead descriptor; `OnContainerUpdate` and
+  `OnDeadBodySpawn`; the zombies within 2 squares that go to eat the body; the floor blood of a death by a weapon.
+- TO TEST: die standing (hunger, zombies, a fall from a floor), the body lies as the last frame of the fall and in the same place; die in a car; the hair,
+  beard and blood of the body; one cry only; the loot of the body; the spawn screen after it; the camera's end against the original's.

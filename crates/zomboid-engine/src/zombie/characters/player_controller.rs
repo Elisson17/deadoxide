@@ -5897,6 +5897,19 @@ impl PlayerController {
             && self.state.ai == AiState::OnGround
             && self.state.ground_anim_end == Some(true)
     }
+    /// PlayerOnGroundState of the dead player: its first `execute` makes the corpse
+    pub fn dead_on_ground(&self) -> bool {
+        self.player.is_dead() && self.state.ai == AiState::OnGround
+    }
+    /// IsoGameCharacter.isDeathDragDown or isKilledByFall
+    pub fn silent_death(&self) -> bool {
+        self.state.death_drag_down || self.state.death_from_fall
+    }
+    /// IsoDeadBody(IsoGameCharacter): `angle` (getAnimAngleRadians), `fallOnFront`, `killedByFall`
+    pub fn corpse_pose(&self) -> (f32, bool, bool) {
+        let angle = self.animation_player.angle;
+        (angle, self.state.fall_on_front, self.state.death_from_fall)
+    }
     fn stop_fatal_input(&mut self) {
         self.state.inventory_action = None;
         self.state.firearm_request = None;

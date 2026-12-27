@@ -74,6 +74,10 @@ pub struct SimulatedPlayerState {
     /// IsoPlayer.pressedMovement, and the end of the walk Lua asked for last, by its number: the host sets both
     pub pressed_movement: bool,
     pub walk: Option<(u32, BehaviorResult)>,
+    /// The dead player lies (PlayerOnGroundState), or has no fall to wait for: the host sets both
+    pub fallen: bool,
+    /// isDeathDragDown or isKilledByFall: no `DeathAlone`
+    pub silent_death: bool,
 }
 
 impl SimulatedPlayerState {
@@ -107,6 +111,8 @@ impl SimulatedPlayerState {
             aim_key: p.force_aim,
             pressed_movement: false,
             walk: None,
+            fallen: false,
+            silent_death: false,
         }
     }
 }
@@ -493,6 +499,6 @@ impl MenuSession {
         }
         super::window_items::follow_read_books(&p);
         super::exposed_map_symbols::follow_symbols(&self.lm.statics);
-        self.follow_death(&p)
+        self.follow_death(&p, live)
     }
 }

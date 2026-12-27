@@ -3798,8 +3798,22 @@ impl App {
         mut body: zomboid_engine::zombie::iso::objects::iso_dead_body::IsoDeadBody,
     ) {
         if let Some(p) = &self.real_player {
-            let f = p.controller.player.base.forward_direction;
-            body.angle = f.y.atan2(f.x);
+            let (angle, on_front, by_fall) = p.controller.corpse_pose();
+            body.angle = angle;
+            body.fall_on_front = on_front;
+            body.killed_by_fall = by_fall;
+            // the blood and the dirt the simulation put on the body since the session took its look
+            let worn = &p.controller.player.base.human_visual;
+            let look = &mut body.human_visual;
+            for (mine, live) in [
+                (&mut look.blood, &worn.blood),
+                (&mut look.dirt, &worn.dirt),
+                (&mut look.holes, &worn.holes),
+            ] {
+                for (a, b) in mine.iter_mut().zip(live) {
+                    *a = (*a as u8).max(*b as u8) as i8;
+                }
+            }
         }
         let drop = zomboid_scene::scene::corpses::CorpseDrop {
             at,
@@ -6373,6 +6387,11 @@ impl ApplicationHandler for App {
                             zomboid_engine::zombie::lua::session_player::SimulatedPlayerState {
                                 pressed_movement,
                                 walk: p.lua_walk,
+                                // a player who cannot fall (in a vehicle, or the simulation stopped) is a corpse at once
+                                fallen: p.controller.dead_on_ground()
+                                    || p.vehicle.is_some()
+                                    || self.player_failed,
+                                silent_death: p.controller.silent_death(),
                                 aiming_delay: p.aiming_delay(),
                                 aim_key: self
                                     .input

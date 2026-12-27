@@ -1,8 +1,7 @@
 //! IsoPlayer.OnDeath on the session: what the player held falls, the music, and the event that puts the death screen
 //! (ISPostDeathUI) up in place of the HUD.
-//! The corpse is made at once (`take_corpse`). NOT PORTED: the zombie it may turn into, leaving a vehicle. The save the
-//! original
-//! forces here is the one leaving the game writes.
+//! The corpse is made once the host says the player lies on the ground (`take_corpse`). NOT PORTED: the zombie it may turn
+//! into, leaving a vehicle. The save the original forces here is the one leaving the game writes.
 use std::rc::Rc;
 
 use super::client_boot::MenuSession;
@@ -11,6 +10,7 @@ use super::exposed_methods::{npe, ud};
 use super::exposed_player::{object, square_object, with_tables, IsoPlayerObject};
 use super::exposer::{Fail, JavaStatics};
 use super::item_place::{hand, set_hand};
+use super::session_player::SimulatedPlayerState;
 use super::world_object::call;
 use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
 use crate::se::krka::kahlua::vm::object::{Object, Userdata};
@@ -125,6 +125,13 @@ fn drop_hand_items(m: &mut MenuSession, p: &Rc<IsoPlayerObject>) -> Result<(), F
     Ok(())
 }
 
+/// zombie.characters.IsoGameCharacter.playDeadSound of the player. NOT PORTED: a stab or a slice of another player
+fn play_dead_sound(m: &mut MenuSession, p: &Rc<IsoPlayerObject>) -> Result<(), Fail> {
+    let s = m.lm.statics.clone();
+    let args = [object(p), Object::str("DeathAlone")];
+    call(&s, &mut m.lm.thread, PLAYER, "playerVoiceSound", &args).map(|_| ())
+}
+
 /// zombie.characters.IsoPlayer.OnDeath of the local player (IsoGameCharacter.OnDeath first)
 fn on_death(m: &mut MenuSession, p: &Rc<IsoPlayerObject>) -> Result<(), Fail> {
     let s = m.lm.statics.clone();
@@ -159,13 +166,27 @@ fn set_drag(s: &Rc<JavaStatics>, t: &mut KahluaThread, args: &[Object]) -> Resul
 
 impl MenuSession {
     /// IsoGameCharacter.die's `isOnDeathDone`: OnDeath runs once, in the first frame the player is dead.
-    pub(super) fn follow_death(&mut self, p: &Rc<IsoPlayerObject>) -> Result<(), String> {
-        if !super::ingame_time::is_dead(p) || p.actions.on_death_done.replace(true) {
+    pub(super) fn follow_death(
+        &mut self,
+        p: &Rc<IsoPlayerObject>,
+        live: &SimulatedPlayerState,
+    ) -> Result<(), String> {
+        if !super::ingame_time::is_dead(p) {
             return Ok(());
         }
-        on_death(self, p).map_err(|e| format!("OnDeath: {e:?}"))?;
-        // PlayerOnGroundState -> die -> becomeCorpse. The port has no fall to wait for: the body is there at once
-        self.world_load.corpse = self.dead_body_of(p)?;
+        // PlayerFallDownState.enter -> Kill -> DoDeath
+        if !p.actions.on_death_done.replace(true) {
+            on_death(self, p).map_err(|e| format!("OnDeath: {e:?}"))?;
+            if !live.silent_death {
+                if let Err(e) = play_dead_sound(self, p) {
+                    self.ingame_errors.insert(format!("playDeadSound: {e:?}"));
+                }
+            }
+        }
+        // PlayerOnGroundState.execute -> die -> becomeCorpse
+        if live.fallen && !p.actions.body_made.replace(true) {
+            self.world_load.corpse = self.dead_body_of(p)?;
+        }
         Ok(())
     }
 

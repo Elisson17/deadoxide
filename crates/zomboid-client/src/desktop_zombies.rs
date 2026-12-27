@@ -534,6 +534,8 @@ pub(crate) struct VisualKey {
     female: bool,
     human: HumanVisual,
     items: Vec<ItemVisual>,
+    /// A person's corpse, whose hair is drawn (a zombie's hair is NOT PORTED)
+    person: bool,
 }
 impl VisualKey {
     fn generation(actor: &IsoZombie) -> Option<i32> {
@@ -549,6 +551,7 @@ impl VisualKey {
             female: actor.character.female,
             human,
             items,
+            person: false,
         })
     }
     /// The look of a corpse; it belongs to no living descriptor.
@@ -574,6 +577,7 @@ impl VisualKey {
             female: body.female,
             human,
             items,
+            person: !body.was_zombie && !body.was_skeleton,
         }
     }
     pub(crate) fn same_look(&self, other: &Self) -> bool {
@@ -632,7 +636,16 @@ impl ZombieRenderers {
                 while let Ok(key) = rx.recv() {
                     let result = match &mut loader {
                         Ok(loader) => {
-                            loader.load_with_human(key.female, &key.human, &key.items, &source)
+                            let made =
+                                loader.load_with_human(key.female, &key.human, &key.items, &source);
+                            made.map(|mut v| {
+                                if key.person {
+                                    let hair =
+                                        loader.hair(key.female, &key.human, &key.items, &source);
+                                    v.equipment.extend(hair);
+                                }
+                                v
+                            })
                         }
                         Err(e) => Err(e.clone()),
                     };

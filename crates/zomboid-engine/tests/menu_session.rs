@@ -1910,6 +1910,8 @@ fn simulated(s: &MenuSession) -> zomboid_engine::zombie::lua::session_player::Si
         aim_key: false,
         pressed_movement: false,
         walk: None,
+        fallen: false,
+        silent_death: false,
     }
 }
 
@@ -2838,7 +2840,10 @@ fn the_map_opens_and_a_dead_player_gets_the_death_screen() {
     )
     .expect("the death");
     assert!(s.take_respawn().expect("asked nothing").is_none());
-    let (_, corpse) = s.take_corpse().expect("the body at the death");
+    assert!(s.take_corpse().is_none(), "a body before the fall ended");
+    live.fallen = true;
+    s.sync_player(&live).expect("sync");
+    let (_, corpse) = s.take_corpse().expect("the body at the end of the fall");
     assert!(!corpse.was_zombie);
     assert!(s.take_corpse().is_none());
     // the skins of a new character's visual, as the client loads them

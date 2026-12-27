@@ -52,6 +52,8 @@ pub struct ActionFields {
     exercise_start: Cell<bool>,
     /// IsoGameCharacter.isOnDeathDone
     pub(super) on_death_done: Cell<bool>,
+    /// becomeCorpse made the body
+    pub(super) body_made: Cell<bool>,
     /// IsoGameCharacter.aimingDelay
     pub(super) aiming_delay: Cell<f32>,
     /// IsoPlayer.alreadyReadBook once a script asked for it
