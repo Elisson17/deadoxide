@@ -5,6 +5,7 @@ use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use super::container_items::with_script_and_all;
 use super::exposed_boot::ColorObject;
 use super::exposed_doors::map_object;
 use super::exposed_inventory_item::item_arg;
@@ -16,6 +17,7 @@ use super::exposed_player::{player_receiver, with_tables, IsoPlayerObject, MapOb
 use super::exposed_sprites::with_sprites;
 use super::exposer::{class_named, Fail, Imp, JavaStatics};
 use super::item_place::{not_ported, read_item};
+use super::new_game_player::learn_recipe_named;
 use super::object_state::method;
 use super::vehicles::vehicle::VehicleObject;
 use super::world_object::BLOOD_PART;
@@ -24,13 +26,14 @@ use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, TableRef, Throwable, Userdata};
 use crate::zombie::characters::iso_zombie_thump::recalc_all_with_neighbours;
+use crate::zombie::characters::stats::CharacterStat;
 use crate::zombie::core::color::Color;
 use crate::zombie::core::math::pz_math;
 use crate::zombie::core::properties::iso_property_type::CUSTOM_NAME;
 use crate::zombie::inventory::inventory_item::{ItemKind, ItemType};
 use crate::zombie::inventory::item_picker_java::LootModifiers;
 use crate::zombie::inventory::item_picker_roll::{
-    script_bool, script_int, script_item_type, script_str, LootRoller,
+    script_bool, script_float, script_int, script_item_type, script_str, LootRoller,
 };
 use crate::zombie::iso::chunk_save::ClassSave;
 use crate::zombie::iso::iso_grid_square::GetSquare;
@@ -631,6 +634,15 @@ fn weapon_type(swing: &str, ranged: bool, two_hand: bool, chainsaw: bool) -> &'s
 
 pub fn static_method(class: &str, name: &str) -> Option<Imp> {
     Some(match (class, name) {
+        // valueOf, and null for a name that is none
+        ("zombie.ui.UIFont", "FromString") => |s, _, cf, n| {
+            want_args(n, false, 1)?;
+            let v = string_arg(cf, 0)?;
+            ret(
+                cf,
+                v.map_or(Object::Nil, |v| s.field("zombie.ui.UIFont", &v)),
+            )
+        },
         // Mouse.isButtonDown(1), as the global isMouseButtonDown reads it
         ("zombie.input.Mouse", "isRightDown") => |s, _, cf, n| {
             want_args(n, false, 0)?;
@@ -870,6 +882,41 @@ fn player_method(name: &str) -> Option<Imp> {
             let mut v = 0.0;
             super::exposed_game_time::with_game_time(s, |g| v = g.get_time_delta());
             ret_float(cf, v)
+        },
+        // IsoGameCharacter.ReadLiterature. Literature.alreadyRead, which would make its changes 0, is set by nothing
+        "ReadLiterature" => |s, t, cf, n| {
+            want_args(n, true, 1)?;
+            let p = player_receiver(cf)?;
+            let item = match cf.get(1) {
+                Object::Nil => return Ok(0),
+                Object::Userdata(u) => u,
+                _ => return Err(npe()),
+            };
+            let changes = with_script_and_all(s, &item, |_, i, _| {
+                ["stressChange", "boredomChange", "unhappyChange"].map(|k| script_float(i, k))
+            })?;
+            {
+                let stats = &mut p.player.borrow_mut().character.stats;
+                stats.add(CharacterStat::Stress, changes[0] / 100.0f32);
+                // BodyDamage.JustReadSomething
+                stats.add(CharacterStat::Boredom, changes[1]);
+                stats.add(CharacterStat::Unhappiness, changes[2]);
+            }
+            let learned = with_script_and_all(s, &item, |i, script, _| match &i.kind {
+                ItemKind::Literature(l) => Ok(super::item_tooltip::learned_recipes(i, l, script)),
+                _ => Err(npe()),
+            })??;
+            for recipe in learned.unwrap_or_default() {
+                learn_recipe_named(s, &p, &recipe)?;
+            }
+            let tag = s.field("zombie.scripting.objects.ItemTag", "CONSUME_ON_READ");
+            if matches!(
+                method(s, t, &item, "hasTag", &[tag])?,
+                Object::Boolean(true)
+            ) {
+                super::item_uses::use_item(s, t, &item)?;
+            }
+            Ok(0)
         },
         // IsoGameCharacter.setFireMode does nothing in the original
         "setFireMode" => |_, _, cf, n| {

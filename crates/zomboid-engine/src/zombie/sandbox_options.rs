@@ -71,7 +71,7 @@ pub enum Value {
 
 /// java.lang.Double.parseDouble for the forms the game writes (decimal and exponent notation, surrounding blanks,
 /// an optional f/d suffix); `None` is NumberFormatException. Hexadecimal floats, "NaN" and "Infinity" are not handled.
-fn parse_double(s: &str) -> Option<f64> {
+pub fn parse_double(s: &str) -> Option<f64> {
     let t = java::trim(s);
     let t = t.strip_suffix(['f', 'F', 'd', 'D']).unwrap_or(t);
     if t.is_empty()
