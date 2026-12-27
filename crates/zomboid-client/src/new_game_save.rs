@@ -140,9 +140,8 @@ fn new_player_row(
         beard_model: live.beard_model.clone(),
         body_hair: live.body_hair,
         non_attached_hair: live.non_attached_hair.clone(),
-        // The worn clothes are inventory items (`write_player`), never body visuals. The menu's stubble, which
-        // addBodyVisualFromItemType would put here, is NOT PORTED.
-        body_visuals: Vec::new(),
+        // the menu's stubble; the worn clothes are inventory items (`write_player`), never body visuals
+        body_visuals: live.body_visuals.clone(),
         ..HumanVisual::default()
     };
     let mut player = IsoPlayer::new_local(position.0, position.1, position.2, desc, visual);
