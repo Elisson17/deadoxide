@@ -84,6 +84,27 @@ São pesos iguais **por domínio funcional**; é impossível inferir a proporç�
 - Os **48/104 (46,2%)** de `docs/PLAYER_COVERAGE.md` referem-se apenas a **26 áreas do personagem local**, com escala e escopo diferentes; não são porcentagem global. O valor do painel ponderado do site usa pesos e critérios diferentes; não deve ser confundido com o índice global de 50 domínios.
 - Oráculos Java/Rust que reproduzem bytes (por exemplo tiles, Lua, modelos, propriedades, saves) demonstram **equivalência nos cenários medidos**, não cobertura de todos os branches nem integração jogável. Há oráculos diferenciais e testes registrados nas revisões anteriores, mas alguns hashes históricos continuam discrepantes em condições documentadas. A última rodada publicada de combate relatou 245 testes comuns de engine e 51 de client, além de fixtures específicas; esses resultados não foram reexecutados nesta atualização de estatísticas.
 
+## Progresso por área com o que não passou pela bateria (2026-12-27, `d46d7d14`)
+
+O painel (`site/progress.json`) fica em 54,5% até a bateria. O segundo número conta o que está escrito, **não** o que confere com o original.
+As notas dos 50 domínios não foram revistas.
+
+| Área | Peso | Oficial (26/12) | Com o que falta passar pela bateria | Base do segundo número |
+|---|---:|---:|---:|---|
+| Leitura dos arquivos do jogo | 15 | 100% | 100% | medido em 26/12, não repetido |
+| Scripts Lua do jogo | 20 | 47,5% | 59,7% | medido em 27/12: 2776 de 4649 (`node tools/measure_lua_api.mjs`) |
+| Desenho do mundo | 20 | 60% | 70% | estimativa: sangue, neve, poças, fogo, moscas, vento, árvores, cabelo dos zumbis, rodas |
+| Jogabilidade e zumbis | 25 | 46% | 57% | estimativa: morte, árvores, bancadas, secadores, experiência, rádio e TV, histórias, porões, travessias, corpos; segurada pela arma que não chega ao combate |
+| Saves | 5 | 50% | 50% | estimativa: o inventário de um save 42.23 ainda não chega ao combate |
+| Menus, interface e opções | 5 | 32,3% | 81,1% | linhas do original nos itens escritos, provados ou não |
+| Áudio | 5 | 48% | 87% | a mesma conta; ninguém comparou de ouvido |
+| Multiplayer | 5 | 0% | 0% | |
+| **Total** | 100 | **54,5%** | **66,1%** | |
+
+Menus: fora as telas de multijogador, os editores e a partilha do mapa (5379 linhas), o controle (3700) e metade das janelas de construção (estimativa: faltam telas XUI).
+Áudio: fora helicóptero, animais e peixes, sons de itens (`ItemSoundManager`), bancadas/fogo/rádio (o item conta inteiro como não escrito, embora fogo e rádio toquem) e métodos de depuração.
+Grande parte da subida de Menus e Áudio é de trabalho anterior a 26/12, que a regra oficial não conta por não ter oráculo.
+
 ## Revisão parcial de 2026-12-25
 
 Estado: junção de `feat/chunk-save`, `feat/edge-loot`, `feat/player-body`, `feat/ui-windows` e `feat/vehicles`, Windows, jogo 42.23. Regra desta revisão: **código que nunca foi executado vale no máximo 0,5 a mais no domínio**, e só onde não havia nada. Por isso veículos, sono, clima e aparelhos subiram só 0,5 cada, e o 16 e o 50 não mudaram apesar das janelas novas (mapa, saúde, personagem, morte, móveis): nenhuma foi aberta nem comparada. Subiram mais o corpo do jogador e a gravação do mapa, que passaram em oráculo antes da junção. Nenhum teste rodou no código juntado. Depois da bateria completa, estes números devem ser refeitos.

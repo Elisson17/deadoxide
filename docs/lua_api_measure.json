@@ -2,30 +2,30 @@
  "files": 1242,
  "total": {
   "called": 4649,
-  "some": 3237,
-  "all": 2207,
+  "some": 3980,
+  "all": 2776,
   "callSites": 56259,
-  "callSitesSome": 51922
+  "callSitesSome": 54415
  },
  "global": {
   "called": 500,
-  "some": 224,
-  "all": 224,
+  "some": 319,
+  "all": 319,
   "callSites": 16679,
-  "callSitesSome": 15798
+  "callSitesSome": 16201
  },
  "static": {
   "called": 396,
-  "some": 256,
-  "all": 256,
+  "some": 320,
+  "all": 320,
   "callSites": 8130,
-  "callSitesSome": 7781
+  "callSitesSome": 7962
  },
  "method": {
   "called": 3753,
-  "some": 2757,
-  "all": 1727,
+  "some": 3341,
+  "all": 2137,
   "callSites": 31450,
-  "callSitesSome": 28343
+  "callSitesSome": 30252
  }
 }
