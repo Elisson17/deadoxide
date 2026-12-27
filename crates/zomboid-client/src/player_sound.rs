@@ -191,7 +191,7 @@ impl DesktopPlayer {
                 inside: square
                     .and_then(|q| scene.player_terrain(q))
                     .is_some_and(|t| t.in_room),
-                dead: actor.is_dead(),
+                dead: actor.is_dead() || actor.sp.dragged.is_some(),
                 fake_dead: actor.sp.landing.fake_dead,
                 prone_head: head,
                 footstep_material: step.map_or(0, |p| p.material.label()),
@@ -290,7 +290,12 @@ impl DesktopPlayer {
                         .map(|(_, v)| v.clone())
                 }))
             });
+        // IsoPlayer.updateDraggingCorpseSounds
+        let g = self.controller.grapple();
+        let drags = g.is_dragging_corpse() && !g.picking_up_body && !g.putting_down_body;
         PlayerSoundState {
+            corpse_drag: drags && p.player_moving && p.been_moving_for > 20.0,
+            corpse_turn: drags && self.controller.is_turning(),
             x: m.x,
             y: m.y,
             z: m.z,

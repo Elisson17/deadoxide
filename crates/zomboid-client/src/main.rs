@@ -2306,6 +2306,10 @@ impl Gfx {
                 .map(|s| &s.pose)
                 .or_else(|| player.controller.pose())
                 .ok_or("missing animated pose")?;
+            let height = match player.controller.is_sitting_on_furniture() {
+                true => player.controller.drawn_height(),
+                false => p.z,
+            };
             let palette = if sample.is_some() {
                 pose.skin_transforms(skin, render_skin)?
             } else {
@@ -2319,7 +2323,7 @@ impl Gfx {
                 target,
                 &palette,
                 CharacterView {
-                    position: [p.x, p.y, p.z],
+                    position: [p.x, p.y, height],
                     alpha: 1.0,
                     rendered_angle,
                     camera_center: cam.center,
@@ -2327,7 +2331,7 @@ impl Gfx {
                     viewport: size,
                     ambient: cam.ambient,
                     lights,
-                    square_depth: Some(world_depth::square_depth(center, [p.x, p.y, p.z])),
+                    square_depth: Some(world_depth::square_depth(center, [p.x, p.y, height])),
                     ui_camera: None,
                 },
                 Some(depth),
@@ -5578,6 +5582,9 @@ impl ApplicationHandler for App {
                                     .lua_inventory
                                     .as_ref()
                                     .is_some_and(|ui| ui.timed_action_active());
+                            let context_allowed = !player
+                                .corpse_key(self.held.contains_key("Interact"))
+                                && context_allowed;
                             if run {
                                 match player.update_curtain_context_key(
                                     &self.scene,
@@ -6410,7 +6417,7 @@ impl ApplicationHandler for App {
                         if let Some(p) = &mut self.real_player {
                             p.controller
                                 .request_exercise(session_ui::take_asked_exercise());
-                            session_ui::tell_exercise(p.controller.exercise_news());
+                            session_ui::tell_exercise(p.session_news());
                         }
                         // and what they changed in the world
                         for r in session_ui::take_world_requests() {

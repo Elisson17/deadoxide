@@ -734,7 +734,7 @@ impl IsoZombie {
     /// IsoZombie.getShouldAttack for a plain player on its feet (not in a vehicle, not a ghost, not on the floor) and a
     /// zombie that is not crawling, fake dead or reanimated.
     fn get_should_attack(&self, rd: &SpRead) -> bool {
-        if !self.sp.target {
+        if self.sp.dragged.is_some() || !self.sp.target {
             return false;
         }
         let p = &rd.world.player;
@@ -859,6 +859,14 @@ impl IsoZombie {
         let f = |v: f32| Some(SlotValue::Float(v));
         let s = |v: &str| Some(SlotValue::String(Some(v.to_string())));
         let p = self.sp.anim_player.as_ref();
+        if let Some(d) = &self.sp.dragged {
+            if name == "bisreanimatedforgrappleonly" {
+                return b(true);
+            }
+            if let Some(v) = d.grapple.variable(name) {
+                return Some(v);
+            }
+        }
         match name {
             "stateeventdelaytimer" => f(self.character.moving.state_event_delay_timer),
             "bonfloor" => b(self.on_floor),
@@ -977,6 +985,7 @@ impl IsoZombie {
                     "isonback" => b(self.is_on_back()),
                     // `isPerformingAnyGrappleAnimation` / `isPerformingGrappleAnimation`: the player is never ready
                     // headless (no model), its track list is empty
+                    // (a dragged corpse was answered above)
                     "anygrappleanim" | "grappleanim" => b(false),
                     // AnimationPlayer.getNumTwistBones: the five bones IsoGameCharacter.getAnimationPlayer sets
                     _ => f(5.0),
@@ -2025,6 +2034,7 @@ impl IsoZombie {
         self.anim = Some(anim);
         r?;
         self.regain_balance(world.multiplier);
+        self.bleed_while_dragged(world);
         // IsoZombie.postUpdateInternal: `current == null`: removeFromWorld, which lets the ragdoll go (a zombie that
         // left its corpse in this tick made a new one in the animation above)
         if self.sp.current.is_none() {
@@ -2043,6 +2053,88 @@ impl IsoZombie {
         Ok(())
     }
 
+    /// The place and the look the grapple reads of this corpse
+    fn note_grapple_party(&mut self) {
+        let angle = self.anim_angle_radians();
+        let m = &self.character.moving;
+        let position = [m.x, m.y, m.z];
+        let (on_floor, fall_on_front) = (self.on_floor, self.sp.fall_on_front);
+        if let Some(d) = self.sp.dragged.as_mut() {
+            let own = &mut d.grapple.own;
+            own.position = position;
+            own.forward.set_length_and_direction(angle, 1.0);
+            (own.on_floor, own.fall_on_front) = (on_floor, fall_on_front);
+        }
+    }
+
+    /// What the animator asked of a held corpse: setTargetAndCurrentDirection and setPosition
+    fn follow_grapple_anim(&mut self, anim: &ZombieAnim) -> Result<(), String> {
+        let Some(d) = self.sp.dragged.as_mut() else {
+            return Ok(());
+        };
+        d.grapple.grapple_anim = anim.animator.tracks().iter().any(|t| t.is_grappler());
+        let (turned, moved) = (d.grapple.turned.take(), d.grapple.moved.take());
+        if let Some(dir) = turned {
+            self.character.set_forward_direction(dir.x, dir.y)?;
+            if let Some(p) = self.sp.anim_player.as_mut() {
+                p.set_target_and_current_direction(dir.x, dir.y);
+            }
+        }
+        if let Some([x, y, z]) = moved {
+            self.set_x(x);
+            self.set_y(y);
+            self.set_z(z);
+        }
+        Ok(())
+    }
+
+    /// zombie.characters.IsoZombie.postUpdateInternal: a dragged corpse bleeds on the floor
+    fn bleed_while_dragged(&mut self, world: &mut ZombieWorld) {
+        if !self.held_by().is_some_and(|g| g.other.moving) {
+            return;
+        }
+        if !(self.sp.dragged.as_ref()).is_some_and(|d| d.blood_splat_amount > 0) {
+            return;
+        }
+        let chance = 2.0 * (1.0 / world.multiplier);
+        let mut spent = 0;
+        if (world.rand.next(chance as i32) as f32) < chance * 0.3 {
+            self.splat_blood_floor(world);
+            spent += 2;
+        }
+        if world.rand.next(chance as i32) == 0 {
+            self.splat_blood_floor(world);
+            spent += 2;
+        }
+        if let Some(d) = self.sp.dragged.as_mut() {
+            d.blood_splat_amount -= spent;
+        }
+    }
+
+    /// zombie.characters.IsoGameCharacter.splatBloodFloor
+    fn splat_blood_floor(&self, world: &mut ZombieWorld) {
+        if self.sp.current.is_none() {
+            return;
+        }
+        let m = &self.character.moving;
+        let at = [m.x, m.y, m.z];
+        let spill = |world: &mut ZombieWorld, kinds: i32| {
+            let kind = world.rand.next(kinds);
+            world
+                .floor_blood
+                .push(crate::zombie::iso::floor_blood::Spill { at, kind });
+        };
+        if self.is_dead() && world.rand.next(10) == 0 {
+            spill(world, 20);
+        }
+        if world.rand.next(14) == 0 {
+            spill(world, 8);
+        }
+        if world.rand.next(50) == 0 {
+            spill(world, 20);
+        }
+    }
+
     fn post_update_animating_sp(
         &mut self,
         anim: &mut ZombieAnim,
@@ -2052,6 +2144,7 @@ impl IsoZombie {
     ) -> Result<(), String> {
         self.sp_ensure_anim_player();
         self.sp_update_player_forward();
+        self.note_grapple_party();
         // updateVerticalAimAngle: current and target are both 0
         let should_be_turning = self.should_be_turning();
         self.sp.is_turning = should_be_turning;
@@ -2090,6 +2183,7 @@ impl IsoZombie {
             anim.animator.update(dt, &mut env)?;
         }
         rd.check()?;
+        self.follow_grapple_anim(anim)?;
         for e in [
             "ActiveAnimFinished",
             "ActiveAnimFinishing",
@@ -2354,6 +2448,10 @@ impl IAnimationVariableSource for SpOwner<'_, '_> {
 impl AnimatorOwner for SpOwner<'_, '_> {
     fn is_player_ready(&self) -> bool {
         self.z.sp.anim_player.is_some()
+    }
+
+    fn grapple(&mut self) -> Option<&mut super::grapple::Grapple> {
+        self.z.sp.dragged.as_mut().map(|d| &mut d.grapple)
     }
 
     /// IsoGameCharacter.OnAnimEvent: the handler registered for the event's name, then `ActionContext.reportEvent`,

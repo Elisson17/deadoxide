@@ -25,7 +25,9 @@ use zomboid_engine::{
             player_combat::{
                 self, ShoveDamageInput, ShoveForceInput, ShoveOwner, ShoveTarget, ShoveWeapon,
             },
-            player_context::{intact_window_context, ContextAction, ContextKey},
+            player_context::{
+                context_press_milliseconds, intact_window_context, ContextAction, ContextKey,
+            },
             player_controller::{
                 PlayerController, PlayerFrameTime, PlayerLocomotionAssets, ShoveInitiationFacts,
             },
@@ -202,6 +204,8 @@ pub struct DesktopPlayer {
     context_key: ContextKey,
     door_waiting: Option<DoorTarget>,
     context_feedback: Option<&'static str>,
+    /// The interact key found nothing to use: milliseconds it has been down (the Lua event OnContextKey)
+    context_nothing: Option<i32>,
     window_target: Option<WindowTarget>,
     window_waiting: Option<(WindowTarget, WindowMutation)>,
     window_materials: WindowMaterials,
@@ -700,6 +704,7 @@ impl DesktopPlayer {
             context_key: ContextKey::default(),
             door_waiting: None,
             context_feedback: None,
+            context_nothing: None,
             window_target: None,
             window_waiting: None,
             window_materials: WindowMaterials::default(),
@@ -755,9 +760,11 @@ impl DesktopPlayer {
             id.and_then(|id| inv.items().get(id))
                 .is_some_and(|i| matches!(i.kind, Kind::WindowTool | Kind::HandWeapon(_)))
         };
-        // PlayerSitOnGroundState.enter: setHideWeaponModel unless a hand has a weapon
-        let sitting =
-            self.controller.is_sit_on_ground() && !weapon(e.primary()) && !weapon(e.secondary());
+        // PlayerSitOnGroundState.enter, PlayerSitOnFurnitureState.enter: setHideWeaponModel unless a hand has a weapon
+        let sitting = (self.controller.is_sit_on_ground()
+            || self.controller.is_sitting_on_furniture())
+            && !weapon(e.primary())
+            && !weapon(e.secondary());
         let hide = sitting
             || self.controller.fence_climb_pending_or_active()
             || self.controller.rope_pending_or_active()
@@ -1988,6 +1995,7 @@ impl DesktopPlayer {
             let facts = self.body_facts(scene, clock, time, zombies);
             self.controller.set_body_facts(facts);
         }
+        self.look_at_dragged();
         let inventory_ui = &self.inventory_ui;
         let sandbox = self.assets.inventory_sandbox();
         let multiplier = self.assets.equipped_encumbrance_multiplier();
@@ -2117,6 +2125,8 @@ impl DesktopPlayer {
             .ok_or("player's resolved square has no terrain")?
             .in_room;
         self.controller.finish_tick(time, in_room, &mut self.rng)?;
+        self.lead_dragged()?;
+        self.follow_seat(scene);
         self.combat.sim_profile.player_controller_ms += elapsed(finishing_start);
         let attacks_start = timer();
         self.finish_zombie_reaction_contacts(zombies);
@@ -3405,8 +3415,63 @@ impl DesktopPlayer {
         self.controller.cancel_window_action();
     }
 
+    /// The messages of the body to the session (`ExerciseNews`)
+    pub fn session_news(&mut self) -> zomboid_engine::zombie::characters::exercise::ExerciseNews {
+        let mut news = self.controller.exercise_news();
+        news.context_key = self.context_nothing.take();
+        news
+    }
+
     pub fn take_context_feedback(&mut self) -> Option<&'static str> {
         self.context_feedback.take()
+    }
+
+    /// PlayerSitOnFurnitureState.isVisibleZombieNearby, and PlayerGetUpState.ejectFromSolidFurniture once the player
+    /// stood up.
+    fn follow_seat(&mut self, scene: &Scene) {
+        let p = self.position();
+        let own = [p.x, p.y, p.z].map(|v| v.floor() as i32);
+        if self.controller.is_sitting_on_furniture() {
+            let near = self.combat.actors.iter().enumerate().any(|(id, z)| {
+                z.as_ref().is_some_and(|z| {
+                    let m = &z.character.moving;
+                    let at = [m.x, m.y, m.z].map(|v| v.floor() as i32);
+                    let (dx, dy) = (at[0] - own[0], at[1] - own[1]);
+                    // IsoDirections.values(): the eight neighbours and `Max`, the square itself
+                    at[2] == own[2]
+                        && dx.abs() <= 1
+                        && dy.abs() <= 1
+                        && crate::desktop_sight::alpha(id) > 0.0
+                })
+            });
+            if near {
+                self.controller.get_up_quick();
+            }
+        }
+        let Some(seat) = self.controller.take_left_seat() else {
+            return;
+        };
+        let dir = self.controller.player.base.forward_iso_direction();
+        let (dx, dy) = (dir.dx(), dir.dy());
+        use zomboid_engine::zombie::iso::sprite_details::iso_flag_type::IsoFlagType as F;
+        let solid = scene.state.as_ref().is_some_and(|st| {
+            st.get_grid_square(seat.square.0, seat.square.1, seat.square.2)
+                .is_some_and(|q| q.has(F::solid) || q.has(F::solidtrans))
+        });
+        if solid
+            && own == [seat.square.0, seat.square.1, seat.square.2]
+            && dx.abs() + dy.abs() == 1
+            && !scene.test_collide_adjacent(seat.square, dx, dy, 0)
+        {
+            let edge = |at: i32, d: i32, now: f32| match d {
+                -1 => at as f32 - 0.05,
+                1 => (at + 1) as f32 + 0.05,
+                _ => now,
+            };
+            let to = [edge(seat.square.0, dx, p.x), edge(seat.square.1, dy, p.y)];
+            self.collision.put(scene, to);
+            self.collision.sync(&mut self.controller.player);
+        }
     }
 
     /// The seconds of the clips Bob_SatChairIn and Bob_SatChairOut
@@ -3481,6 +3546,7 @@ impl DesktopPlayer {
         zombies: &[Zombie],
     ) -> Result<Option<DoorTarget>, String> {
         let mut door_target = None;
+        let nothing = &mut self.context_nothing;
         let mut result = Ok(());
         let p = self.collision.position();
         let forward = self.controller.player.base.forward_direction;
@@ -3653,7 +3719,10 @@ impl DesktopPlayer {
                         // An ineligible initiation is not a door interaction.
                         controller.request_low_fence_climb(start, end).is_ok()
                     }
-                    Ok(None) => false,
+                    Ok(None) => {
+                        *nothing = Some(context_press_milliseconds(seconds));
+                        false
+                    }
                     Err(e) => {
                         result = Err(e);
                         false

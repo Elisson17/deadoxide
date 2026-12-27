@@ -317,6 +317,7 @@ pub fn sync_live_marker(actor: &IsoZombie, marker: &mut Zombie) {
         !actor.sp.died_body
     } else {
         marker.combat_prone
+            || actor.sp.dragged.is_some()
             || matches!(
                 actor.current_state,
                 Some(
@@ -551,7 +552,7 @@ impl VisualKey {
             female: actor.character.female,
             human,
             items,
-            skeleton: false,
+            skeleton: (actor.sp.dragged.as_ref()).is_some_and(|d| d.grapple.own.skeleton),
         })
     }
     /// The look of a corpse; it belongs to no living descriptor.

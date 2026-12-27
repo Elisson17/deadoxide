@@ -35,7 +35,7 @@ type Js = Rc<JavaStatics>;
 pub struct SatChairs(std::cell::RefCell<Vec<Weak<dyn Userdata>>>);
 
 impl SatChairs {
-    fn set(&self, u: &Held, sat: bool) {
+    pub(super) fn set(&self, u: &Held, sat: bool) {
         let mut all = self.0.borrow_mut();
         all.retain(|w| w.upgrade().is_some_and(|o| !Rc::ptr_eq(&o, u)));
         if sat {

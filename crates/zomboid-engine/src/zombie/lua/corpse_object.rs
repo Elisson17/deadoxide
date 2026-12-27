@@ -291,7 +291,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             ret_int(cf, i.map_or(-1, |i| i as i32))
         },
         "DistToSquared" => |_, _, cf, n| dist_to_squared(cf, n),
-        _ => return None,
+        _ => return super::corpse_drag::body_method(name),
     })
 }
 

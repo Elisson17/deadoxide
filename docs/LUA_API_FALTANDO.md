@@ -20,7 +20,7 @@ Pares classe + método distintos. "Em jogo" exclui `DebugUIs`, testes, tutorial 
 |---|---|---|
 | Funções globais | 349 (232) | 263 (146) |
 | Métodos estáticos | 242 (108) | 193 (59) |
-| Métodos de objeto | 1331 (721) | 1049 (445) |
+| Métodos de objeto | 1331 (721) | 1026 (422) |
 
 Parte da queda são funções só de rede que agora respondem o que o original responde fora de um servidor
 (`single_player.rs`): nada, falso ou vazio.
@@ -82,10 +82,10 @@ Parte da queda são funções só de rede que agora respondem o que o original r
 
 | Estado | Chamada em jogo | Só fora do jogo |
 |---|---|---|
-| falso alarme | 66 | 13 |
+| falso alarme | 63 | 13 |
 | fora: depuração | 134 | 842 |
 | fora: multijogador | 241 | 0 |
-| não portada | 209 | 0 |
+| não portada | 189 | 0 |
 
 ## Funções globais
 
@@ -583,9 +583,6 @@ Parte da queda são funções só de rede que agora respondem o que o original r
 | `org.joml.Vector2f` | `y` | 7 / 10 | EditVehicleState, TileGeometryEditor_EditMode | fora: depuração | editor, ferramenta de desenvolvedor ou trapaça |
 | `org.joml.Vector2f` | `set` | 4 / 4 | EditVehicleState | fora: depuração | editor, ferramenta de desenvolvedor ou trapaça |
 | `org.joml.Vector2f` | `add` | 2 / 2 | EditVehicleState | fora: depuração | editor, ferramenta de desenvolvedor ou trapaça |
-| `org.joml.Vector3f` | `x` | 14 / 19 | EditVehicleState, ISVehicleTrailerUtils, ISVehicleMenu +5 | falso alarme | a medida errou o dono da chamada: classe-pai, texto ou tabela do Lua, ou a lista que o port devolve com outra classe; a classe de verdade responde |
-| `org.joml.Vector3f` | `y` | 13 / 17 | EditVehicleState, ISVehicleTrailerUtils, ISVehicleMenu +3 | falso alarme | a medida errou o dono da chamada: classe-pai, texto ou tabela do Lua, ou a lista que o port devolve com outra classe; a classe de verdade responde |
-| `org.joml.Vector3f` | `z` | 12 / 17 | EditVehicleState, ISVehicleSeatUI, ISVehicleTrailerUtils +2 | falso alarme | a medida errou o dono da chamada: classe-pai, texto ou tabela do Lua, ou a lista que o port devolve com outra classe; a classe de verdade responde |
 | `org.joml.Vector3f` | `setComponent` | 9 / 23 | EditVehicleState, TileGeometryEditor_Tools, TileGeometryEditor_SceneTiles | falso alarme | a medida errou o dono da chamada: classe-pai, texto ou tabela do Lua, ou a lista que o port devolve com outra classe; a classe de verdade responde |
 | `org.joml.Vector3f` | `get` | 8 / 8 | ISVehicleSeatUI | falso alarme | a medida errou o dono da chamada: classe-pai, texto ou tabela do Lua, ou a lista que o port devolve com outra classe; a classe de verdade responde |
 | `org.joml.Vector3f` | `add` | 4 / 7 | EditVehicleState, TileGeometryEditor_Tools, SpriteModelEditor | falso alarme | a medida errou o dono da chamada: classe-pai, texto ou tabela do Lua, ou a lista que o port devolve com outra classe; a classe de verdade responde |
@@ -620,24 +617,13 @@ Parte da queda são funções só de rede que agora respondem o que o original r
 | `characters.IsoGameCharacter` | `isInvincible` | 1 / 1 | ISObjectClickHandler | falso alarme | a medida errou o dono da chamada: classe-pai, texto ou tabela do Lua, ou a lista que o port devolve com outra classe; a classe de verdade responde |
 | `characters.IsoPlayer` | `getLastHitCharacter` | 6 / 6 | OnBreak | não portada | OnBreak: a arma quebrada presa no zumbi é do combate, que está no cliente |
 | `characters.IsoPlayer` | `DoAttack` | 4 / 4 | ISReloadWeaponAction | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
-| `characters.IsoPlayer` | `setDoGrappleLetGo` | 4 / 4 | ISWorldObjectContextMenu, ISCampingMenu, ISDropCorpseAction +1 | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
-| `characters.IsoPlayer` | `setSitOnFurnitureObject` | 4 / 4 | ISRestAction, ISGetOnBedAction | não portada | sentar em móvel: getAdjacentPosition pede os quadros da animação e o modelo, e o estado PlayerSitOnFurnitureState é do cliente |
 | `characters.IsoPlayer` | `teleportTo` | 4 / 15 | ISInventoryPaneContextMenu, ISMiniMap, ISWorldMap +11 | não portada | não há pedido à cena para mudar o jogador de lugar; só mapa com trapaça |
-| `characters.IsoPlayer` | `climbDown` | 2 / 2 | ISClimbLadderAction, ISClimbSheetRopeAction | não portada | descer uma corda parado no topo dela: no port ninguém fica parado ali (a escada também falta) |
+| `characters.IsoPlayer` | `climbDown` | 2 / 2 | ISClimbLadderAction, ISClimbSheetRopeAction | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
 | `characters.IsoPlayer` | `isDoShove` | 2 / 2 | ISReloadWeaponAction | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
-| `characters.IsoPlayer` | `setDoContinueGrapple` | 2 / 2 | ISButtonPrompt, ISWorldObjectContextMenu | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
 | `characters.IsoPlayer` | `addWorldSoundUnlessInvisible` | 1 / 1 | ISReloadWeaponAction | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
-| `characters.IsoPlayer` | `canClimbOverWall` | 1 / 1 | ISButtonPrompt | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
-| `characters.IsoPlayer` | `findClosestCorpseOnGroundToPickup` | 1 / 1 | ISGrabCorpseAction | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
-| `characters.IsoPlayer` | `forceOpenWindowOrDoor` | 1 / 1 | ISForceOpen | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
-| `characters.IsoPlayer` | `getContextWorldContainersWithHumanCorpse` | 1 / 1 | corpseStorageCheck | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
-| `characters.IsoPlayer` | `getContextWorldSuitableContainersToDropCorpseInObjects` | 1 / 1 | corpseStorageCheck | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
-| `characters.IsoPlayer` | `getSuitableContainersToDropCorpseInSquare` | 1 / 1 | corpseStorageCheck | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
-| `characters.IsoPlayer` | `getSuitableContainersWithHumanCorpseInSquare` | 1 / 1 | corpseStorageCheck | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
 | `characters.IsoPlayer` | `isAttackStarted` | 1 / 1 | ISReloadWeaponAction | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
 | `characters.IsoPlayer` | `isAuthorizeMeleeAction` | 1 / 1 | ISReloadWeaponAction | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
 | `characters.IsoPlayer` | `isSaveFileInUse` | 1 / 1 | ISJoyPadListBox | não portada | segundo jogador na mesma tela, teclado na tela e escolha de outro personagem: pedem controle ou outro jogador |
-| `characters.IsoPlayer` | `pickUpCorpse` | 1 / 1 | ISGrabCorpseAction | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
 | `characters.IsoPlayer` | `pickUpCorpseItem` | 1 / 1 | ISGrabCorpseItem | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
 | `characters.IsoPlayer` | `setClothingItem_Back` | 1 / 12 | SpawnItems, RecipeTests, Trailer2_LimpWPScenario +8 | não portada | só cenário de desafio, ou código que o jogo não alcança |
 | `characters.IsoPlayer` | `setClothingItem_Feet` | 1 / 2 | AReallyCDDAy, RecipeTests | não portada | só cenário de desafio, ou código que o jogo não alcança |
@@ -916,7 +902,6 @@ Parte da queda são funções só de rede que agora respondem o que o original r
 | `scripting.ui.XuiScript$XuiVectorPosAlign` | `value` | 1 / 1 | ISXuiBuilder | não portada | biblioteca de telas XUI/Atom: sem as classes de estilo no port |
 | `scripting.ui.XuiTableScript` | `getColumnCount` | 1 / 3 | ISXuiBuilder, XuiDebugWindow | não portada | biblioteca de telas XUI/Atom: sem as classes de estilo no port |
 | `scripting.ui.XuiTableScript` | `getRowCount` | 1 / 3 | ISXuiBuilder, XuiDebugWindow | não portada | biblioteca de telas XUI/Atom: sem as classes de estilo no port |
-| `seating.SeatingManager` | `getAdjacentPosition` | 1 / 1 | ISRestAction | não portada | sentar em móvel: getAdjacentPosition pede os quadros da animação e o modelo, e o estado PlayerSitOnFurnitureState é do cliente |
 | `text.templating.ReplaceProviderCharacter` | `addKey` | 1 / 1 | TemplateReplacers | não portada | OnBreak: a arma quebrada presa no zumbi é do combate, que está no cliente |
 | `ui.AtomUI` | `setScaleX` | 5 / 5 | PrintMedia, Node, BuildUI +1 | não portada | biblioteca de telas XUI/Atom: sem as classes de estilo no port |
 | `ui.AtomUI` | `setScaleY` | 5 / 5 | PrintMedia, Node, BuildUI +1 | não portada | biblioteca de telas XUI/Atom: sem as classes de estilo no port |

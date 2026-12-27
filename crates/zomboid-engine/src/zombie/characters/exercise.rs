@@ -3,6 +3,7 @@
 //! (`player_controller`), the menu session runs the Lua action (`lua::exercise`); once per frame each gives the other
 //! what it changed.
 use crate::zombie::core::skinnedmodel::advancedanimation::animation_variable_source::SlotValue;
+use crate::zombie::iso::iso_directions::IsoDirections;
 use std::collections::BTreeMap;
 
 /// The variables the fitness state, its animation nodes and the action read and write.
@@ -27,6 +28,20 @@ pub type HandModels = Option<[Option<String>; 2]>;
 /// body's attachment.
 pub type AttachedModel = (String, String);
 
+/// The furniture the player sits down on, as the simulated body needs it (PlayerSitOnFurnitureState).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Seat {
+    pub square: (i32, i32, i32),
+    /// SeatingManager.getAdjacentPosition: where the body is put before it sits
+    pub at: Option<[f32; 2]>,
+    /// sitOnFurnitureDirection
+    pub direction: IsoDirections,
+    /// `getTranslation(...).z / 2.44949`, over the square's level
+    pub height: f32,
+    /// the property `SeatMaterial`: the ending of its sounds
+    pub material: String,
+}
+
 /// What the session's Lua did in a frame.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ExerciseRequest {
@@ -42,6 +57,8 @@ pub struct ExerciseRequest {
     pub hands: Option<HandModels>,
     /// The models on the body, when they changed
     pub attached: Option<Vec<AttachedModel>>,
+    /// with `EventSitOnFurniture`
+    pub seat: Option<Seat>,
 }
 
 /// What the simulated player's animation did in a frame.
@@ -60,6 +77,10 @@ pub struct ExerciseNews {
     pub others: Vec<(String, Option<SlotValue>)>,
     /// PlayerEmoteState is a sub-state of the player's
     pub emote: bool,
+    /// SeatingManager.getTotalDeferredMovement of the clips that sit down (front, left, right)
+    pub seat_steps: Option<[[f32; 2]; 3]>,
+    /// IsoPlayer.doContext found nothing to use: `timePressedContext` in milliseconds
+    pub context_key: Option<i32>,
 }
 
 /// The variables as one side has them, and what the other side has not been told.

@@ -369,12 +369,38 @@ fn stored(body: &IsoDeadBody) -> Result<Vec<u8>, String> {
 }
 
 /// zombie.iso.objects.IsoDeadBody.getItem of an animal's corpse
+/// IsoDeadBody.getItem of a person's corpse. NOT PORTED: its object id as the item's id; the container in it is the one the
+/// world scene last told of
+fn person_item(
+    s: &Rc<JavaStatics>,
+    t: &mut KahluaThread,
+    o: &Body,
+) -> Result<Rc<dyn Userdata>, Fail> {
+    let body = now(s, o)?;
+    let kind = if body.female {
+        "Base.CorpseFemale"
+    } else {
+        "Base.CorpseMale"
+    };
+    let mut item = create_item(s, t, kind)?.ok_or_else(npe)?;
+    if body.was_skeleton {
+        item.custom_weight = Some(7.0);
+    }
+    item.byte_data = Some(stored(&body).map_err(thrown)?);
+    let id = item.id;
+    let u = loose_item(item)?;
+    *fields(o)?.item.borrow_mut() = Some(u.clone());
+    let mut bodies = s.state.live_animals.dead_bodies.borrow_mut();
+    bodies.insert(id, o.clone());
+    Ok(u)
+}
+
 fn get_item(s: &Rc<JavaStatics>, t: &mut KahluaThread, o: &Body) -> Result<Rc<dyn Userdata>, Fail> {
     if let Some(u) = &*fields(o)?.item.borrow() {
         return Ok(u.clone());
     }
     if !is_animal(o) {
-        return Err(not_ported("IsoDeadBody.getItem of a person's corpse"));
+        return person_item(s, t, o);
     }
     let mut item = create_item(s, t, "Base.CorpseAnimal")?.ok_or_else(npe)?;
     let body = now(s, o)?;

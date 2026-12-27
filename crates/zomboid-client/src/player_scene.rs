@@ -147,6 +147,14 @@ impl PlayerCollision {
         Ok(())
     }
 
+    /// setX and setY, without a way there
+    pub fn put(&mut self, scene: &Scene, at: [f32; 2]) {
+        let m = &mut self.moving;
+        (m.x, m.y) = (at[0], at[1]);
+        (m.nx, m.ny) = (at[0], at[1]);
+        m.current = scene.current_square(m.x, m.y, m.z).or(m.current);
+    }
+
     /// Gravity is integrated by IsoGameCharacter before horizontal
     /// postupdate. Re-resolve membership through the ordinary scene mover.
     pub fn set_vertical_position(&mut self, z: f32) -> Result<(), String> {

@@ -443,6 +443,7 @@ pub fn ask_exercise(r: zomboid_engine::zombie::characters::exercise::ExerciseReq
         asked.others.extend(r.others);
         asked.hands = r.hands.or(asked.hands.take());
         asked.attached = r.attached.or(asked.attached.take());
+        asked.seat = r.seat.or(asked.seat.take());
     }
 }
 
@@ -462,6 +463,8 @@ pub fn tell_exercise(n: zomboid_engine::zombie::characters::exercise::ExerciseNe
         news.stop_actions |= n.stop_actions;
         news.others.extend(n.others);
         news.emote = n.emote;
+        news.seat_steps = n.seat_steps.or(news.seat_steps);
+        news.context_key = n.context_key.or(news.context_key);
     }
 }
 

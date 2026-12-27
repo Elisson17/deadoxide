@@ -9,7 +9,7 @@
 //!
 //! Not ported (UNKNOWN, each returns `Err` where the original would run it on state this port can reach): bone poses
 //! and bone masks, the deferred (root) movement a track produces and `AnimationPlayer.DoAngles`, ragdoll simulation
-//! and ragdoll nodes, grappling, node blend curves, the animation recorder and the debug monitor.
+//! and ragdoll nodes, node blend curves, the animation recorder and the debug monitor.
 //!
 //! The original's comparisons and branches are kept as written: `!(x <= 0.0)` differs from `x > 0.0` for NaN, and the
 //! two branches of the percentage-event test are identical in the Java.
@@ -24,8 +24,10 @@ use super::anim_node::AnimNode;
 use super::anim_transition::AnimTransition;
 use super::animation_set::AnimationSet;
 use super::animation_variable_reference::AnimationVariableReference;
+use super::grapple_offset_behaviour::GrappleOffsetBehaviour;
 use super::i_animation_variable_source::IAnimationVariableSource;
 use crate::java::{self, Random};
+use crate::zombie::characters::grapple::{Grapple, NodeGrapple, Tween};
 use crate::zombie::core::math::pz_math;
 use crate::zombie::core::random::rand_abstract::RandAbstract;
 use crate::zombie::core::skinnedmodel::animation::animation_clip::{AnimationClip, RagdollClip};
@@ -101,14 +103,9 @@ pub trait AnimatorOwner: IAnimationVariableSource {
     /// IAnimationVariableSlot.setValue(float) of the existing slot named `key` (the `maxTwist` slot).
     fn set_variable_float(&mut self, key: &str, value: f32) -> Result<(), String>;
 
-    /// IGrappleable.isGrappling of `getGrappleable()` (false without one).
-    fn is_grappling(&self) -> bool {
-        false
-    }
-
-    /// IGrappleable.isBeingGrappled of `getGrappleable()` (false without one).
-    fn is_being_grappled(&self) -> bool {
-        false
+    /// `getGrappleable()` (null for an owner without one)
+    fn grapple(&mut self) -> Option<&mut Grapple> {
+        None
     }
 }
 
@@ -163,6 +160,7 @@ pub struct LiveAnimNode {
     transition_out: Option<Rc<AnimTransition>>,
     while_alive_flags: Vec<WhileAliveFlag>,
     cached_random_anim: String,
+    grapple_tween: Tween,
 }
 
 impl LiveAnimNode {
@@ -189,6 +187,7 @@ impl LiveAnimNode {
             transition_out: None,
             while_alive_flags: Vec::new(),
             cached_random_anim: String::new(),
+            grapple_tween: Tween::default(),
         }
     }
 
@@ -752,6 +751,23 @@ impl AdvancedAnimator {
             .as_ref()
             .and_then(|set| node_of(set, &n.source).ok())
             .map_or_else(String::new, |a| n.get_anim_name(a).to_string())
+    }
+
+    /// zombie.seating.SeatingManager.getAnimationTrackFraction: of the first playing main track of the root layer's nodes
+    /// whose name starts with `start`; -1 without one
+    pub fn node_track_fraction(&self, start: &str) -> f32 {
+        let Some(set) = self.anim_set.as_ref() else {
+            return -1.0;
+        };
+        for n in self.root_layer().get_live_anim_nodes() {
+            if node_of(set, &n.source).is_ok_and(|a| a.name.starts_with(start)) {
+                let mut tracks = n.animation_tracks.iter().filter_map(|t| self.track(*t));
+                if let Some(t) = tracks.find(|t| t.is_playing) {
+                    return t.get_current_time_fraction();
+                }
+            }
+        }
+        -1.0
     }
 
     /// AnimLayer.getDepth
@@ -2090,6 +2106,55 @@ impl AdvancedAnimator {
         Ok(char_twist)
     }
 
+    /// AnimLayer.updateInternalGrapple
+    fn update_internal_grapple(
+        &mut self,
+        id: u32,
+        src: &AnimNode,
+        env: &mut Env,
+    ) -> Result<(), String> {
+        let Some(grapple) = env.owner.grapple() else {
+            return Ok(());
+        };
+        if grapple.grappling && src.is_grappler() {
+            let tracks: Vec<(f32, f32)> = self
+                .node(id)?
+                .playing_tracks()
+                .into_iter()
+                .filter_map(|t| self.track(t))
+                .filter(|t| t.is_playing && t.is_grappler())
+                .map(|t| (t.get_current_track_time(), t.get_duration()))
+                .collect();
+            let node = NodeGrapple {
+                name: &src.name,
+                matching: &src.matching_grappled_anim_node,
+                offset_forward: src.grapple_offset_forward,
+                offset_yaw: src.grapple_offset_yaw,
+                tween_in_time: src.grapple_tween_in_time,
+                behaviour: src
+                    .grappler_offset_behaviour
+                    .unwrap_or(GrappleOffsetBehaviour::None),
+            };
+            grapple.while_grappling(node, &tracks, &mut self.node_mut(id)?.grapple_tween);
+        }
+        if grapple.being_grappled
+            && crate::java::equals_ignore_case(&src.name, &grapple.shared_node)
+        {
+            for tid in self.node(id)?.playing_tracks() {
+                let Some(t) = self.track_mut(tid) else {
+                    continue;
+                };
+                if t.is_playing && t.is_primary {
+                    t.move_current_time_value_to(grapple.shared_fraction * t.get_duration());
+                    let now = t.get_current_time_value();
+                    self.node_mut(id)?.node_anim_time = now;
+                }
+            }
+            grapple.while_grappled(src.grapple_tween_in_time);
+        }
+        Ok(())
+    }
+
     /// AnimLayer.Update -> updateInternal
     fn layer_update(&mut self, layer: u32, delta_t: f32, env: &mut Env) -> Result<(), String> {
         let set = self.set()?;
@@ -2119,8 +2184,6 @@ impl AdvancedAnimator {
             Some(t) => t.get_current_time_fraction(),
             None => -1.0,
         };
-        let grappling = env.owner.is_grappling();
-        let being_grappled = env.owner.is_being_grappled();
         for id in ids {
             let Ok(node) = self.node(id) else { continue };
             let source = node.source.clone();
@@ -2147,10 +2210,7 @@ impl AdvancedAnimator {
                     }
                 }
             }
-            // updateInternalGrapple
-            if (grappling && src.is_grappler()) || being_grappled {
-                return Err("AnimLayer.updateInternalGrapple: grappling is not ported".into());
-            }
+            self.update_internal_grapple(id, src, env)?;
             if !src.events.is_empty() {
                 let n = self.node(id)?;
                 let anim_percent = n.node_anim_time / duration;

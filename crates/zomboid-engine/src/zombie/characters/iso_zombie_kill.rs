@@ -112,7 +112,10 @@ impl IsoZombie {
         weapon: Option<&HitWeapon>,
         gory: bool,
     ) -> Result<(), String> {
-        // onDeath_ShouldDoSplatterAndSounds: `!isReanimatedForGrappleOnly()`
+        // onDeath_ShouldDoSplatterAndSounds
+        if self.sp.dragged.is_some() {
+            return Ok(());
+        }
         if !self.sp.death_sound_done {
             self.play_dead_sound(world, rd, weapon)?;
         }
@@ -292,7 +295,7 @@ impl IsoZombie {
             reanimate_time: 0.0,
             fall_on_front,
             killed_by_fall: false,
-            was_skeleton: false,
+            was_skeleton: (self.sp.dragged.as_ref()).is_some_and(|d| d.grapple.own.skeleton),
             angle: self.anim_angle_radians(),
             animal_rot_stage_at_death: 0,
             rotten_texture: None,

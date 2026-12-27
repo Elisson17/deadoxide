@@ -217,6 +217,9 @@ pub(super) fn current_state(s: &Rc<JavaStatics>, p: &IsoPlayerObject) -> Object 
         "climbwindow" => "zombie.ai.states.ClimbThroughWindowState",
         "openwindow" => "zombie.ai.states.OpenWindowState",
         "closewindow" => "zombie.ai.states.CloseWindowState",
+        "forceopendoorleft" | "forceopendoorright" | "forceopengaragedoor" | "forceopenwindow" => {
+            "zombie.ai.states.ForceOpenState"
+        }
         _ => return Object::Nil,
     };
     singleton(s, class_named(class))
@@ -317,6 +320,14 @@ impl MenuSession {
             Ok(models) => r.attached = p.actions.changed_attached(models),
             Err(e) => eprintln!("the models attached to the body: {e:?}"),
         }
+        let sits = |e: &String| e.eq_ignore_ascii_case("EventSitOnFurniture");
+        if r.reported.iter().any(sits) {
+            match super::sit_furniture::seat(&self.lm.statics, p) {
+                Ok(seat) => r.seat = seat,
+                Err(e) => eprintln!("the seat to sit on: {e:?}"),
+            }
+            p.actions.sit_asked.set(20);
+        }
         (r != ExerciseRequest::default()).then_some(r)
     }
 
@@ -327,13 +338,32 @@ impl MenuSession {
             return Ok(());
         };
         p.root_state.replace(news.state);
+        if news.seat_steps.is_some() {
+            let extra = &self.lm.statics.state.player_extra;
+            extra.seat_steps.set(news.seat_steps);
+        }
         p.actions.follow_exercise(news.set);
+        let s = self.lm.statics.clone();
         for (name, parameter) in news.events {
+            super::force_open::anim_event(&s, &mut self.lm.thread, &p, &name, &parameter)
+                .map_err(|e| format!("ForceOpenState.animEvent {name}: {e:?}"))?;
+            super::corpse_drag::anim_event(&s, &mut self.lm.thread, &p, &name, &parameter)
+                .map_err(|e| format!("GrapplerLetGo: {e:?}"))?;
             super::timed_action::on_anim_event(&mut self.lm.thread, &p, &name, &parameter)
                 .map_err(|e| format!("{name}: {e:?}"))?;
         }
         p.actions.follow_others(news.others);
         p.actions.emote.set(news.emote);
+        super::force_open::update(&s, &mut self.lm.thread, &p)
+            .map_err(|e| format!("ForceOpenState.execute: {e:?}"))?;
+        super::sit_furniture::update(&s, &mut self.lm.thread, &p)
+            .map_err(|e| format!("PlayerSitOnFurnitureState.execute: {e:?}"))?;
+        if let Some(ms) = news.context_key {
+            super::corpse_drag::context_key(&s, &mut self.lm.thread, &p, ms)
+                .map_err(|e| format!("OnContextKey: {e:?}"))?;
+        }
+        super::corpse_drag::update(&mut self.lm.thread, &p)
+            .map_err(|e| format!("PlayerDraggingCorpse.execute: {e:?}"))?;
         if news.stop_actions {
             super::timed_action::stop_all_actions(&mut self.lm.thread, &p)
                 .map_err(|e| format!("StopAllActionQueue: {e:?}"))?;

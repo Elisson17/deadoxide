@@ -27,6 +27,8 @@ pub(super) struct DoorContextJob {
     route: VecDeque<Square>,
     ticks: u32,
     step_ticks: u32,
+    /// How near to `point` the walk has come
+    nearest: f32,
     replans: u8,
     item: Option<(usize, i32)>,
 }
@@ -158,6 +160,7 @@ impl DesktopPlayer {
             route,
             ticks: 0,
             step_ticks: 0,
+            nearest: f32::INFINITY,
             replans: 0,
             item,
         });
@@ -248,6 +251,14 @@ impl DesktopPlayer {
             }
             WorldRequest::Move(m) => {
                 self.script_move = Some((*m, 30));
+                Ok(false)
+            }
+            WorldRequest::PickUpCorpse { place, kind, .. } => {
+                self.ask_corpse(*place, kind.clone());
+                Ok(false)
+            }
+            WorldRequest::LetGoOfCorpse => {
+                self.controller.let_go_of_corpse();
                 Ok(false)
             }
             WorldRequest::Face(x, y) => {
@@ -439,6 +450,7 @@ impl DesktopPlayer {
             route: route.into(),
             ticks: 0,
             step_ticks: 0,
+            nearest: f32::INFINITY,
             replans: 0,
             item: None,
         });
@@ -477,6 +489,7 @@ impl DesktopPlayer {
                     route: route.into(),
                     ticks: 0,
                     step_ticks: 0,
+                    nearest: f32::INFINITY,
                     replans: 0,
                     item: None,
                 });
@@ -663,12 +676,16 @@ impl DesktopPlayer {
         if let Some(to) = job.point {
             // shortcut: arrives within a step's length, not the original's 0.05 with its last short steps
             // (PathFindBehavior2.update); measure if a car is entered from the wrong place
-            if (p.x - to[0]).hypot(p.y - to[1]) < 0.12 {
+            let far = (p.x - to[0]).hypot(p.y - to[1]);
+            if far < 0.12 {
                 return Ok(false);
             }
             job.step_ticks += 1;
+            if far < job.nearest - 0.05 {
+                (job.nearest, job.step_ticks) = (far, 0);
+            }
             if job.step_ticks > 180 {
-                return Err("the walk to the vehicle made no progress".into());
+                return Err("the walk to the point made no progress".into());
             }
             self.door_context_job = Some(job);
             return Ok(false);

@@ -2968,3 +2968,228 @@ fn a_script_moves_the_player_through_a_window() {
     assert!(climbed > 0, "no window could be climbed");
     let _ = std::fs::remove_dir_all(cache);
 }
+
+/// ForceOpenState in the session, with the body's part played by hand (its clips are the controller's tests): the game's
+/// own ISForceOpen forces a locked window near the player.
+#[test]
+fn a_script_forces_a_window_open() {
+    use zomboid_engine::zombie::characters::exercise::ExerciseNews;
+    let Some((mut s, cache, _)) = in_the_real_save("force") else {
+        return;
+    };
+    let live = simulated(&s);
+    s.sync_player(&live).expect("sync");
+    s.run_lua(
+        "p = getSpecificPlayer(0) local c = p:getCurrentSquare() local n = 0
+         for dx = -12, 12 do for dy = -12, 12 do
+             local q = getSquare(c:getX() + dx, c:getY() + dy, 0)
+             for i = 0, q and q:getObjects():size() - 1 or -1 do
+                 local o = q:getObjects():get(i)
+                 if not W and instanceof(o, 'IsoWindow') and not o:isNotValidForForcing() then W = o end
+             end
+         end end
+         assert(W, 'no window to force')
+         W:setIsLocked(true)
+         local a = ISForceOpen:new(p, W)
+         p:forceOpenWindowOrDoor(W)
+         assert(p:getVariableBoolean('bForceOpenWindow'))",
+    )
+    .expect("the start");
+    let asked = s.take_exercise().expect("the request");
+    assert!(asked.reported.contains(&"EventForceOpenWindow".to_string()));
+    let news = |s: &mut MenuSession, state: &str, event: &str, parameter: &str| {
+        s.follow_exercise(ExerciseNews {
+            state: state.into(),
+            events: (!event.is_empty())
+                .then(|| (event.into(), parameter.into()))
+                .into_iter()
+                .collect(),
+            ..Default::default()
+        })
+        .expect(event);
+    };
+    let on = "forceopenwindow";
+    news(&mut s, on, "", "");
+    news(&mut s, on, "ForceOpenWindowAnimLooped", "start");
+    let outcome = |v: &str| {
+        format!("local v = p:getVariableString('ForceOpenWindowOutcome') assert(v == '{v}', v)")
+    };
+    s.run_lua(&outcome("struggle")).expect("locked: a struggle");
+    s.run_lua("assert(p:isCurrentState(ForceOpenState.instance())) assert(not W:IsOpen())")
+        .expect("in the state");
+    s.run_lua("ForceOpenState.instance():forceSucceeded(p)")
+        .expect("forceSucceeded");
+    news(&mut s, on, "ForceOpenWindowSuccess", "");
+    s.run_lua("assert(W:IsOpen() and not W:isLocked())")
+        .expect("open");
+    news(&mut s, on, "ForceOpenWindowAnimLooped", "success");
+    s.run_lua("assert(not p:getVariableBoolean('bForceOpenWindow'))")
+        .expect("the end");
+    news(&mut s, "idle", "", "");
+    s.run_lua(&outcome("")).expect("cleared on exit");
+    let _ = std::fs::remove_dir_all(cache);
+}
+
+/// The game's own ISRestAction sits the player on a seat of the save (seating.txt), the body's part played by hand.
+#[test]
+fn a_script_sits_the_player_on_furniture() {
+    use zomboid_engine::zombie::characters::exercise::ExerciseNews;
+    use zomboid_engine::zombie::core::skinnedmodel::advancedanimation::animation_variable_source::SlotValue;
+    let Some((mut s, cache, _)) = in_the_real_save("sit") else {
+        return;
+    };
+    let live = simulated(&s);
+    s.sync_player(&live).expect("sync");
+    let mut news = ExerciseNews {
+        state: "idle".into(),
+        seat_steps: Some([[0.0, 0.4]; 3]),
+        ..Default::default()
+    };
+    s.follow_exercise(news.clone()).expect("the clips");
+    s.run_lua(
+        "p = getSpecificPlayer(0) local c = p:getCurrentSquare() local best = 99
+         for dx = -12, 12 do for dy = -12, 12 do
+             local q = getSquare(c:getX() + dx, c:getY() + dy, 0)
+             for i = 0, q and q:getObjects():size() - 1 or -1 do
+                 local o = q:getObjects():get(i)
+                 local far = math.abs(dx) + math.abs(dy)
+                 if far < best and SeatingManager.getInstance():getTilePositionCount(o) > 0 then W, best = o, far end
+             end
+         end end
+         assert(W, 'no seat near the player')
+         local b = p:getPathFindBehavior2()
+         b:pathToSitOnFurniture(W, true)
+         assert(b:getGoalSitOnFurnitureObject(), 'no goal')
+         A = ISRestAction:new(p, W, true)
+         local dir, side = A:calculateSitOnFurnitureDirection(p, W)
+         print('seat', W:getSprite():getName(), best, dir:name(), side)
+         A:waitToStart()
+         assert(W:isSatChair() and p:getSitOnFurnitureObject() == W)
+         A.action = LuaTimedActionNew.new(A, p)
+         A:start()
+         assert(p:isSitOnFurnitureObject(W))",
+    )
+    .expect("the start");
+    let asked = s.take_exercise().expect("the request");
+    assert!(asked.reported.contains(&"EventSitOnFurniture".to_string()));
+    let seat = asked.seat.expect("a seat");
+    println!("{seat:?}");
+    // some benches of seating.txt are at height 0
+    assert!(
+        (0.0..0.6).contains(&seat.height) && seat.at.is_some(),
+        "{seat:?}"
+    );
+    news.state = "sitonfurniture".into();
+    news.others = vec![("sittingonfurniture".into(), Some(SlotValue::Bool(true)))];
+    s.follow_exercise(news.clone()).expect("seated");
+    s.run_lua("assert(p:isSittingOnFurniture() and p:getSitOnFurnitureObject())")
+        .expect("seated");
+    news.state = "idle".into();
+    news.others = vec![("sittingonfurniture".into(), None)];
+    s.follow_exercise(news).expect("up");
+    s.run_lua(
+        "for i = 1, 30 do p:isSittingOnFurniture() end
+         assert(not p:isSittingOnFurniture() and not p:getSitOnFurnitureObject() and not W:isSatChair())",
+    )
+    .expect("up");
+    let _ = std::fs::remove_dir_all(cache);
+}
+
+/// The game's own ISGrabCorpseAction on a man's corpse beside the player: it is found, walked to, asked for, and while it
+/// is dragged only the actions that allow it stay.
+#[test]
+fn a_script_picks_up_a_corpse() {
+    use zomboid_engine::zombie::characters::exercise::ExerciseNews;
+    use zomboid_engine::zombie::core::skinnedmodel::advancedanimation::animation_variable_source::SlotValue;
+    use zomboid_engine::zombie::iso::iso_moving_object::IsoMovingObject;
+    use zomboid_engine::zombie::iso::objects::iso_dead_body::IsoDeadBody;
+    use zomboid_engine::zombie::lua::exposed_doors::WorldRequest as R;
+    let Some((mut s, cache, _)) = in_the_real_save("corpse") else {
+        return;
+    };
+    let live = simulated(&s);
+    s.sync_player(&live).expect("sync");
+    let player = s.world_load.player0.clone().expect("players[0]");
+    let at = {
+        let m = &player.player.borrow().character.moving;
+        (m.x, m.y, m.z)
+    };
+    let body = IsoDeadBody {
+        moving: IsoMovingObject::at(at.0, at.1, at.2),
+        female: false,
+        was_zombie: true,
+        object_id: (-1, 4),
+        server: false,
+        persistent_outfit_id: 0,
+        outfit: None,
+        desc: None,
+        zombie_rot_stage_at_death: 1,
+        human_visual: Default::default(),
+        container: None,
+        worn_items: Vec::new(),
+        attached_items: Vec::new(),
+        death_time: 1.0,
+        reanimate_time: -1.0,
+        fall_on_front: false,
+        killed_by_fall: false,
+        was_skeleton: false,
+        angle: 0.0,
+        animal_rot_stage_at_death: 0,
+        rotten_texture: None,
+        skel_inv_icon: None,
+        crawling: false,
+        fake_dead: false,
+        ragdoll_fall: false,
+        died_bone_transforms: Vec::new(),
+        animal: None,
+    };
+    let chunk = ((at.0 / 8.0).floor() as i32, (at.1 / 8.0).floor() as i32);
+    s.follow_corpses(vec![(chunk, vec![body.clone()])]);
+    s.take_world_requests();
+    s.run_lua(
+        "p = getSpecificPlayer(0) B = p:findClosestCorpseOnGroundToPickup()
+         assert(B == p:getCurrentSquare():getDeadBody() and B:canBeGrabbed())
+         assert(B:getItem():getFullType() == 'Base.CorpseMale', B:getItem():getFullType())
+         assert(not p:isGrappling() and not p:isDraggingCorpse())
+         p:getPathFindBehavior2():pathToGrabCorpse(B)
+         A = ISGrabCorpseAction:new(p, B)
+         A:complete()",
+    )
+    .expect("the grab");
+    let asked = s.take_world_requests();
+    let to = asked.iter().find_map(|r| match r {
+        R::WalkToPoint { to, .. } => Some(to.clone()),
+        _ => None,
+    });
+    println!("{to:?}");
+    // the head of one lying on its back at angle 0 is 0.9 tiles to the west of its middle, its legs to the east
+    for p in to.expect("a walk to the corpse") {
+        let (dx, dy) = (p[0] - at.0, p[1] - at.1);
+        assert!(dx.abs() < 0.91 && dy.abs() < 0.001, "{dx} {dy}");
+    }
+    let picked = asked.iter().any(|r| matches!(r, R::PickUpCorpse { place, kind, .. } if *place == body.place() && kind == "BwdDrag"));
+    assert!(picked, "{asked:?}");
+    let told = |on: bool| ExerciseNews {
+        others: ["grapple.on", "grapple.dragging", "grapple.state"]
+            .map(|n| (n.to_string(), on.then_some(SlotValue::Bool(true))))
+            .into(),
+        ..Default::default()
+    };
+    s.follow_exercise(told(true)).expect("dragging");
+    s.run_lua(
+        "assert(p:isGrappling() and p:isDraggingCorpse() and not p:findClosestCorpseOnGroundToPickup())
+         LuaEventManager.AddEvent('GrapplerLetGo')
+         Events.GrapplerLetGo.Add(function(who, how) assert(who == p) HOW = how end)
+         ISTimedActionQueue.add(ISReadABook and ISRestAction:new(p, nil, true))
+         assert(not ISTimedActionQueue.isPlayerDoingAction(p), 'a rest while dragging')
+         p:setDoGrappleLetGo()",
+    )
+    .expect("while it is dragged");
+    assert!(s.take_world_requests().contains(&R::LetGoOfCorpse));
+    let mut end = told(false);
+    end.events = vec![("GrapplerLetGo".into(), "Dropped".into())];
+    s.follow_exercise(end).expect("let go");
+    s.run_lua("assert(HOW == 'Dropped' and not p:isDraggingCorpse())")
+        .expect("let go");
+    let _ = std::fs::remove_dir_all(cache);
+}

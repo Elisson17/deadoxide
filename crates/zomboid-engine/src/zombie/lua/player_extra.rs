@@ -41,7 +41,9 @@ pub struct PlayerExtra {
     /// IsoGameCharacter.autoWalk
     pub(super) auto_walk: Cell<bool>,
     /// IsoGameCharacter.sitOnFurnitureDirection
-    sit_direction: RefCell<Option<Object>>,
+    pub(super) sit_direction: RefCell<Option<Object>>,
+    /// SeatingManager.getTotalDeferredMovement of the nodes SitOnFurnitureFront, Left and Right
+    pub(super) seat_steps: Cell<Option<[[f32; 2]; 3]>>,
     /// SmashWindowState.VEHICLE_PART, until the blow
     pub(super) smashing: RefCell<Option<Rc<super::vehicles::part::VehiclePartObject>>>,
     /// how many blows on car windows the scene's player told of
@@ -400,8 +402,8 @@ fn player_method(name: &str) -> Option<Imp> {
         "setSitOnFurnitureDirection" => |s, _, cf, n| {
             want_args(n, true, 1)?;
             player_receiver(cf)?;
-            direction_arg(cf, 1)?;
-            *s.state.player_extra.sit_direction.borrow_mut() = Some(cf.get(1));
+            let to = direction_arg(cf, 1)?.map(|_| cf.get(1));
+            *s.state.player_extra.sit_direction.borrow_mut() = to;
             Ok(0)
         },
         // addBackMuscleStrain: Torso_Upper, Torso_Lower; addArmMuscleStrain: Hand_R, ForeArm_R, UpperArm_R

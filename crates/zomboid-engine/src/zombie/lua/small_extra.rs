@@ -393,13 +393,6 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             string_arg(cf, 1)?;
             Ok(0)
         },
-        // ForceOpenState.forceSucceeded and forceStopped: nothing for a character that is forcing nothing. NOT PORTED:
-        // the state itself (IsoGameCharacter.forceOpenWindowOrDoor), so nobody ever is
-        ("zombie.ai.states.ForceOpenState", "forceSucceeded" | "forceStopped") => |_, _, cf, n| {
-            want_args(n, true, 1)?;
-            super::timed_action::character_arg(cf, 1)?;
-            Ok(0)
-        },
         _ => return None,
     })
 }

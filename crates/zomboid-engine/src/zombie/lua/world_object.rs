@@ -2466,13 +2466,11 @@ fn player_method(name: &str) -> Option<Imp> {
             })?;
             ret_bool(cf, b)
         },
-        // the states of a player who drags a corpse or sits on furniture are NOT PORTED: neither happens
-        "isGrappling" | "isSitOnFurnitureObject" | "isInvisible" | "canThrowCorpseOver" => {
-            |_, _, cf, _| {
-                this::<IsoPlayerObject>(cf)?;
-                ret_bool(cf, false)
-            }
-        }
+        // throwing a corpse is NOT PORTED: the menu does not offer it
+        "isInvisible" | "canThrowCorpseOver" => |_, _, cf, _| {
+            this::<IsoPlayerObject>(cf)?;
+            ret_bool(cf, false)
+        },
         // the cheats are never on
         "isAnimal" | "isMovablesCheat" => |_, _, cf, _| {
             this::<IsoPlayerObject>(cf)?;
@@ -2524,8 +2522,8 @@ fn player_method(name: &str) -> Option<Imp> {
                 .sleeping_tablet_effect;
             ret_float(cf, v)
         },
-        // IsoPlayer.role is a server's
-        "getGrapplingTarget" | "getSitOnFurnitureObject" | "getRole" => |_, _, cf, _| {
+        // getGrapplingTarget: only the menu's throw through a window asks (NOT PORTED); IsoPlayer.role is a server's
+        "getGrapplingTarget" | "getRole" => |_, _, cf, _| {
             this::<IsoPlayerObject>(cf)?;
             ret(cf, Object::Nil)
         },

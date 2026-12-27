@@ -994,9 +994,9 @@ impl LocalPlayer {
         &mut self,
         anim: &mut AnimationPlayer,
     ) -> Result<Vector2, String> {
-        if self.has_path || self.grappling || self.in_vehicle || self.is_dead() {
+        if self.has_path || self.in_vehicle || self.is_dead() {
             return Err(not_ported(
-                "IsoGameCharacter.doDeferredMovement path/grapple/vehicle/dead branch",
+                "IsoGameCharacter.doDeferredMovement path/vehicle/dead branch",
             ));
         }
         Ok(self.consume_deferred_movement(anim))
@@ -1256,7 +1256,7 @@ impl LocalPlayer {
         multiplier: f32,
         foot_stage: impl FnOnce(&mut Self) -> Result<(), String>,
     ) -> Result<(), String> {
-        if i.attack_pressed || i.interact_pressed || self.block_movement || self.grappling {
+        if i.attack_pressed || i.interact_pressed || self.block_movement {
             return Err(not_ported(
                 "IsoPlayer.UpdateInputState combat/grapple/blocked branch",
             ));
@@ -1300,7 +1300,7 @@ impl LocalPlayer {
     /// zombie.characters.IsoPlayer.UpdateInputState:3978-4051 itself, without its caller's movement-rate/charge processing.
     /// run_button and previous_run_button are already sampled CharacterInputComponent button getters.
     pub fn sample_input_state(&mut self, i: LocalPlayerInput) -> Result<SampledInputState, String> {
-        if i.attack_pressed || i.interact_pressed || self.grappling {
+        if i.attack_pressed || i.interact_pressed {
             return Err(not_ported(
                 "IsoPlayer.UpdateInputState combat/grapple branch",
             ));
@@ -1365,12 +1365,7 @@ impl LocalPlayer {
 
     /// zombie.characters.IsoPlayer.updateMovementFromInput:2785-2857 (no path/MP debug/tutorial control theft/grapple/fall).
     pub fn movement_from_input(&mut self, i: LocalPlayerInput) -> Result<MoveVars, String> {
-        if self.block_movement
-            || self.grappling
-            || self.has_path
-            || self.auto_walk
-            || self.animating_backwards
-        {
+        if self.block_movement || self.has_path || self.auto_walk {
             return Err(not_ported(
                 "IsoPlayer.updateMovementFromInput restricted branch",
             ));
@@ -1527,8 +1522,6 @@ impl LocalPlayer {
             || self.in_vehicle
             || self.timed_action_active
             || self.auto_walk
-            || self.animating_backwards
-            || self.grappling
             || input.attack_pressed
             || input.interact_pressed
         {

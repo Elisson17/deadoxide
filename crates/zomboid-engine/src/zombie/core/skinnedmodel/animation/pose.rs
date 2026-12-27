@@ -303,10 +303,9 @@ pub(super) fn live_entries(
             continue;
         }
         if track.bone_mask_unported
-            || track.is_grappler()
             || (track.use_deferred_rotation && counter_rotation_bone.is_none())
         {
-            return Err("UNPORTED pose: mask, grapple or deferred counter-rotation".into());
+            return Err("UNPORTED pose: mask or deferred counter-rotation".into());
         }
         let clip = track.current_clip.as_ref().ok_or("pose: missing clip")?;
         if clip.get_keyframes().is_empty() && !clip.is_ragdoll {

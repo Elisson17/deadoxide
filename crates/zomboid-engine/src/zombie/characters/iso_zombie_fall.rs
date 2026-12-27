@@ -187,6 +187,14 @@ impl IsoZombie {
             }
             return self.die(world, rd);
         }
+        if self.sp.dragged.is_some() && self.held_by().is_none() {
+            let height = self.height_above_floor(rd);
+            if height > 0.0 {
+                self.set_z(self.character.moving.z - height);
+                self.sp.current = self.find_current_grid_square(rd);
+            }
+            return self.die(world, rd);
+        }
         if self.sp.become_crawler {
             if !self.is_being_stepped_on(rd)? && !self.is_under_vehicle(rd) {
                 self.crawling = true;

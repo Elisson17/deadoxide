@@ -1867,6 +1867,7 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         .or_else(|| super::small_extra::instance_method(class, name))
         .or_else(|| super::misc_extra::instance_method(class, name))
         .or_else(|| super::seats::instance_method(class, name))
+        .or_else(|| super::force_open::instance_method(class, name))
         .or_else(|| super::item_swap::instance_method(class, name))
         .or_else(|| super::object_extra::instance_method(class, name))
         .or_else(|| super::fire::instance_method(class, name))

@@ -1893,7 +1893,7 @@ impl GetSquare for CellSquares<'_> {
 }
 
 /// Runs `f` on the loaded squares and the sprites their objects use.
-fn with_world<R>(
+pub(super) fn with_world<R>(
     s: &JavaStatics,
     f: impl FnOnce(&CellSquares, &IsoSpriteManager) -> Result<R, Fail>,
 ) -> Result<R, Fail> {

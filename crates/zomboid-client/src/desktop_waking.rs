@@ -97,12 +97,13 @@ impl DesktopPlayer {
         zombies: &mut Vec<Zombie>,
         clock: Option<&GameClock>,
     ) -> Result<Vec<usize>, String> {
+        let grabbed = self.grab_corpse(scene, zombies, clock);
         if self.combat.waking.awake.is_empty() {
-            return Ok(Vec::new());
+            return Ok(grabbed.into_iter().collect());
         }
         self.sync_combat_world(scene, false);
         let hours = Self::inventory_clock(clock).get_world_age_hours();
-        let mut slots = Vec::new();
+        let mut slots: Vec<usize> = grabbed.into_iter().collect();
         for body in std::mem::take(&mut self.combat.waking.awake) {
             let at = body.place();
             let mut still = body.clone();
@@ -125,7 +126,7 @@ impl DesktopPlayer {
     }
 
     /// zombie.iso.objects.IsoDeadBody.reanimate
-    fn reanimate(
+    pub(super) fn reanimate(
         &mut self,
         scene: &Scene,
         zombies: &[Zombie],

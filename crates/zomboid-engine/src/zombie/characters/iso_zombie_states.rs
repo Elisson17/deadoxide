@@ -180,6 +180,7 @@ pub fn registered_ai_state(root: &str, crawler: bool) -> Result<Option<ZombieSta
         return Ok(None);
     };
     let state = match *class {
+        "GenericDefaultState" => Ok(ZombieState::GenericDefault),
         "ZombieIdleState" => Ok(ZombieState::Idle),
         "PathFindState" => Ok(ZombieState::PathFind),
         "LungeState" => Ok(ZombieState::Lunge),
@@ -213,4 +214,18 @@ pub fn registered_ai_state(root: &str, crawler: bool) -> Result<Option<ZombieSta
         )),
     };
     state.map(Some)
+}
+
+#[cfg(test)]
+mod grappled_tests {
+    use super::*;
+
+    /// IsoZombie.initializeStates registers `grappled` with the state that does nothing: a dragged corpse must not stop.
+    #[test]
+    fn a_grappled_body_has_its_state() {
+        assert_eq!(
+            registered_ai_state("grappled", false),
+            Ok(Some(ZombieState::GenericDefault))
+        );
+    }
 }

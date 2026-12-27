@@ -136,6 +136,14 @@ pub enum WorldRequest {
     },
     /// IsoGridSquare.removeCorpse of the corpse of that `place`
     RemoveCorpse { at: At, place: [f32; 4] },
+    /// IsoGameCharacter.pickUpCorpse of the corpse of that `place`
+    PickUpCorpse {
+        at: At,
+        place: [f32; 4],
+        kind: String,
+    },
+    /// IGrappleable.setDoGrappleLetGo
+    LetGoOfCorpse,
     /// IsoDeadBody.updateRotting changed the corpse of that `place`
     AgeCorpse {
         at: At,
@@ -1600,20 +1608,6 @@ fn path_method(name: &str) -> Option<Imp> {
             request(s, WorldRequest::Walk(w.number.get(), Some(to)));
             Ok(0)
         },
-        // PathFindBehavior2.pathToSitOnFurniture. NOT PORTED (SeatingManager, PlayerSitOnFurnitureState): it fails, as for
-        // furniture without seat data, and the Lua goes on with its own way for that
-        "pathToSitOnFurniture" => |_, _, cf, n| {
-            want_args(n, true, 2)?;
-            let w = &path_owner(cf)?.walk;
-            w.number.set(w.number.get().wrapping_add(1));
-            w.result.set(BehaviorResult::Failed);
-            Ok(0)
-        },
-        "getGoalSitOnFurnitureObject" => |_, _, cf, n| {
-            want_args(n, true, 0)?;
-            path_owner(cf)?;
-            ret(cf, Object::Nil)
-        },
         "cancel" => |s, _, cf, n| {
             want_args(n, true, 0)?;
             let w = &path_owner(cf)?.walk;
@@ -1631,7 +1625,11 @@ fn path_method(name: &str) -> Option<Imp> {
             let v = s.field(RESULT, r);
             ret(cf, v)
         },
-        _ => return super::vehicles::path::path_method(name),
+        _ => {
+            return super::vehicles::path::path_method(name)
+                .or_else(|| super::sit_furniture::path_method(name))
+                .or_else(|| super::corpse_drag::path_method(name))
+        }
     })
 }
 
@@ -1809,6 +1807,9 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         "zombie.characters.IsoPlayer" => player_method(name)
             .or_else(|| super::world_click::player_method(name))
             .or_else(|| super::player_moves::player_method(name))
+            .or_else(|| super::force_open::player_method(name))
+            .or_else(|| super::sit_furniture::player_method(name))
+            .or_else(|| super::corpse_drag::player_method(name))
             .or_else(|| super::fire::player_method(name)),
         ROOM => room_method(name),
         PATH => path_method(name),

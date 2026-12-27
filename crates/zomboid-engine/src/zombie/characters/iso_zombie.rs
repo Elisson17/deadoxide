@@ -428,6 +428,8 @@ pub struct SpState {
     pub population_virtualization_pending: bool,
     /// `target` is the player stand-in
     pub target: bool,
+    /// `reanimatedForGrappleOnly`: the corpse the player drags
+    pub dragged: Option<Box<super::grapple::Dragged>>,
     /// `vectorToTarget`
     pub vector_to_target: Vector2,
     /// the slots `setVariable` made that are not one of the registered callbacks (and the two plain registered ones)
@@ -597,6 +599,7 @@ impl Default for SpState {
             population_managed: false,
             population_virtualization_pending: false,
             target: false,
+            dragged: None,
             vector_to_target: Vector2::default(),
             plain: AnimationVariableSource::default(),
             pool: AnimationVariableHandlePool::default(),
@@ -1311,13 +1314,15 @@ impl IsoZombie {
     ) -> Result<(), String> {
         self.movex = 0.0;
         self.movey = 0.0;
-        // `if (!zombie.isReanimatedForGrappleOnly()) zombie.setOnFloor(zombie.crawling)`
-        self.on_floor = self.crawling;
+        let grapple_only = self.sp.dragged.is_some();
+        if !grapple_only {
+            self.on_floor = self.crawling;
+        }
         if self.idle_tick_count == 2 {
             self.sp.notes.state = crate::zombie::audio::zombie_sounds::ZombieState::Idle;
         }
         self.idle_tick_count += 1;
-        if self.character.moving.state_event_delay_timer <= 0.0 {
+        if !grapple_only && self.character.moving.state_event_delay_timer <= 0.0 {
             self.character.moving.state_event_delay_timer = pick_random_wander_interval(world);
             let (px, py, pz) = (
                 self.character.moving.x,

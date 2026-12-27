@@ -5532,3 +5532,11 @@ The user drove the port. Compiled and measured in the port alone; no oracle, tes
   Seen in the port: over the furniture behind a ground floor window, and out of an upstairs window down to the ground (god mode on). No comparison with the original.
   NOT PORTED: the vehicles in `canStandAt`; a script's climb out of a window with a sheet rope; a short press of E over stairs one level below. A script's walk to another
   floor is refused ("outside resident walking scope").
+- Forcing a door or window, sitting on furniture, dragging a corpse (`lua/force_open.rs`, `lua/sit_furniture.rs`, `lua/corpse_drag.rs`, `characters/grapple.rs`).
+  Seen in the port, asked through the game's own Lua, on copies of real saves: a locked window opened with the crowbar without breaking; an armchair, a sofa and a
+  chair sat on and left; a corpse lifted by the head, held, dragged backwards over the road with its trail of blood, and laid down. NOT SEEN: a door, a garage door, a
+  bed, the legs grab, a corpse that wakes in the player's hands, the long press of E. No comparison with the original.
+  NOT PORTED: throwing a corpse over a fence, out of a window or into a container, and taking one out of a container (`canThrowCorpseOver` stays false);
+  another player on the furniture; the hidden layers of an occupied chair.
+- Found by those runs: a walk to a point gave up after 180 ticks however far it was (it now counts only ticks without progress); a pose with a grappling track was refused,
+  though `AnimationPlayer` never looks at that flag; the zombie's action state `grappled` (GenericDefaultState) was not connected.

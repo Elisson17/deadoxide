@@ -62,7 +62,7 @@ impl IsoZombie {
     }
 
     /// IsoMovingObject.findCurrentGridSquare: the square at the position, else the first one below it.
-    fn find_current_grid_square(&self, rd: &SpRead) -> Option<Pos> {
+    pub(super) fn find_current_grid_square(&self, rd: &SpRead) -> Option<Pos> {
         let xi = pz_math::fastfloor(self.character.moving.x);
         let yi = pz_math::fastfloor(self.character.moving.y);
         let mut zi = pz_math::fastfloor(self.character.moving.z);
@@ -777,6 +777,8 @@ impl IsoZombie {
         // `solid`, `!isOnFloor`
         if self.sp.current.is_none()
             || self.on_floor
+            // IsoGameCharacter.isPushedByForSeparate: not by the one who holds it
+            || self.held_by().is_some()
             || self.sp.sit_against_wall
             || self.is_ragdoll()
             || matches!(
@@ -1074,6 +1076,10 @@ impl IsoZombie {
             if target_vec.get_length_squared() < d.get_length_squared() {
                 d.set_length(target_vec.get_length());
             }
+        }
+        if let Some(g) = self.held_by() {
+            d.x += g.deferred_offset[0];
+            d.y += g.deferred_offset[1];
         }
         if !self.sp.deferred_movement_enabled {
             return (0.0, 0.0);

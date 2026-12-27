@@ -10,6 +10,7 @@ pub mod character_joypad_button_binding;
 pub mod clothing_wetness;
 pub mod exercise;
 pub mod faction;
+pub mod grapple;
 pub mod hair_outfit_definitions;
 pub mod iso_game_character;
 pub mod iso_player;

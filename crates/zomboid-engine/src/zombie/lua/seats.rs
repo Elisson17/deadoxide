@@ -2,9 +2,10 @@
 //! first question (the original reads them at the startup and at each reload of the game's Lua).
 use std::rc::Rc;
 
+use super::exposed_client::Vector3fObject;
 use super::exposed_doors::{map_object, on};
 use super::exposed_methods::{
-    int_arg, npe, ret, ret_int, ret_str, singleton, string_arg, want_args,
+    int_arg, npe, ret, ret_bool, ret_int, ret_str, singleton, string_arg, want_args,
 };
 use super::exposed_mods::with_lookup;
 use super::exposed_player::MapObjectObject;
@@ -12,9 +13,11 @@ use super::exposed_sprites::{sprite_ref, with_sprites, SpriteObject};
 use super::exposer::{class_named, Fail, Imp, JavaStatics};
 use super::item_place::not_ported;
 use super::world_init_host::ChunkTables;
+use crate::org::joml::vector3f::Vector3f;
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::object::Object;
 use crate::zombie::iso::sprite::iso_sprite_manager::SpriteRef;
+use crate::zombie::iso::vector2::Vector2;
 use crate::zombie::seating::SeatingManager;
 
 type Js = Rc<JavaStatics>;
@@ -92,6 +95,64 @@ fn tile(s: &Js, cf: &FrameRef, n: i32) -> Result<Option<(String, i32, i32)>, Fai
     }
 }
 
+/// zombie.seating.SeatingManager.getTranslation of the furniture's tile: (x, y, height)
+pub(super) fn translation(s: &Js, o: &MapObjectObject, direction: &str) -> Result<[f32; 3], Fail> {
+    let m = manager(s)?;
+    let tile = on(s, o, |_, o, _, t| Ok(o.sprite.and_then(|r| tile_of(t, r))))?;
+    let seat = tile.and_then(|(name, col, row)| {
+        let p = m.get_position_with_id(&name, col, row, direction)?;
+        Some([p.translate[0], p.translate[2], p.translate[1]])
+    });
+    Ok(seat.unwrap_or_default())
+}
+
+/// zombie.seating.SeatingManager.getAdjacentPosition of the player's clips `SitOnFurniture<side>`: where the body stands
+/// before it sits; None for false. Before the world scene told of the clips there is no place.
+pub(super) fn adjacent_position(
+    s: &Js,
+    o: &MapObjectObject,
+    direction: &str,
+    side: &str,
+) -> Result<Option<[f32; 3]>, Fail> {
+    let m = manager(s)?;
+    let tile = on(s, o, |_, o, _, t| Ok(o.sprite.and_then(|r| tile_of(t, r))))?;
+    let Some((name, col, row)) = tile else {
+        return Ok(None);
+    };
+    let Some(position) = m.get_position_with_id(&name, col, row, direction) else {
+        return Ok(None);
+    };
+    let blocked = |key: &str| position.properties.iter().any(|(k, _)| k == key);
+    if side.eq_ignore_ascii_case("Left") && blocked("BlockLeft")
+        || side.eq_ignore_ascii_case("Right") && blocked("BlockRight")
+    {
+        return Ok(None);
+    }
+    let Some(steps) = s.state.player_extra.seat_steps.get() else {
+        return Ok(None);
+    };
+    let (step, turn) = match side {
+        "Left" => (steps[1], 90.0f32),
+        "Right" => (steps[2], -90.0),
+        _ => (steps[0], 0.0),
+    };
+    let mut dm = Vector2::new(step[0] * 1.5, step[1] * 1.5);
+    let radians = (std::f64::consts::PI / 180.0) as f32;
+    dm.rotate(match direction {
+        "N" => (180.0 + turn) * radians,
+        "S" => (0.0 + turn) * radians,
+        "W" => (90.0 + turn) * radians,
+        "E" => (270.0 + turn) * radians,
+        _ => 0.0,
+    });
+    let (x, y) = (position.translate[0] - dm.x, position.translate[2] - dm.y);
+    Ok(Some([
+        o.at.0 as f32 + 0.5 + x,
+        o.at.1 as f32 + 0.5 + y,
+        o.at.2 as f32,
+    ]))
+}
+
 pub(super) fn static_method(class: &str, name: &str) -> Option<Imp> {
     Some(match (class, name) {
         (CLASS, "getInstance") => |s, _, cf, n| {
@@ -111,6 +172,26 @@ pub(super) fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 m.get_tile_position_count(&name, col, row)
             });
             ret_int(cf, count)
+        },
+        // getAdjacentPosition(character, isoObject, sitDirection, side, animStateName, animNodeName, worldPos); the
+        // overload with a mod's id is the geometry editor's
+        (CLASS, "getAdjacentPosition") => |s, _, cf, n| {
+            want_args(n, true, 7)?;
+            let place = match cf.get(2) {
+                Object::Userdata(u) => {
+                    let direction = string_arg(cf, 3)?.ok_or_else(npe)?;
+                    let side = string_arg(cf, 4)?.ok_or_else(npe)?;
+                    adjacent_position(s, map_object(&u)?, &direction, &side)?
+                }
+                _ => None,
+            };
+            let Object::Userdata(out) = cf.get(7) else {
+                return Err(npe());
+            };
+            let out = out.as_any().downcast_ref::<Vector3fObject>();
+            let v = place.unwrap_or_default();
+            *out.ok_or_else(npe)?.0.borrow_mut() = Vector3f::new(v[0], v[1], v[2]);
+            ret_bool(cf, place.is_some())
         },
         (CLASS, "getFacingDirection") => |s, _, cf, n| {
             let m = manager(s)?;

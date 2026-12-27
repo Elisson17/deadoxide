@@ -58,6 +58,16 @@ pub struct ActionFields {
     pub(super) aiming_delay: Cell<f32>,
     /// IsoPlayer.alreadyReadBook once a script asked for it
     pub(super) read_books: RefCell<Option<Rc<super::exposed_methods::ArrayListObject>>>,
+    /// zombie.ai.states.ForceOpenState
+    pub(super) forcing: RefCell<Option<super::force_open::Forcing>>,
+    /// IsoGameCharacter.sitOnFurnitureObject
+    pub(super) sit_object: RefCell<Option<Rc<dyn Userdata>>>,
+    /// PathFindBehavior2.goalSitOnFurnitureObject and goalSitOnFurnitureAnySpriteGridObject
+    pub(super) sit_goal: RefCell<Option<(Rc<dyn Userdata>, bool)>>,
+    /// the body sat in the last frame
+    pub(super) sitting: Cell<bool>,
+    /// questions still answered as if the body had answered `EventSitOnFurniture`
+    pub(super) sit_asked: Cell<u8>,
     /// `reportEvent` of anything else
     reported: RefCell<Vec<String>>,
     /// The same of every other variable (`ExerciseRequest::others`)
@@ -71,6 +81,11 @@ pub struct ActionFields {
 }
 
 impl ActionFields {
+    /// `reportEvent` to the simulated player
+    pub(super) fn report(&self, event: String) {
+        self.reported.borrow_mut().push(event);
+    }
+
     pub(super) fn set_string(&self, key: &str, value: &str) {
         let (pool, source) = &mut *self.variables.borrow_mut();
         source.set_variable_string(pool, key, value);
@@ -114,6 +129,7 @@ impl ActionFields {
             others,
             hands: None,
             attached: None,
+            seat: None,
         }
     }
 
@@ -559,6 +575,14 @@ fn action(u: &Rc<dyn Userdata>) -> Result<&TimedActionObject, Fail> {
 pub(super) fn first_blocks_movement(p: &IsoPlayerObject) -> Result<bool, Fail> {
     match first(p) {
         Some(u) => Ok(action(&u)?.a.borrow().block_movement_etc),
+        None => Ok(false),
+    }
+}
+
+/// IsoGameCharacter.isCurrentActionAllowedWhileDraggingCorpses
+pub(super) fn first_allowed_while_dragging(p: &IsoPlayerObject) -> Result<bool, Fail> {
+    match first(p) {
+        Some(u) => Ok(action(&u)?.a.borrow().allowed_while_dragging_corpses),
         None => Ok(false),
     }
 }
@@ -1403,12 +1427,6 @@ pub(super) fn player_method(name: &str) -> Option<Imp> {
             want_args(n, true, 1)?;
             player(cf)?.actions.farming.set(bool_arg(cf, 1)?);
             Ok(0)
-        },
-        // IsoGameCharacter.isDraggingCorpse: false without a grapple (NOT PORTED in the session)
-        "isDraggingCorpse" => |_, _, cf, n| {
-            want_args(n, true, 0)?;
-            player(cf)?;
-            ret_bool(cf, false)
         },
         "getMoodles" => |_, _, cf, n| {
             want_args(n, true, 0)?;

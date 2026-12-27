@@ -1,6 +1,8 @@
 //! Native single-player combat bridge. Live actors share the same health,
 //! movement and hit-reaction state as melee targets. Diagnostic traces
 //! retain lazy construction; the live population is still provisional.
+#[path = "desktop_dragging.rs"]
+mod dragging;
 #[path = "desktop_story_people.rs"]
 mod story_people;
 #[path = "desktop_waking.rs"]
@@ -174,6 +176,7 @@ pub(super) struct DesktopCombat {
     /// The corpses a zombie may eat
     pub(super) eatable: crate::desktop_eating::Eatables,
     waking: waking::Waking,
+    dragging: dragging::Dragging,
 }
 
 /// A corpse with what the engine's actor does not know: the outfit and the time.
@@ -291,7 +294,7 @@ impl DesktopPlayer {
                             }) && !self.combat.suspended.contains(&id)),
                     dead: z.combat_dead,
                     fake_dead: actor.is_some_and(|a| a.sp.landing.fake_dead),
-                    grapple_only: false,
+                    grapple_only: actor.is_some_and(|a| a.sp.dragged.is_some()),
                     lunging_at_owner: actor.is_some_and(|a| {
                         a.sp.target && a.current_state == Some(ZombieState::Lunge)
                     }),
@@ -935,9 +938,6 @@ impl DesktopPlayer {
                 record.state
             ));
         }
-        if record.state & 32 != 0 {
-            return Err("native grapple-only zombie admission not ported".into());
-        }
         let st = scene
             .state
             .as_ref()
@@ -1061,6 +1061,9 @@ impl DesktopPlayer {
             actor.walk_variant = "ZombieWalk".into();
             actor.do_zombie_stats(world)?;
         }
+        if record.state & 32 != 0 {
+            actor.sp.dragged = Some(Default::default());
+        }
         if record.state & 1 != 0 {
             actor.can_crawl_under_vehicle = record.state & 16 != 0;
         }
@@ -1108,7 +1111,8 @@ impl DesktopPlayer {
             | if actor.crawling { 2 } else { 0 }
             | if actor.sp.can_walk { 4 } else { 0 }
             | if actor.sp.landing.fake_dead { 8 } else { 0 }
-            | if actor.can_crawl_under_vehicle { 16 } else { 0 };
+            | if actor.can_crawl_under_vehicle { 16 } else { 0 }
+            | if actor.sp.dragged.is_some() { 32 } else { 0 };
         let (path_target_x, path_target_y) = if m.z.floor() == 0.0
             && matches!(
                 actor.current_state,
@@ -2954,7 +2958,11 @@ impl DesktopPlayer {
                 actor.sp.live_player_forward =
                     Some([p.base.forward_direction.x, p.base.forward_direction.y]);
                 actor.sp.can_see_target = false;
-                if let (Some((light, Some(rgb))), Some((px, py, pz))) = (climate, ps) {
+                // a corpse that is dragged neither sees nor hears
+                let awake = actor.sp.dragged.is_none();
+                if let (Some((light, Some(rgb))), Some((px, py, pz))) =
+                    (climate.filter(|_| awake), ps)
+                {
                     use zomboid_engine::zombie::characters::iso_zombie::iso_zombie_spot::SpotFacts;
                     use zomboid_engine::zombie::iso::{
                         iso_grid_square::GetSquare, sprite_details::iso_flag_type::IsoFlagType,
@@ -3080,7 +3088,7 @@ impl DesktopPlayer {
                             time_since_seen_flesh: actor.time_since_seen_flesh,
                             time_since_respond_to_sound: actor.time_since_respond_to_sound,
                             has_square: actor.sp.current.is_some(),
-                            ordinary_active: !actor.is_dead() && !actor.crawling,
+                            ordinary_active: awake && !actor.is_dead() && !actor.crawling,
                             moving_path: matches!(
                                 actor.current_state,
                                 Some(ZombieState::PathFind | ZombieState::WalkToward)

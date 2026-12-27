@@ -80,13 +80,20 @@ impl IsoZombie {
             .map_or(0, |(x, y, _)| rd.squares.chunk_min_level(x, y))
     }
 
-    /// IsoGameCharacter.shouldBeFalling: a zombie sits in no vehicle, climbs no wall and nobody grapples it here
+    /// IsoGameCharacter.shouldBeFalling: a zombie sits in no vehicle and climbs no wall
     pub(crate) fn should_be_falling(&self) -> bool {
         !self.sp.ragdoll_fall
             && !matches!(
                 self.current_state,
                 Some(ZombieState::ClimbFence | ZombieState::ClimbWindow)
             )
+            && !self.held_by().is_some_and(|g| g.other.throwing)
+    }
+
+    /// The grapple of a corpse that is being held
+    pub(crate) fn held_by(&self) -> Option<&super::grapple::Grapple> {
+        let g = &self.sp.dragged.as_ref()?.grapple;
+        g.being_grappled.then_some(g)
     }
 
     /// IsoGameCharacter.shouldSnapZToCurrentSquare
@@ -98,7 +105,7 @@ impl IsoZombie {
     }
 
     /// zombie.characters.IsoGameCharacter.getHeightAboveFloor
-    fn height_above_floor(&self, rd: &SpRead) -> f32 {
+    pub(super) fn height_above_floor(&self, rd: &SpRead) -> f32 {
         let Some(cur) = self.move_current(rd) else {
             return 1.0;
         };

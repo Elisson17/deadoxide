@@ -296,8 +296,16 @@ enum AiState {
     Fitness,
     SitOnGround,
     Fishing,
+    /// its work is the session's (lua::force_open)
+    ForceOpen,
+    /// PlayerSitOnFurnitureState
+    SitOnFurniture,
     /// SwipeStatePlayer as the root state: a click from standing or walking, before the aim began
     Swipe,
+    /// SwipeStatePlayer as the root state `pickUpBody`: the frame a corpse is grabbed
+    PickUpBody,
+    /// PlayerDraggingCorpse
+    DraggingCorpse,
 }
 
 impl AiState {
@@ -319,6 +327,7 @@ impl AiState {
                 | Self::OnGround
                 | Self::HitReaction
                 | Self::Fitness
+                | Self::ForceOpen
         )
     }
     fn is_rope(self) -> bool {
@@ -351,6 +360,47 @@ fn is_shove_state(name: &str) -> bool {
         .any(|s| s.eq_ignore_ascii_case(name))
 }
 
+/// zombie.seating.SeatingManager.getTotalDeferredMovement of the nodes `SitOnFurnitureFront`, `Left` and `Right`; None
+/// without the clips (a set made by a test).
+fn seat_steps(assets: &PlayerLocomotionAssets) -> Result<Option<[[f32; 2]; 3]>, String> {
+    let Some(state) = assets.animation_set.states.get("sitonfurniture") else {
+        return Ok(None);
+    };
+    let mut steps = [[0.0f32; 2]; 3];
+    for (step, side) in steps.iter_mut().zip(["Front", "Left", "Right"]) {
+        let name = format!("SitOnFurniture{side}");
+        let mut nodes = state.nodes.iter();
+        let Some(node) = nodes.find(|n| n.name.eq_ignore_ascii_case(&name)) else {
+            return Ok(None);
+        };
+        let clip = assets.clips.get_full(&node.anim_name)?;
+        let bone = assets.clips.bone_index(node.get_deferred_bone_name());
+        let (Some(clip), Some(bone)) = (clip, bone) else {
+            return Ok(None);
+        };
+        let frames = clip.get_bone_frames_at(bone as usize);
+        let (Some(first), Some(last)) = (frames.first(), frames.last()) else {
+            return Ok(None);
+        };
+        // getDeferredMovement
+        let of = |p: &crate::org::lwjgl::util::vector::vector3f::Vector3f| {
+            if node.deferred_bone_axis
+                == Some(crate::zombie::core::skinnedmodel::animation::bone_axis::BoneAxis::Y)
+            {
+                [p.x, -p.z]
+            } else {
+                [p.x, p.y]
+            }
+        };
+        let (Some(a), Some(b)) = (&first.position, &last.position) else {
+            return Ok(None);
+        };
+        let (a, b) = (of(a), of(b));
+        *step = [b[0] - a[0], b[1] - a[1]];
+    }
+    Ok(Some(steps))
+}
+
 fn ai_state_for(root: &str) -> Result<AiState, String> {
     match root.to_ascii_lowercase().as_str() {
         "idle" => Ok(AiState::Idle),
@@ -367,6 +417,21 @@ fn ai_state_for(root: &str) -> Result<AiState, String> {
         "smashwindow" => Ok(AiState::SmashWindow),
         "shove" | "shovewithfirearm" | "shovewithhandgun" => Ok(AiState::Shove),
         "melee" | "ranged" | "shoveaim" => Ok(AiState::Swipe),
+        "pickupbody" => Ok(AiState::PickUpBody),
+        // IsoPlayer.registerAIStates leaves it out: the group's default state
+        "dropbodyandrun" => Ok(AiState::Idle),
+        body if [
+            "pickupbody-",
+            "draggingbody-",
+            "laydownbody-",
+            "throwbody",
+            "grabcorpsefromcontainer",
+        ]
+        .iter()
+        .any(|p| body.starts_with(p)) =>
+        {
+            Ok(AiState::DraggingCorpse)
+        }
         "stomp" => Ok(AiState::Stomp),
         "slowidleblend" => Ok(AiState::SlowIdleBlend),
         "bumped" | "bumped-bump" => Ok(AiState::Bumped),
@@ -378,6 +443,10 @@ fn ai_state_for(root: &str) -> Result<AiState, String> {
         "onground" => Ok(AiState::OnGround),
         "fitness" => Ok(AiState::Fitness),
         "fishing" => Ok(AiState::Fishing),
+        "forceopendoorleft" | "forceopendoorright" | "forceopengaragedoor" | "forceopenwindow" => {
+            Ok(AiState::ForceOpen)
+        }
+        "sitonfurniture" => Ok(AiState::SitOnFurniture),
         "sitonground" | "sitonground-sitting" | "sitonground-sitting-warmhands" => {
             Ok(AiState::SitOnGround)
         }
@@ -1034,6 +1103,11 @@ struct AnimState {
     stop_actions: bool,
     /// IsoGameCharacter.sitOnGround
     sit_on_ground: bool,
+    /// The furniture to sit on, and IsoGameCharacter.isSittingOnFurniture
+    seat: Option<super::exercise::Seat>,
+    sit_on_furniture: bool,
+    /// The seat the player has just left (PlayerGetUpState.ejectFromSolidFurniture)
+    left_seat: Option<super::exercise::Seat>,
     /// PlayerEmoteState is on as a sub-state
     emote: bool,
     /// PlayerExtState is on as a sub-state, and how many times it was (its sounds are once each)
@@ -1113,6 +1187,10 @@ struct AnimState {
     death_drag_down: bool,
     playing_death_sound: bool,
     ground_anim_end: Option<bool>,
+    grapple: super::grapple::Grapple,
+    /// PlayerDraggingCorpse's GRUNT_COUNTER and IsoPlayer.GrapplerGruntChance
+    grunt_counter: i32,
+    grunt_chance: i32,
 }
 
 impl Default for AnimState {
@@ -1153,6 +1231,9 @@ impl Default for AnimState {
             shared_news: Vec::new(),
             stop_actions: false,
             sit_on_ground: false,
+            seat: None,
+            sit_on_furniture: false,
+            left_seat: None,
             emote: false,
             ext: false,
             ext_serial: 0,
@@ -1222,6 +1303,9 @@ impl Default for AnimState {
             death_drag_down: false,
             playing_death_sound: false,
             ground_anim_end: None,
+            grapple: super::grapple::Grapple::default(),
+            grunt_counter: 0,
+            grunt_chance: 0,
         }
     }
 }
@@ -1246,6 +1330,35 @@ impl AnimState {
     fn set_sit_on_ground(&mut self, sitting: bool) {
         self.sit_on_ground = sitting;
         self.set_shared("sitonground", sitting.then_some(SlotValue::Bool(true)));
+    }
+    /// IsoGameCharacter.setSittingOnFurniture
+    fn set_sit_on_furniture(&mut self, sitting: bool) {
+        self.sit_on_furniture = sitting;
+        self.set_shared(
+            "sittingonfurniture",
+            sitting.then_some(SlotValue::Bool(true)),
+        );
+    }
+    /// PlayerSitOnFurnitureState.exit, the variables; also of its abortSitting
+    fn clear_sitting_variables(&mut self) {
+        for name in ["forcegetup", "sitonfurnitureanim", "sitonfurniturestarted"] {
+            self.set_shared(name, None);
+        }
+    }
+    /// PlayerSitOnFurnitureState.execute. The furniture that is gone is the session's (lua::sit_furniture), the zombie
+    /// next to the player the caller's (`get_up_quick`).
+    fn sit_furniture(&mut self, pressed_movement: bool) {
+        if pressed_movement {
+            self.stop_actions = true;
+            self.set_shared("forcegetup", Some(SlotValue::Bool(true)));
+        } else if self.session_variables.get("sitonfurniturestarted")
+            == Some(&SlotValue::Bool(true))
+        {
+            self.set_shared(
+                "sitonfurnitureanim",
+                Some(SlotValue::String(Some("Idle".into()))),
+            );
+        }
     }
     /// PlayerSitOnGroundState.execute. NOT PORTED: a fire near the player (`checkFire`), so nobody warms their hands
     /// and no draw is made.
@@ -1417,9 +1530,16 @@ impl AnimState {
             }
             v.set("ExerciseEnded", Some(SlotValue::Bool(true)));
         }
+        if self.ai == AiState::ForceOpen {
+            player.ignore_movement = false;
+        }
         if self.ai == AiState::GetUp {
             // PlayerGetUpState.exit
             self.set_sit_on_ground(false);
+            if self.sit_on_furniture {
+                self.left_seat = self.seat.take();
+                self.set_sit_on_furniture(false);
+            }
         }
         if self.ai == AiState::SitOnGround && self.hit_reaction.is_none() {
             // PlayerSitOnGroundState.exit
@@ -1428,11 +1548,49 @@ impl AnimState {
             self.set_shared("sitgroundanim", None);
             player.ignore_movement = false;
         }
+        if self.ai == AiState::SitOnFurniture {
+            // PlayerSitOnFurnitureState.exit; a hit's abortSitting
+            self.clear_sitting_variables();
+            player.ignore_movement = false;
+            if self.hit_reaction.is_some() {
+                self.seat = None;
+                self.set_sit_on_furniture(false);
+            }
+        }
         if self.ai == AiState::Fishing {
             // FishingState.exit
             self.set_shared("forcegetup", None);
             self.set_shared("fishingfinished", Some(SlotValue::Bool(true)));
             self.set_shared("fishingstage", None);
+        }
+        if matches!(self.ai, AiState::PickUpBody | AiState::DraggingCorpse) {
+            // SwipeStatePlayer.exit and PlayerDraggingCorpse.exit
+            player.sprinting = false;
+            player.force_sprint = false;
+            player.ignore_movement = false;
+            player.block_movement = false;
+            self.grapple.grab_anim = false;
+            let off = SlotValue::Bool(false);
+            self.variables.insert("aimflooranim".into(), off);
+            if self.ai == AiState::PickUpBody {
+                self.grapple.do_grapple = false;
+            } else if self.grapple.grappling && self.grapple.result.is_empty() {
+                self.grapple.let_go_of_grappled("Dropped");
+            }
+        }
+        if matches!(ai, AiState::PickUpBody | AiState::DraggingCorpse) {
+            // SwipeStatePlayer.enter and PlayerDraggingCorpse.enter. NOT PORTED: the attack variables SwipeStatePlayer
+            // works out for the frame of `pickUpBody`, which strikes nothing
+            self.grapple.grab_anim = false;
+            self.stop_actions = true;
+            self.grunt_counter = 0;
+            let speed = if self.grapple.other.skeleton {
+                1.2
+            } else {
+                0.8
+            };
+            let speed = SlotValue::Float(speed);
+            self.variables.insert("walkspeedgrapple".into(), speed);
         }
         let previous = self.ai;
         self.ai = ai;
@@ -1480,6 +1638,15 @@ impl AnimState {
                     self.set_shared("sitgroundstarted", None);
                     self.set_shared("forcegetup", None);
                     self.set_shared("sitgroundanim", None);
+                }
+            }
+            AiState::SitOnFurniture => {
+                // PlayerSitOnFurnitureState.enter
+                self.set_sit_on_furniture(true);
+                self.set_shared("forcegetup", None);
+                if previous == AiState::Idle {
+                    self.set_shared("sitonfurnitureanim", None);
+                    self.set_shared("sitonfurniturestarted", None);
                 }
             }
             AiState::Fishing => {
@@ -1574,7 +1741,11 @@ impl AnimState {
             | AiState::OnGround
             | AiState::Fitness
             | AiState::SitOnGround
+            | AiState::SitOnFurniture
             | AiState::Fishing
+            | AiState::ForceOpen
+            | AiState::PickUpBody
+            | AiState::DraggingCorpse
             | AiState::Swipe
             | AiState::HitReaction
             | AiState::HitReactionPvp => {}
@@ -1713,7 +1884,8 @@ impl AnimState {
             "getupwalk" => (SlotValue::Bool(self.get_up_walk?), false),
             "getupquick" => (SlotValue::Bool(self.get_up_quick?), false),
             "bclient" => (SlotValue::Bool(false), true),
-            "onbed" | "sittingonfurniture" => (SlotValue::Bool(false), true),
+            "onbed" => (SlotValue::Bool(false), true),
+            "sittingonfurniture" => (SlotValue::Bool(self.sit_on_furniture), true),
             "sitonground" => (SlotValue::Bool(self.sit_on_ground), true),
             "climbfencestarted" if self.ai == AiState::ClimbWall => {
                 (SlotValue::Bool(self.wall_climb.as_ref()?.started), false)
@@ -1984,7 +2156,8 @@ impl AnimState {
                 false,
             ),
             "hitpvp" => (SlotValue::Bool(self.blast_reaction), false),
-            "bisgrappling" | "bdograpple" | "isoverencumbered" => (SlotValue::Bool(false), true),
+            "isoverencumbered" => (SlotValue::Bool(false), true),
+            "isanimatingbackwards" => (SlotValue::Bool(player.animating_backwards), false),
             "intrees" if self.ai == AiState::Bumped => (SlotValue::Bool(false), true),
             // WeaponType.UNARMED.getType() is the empty string.
             "weapon" => (SlotValue::String(Some(self.equipment_weapon.into())), false),
@@ -2017,6 +2190,13 @@ impl AnimState {
             _ => {
                 let known = player.get_variable(key);
                 let name = key.trim().to_ascii_lowercase();
+                if let Some(value) = self.grapple.variable(&name) {
+                    return Some(AnimationVariableSlot {
+                        key: key.to_string(),
+                        value,
+                        read_only: false,
+                    });
+                }
                 // what the session's Lua set (`request_exercise`), else what an animation set
                 let set = self.session_variables.get(&name);
                 match set.or_else(|| self.variables.get(&name)) {
@@ -2041,6 +2221,12 @@ impl IAnimationVariableSource for View<'_> {
     fn get_variable(&self, key: &str) -> Option<AnimationVariableSlot> {
         self.state.get_variable(self.player, key)
     }
+
+    /// IsoGameCharacter.getSubVariableSource: "GrappledTarget"
+    fn get_sub_variable_source(&self, name: &str) -> Option<&dyn IAnimationVariableSource> {
+        let g = &self.state.grapple;
+        (g.grappling && name.eq_ignore_ascii_case("GrappledTarget")).then_some(&g.other as _)
+    }
 }
 
 struct Owner<'a> {
@@ -2056,6 +2242,12 @@ impl IAnimationVariableSource for Owner<'_> {
             .get_variable(key)
             .or_else(|| self.state.get_variable(self.player, key))
     }
+
+    /// IsoGameCharacter.getSubVariableSource: "GrappledTarget"
+    fn get_sub_variable_source(&self, name: &str) -> Option<&dyn IAnimationVariableSource> {
+        let g = &self.state.grapple;
+        (g.grappling && name.eq_ignore_ascii_case("GrappledTarget")).then_some(&g.other as _)
+    }
 }
 
 impl Owner<'_> {
@@ -2067,6 +2259,21 @@ impl Owner<'_> {
         if self.state.variables.contains_key(&key) || self.get_variable(&key).is_none() {
             self.state.variables.insert(key, value);
         }
+    }
+
+    /// AnimationVariableReference.setVariable of `$GrappledTarget.<name>`: the host does it on the target
+    fn set_grappled_variable(&mut self, source: &str, name: &str, value: &str) {
+        let g = &mut self.state.grapple;
+        if !g.grappling || !source.eq_ignore_ascii_case("GrappledTarget") {
+            return;
+        }
+        let on = value.eq_ignore_ascii_case("true");
+        match name.to_ascii_lowercase().as_str() {
+            "bonfloor" => g.other.on_floor = on,
+            "fallonfront" => g.other.fall_on_front = on,
+            _ => {}
+        }
+        g.target_sets.push((name.to_string(), value.to_string()));
     }
 
     /// The sound part of an animation event: IsoGameCharacter.OnAnimEvent_PlaySound for every state, then the state's
@@ -2100,6 +2307,20 @@ impl Owner<'_> {
             "playsound" if !param.is_empty() => cues.push(SoundCue::Play(file)),
             "playsoundnoblend" if !param.is_empty() && !self.state.layer_blending => {
                 cues.push(SoundCue::Play(file));
+            }
+            // PlayerDraggingCorpse.OnAnimEvent_PlayerVoiceSound
+            "playervoicesound" if ai == AiState::DraggingCorpse => {
+                if param.eq_ignore_ascii_case("CorpseDragging") {
+                    self.state.grunt_counter += 1;
+                    if self.state.grunt_counter < 4 {
+                        return;
+                    }
+                    self.state.grunt_counter = 0;
+                }
+                cues.push(SoundCue::Voice {
+                    suffix: file,
+                    restart: true,
+                });
             }
             "playervoicesound" => cues.voice(param, swipe),
             "playswingsound" if swipe => cues.swing(param),
@@ -2234,6 +2455,10 @@ impl AnimatorOwner for Owner<'_> {
         self.state.layer_blending = blending;
     }
 
+    fn grapple(&mut self) -> Option<&mut super::grapple::Grapple> {
+        Some(&mut self.state.grapple)
+    }
+
     fn on_anim_event(
         &mut self,
         _layer_depth: i32,
@@ -2245,7 +2470,10 @@ impl AnimatorOwner for Owner<'_> {
         let Some(name) = event.event_name.as_deref().filter(|n| !n.trim().is_empty()) else {
             return Ok(());
         };
-        if self.state.ai == AiState::Fitness || self.state.session_action() {
+        if matches!(self.state.ai, AiState::Fitness | AiState::ForceOpen)
+            || name.eq_ignore_ascii_case("GrapplerLetGo")
+            || self.state.session_action()
+        {
             // IsoPlayer.OnAnimEvent also gives every event to the first timed action
             self.state.exercise_events.push((
                 name.to_string(),
@@ -2270,6 +2498,16 @@ impl AnimatorOwner for Owner<'_> {
             // BumpStaggered does not itself clear BumpType or movement block;
             // BumpedState.execute reads the updated bool on the next tick.
             let key = variable_reference.name.to_ascii_lowercase();
+            if let Some(source) = &variable_reference.sub_variable_source_name {
+                self.set_grappled_variable(source, &variable_reference.name, set_variable_value);
+                self.ctx.report_event_for_state(layer_state_name, name);
+                return Ok(());
+            }
+            if key == "isanimatingbackwards" {
+                self.player.animating_backwards = set_variable_value.eq_ignore_ascii_case("true");
+                self.ctx.report_event_for_state(layer_state_name, name);
+                return Ok(());
+            }
             if let Some(n) = super::exercise::ExerciseVariables::name(&key) {
                 // AnimationVariableReference.setVariable: the value as it is written
                 let value = SlotValue::String(Some(set_variable_value.clone()));
@@ -3065,6 +3303,20 @@ impl AnimatorOwner for Owner<'_> {
                     self.state.set_shared("sitgroundanim", Some(idle));
                 }
             }
+            // PlayerSitOnFurnitureState.animEvent
+            "sitonfurniturestarted" => {
+                if self.state.ai == AiState::SitOnFurniture {
+                    let on = Some(SlotValue::Bool(true));
+                    self.state.set_shared("sitonfurniturestarted", on);
+                }
+            }
+            "playsitdownsound" => {
+                if let (AiState::SitOnFurniture, Some(seat)) = (self.state.ai, &self.state.seat) {
+                    let sound = format!("SitDown{}", seat.material);
+                    self.state.sound_cues.play(&sound);
+                    let _ = rand.next_long(i64::MAX);
+                }
+            }
             // PlayerExtState.animEvent
             "extfinishing" => {
                 if self.state.ext {
@@ -3150,13 +3402,44 @@ impl AnimatorOwner for Owner<'_> {
                     .as_deref()
                     .is_some_and(|s| s.eq_ignore_ascii_case("true"));
             }
-            // GrapplerLetGo, SetSharedGrappleType, TurnAround, PlaySoundNoBlend: global listeners
-            // of states this controller does not enter (corpse dragging, emotes)
-            "grapplerletgo"
-            | "setsharedgrappletype"
-            | "turnaround"
-            | "turnaround_flipskeleton"
-            | "clearvariable" => {
+            // IsoGameCharacter.OnAnimEvent_GrapplerLetGo; the Lua event is the session's
+            "grapplerletgo" => {
+                let result = event.parameter_value.as_deref().unwrap_or_default();
+                self.state.grapple.let_go_of_grappled(result);
+            }
+            "setsharedgrappletype" => {
+                let kind = event.parameter_value.as_deref().unwrap_or_default();
+                self.state.grapple.set_shared_type(kind);
+            }
+            // IsoGameCharacter.OnAnimEvent_TurnAround(instant)
+            "turnaround" => {
+                let g = &mut self.state.grapple;
+                let dir = g.turned.unwrap_or(self.player.base.forward_direction);
+                let dir = Vector2::new(-dir.x, -dir.y);
+                self.player.base.set_forward_direction(dir.x, dir.y)?;
+                let instant = event.parameter_value.as_deref();
+                g.turned = instant
+                    .is_some_and(|v| v.eq_ignore_ascii_case("true"))
+                    .then_some(dir);
+            }
+            // IsoPlayer.OnAnimEvent_GrapplerPlayRandomGrunt
+            "grapplerrandomgrunt" => {
+                if rand.next(100) < self.state.grunt_chance {
+                    self.state.grunt_chance = 15;
+                    let list = event.parameter_value.as_deref().unwrap_or_default();
+                    let sounds: Vec<&str> = list.split(',').collect();
+                    let sound = sounds[rand.next_range(0, sounds.len() as i32) as usize];
+                    self.state
+                        .sound_cues
+                        .push(super::player_sound_cues::SoundCue::Voice {
+                            suffix: sound.to_string(),
+                            restart: true,
+                        });
+                } else {
+                    self.state.grunt_chance += 5;
+                }
+            }
+            "turnaround_flipskeleton" | "clearvariable" => {
                 return Err(not_ported(&format!(
                     "player locomotion animation event {name}"
                 )))
@@ -3181,7 +3464,21 @@ impl AnimatorOwner for Owner<'_> {
             }
             return Ok(());
         }
-        self.set_plain_variable(&reference.name, SlotValue::Bool(value));
+        if let Some(source) = &reference.sub_variable_source_name {
+            self.set_grappled_variable(source, &reference.name, &value.to_string());
+            return Ok(());
+        }
+        match reference.name.to_ascii_lowercase().as_str() {
+            "isanimatingbackwards" => self.player.animating_backwards = value,
+            "isdraggingcorpse" => self.state.grapple.dragging_flag = value,
+            // setBlockMovement
+            "blockmovement" if self.state.ai == AiState::DraggingCorpse => {
+                self.player.block_movement = value;
+            }
+            // setMoving
+            "bmoving" if self.state.grapple.grappling => self.player.moving = value,
+            _ => self.set_plain_variable(&reference.name, SlotValue::Bool(value)),
+        }
         Ok(())
     }
 
@@ -3210,6 +3507,7 @@ pub struct PlayerController {
     end_regen: i32,
     sandbox: SandboxOptions,
     climb_correction: Option<([f32; 2], [f32; 2])>,
+    seat_steps: Option<[[f32; 2]; 3]>,
     live_body: LiveBody,
     body_step: BodyStep,
 }
@@ -3267,6 +3565,7 @@ impl PlayerController {
             end_regen: assets.end_regen,
             sandbox: assets.sandbox.clone(),
             climb_correction: None,
+            seat_steps: seat_steps(assets)?,
             live_body: LiveBody::new(assets.sandbox.clone(), assets.globals.clone()),
             body_step: BodyStep::Unset,
         })
@@ -3294,13 +3593,28 @@ impl PlayerController {
         if self.state.lunge_fall_timer > 0.0 {
             self.state.lunge_fall_timer -= time.thirty_fps_multiplier;
         }
-        let delta = if self.player.is_dead() || self.state.death_from_fall {
+        if self.state.grapple.grappling {
+            // IsoGameCharacter.onDied, and IsoPlayer.updateInternal2 of a player who falls
+            if self.player.is_dead() {
+                self.state.grapple.let_go_of_grappled("GrapplerDied");
+            } else if self.player.is_falling() {
+                self.state.grapple.do_grapple = false;
+                self.state.grapple.let_go_of_grappled("Aborted");
+            }
+        }
+        self.player.grappling = self.state.grapple.grappling;
+        let mut delta = if self.player.is_dead() || self.state.death_from_fall {
             self.player
                 .consume_deferred_movement(&mut self.animation_player)
         } else {
             self.player
                 .try_consume_deferred_movement(&mut self.animation_player)?
         };
+        if self.player.grappling {
+            // doDeferredMovement: getGrappleOffset
+            delta.x += self.state.grapple.deferred_offset[0];
+            delta.y += self.state.grapple.deferred_offset[1];
+        }
         // IsoMovingObject.moveUnmodded sets the next coordinates; its current coordinates
         // remain unchanged until the caller's collision resolution.
         self.player.next_x += delta.x;
@@ -3318,11 +3632,7 @@ impl PlayerController {
     ) -> Result<(), String> {
         if self.player.is_dead() && !self.state.death_from_fall {
             // Local standing death graph only; unsupported traversal/grapple deaths remain explicit.
-            if self.player.in_vehicle
-                || self.player.grappling
-                || self.player.has_path
-                || self.player.asleep
-            {
+            if self.player.in_vehicle || self.player.has_path || self.player.asleep {
                 return Err(not_ported(
                     "fatal injury outside local standing death graph",
                 ));
@@ -3333,9 +3643,9 @@ impl PlayerController {
             || rates.foot_injury_update_required
             || !rates.bag_speed_modifiers.is_empty() || rates.equipped_no_sprint || rates.tutorial
             || (self.player.on_floor&&!self.state.ai.is_collision_reaction()&&!self.state.death_from_fall) || (self.player.is_dead()&&!self.state.death_from_fall)
-            || (self.player.ignore_movement && !self.state.ai.ignores_movement()) || (self.player.block_movement&&!self.state.ai.is_collision_reaction()&&!self.death_drag_down_active()) || self.player.has_path
-            || self.player.in_vehicle || (self.player.timed_action_active&&!self.hit_reaction_active()) || self.player.grappling
-            || self.player.auto_walk || self.player.animating_backwards
+            || (self.player.ignore_movement && !self.state.ai.ignores_movement()) || (self.player.block_movement&&!self.state.ai.is_collision_reaction()&&self.state.ai!=AiState::DraggingCorpse&&!self.death_drag_down_active()) || self.player.has_path
+            || self.player.in_vehicle || (self.player.timed_action_active&&!self.hit_reaction_active())
+            || self.player.auto_walk
             // IsoPlayer.updateInternal2: ignoreMovement returns before the
             // attack/context handlers. The public begin_tick entry points
             // validate the raw input before prepare_input consumes it.
@@ -3398,6 +3708,17 @@ impl PlayerController {
                 ..Default::default()
             };
         }
+        let grapple = &self.state.grapple;
+        let handling_body = grapple.picking_up_body || grapple.putting_down_body;
+        if handling_body {
+            // IsoPlayer.updateInternal2 and updateMovementFromInput
+            input.aim_button = false;
+            input.move_vector = Vector2::default();
+        }
+        if self.player.animating_backwards {
+            // IsoPlayer.getInputMoveVector
+            input.move_vector = Vector2::new(-input.move_vector.x, -input.move_vector.y);
+        }
         let reacting = self.hit_reaction_active();
         if reacting {
             // The request may have arrived after the last action-context
@@ -3411,8 +3732,12 @@ impl PlayerController {
             self.state.stomp_request = None;
             self.state.shove_candidate = None;
         }
-        if self.state.sit_on_ground {
-            // IsoGameCharacter.DoAttack: nobody attacks from the ground
+        if self.state.ai == AiState::SitOnFurniture {
+            // IsoGameCharacter.setIgnoreAimingInput
+            input.aim_button = false;
+        }
+        if self.state.sit_on_ground || self.state.sit_on_furniture {
+            // IsoGameCharacter.DoAttack: nobody attacks from the ground; the seated state drops the attack
             input.melee_pressed = false;
             self.state.melee_request = None;
             self.state.firearm_request = None;
@@ -3525,7 +3850,8 @@ impl PlayerController {
             }
             let globals = &self.globals;
             let end_regen = self.end_regen;
-            let sit_on_ground = self.state.sit_on_ground;
+            let sit_on_ground = self.state.sit_on_ground || self.state.sit_on_furniture;
+            let dragging_corpse = self.state.grapple.is_dragging_corpse();
             let severity = self
                 .sandbox
                 .get_int("InjurySeverity")
@@ -3538,7 +3864,7 @@ impl PlayerController {
                 time.multiplier,
                 time.thirty_fps_multiplier,
                 time.real_seconds,
-                state.ai == AiState::Bumped,
+                matches!(state.ai, AiState::Bumped | AiState::DraggingCorpse),
                 |player, stage| {
                     if stage == MovementStage::Separate {
                         if !pending_climb && !pending_window {
@@ -3573,7 +3899,7 @@ impl PlayerController {
                         sprinting: player.is_sprinting(),
                         player_moving: player.player_moving,
                         sneaking: player.sneaking,
-                        dragging_corpse: false,
+                        dragging_corpse,
                         sitting: sit_on_ground,
                         resting: false,
                         in_vehicle: player.in_vehicle,
@@ -3769,12 +4095,15 @@ impl PlayerController {
                 self.player.use_charge_time = 0.0;
             }
         }
+        // draggingBody-*: to_shove and to_stomp
+        let dragging = self.state.ai == AiState::DraggingCorpse && !handling_body;
         if let Some(target) = self.state.stomp_request.take() {
             if input.melee_pressed
-                && matches!(
-                    self.state.ai,
-                    AiState::Idle | AiState::Movement | AiState::Aim | AiState::Strafe
-                )
+                && (dragging
+                    || matches!(
+                        self.state.ai,
+                        AiState::Idle | AiState::Movement | AiState::Aim | AiState::Strafe
+                    ))
                 && self.state.stomp.is_none()
                 && self.state.shove.is_none()
                 && self.state.melee_attack.is_none()
@@ -3799,14 +4128,14 @@ impl PlayerController {
             }
         }
         if shove_requested && self.state.stomp.is_none() && self.state.melee_attack.is_none()
-            && matches!(self.state.ai,AiState::Idle|AiState::Movement|AiState::Aim|AiState::Strafe) && self.state.shove.is_none()
+            && (dragging || matches!(self.state.ai,AiState::Idle|AiState::Movement|AiState::Aim|AiState::Strafe)) && self.state.shove.is_none()
             && self.state.melee_delay<=0.0 && self.state.inventory_action.is_none() && self.state.firearm_attack.is_none() && self.state.firearm_action.is_none()
             && self.state.fence.is_none() && self.state.wall_climb.is_none()
             && self.state.rope.is_none() && self.state.window.is_none()
             && !self.player.is_falling() && !self.state.ranged_weapon
             // On the first aim tick, let the root enter Aim/Strafe before
             // submitting a child attack (idle has no shove child).
-            && ((self.player.aiming&&matches!(self.state.ai,AiState::Aim|AiState::Strafe)) || (!self.player.aiming&&matches!(self.state.ai,AiState::Idle|AiState::Movement)))
+            && (dragging || (self.player.aiming&&matches!(self.state.ai,AiState::Aim|AiState::Strafe)) || (!self.player.aiming&&matches!(self.state.ai,AiState::Idle|AiState::Movement)))
         {
             let rng = rand.as_deref_mut().ok_or("shove requires original RNG")?;
             // CombatManager.pressedAttack: UNARMED possibleAttack weighted
@@ -4131,6 +4460,10 @@ impl PlayerController {
             self.state
                 .sit_on_ground(self.player.pressed_movement == Some(true));
         }
+        if self.state.ai == AiState::SitOnFurniture {
+            self.state
+                .sit_furniture(self.player.pressed_movement == Some(true));
+        }
         if self.state.ai == AiState::Fishing
             && self.state.sit_on_ground
             && self.player.pressed_movement == Some(true)
@@ -4310,7 +4643,7 @@ impl PlayerController {
                     ai,
                     AiState::ClimbFence | AiState::ClimbWindow | AiState::Shove | AiState::Stomp
                 ),
-            sitting: ai == AiState::SitOnGround,
+            sitting: ai == AiState::SitOnGround || self.state.sit_on_furniture,
         };
         let mut own = None;
         let rand = match rand {
@@ -4575,6 +4908,7 @@ impl PlayerController {
                         | AiState::OnGround
                         | AiState::ClimbFence
                         | AiState::SitOnGround
+                        | AiState::SitOnFurniture
                         | AiState::Fishing
                 )
             {
@@ -4824,15 +5158,42 @@ impl PlayerController {
                         .state
                         .sound_cues
                         .push(super::player_sound_cues::SoundCue::SmashSwing),
-                    // PlayerGetUpState.enter, not from furniture
+                    // PlayerSitOnFurnitureState.enter: the body stands where its clip starts
+                    AiState::SitOnFurniture => {
+                        if let Some(seat) = &self.state.seat {
+                            if let Some(at) = seat.at {
+                                self.climb_correction = Some((at, at));
+                                let side =
+                                    self.state.session_variables.get("sitonfurnituredirection");
+                                let before = match side {
+                                    Some(SlotValue::String(Some(v))) if v == "Left" => {
+                                        seat.direction.rot_right_times(2)
+                                    }
+                                    Some(SlotValue::String(Some(v))) if v == "Right" => {
+                                        seat.direction.rot_left_times(2)
+                                    }
+                                    _ => seat.direction,
+                                };
+                                let (x, y) = before.to_vector();
+                                self.animation_player.set_target_and_current_direction(x, y);
+                            }
+                        }
+                    }
+                    // PlayerGetUpState.enter
                     AiState::GetUp => {
-                        self.state.sound_cues.play("SurfaceStandUp");
+                        let seat = self.state.seat.as_ref();
+                        let sound = match seat.filter(|_| self.state.sit_on_furniture) {
+                            Some(seat) => format!("StandUp{}", seat.material),
+                            None => "SurfaceStandUp".into(),
+                        };
+                        self.state.sound_cues.play(&sound);
                         let _ = rand.next_long(i64::MAX);
                     }
                     _ => {}
                 }
             }
         }
+        self.state.grapple.own = self.party();
         {
             let mut owner = Owner {
                 player: &mut self.player,
@@ -4853,6 +5214,7 @@ impl PlayerController {
             };
             self.animator.update(dt, &mut env)?;
         }
+        self.finish_grapple_frame(ctx)?;
         self.apply_skeleton_flips()?;
         for event in [
             "ActiveAnimFinished",
@@ -4972,6 +5334,101 @@ impl PlayerController {
         }
     }
 
+    /// This side of a grapple as the other reads it
+    fn party(&self) -> super::grapple::Party {
+        let p = &self.player.base.moving;
+        let mut forward = Vector2::default();
+        forward.set_length_and_direction(self.animation_player.angle, 1.0);
+        super::grapple::Party {
+            position: [p.x, p.y, p.z],
+            forward,
+            on_floor: self.player.on_floor,
+            fall_on_front: self.state.fall_on_front,
+            skeleton: false,
+            moving: self.player.player_moving,
+            throwing: false,
+        }
+    }
+
+    /// What the grapple's animation asked of the player (setTargetAndCurrentDirection), then
+    /// IsoGameCharacter.updateInternal: a grapple with neither an animation nor an action state for it is let go.
+    fn finish_grapple_frame(&mut self, ctx: &ActionContext) -> Result<(), String> {
+        if let Some(dir) = self.state.grapple.turned.take() {
+            self.player.base.set_forward_direction(dir.x, dir.y)?;
+            self.animation_player
+                .set_target_and_current_direction(dir.x, dir.y);
+        }
+        let playing = self.animator.tracks().iter().any(|t| t.is_grappler());
+        let state = ctx.get_current_state();
+        let g = &mut self.state.grapple;
+        g.grapple_anim = playing;
+        if g.grappling && !playing && !g.grab_anim && !state.is_some_and(|s| s.is_grappler_state) {
+            g.let_go_of_grappled("Aborted");
+        }
+        self.player.grappling = g.grappling;
+        let g = &self.state.grapple;
+        let told = [
+            ("grapple.on", g.grappling),
+            ("grapple.dragging", g.is_dragging_corpse()),
+            ("grapple.picking", g.picking_up_body),
+            ("grapple.putting", g.putting_down_body),
+            ("grapple.backwards", self.player.animating_backwards),
+            ("grapple.state", self.state.ai == AiState::DraggingCorpse),
+        ];
+        for (name, on) in told {
+            self.state
+                .set_shared(name, on.then_some(SlotValue::Bool(true)));
+        }
+        self.state.grapple.own = self.party();
+        Ok(())
+    }
+
+    /// IsoGameCharacter.pickUpCorpse(body, dragType) from `body.Grappled` on, once the corpse stands again as the zombie
+    /// `target`: false when the player's traits make them too weak.
+    pub fn grapple_corpse(&mut self, target: super::grapple::Party, kind: &str) -> bool {
+        if !self.can_grapple_corpse() {
+            self.state.grapple.reject();
+            return false;
+        }
+        let own = self.party();
+        let bearing = self.state.grapple.accept(own, target, kind);
+        let bearing = SlotValue::Float(bearing);
+        self.state
+            .variables
+            .insert("bearingfromgrappledtarget".into(), bearing);
+        self.player.grappling = true;
+        self.state.grapple.do_grapple = false;
+        true
+    }
+
+    /// calculateGrappleEffectivenessFromTraits against BaseGrappleable.Grappled's 0.5, and a player free to grab
+    pub fn can_grapple_corpse(&self) -> bool {
+        let player = &self.player;
+        !self.state.grapple.grappling
+            && !player.is_dead()
+            && !player.in_vehicle
+            && super::grapple::effectiveness_from_traits(|t| player.has_trait(t)) >= 0.5
+    }
+
+    /// IsoGameCharacter.isTurning
+    pub fn is_turning(&self) -> bool {
+        self.state.turning
+    }
+
+    pub fn grapple(&self) -> &super::grapple::Grapple {
+        &self.state.grapple
+    }
+
+    /// The host's side: where the grappled one is, and what it was told (`target_sets`, `let_go`)
+    pub fn grapple_mut(&mut self) -> &mut super::grapple::Grapple {
+        &mut self.state.grapple
+    }
+
+    /// IsoGameCharacter.setDoGrappleLetGo
+    pub fn let_go_of_corpse(&mut self) {
+        self.state.grapple.set_do_continue(false);
+    }
+
     fn apply_skeleton_flips(&mut self) -> Result<(), String> {
         for (track, bone) in std::mem::take(&mut self.state.skeleton_flips) {
             let dir = self.player.base.forward_direction;
@@ -5029,17 +5486,25 @@ impl PlayerController {
         if let Some(models) = request.attached {
             self.state.attached_models = models;
         }
+        if request.seat.is_some() {
+            self.state.seat = request.seat;
+        }
         if request.start {
             self.player.action_context.report_event("EventFitness");
         }
         for event in request.reported {
-            // NOT PORTED: the states of the others the player's graph listens to (EventGetOnBed, EventSitOnFurniture).
+            // NOT PORTED: the states of the others the player's graph listens to (EventGetOnBed).
             // Entering one would stop the player, so they are left out.
             let known = [
                 "EventSitOnGround",
+                "EventSitOnFurniture",
                 "EventEmote",
                 "EventDoExt",
                 "EventFishing",
+                "EventForceOpenDoorLeft",
+                "EventForceOpenDoorRight",
+                "EventForceOpenGarageDoor",
+                "EventForceOpenWindow",
             ];
             if known.iter().any(|k| event.eq_ignore_ascii_case(k)) {
                 self.player.action_context.report_event(&event);
@@ -5047,8 +5512,14 @@ impl PlayerController {
         }
     }
 
-    /// PlayerEmoteState.execute: IsoPlayer.pressedCancelAction
+    /// PlayerEmoteState.execute and ForceOpenState.execute: IsoPlayer.pressedCancelAction
     pub fn cancel_emote(&mut self) {
+        if self.state.ai == AiState::ForceOpen {
+            for part in ["doorleft", "doorright", "garagedoor", "window"] {
+                let off = Some(SlotValue::Bool(false));
+                self.state.set_shared(&format!("bforceopen{part}"), off);
+            }
+        }
         if self.state.emote {
             let off = Some(SlotValue::Bool(false));
             self.state.set_shared("emoteplaying", off);
@@ -5095,6 +5566,76 @@ impl PlayerController {
         &self.state.hand_models
     }
 
+    /// IsoGameCharacter.isSittingOnFurniture
+    pub fn is_sitting_on_furniture(&self) -> bool {
+        self.state.sit_on_furniture
+    }
+
+    /// PlayerSitOnFurnitureState.getUp, for a zombie seen next to the player
+    pub fn get_up_quick(&mut self) {
+        if self.state.ai == AiState::SitOnFurniture {
+            self.state.stop_actions = true;
+            for name in ["forcegetup", "getupquick"] {
+                self.state.set_shared(name, Some(SlotValue::Bool(true)));
+            }
+            self.player.pressed_run_button = Some(true);
+        }
+    }
+
+    pub fn take_left_seat(&mut self) -> Option<super::exercise::Seat> {
+        self.state.left_seat.take()
+    }
+
+    /// ModelSlotRenderData.adjustForSittingOnFurniture: the height the seated body is drawn at
+    pub fn drawn_height(&self) -> f32 {
+        let z = self.player.base.moving.z;
+        let Some(seat) = self
+            .state
+            .seat
+            .as_ref()
+            .filter(|_| self.state.sit_on_furniture)
+        else {
+            return z;
+        };
+        let side = match self.state.session_variables.get("sitonfurnituredirection") {
+            Some(SlotValue::String(Some(v))) => v.as_str(),
+            _ => "",
+        };
+        let getting_up = self.state.ai == AiState::GetUp;
+        let (node, mut lerp) = if getting_up {
+            let quick = self.state.get_up_quick == Some(true);
+            let quick = if quick { "Quick" } else { "" };
+            (format!("fromSitOnFurniture{side}{quick}"), 0.0f32)
+        } else {
+            (format!("SitOnFurniture{side}"), 1.0)
+        };
+        let fraction = self.animator.node_track_fraction(&node);
+        let started = self.state.session_variables.get("sitonfurniturestarted")
+            == Some(&SlotValue::Bool(true));
+        if fraction < 0.0 && !started {
+            lerp = 1.0 - lerp;
+        }
+        if fraction >= 0.0 {
+            lerp = if getting_up {
+                1.0 - if fraction >= 0.63 {
+                    1.0
+                } else if fraction >= 0.48 {
+                    (fraction - 0.48) / 0.15
+                } else {
+                    0.0
+                }
+            } else if (0.27..=0.43).contains(&fraction) {
+                (fraction - 0.27) / 0.16
+            } else if fraction >= 0.43 {
+                1.0
+            } else {
+                0.0
+            };
+        }
+        let to = seat.square.2 as f32 + seat.height;
+        z + (to - z) * lerp
+    }
+
     /// IsoGameCharacter.isSitOnGround
     pub fn is_sit_on_ground(&self) -> bool {
         self.state.sit_on_ground
@@ -5110,6 +5651,8 @@ impl PlayerController {
             stop_actions: std::mem::take(&mut self.state.stop_actions),
             others: std::mem::take(&mut self.state.shared_news),
             emote: self.state.emote,
+            seat_steps: self.seat_steps,
+            context_key: None,
         }
     }
 
@@ -5186,6 +5729,16 @@ impl PlayerController {
     /// Only the state-owned collision span, never global noclip. Extended
     /// window spans must be validated by the scene's counter geometry.
     pub fn collision_ignore_span(&self) -> Option<(Square, Square)> {
+        if self.state.sit_on_furniture {
+            // IsoGameCharacter.shouldIgnoreCollisionWithSquare: that of the furniture
+            let seat = self.state.seat.as_ref()?;
+            let at = self.climb_correction.map(|(at, _)| at);
+            let own = match at {
+                Some(at) => Some((at[0].floor() as i32, at[1].floor() as i32, seat.square.2)),
+                None => self.player.current_square,
+            };
+            return Some((own?, seat.square));
+        }
         if self.state.ai == AiState::ClimbWall {
             return self
                 .state
@@ -5833,10 +6386,8 @@ impl PlayerController {
         reaction: PlayerHitReaction,
         from_behind: bool,
     ) -> Result<(), String> {
-        if self.player.in_vehicle || self.player.grappling {
-            return Err(not_ported(
-                "zombie hit reaction of a driving or grappling player",
-            ));
+        if self.player.in_vehicle {
+            return Err(not_ported("zombie hit reaction of a driving player"));
         }
         // setHitReaction only sets the variable; each action state's own to_hitreaction transition decides when (an
         // exercise, a get up, an open window: at once; a climb: after it)
@@ -6807,6 +7358,162 @@ mod tests {
         assert!(news.others.contains(&("fishingstage".into(), None)));
     }
 
+    /// The four forcing states, driven as lua::force_open does: the way in, the struggle, the success, idle again.
+    #[test]
+    #[ignore = "requires real game assets via PZ_ROOT"]
+    fn real_player_asset_force_open() {
+        use crate::zombie::characters::exercise::ExerciseRequest;
+        let root = std::env::var_os("PZ_ROOT").expect("PZ_ROOT");
+        let fs = ZomboidFileSystem::init(std::path::Path::new(&root)).unwrap();
+        let assets = PlayerLocomotionAssets::load(&fs).unwrap();
+        let time = PlayerFrameTime {
+            multiplier: 1.6,
+            thirty_fps_multiplier: 1.0,
+            real_seconds: 1.0 / 30.0,
+            animation_delta: 1.0 / 30.0,
+            delta_minutes_per_day: 1.0,
+            world_seconds: 0.0,
+        };
+        for part in ["DoorLeft", "DoorRight", "GarageDoor", "Window"] {
+            let mut rand = RandAbstract::new(Random::new(42));
+            let mut p = test_player(&mut rand);
+            p.set_resolved_position(10.5, 20.5, 0.0, Some((10, 20, 0)));
+            let mut c = PlayerController::new(p, &assets).unwrap();
+            let forcing = format!("bforceopen{}", part.to_lowercase());
+            let outcome = format!("forceopen{}outcome", part.to_lowercase());
+            let looped = format!("ForceOpen{part}AnimLooped");
+            let tell = |c: &mut PlayerController, name: &str, v: SlotValue| {
+                c.request_exercise(ExerciseRequest {
+                    others: vec![(name.into(), v)],
+                    ..Default::default()
+                });
+            };
+            let text = |v: &str| SlotValue::String(Some(v.into()));
+            let (mut states, mut clips, mut attempts, mut opened) = (vec![], vec![], 0, 0);
+            for tick in 0..600 {
+                if tick == 5 {
+                    c.request_exercise(ExerciseRequest {
+                        others: vec![(forcing.clone(), SlotValue::Bool(true))],
+                        reported: vec![format!("EventForceOpen{part}")],
+                        ..Default::default()
+                    });
+                }
+                let rates = MovementRateInputs::default();
+                c.begin_tick(LocalPlayerInput::default(), &rates, time)
+                    .unwrap_or_else(|e| panic!("{part} {tick}: {e}"));
+                c.finish_tick(time, false, &mut rand)
+                    .unwrap_or_else(|e| panic!("{part} {tick}: {e}"));
+                for clip in c.active_root_animations() {
+                    if !clips.contains(&clip) {
+                        clips.push(clip);
+                    }
+                }
+                let news = c.exercise_news();
+                if states.last() != Some(&news.state) {
+                    states.push(news.state);
+                }
+                for (event, parameter) in news.events {
+                    if event == looped && parameter == "start" {
+                        tell(&mut c, &outcome, text("struggle"));
+                    } else if event == "ForceOpenAttempt" {
+                        attempts += 1;
+                        if attempts == 2 {
+                            tell(&mut c, &outcome, text("success"));
+                        }
+                    } else if event == format!("ForceOpen{part}Success") {
+                        opened += 1;
+                    } else if event == looped && parameter == "success" {
+                        tell(&mut c, &forcing, SlotValue::Bool(false));
+                    }
+                }
+            }
+            println!("{part}: {states:?} {clips:?}");
+            let state = format!("forceopen{}", part.to_lowercase());
+            assert_eq!(states, ["idle", state.as_str(), "idle"]);
+            assert_eq!((attempts, opened), (2, 1), "{part}");
+            assert_eq!(clips.iter().filter(|c| c.contains("Crowbar")).count(), 3);
+        }
+    }
+
+    /// A chair from the three sides: the body goes to where its clip starts, sits, is drawn at the seat's height, and a
+    /// movement key makes it stand up.
+    #[test]
+    #[ignore = "requires real game assets via PZ_ROOT"]
+    fn real_player_asset_sit_on_furniture() {
+        use crate::zombie::characters::exercise::{ExerciseRequest, Seat};
+        use crate::zombie::iso::iso_directions::IsoDirections;
+        let root = std::env::var_os("PZ_ROOT").expect("PZ_ROOT");
+        let fs = ZomboidFileSystem::init(std::path::Path::new(&root)).unwrap();
+        let assets = PlayerLocomotionAssets::load(&fs).unwrap();
+        let time = PlayerFrameTime {
+            multiplier: 1.6,
+            thirty_fps_multiplier: 1.0,
+            real_seconds: 1.0 / 30.0,
+            animation_delta: 1.0 / 30.0,
+            delta_minutes_per_day: 1.0,
+            world_seconds: 0.0,
+        };
+        for (i, side) in ["Front", "Left", "Right"].into_iter().enumerate() {
+            let mut rand = RandAbstract::new(Random::new(42));
+            let mut p = test_player(&mut rand);
+            p.set_resolved_position(10.5, 20.5, 0.0, Some((10, 20, 0)));
+            let mut c = PlayerController::new(p, &assets).unwrap();
+            let steps = c.exercise_news().seat_steps.expect("the clips' steps");
+            assert!(steps[i][0].hypot(steps[i][1]) > 0.1, "{side}: {steps:?}");
+            let (mut states, mut top, mut moved) = (vec![], 0.0f32, [0.0f32; 2]);
+            for tick in 0..260 {
+                if tick == 5 {
+                    c.request_exercise(ExerciseRequest {
+                        others: vec![(
+                            "sitonfurnituredirection".into(),
+                            SlotValue::String(Some(side.into())),
+                        )],
+                        reported: vec!["EventSitOnFurniture".into()],
+                        seat: Some(Seat {
+                            square: (10, 20, 0),
+                            at: Some([10.4, 20.6]),
+                            direction: IsoDirections::S,
+                            height: 0.2,
+                            material: "Wood".into(),
+                        }),
+                        ..Default::default()
+                    });
+                }
+                let input = LocalPlayerInput {
+                    move_vector: Vector2::new(0.0, if tick >= 150 { 1.0 } else { 0.0 }),
+                    ..Default::default()
+                };
+                let step = c
+                    .begin_tick(input, &MovementRateInputs::default(), time)
+                    .unwrap_or_else(|e| panic!("{side} {tick}: {e}"));
+                if tick < 150 {
+                    moved[0] += step.x;
+                    moved[1] += step.y;
+                }
+                c.finish_tick(time, false, &mut rand)
+                    .unwrap_or_else(|e| panic!("{side} {tick}: {e}"));
+                let news = c.exercise_news();
+                if states.last() != Some(&news.state) {
+                    states.push(news.state);
+                }
+                if c.is_sitting_on_furniture() {
+                    top = top.max(c.drawn_height());
+                }
+                if tick == 149 {
+                    assert!(c.is_sitting_on_furniture(), "{side}");
+                    assert_eq!(c.drawn_height(), 0.2, "{side}");
+                    let clips = c.active_root_animations();
+                    assert_eq!(clips, ["Bob_SatChair"], "{side}");
+                }
+            }
+            println!("{side}: {states:?} {steps:?} moved {moved:?}");
+            assert_eq!(states[..3], ["idle", "sitonfurniture", "getup"], "{side}");
+            assert_eq!(top, 0.2);
+            assert!(!c.is_sitting_on_furniture() && c.take_left_seat().is_some());
+            assert_eq!(c.drawn_height(), 0.0);
+        }
+    }
+
     /// Every exercise of the fitness window: the state is entered by its event, its clip loops and tells so, and the
     /// character is idle again once the action sets FitnessFinished.
     #[test]
@@ -7309,13 +8016,11 @@ mod tests {
         let on = Some(SlotValue::Bool(true));
         run(&mut c, 10, false);
         // the states without a port are not entered: the player goes on
-        for event in ["EventGetOnBed", "EventSitOnFurniture"] {
-            c.request_exercise(ExerciseRequest {
-                reported: vec![event.into()],
-                ..Default::default()
-            });
-            assert_eq!(run(&mut c, 5, false).0, ["idle"], "{event}");
-        }
+        c.request_exercise(ExerciseRequest {
+            reported: vec!["EventGetOnBed".into()],
+            ..Default::default()
+        });
+        assert_eq!(run(&mut c, 5, false).0, ["idle"]);
         c.request_exercise(ExerciseRequest {
             others: vec![("petanimal".into(), SlotValue::Bool(true))],
             ..Default::default()
