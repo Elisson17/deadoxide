@@ -23,7 +23,7 @@ use zomboid_engine::zombie::core::math::pz_math::fastfloor;
 use zomboid_engine::zombie::core::skinnedmodel::model::model_instance::ResultLight;
 use zomboid_engine::zombie::iso::fbo_render_chunk::fbo_render_cutaways::{
     ChunkLevelData as WallLevelData, Env, FboRenderCutaways, FrameState, NothingVisible,
-    OrphanStructures, PlayerState, Sq, Visibility,
+    OrphanStructures, PlayerInRange, PlayerState, Sq, Visibility,
 };
 use zomboid_engine::zombie::iso::fbo_render_chunk::fbo_render_levels::{x_to_screen, y_to_screen};
 use zomboid_engine::zombie::iso::iso_cell::IsoCell;
@@ -37,7 +37,7 @@ use zomboid_engine::zombie::iso::iso_grid_square_cutaway::{
     CutawayDoorWindow, CutawayFlags, CutawayGates, CutawayNeighbours, CutawayPass,
     CutawayWallObject,
 };
-use zomboid_engine::zombie::iso::iso_meta_grid::BuildingRef;
+use zomboid_engine::zombie::iso::iso_meta_grid::{BuildingRef, IsoMetaGrid};
 use zomboid_engine::zombie::iso::iso_object::{IsoObject, ObjectKind};
 use zomboid_engine::zombie::iso::lighting_colour::{colour_pass, Torch};
 use zomboid_engine::zombie::iso::lighting_jni::{
@@ -221,6 +221,25 @@ type SquareAbove = (Sq, Vec<usize>, Vec<usize>);
 /// `SquareAbove` of a chunk, with its revision and the player's level.
 type ChunkAbove = (u64, i32, Arc<Vec<SquareAbove>>);
 
+/// What `shouldRenderBuildingSquare`, `shouldHideFascia` and `shouldHideElevatedFloor` hide of a chunk, and what that was
+/// worked out from: the chunk, the player's level, the collapsed buildings near it (of those in `near`) and the orphan
+/// structures above the player in it and around it.
+struct ChunkHiding {
+    source: ChunkSource,
+    level: i32,
+    near: Vec<BuildingRef>,
+    collapsed: Vec<BuildingRef>,
+    orphans: Vec<OrphanLevel>,
+    hidden: Vec<Sq>,
+    objects: Vec<(i32, i32, i32, u32)>,
+}
+
+/// A level of a chunk with orphan structures: its place, whether the player is in range, and their squares.
+type OrphanLevel = ((i32, i32), i32, bool, u64);
+
+/// A chunk of the window and its `SquareAbove`s.
+type WindowAbove = ((i32, i32), Arc<Vec<SquareAbove>>);
+
 type HidingState = (i32, Vec<BuildingRef>, Vec<OrphanStructures>);
 type HiddenSquares = Arc<BTreeSet<Sq>>;
 type HiddenObjects = Arc<BTreeSet<(i32, i32, i32, u32)>>;
@@ -244,7 +263,7 @@ struct Prepared {
     cut: FboRenderCutaways,
     handles: HashMap<(i32, i32), usize>,
     /// the squares from the player's level (the first field) up
-    above: Option<(i32, Vec<Arc<Vec<SquareAbove>>>)>,
+    above: Option<(i32, Vec<WindowAbove>)>,
     /// what the hidden squares and objects of the last frame were worked out from, and those
     hiding: Option<(HidingState, HiddenSquares, HiddenObjects)>,
     /// `VisibilityPolygon2.ChunkLevelData` of the chunk levels asked so far, by (wx, wy, level)
@@ -275,6 +294,8 @@ pub struct CutawayView {
     walls: WallCache,
     /// the window is out of date since the last frame, which left it for this one
     above: HashMap<(i32, i32), ChunkAbove>,
+    /// what is hidden of the chunks, kept while nothing it depends on changes
+    hiding: HashMap<(i32, i32), ChunkHiding>,
     /// when the window first differed from the scene (`FAR_WAIT_MS`)
     stale_since: Option<i64>,
     last: CutawayFrame,
@@ -621,16 +642,66 @@ struct ChunkSource {
 
 impl ChunkSource {
     /// `None` while the scene does not know the chunk's revision.
-    fn of(p: &Prepared, (wx, wy): (i32, i32)) -> Option<Self> {
-        let revision = revision_of(&p.stamps, p.center, p.radius, (wx, wy));
+    fn of(p: &Prepared, key: (i32, i32)) -> Option<Self> {
+        Self::new(&p.stamps, p.center, p.radius, &p.handles, key)
+    }
+
+    fn new(
+        stamps: &[((i32, i32), u64)],
+        center: (i32, i32),
+        radius: i32,
+        handles: &HashMap<(i32, i32), usize>,
+        (wx, wy): (i32, i32),
+    ) -> Option<Self> {
+        let revision = revision_of(stamps, center, radius, (wx, wy));
         (revision != 0).then(|| ChunkSource {
             revision,
             around: std::array::from_fn(|i| {
                 let i = i as i32;
-                p.handles.contains_key(&(wx + i % 3 - 1, wy + i / 3 - 1))
+                handles.contains_key(&(wx + i % 3 - 1, wy + i / 3 - 1))
             }),
         })
     }
+}
+
+/// The levels of a chunk (its handle and itself) above `level` with orphan structures; `None` while some are out of date.
+fn orphan_levels(
+    cut: &FboRenderCutaways,
+    (i, chunk): (usize, &IsoChunk),
+    level: i32,
+) -> Option<Vec<OrphanLevel>> {
+    let mut levels = Vec::new();
+    for z in chunk.get_min_level().max(level + 1)..=chunk.get_max_level() {
+        let o = &cut.level_data(i, z)?.orphan_structures;
+        if o.adjacent_chunk_loaded_counter != chunk.adjacent_chunk_loaded_counter {
+            return None;
+        }
+        if o.has_orphan_structures {
+            let in_range = o.is_player_in_range(0, PlayerInRange::True);
+            levels.push((
+                (chunk.wx, chunk.wy),
+                z,
+                in_range,
+                o.is_orphan_structure_square,
+            ));
+        }
+    }
+    Some(levels)
+}
+
+/// The buildings of the squares of a chunk and of those next to it (`IsoMetaGrid.getAssociatedBuildingAt`).
+fn buildings_near(meta: &IsoMetaGrid, (wx, wy): (i32, i32)) -> Vec<BuildingRef> {
+    let mut near = Vec::new();
+    for y in wy * 8 - 1..=wy * 8 + 8 {
+        for x in wx * 8 - 1..=wx * 8 + 8 {
+            if let Some(b) = meta.get_associated_building_at(x, y) {
+                if !near.contains(&b) {
+                    near.push(b);
+                }
+            }
+        }
+    }
+    near
 }
 
 type WallCache = HashMap<(i32, i32), (Option<ChunkSource>, BTreeMap<i32, WallLevelData>)>;
@@ -1247,13 +1318,14 @@ impl CutawayView {
         if fz >= 0 {
             if p.above.as_ref().is_none_or(|(z, _)| *z != fz) {
                 self.above.retain(|k, _| p.handles.contains_key(k));
+                self.hiding.retain(|k, _| p.handles.contains_key(k));
                 let mut window = Vec::with_capacity(p.handles.len());
                 for (&key, &i) in &p.handles {
                     let revision = revision_of(&p.stamps, p.center, p.radius, key);
                     if let Some(a) = (self.above.get(&key))
                         .filter(|a| revision != 0 && (a.0, a.1) == (revision, fz))
                     {
-                        window.push(Arc::clone(&a.2));
+                        window.push((key, Arc::clone(&a.2)));
                         continue;
                     }
                     let mut above: Vec<SquareAbove> = Vec::new();
@@ -1288,7 +1360,7 @@ impl CutawayView {
                     }
                     let above = Arc::new(above);
                     self.above.insert(key, (revision, fz, Arc::clone(&above)));
-                    window.push(above);
+                    window.push((key, above));
                 }
                 p.above = Some((fz, window));
             }
@@ -1299,25 +1371,64 @@ impl CutawayView {
                 next.hidden_objects = Arc::clone(objects);
             } else {
                 let (mut hidden, mut hidden_objects) = (BTreeSet::new(), BTreeSet::new());
-                for (s, fascias, elevated) in
-                    (p.above.iter()).flat_map(|(_, above)| above.iter().flat_map(|a| a.iter()))
-                {
-                    let s = *s;
-                    if s.2 > fz && !p.cut.should_render_building_square(&e, 0, s) {
-                        hidden.insert(s);
+                let collapsed = p.cut.get_collapsed_buildings(0).to_vec();
+                let orphans: HashMap<_, _> = (p.handles.iter())
+                    .map(|(&k, &i)| (k, orphan_levels(&p.cut, (i, &e.st.chunks[i]), fz)))
+                    .collect();
+                for (key, above) in p.above.iter().flat_map(|(_, above)| above) {
+                    let source = ChunkSource::new(&p.stamps, p.center, p.radius, &p.handles, *key);
+                    // `None`: the orphan structures of a chunk are worked out again on the way
+                    let around: Option<Vec<OrphanLevel>> = (0..9)
+                        .filter_map(|i| orphans.get(&(key.0 + i % 3 - 1, key.1 + i / 3 - 1)))
+                        .try_fold(Vec::new(), |mut all, levels| {
+                            all.extend(levels.as_ref()?);
+                            Some(all)
+                        });
+                    let kept = (self.hiding.get(key))
+                        .filter(|h| Some(h.source) == source && h.level == fz);
+                    let near = kept.map_or_else(|| buildings_near(meta, *key), |h| h.near.clone());
+                    let collapsed: Vec<_> =
+                        (collapsed.iter().filter(|b| near.contains(b)).copied()).collect();
+                    if let Some(h) = kept
+                        .filter(|h| h.collapsed == collapsed && Some(&h.orphans) == around.as_ref())
+                    {
+                        hidden.extend(&h.hidden);
+                        hidden_objects.extend(&h.objects);
                         continue;
                     }
-                    if s.2 == fz {
-                        for &k in elevated {
-                            if p.cut.should_hide_elevated_floor(&e, 0, s, k) {
-                                hidden_objects.insert((s.0, s.1, s.2, k as u32));
+                    let (mut squares, mut objects) = (Vec::new(), Vec::new());
+                    for (s, fascias, elevated) in above.iter() {
+                        let s = *s;
+                        if s.2 > fz && !p.cut.should_render_building_square(&e, 0, s) {
+                            squares.push(s);
+                            continue;
+                        }
+                        if s.2 == fz {
+                            for &k in elevated {
+                                if p.cut.should_hide_elevated_floor(&e, 0, s, k) {
+                                    objects.push((s.0, s.1, s.2, k as u32));
+                                }
+                            }
+                        }
+                        for &k in fascias {
+                            if e.is_fascia(s, k) && p.cut.should_hide_fascia(&e, 0, s, k) {
+                                objects.push((s.0, s.1, s.2, k as u32));
                             }
                         }
                     }
-                    for &k in fascias {
-                        if e.is_fascia(s, k) && p.cut.should_hide_fascia(&e, 0, s, k) {
-                            hidden_objects.insert((s.0, s.1, s.2, k as u32));
-                        }
+                    hidden.extend(&squares);
+                    hidden_objects.extend(&objects);
+                    if let (Some(source), Some(orphans)) = (source, around) {
+                        let hiding = ChunkHiding {
+                            source,
+                            level: fz,
+                            near,
+                            collapsed,
+                            orphans,
+                            hidden: squares,
+                            objects,
+                        };
+                        self.hiding.insert(*key, hiding);
                     }
                 }
                 next.hidden = Arc::new(hidden);
@@ -1638,6 +1749,14 @@ fn prepare(
         walls.insert(key, (source, p.cut.chunk_state(i).level_data.clone()));
     }
     walls.retain(|k, _| p.handles.contains_key(k));
+    // the orphan structures were just worked out with every chunk in the map: not again at their first use
+    for (i, c) in p.st.chunks.iter().enumerate() {
+        for d in p.cut.chunk_state(i).level_data.values_mut() {
+            if d.level > 0 {
+                d.orphan_structures.adjacent_chunk_loaded_counter = c.adjacent_chunk_loaded_counter;
+            }
+        }
+    }
     p
 }
 

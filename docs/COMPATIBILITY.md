@@ -5505,6 +5505,10 @@ The user drove the port. Compiled and measured in the port alone; no oracle, tes
   chunks out of view wait to be rebuilt until they are in view (`refresh_cutaway`); the light list asks each sprite once. Measured in Rosewood, moving car,
   with a compiler running beside it: frames over 25 ms 35% before, 19-21% after; over 50 ms 2.8% and 0.7-1.8%. Still not smooth: median 17 ms, 95% under 37-40 ms.
   What is left: the cutaway (4 ms a frame), the session's Lua and vehicles (5 ms).
+  Second round, the same street and car: frames over 25 ms 9%, over 50 ms 0.6-0.7% (two runs), median 17 ms, 95% under 29-31 ms. What is hidden above the
+  player is kept per chunk (`ChunkHiding`; the same sets as the whole computation in the 106 frames that made them), a snapshot's chunks out of view get
+  their geometry in the next frames (no chunk without geometry in view in 1,981 frames), and changed chunks far out of view wait until they are near it.
+  What is left: a new cutaway window (6 ms), a snapshot going to the GPU (8 ms), vehicles that come in (up to 30 ms).
 - A player who left a vehicle could not get in again (the action bar stayed): `org.joml.Vector3f.x/y/z` were not exposed. Now: out, in, seated, queue empty
   (a run in the port). Also exposed on `BaseVehicle`: `isPropaneBBQ`, `isFireInteractionObject`, `getName`. PLACEHOLDER: `BaseVehicle.getSprite` is null.
 - Zombies stood still, then moved again: every new chunk threw away all their paths; a blow at a door that waited for the scene held every zombie; and a sound

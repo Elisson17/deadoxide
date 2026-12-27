@@ -147,6 +147,12 @@ impl Bounds {
     fn visible(&self, other: Self) -> bool {
         (0..2).all(|i| self.min[i] <= other.max[i] && self.max[i] >= other.min[i])
     }
+    fn grown(self, by: f32) -> Self {
+        Self {
+            min: self.min.map(|v| v - by),
+            max: self.max.map(|v| v + by),
+        }
+    }
     fn viewport(cam: Camera, size: (u32, u32)) -> Self {
         if !cam.zoom.is_finite() || cam.zoom <= 0. || cam.center.iter().any(|v| !v.is_finite()) {
             return Self {
@@ -232,6 +238,10 @@ pub struct WorldDepth {
     scene_pending: bool,
     cut_frame: CutawayFrame,
     cut_dirty: HashSet<ChunkKey>,
+    /// chunks of `cut_dirty` that have no geometry yet
+    unbuilt: HashSet<ChunkKey>,
+    /// what the last frame showed
+    last_view: Option<(Camera, (u32, u32))>,
     tree_fade: Option<TreeFade>,
     /// the per-square light of the chunks' sprites (lighting.rs); `None` draws every sprite unlit
     light: Option<std::sync::Arc<zomboid_scene::cutaway_view::LightMap>>,
@@ -313,6 +323,15 @@ fn chunk_reach((wx, wy): ChunkKey, min_level: i32, max_level: i32) -> Bounds {
         max: [x + 768., y - min_level as f32 * 192. + 768.],
     }
 }
+/// Whether some of a chunk can be in `view`; one the scene does not have counts as in view.
+fn in_view(scene: &Scene, k: ChunkKey, view: Bounds) -> bool {
+    let chunk = scene.state.as_ref().and_then(|s| s.chunk_at(k.0, k.1));
+    chunk.is_none_or(|c| chunk_reach(k, c.get_min_level(), c.get_max_level()).visible(view))
+}
+/// How far out of view (world pixels) a snapshot's chunks are built at once; the others follow a few a frame.
+const VIEW_AHEAD: f32 = 1536.;
+/// How far out of view a changed chunk is built again before it is seen.
+const CUT_AHEAD: f32 = 512.;
 struct PageSpriteBinding {
     handle: PageHandle,
     uv: [f32; 4],
@@ -794,6 +813,8 @@ impl WorldDepth {
             scene_pending: false,
             cut_frame: CutawayFrame::default(),
             cut_dirty: HashSet::new(),
+            unbuilt: HashSet::new(),
+            last_view: None,
             tree_fade: None,
             light: None,
             ambient: 1.0,
@@ -1140,6 +1161,7 @@ impl WorldDepth {
         color: &wgpu::Texture,
         scene: &Scene,
     ) -> Result<(), String> {
+        self.last_view = Some(view);
         // while a snapshot is on its way to the buffers the cut chunks wait for it: its pages are not committed
         if self.cut_dirty.is_empty() || self.scene_pending {
             return Ok(());
@@ -1149,25 +1171,32 @@ impl WorldDepth {
         let done = if self.uses_gpu_pages() {
             if !all {
                 let view = Bounds::viewport(view.0, view.1);
-                let in_view = |k: &ChunkKey| {
-                    let chunk = scene.state.as_ref().and_then(|s| s.chunk_at(k.0, k.1));
-                    chunk.is_none_or(|c| {
-                        chunk_reach(*k, c.get_min_level(), c.get_max_level()).visible(view)
-                    })
-                };
-                let (mut near, mut out): (Vec<ChunkKey>, Vec<ChunkKey>) =
-                    self.cut_dirty.drain().partition(in_view);
-                let mut most = CUT_PER_FRAME;
-                if near.is_empty() {
+                let (mut near, mut out): (Vec<ChunkKey>, Vec<ChunkKey>) = self
+                    .cut_dirty
+                    .drain()
+                    .partition(|k| in_view(scene, *k, view));
+                // (a chunk with nothing to show yet does not wait)
+                let unbuilt = |k: &ChunkKey| self.unbuilt.contains(k);
+                let mut most = CUT_PER_FRAME.max(near.iter().filter(|k| unbuilt(k)).count());
+                let mut new: Vec<ChunkKey>;
+                (new, out) = out.into_iter().partition(unbuilt);
+                if near.is_empty() && new.is_empty() {
                     most = CUT_OUT_OF_VIEW;
-                    std::mem::swap(&mut near, &mut out);
+                    // the ones about to come into view; one farther out changes again before it is seen
+                    let soon = view.grown(CUT_AHEAD);
+                    (near, out) = out.into_iter().partition(|k| in_view(scene, *k, soon));
+                    if near.is_empty() {
+                        self.cut_dirty = out.into_iter().collect();
+                        return Ok(());
+                    }
                 }
-                near.sort_unstable_by_key(|k| {
-                    ((k.0 - player.0).abs().max((k.1 - player.1).abs()), *k)
-                });
+                let far = |k: &ChunkKey| (k.0 - player.0).abs().max((k.1 - player.1).abs());
+                near.sort_unstable_by_key(|k| (!unbuilt(k), far(k), *k));
+                new.sort_unstable_by_key(|k| (far(k), *k));
                 later.extend(near.drain(most.min(near.len())..));
+                later.extend(new.drain(CUT_OUT_OF_VIEW.min(new.len())..));
                 later.extend(out);
-                self.cut_dirty.extend(near);
+                self.cut_dirty.extend(near.into_iter().chain(new));
             }
             self.cut_refresh = true;
             let r = self.sync_page_scene(device, queue, scene);
@@ -1359,10 +1388,9 @@ impl WorldDepth {
             })
             .collect::<Result<Vec<_>, String>>()?;
         let pages = self.gpu_pages.as_mut().ok_or("GPU pages disabled")?;
-        let requests = Self::page_requests(pages, &names)?;
         // a cutaway refresh republishes the same resident pages (nothing staged): only the cut chunks' tiles are rebuilt
         if !self.cut_refresh {
-            pages.commit(&requests)?;
+            pages.commit_stage()?;
         }
         let commit_ms = timing.elapsed().as_secs_f64() * 1000.;
         let timing = std::time::Instant::now();
@@ -1723,6 +1751,21 @@ impl WorldDepth {
             })
             .collect();
         dirty.extend(roof_dirty);
+        // a snapshot's chunks out of view are built by the next frames (`refresh_cutaway`)
+        if let Some((cam, size)) = self.last_view.filter(|_| !self.cut_refresh) {
+            let view = Bounds::viewport(cam, size).grown(VIEW_AHEAD);
+            dirty.retain(|k| {
+                let now = in_view(scene, *k, view);
+                if !now {
+                    self.cut_dirty.insert(*k);
+                }
+                now
+            });
+            let later = fresh.into_iter().filter(|k| !dirty.contains(k));
+            self.unbuilt.extend(later);
+        }
+        self.unbuilt
+            .retain(|k| !dirty.contains(k) && self.chunk_usage.contains_key(k));
         let remap = &self.page_remap;
         let light = self.light.clone();
         let ambient = self.ambient;

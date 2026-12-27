@@ -938,13 +938,19 @@ impl GpuPages {
     }
     /// Publish only the exact fully prepared request set. Superseded
     /// handles become eviction candidates, never change identity.
-    pub fn commit(&mut self, requests: &[PageRequest]) -> Result<(), String> {
+    #[cfg(test)]
+    fn commit(&mut self, requests: &[PageRequest]) -> Result<(), String> {
         let stage = self.stage.as_ref().ok_or("no staged GPU pages")?;
         if stage.input.as_slice() != requests
             && stage.requests != normalize(&self.catalog, requests)?
         {
             return Err("GPU page commit does not match prepared request".into());
         }
+        self.commit_stage()
+    }
+    /// The staged pages become the active ones.
+    pub fn commit_stage(&mut self) -> Result<(), String> {
+        let stage = self.stage.as_ref().ok_or("no staged GPU pages")?;
         if stage.remaining != 0 {
             return Err("unprepared GPU pages".into());
         }
