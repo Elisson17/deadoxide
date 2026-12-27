@@ -368,6 +368,7 @@ pub fn reset() {
     set_player(None);
     set_inventory(None);
     take_changes();
+    crate::flames::reset();
     if let Ok(mut g) = EXERCISE.lock() {
         *g = None;
     }

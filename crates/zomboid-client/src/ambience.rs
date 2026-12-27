@@ -1,12 +1,13 @@
 //! What the world around the player sounds like: the facts AmbientStreamManager, FMODAmbientWalls, ObjectAmbientEmitters,
 //! TreeSoundManager and the music statuses of IsoPlayer read, taken from the scene, the climate and the simulation.
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 
 use zomboid_engine::java::Random;
 use zomboid_engine::zombie::audio::ambient_stream_manager::AmbientFacts;
 use zomboid_engine::zombie::audio::ambient_walls::AmbientWorld;
 use zomboid_engine::zombie::audio::audio_system::AudioSystem;
+use zomboid_engine::zombie::audio::flies_sound::{CorpsesOfLevel, FliesListener, FliesSound};
 use zomboid_engine::zombie::audio::meta_sounds::{
     is_no_power, square_is_rural_extra_fussy, MetaFacts,
 };
@@ -42,6 +43,8 @@ pub(crate) struct AmbienceState {
     meta: Option<(RefCell<RandAbstract<Random>>, f32, f32)>,
     /// The buildings whose alarm was used up here
     disarmed: HashSet<BuildingRef>,
+    /// When the corpses were last counted for the flies
+    flies_looked: Cell<i64>,
 }
 
 impl Default for AmbienceState {
@@ -53,6 +56,7 @@ impl Default for AmbienceState {
             last_very_close: 0,
             meta: None,
             disarmed: HashSet::new(),
+            flies_looked: Cell::new(0),
         }
     }
 }
@@ -345,6 +349,59 @@ impl DesktopPlayer {
         }
     }
 
+    /// zombie.FliesSound.update. The original looks again when a corpse comes or goes; here it is once a second.
+    /// PLACEHOLDER: the sandbox's ZombieHealthImpact, which counts the zombies too, is not read here.
+    fn update_flies(
+        &self,
+        scene: &Scene,
+        s: &PlayerSoundState,
+        scale: f32,
+        now: i64,
+        flies: &mut FliesSound,
+        a: &mut AudioSystem,
+    ) {
+        let Some((st, at)) = scene
+            .state
+            .as_ref()
+            .zip(scene.current_square(s.x, s.y, s.z))
+        else {
+            return;
+        };
+        if self.assets.corpses_draw_flies(0).is_none() {
+            return;
+        }
+        let building = scene.building_at(at);
+        let listener = FliesListener {
+            chunk: (at.0.div_euclid(8), at.1.div_euclid(8), at.2),
+            building,
+            deaf: s.deaf,
+        };
+        let last = self.ambience.flies_looked.get();
+        let force = !(0..1000).contains(&(now - last));
+        if force {
+            self.ambience.flies_looked.set(now);
+        }
+        flies.update(a, listener, force, scale, |(wx, wy, z)| {
+            let chunk = st.chunk_at(wx, wy)?;
+            let count = scene.corpse_count_around((wx, wy, z), building, None);
+            // calcSoundPos
+            let with_corpses: Vec<_> = (0..64)
+                .filter_map(|i| chunk.get_grid_square(i % 8, i / 8, z))
+                .filter(|q| {
+                    let bodies = q.save.as_ref().map(|v| &v.static_moving_objects);
+                    bodies.is_some_and(|b| !b.is_empty())
+                })
+                .map(|q| (q.x, q.y, q.z))
+                .filter(|&q| scene.building_at(q) == building)
+                .collect();
+            Some(CorpsesOfLevel {
+                enough: self.assets.corpses_draw_flies(count) == Some(true),
+                sound_square: with_corpses.get(with_corpses.len() / 2).copied(),
+            })
+        });
+        crate::flames::set_flies(flies.squares());
+    }
+
     /// IngameState.updateInternal's ambience, before SoundManager.Update
     pub(super) fn update_ambience(&mut self, scene: &Scene, s: &PlayerSoundState, scale: f32) {
         let (Some(h), Some(st)) = (crate::sound::host(), scene.state.as_ref()) else {
@@ -422,6 +479,9 @@ impl DesktopPlayer {
             &mut |n| pick.next_int_bound(n),
             distance,
         );
+        // IsoFireManager.Update's sounds
+        crate::flames::with(|f| am.fires.update(&mut a, &f.fires, distance));
+        self.update_flies(scene, s, scale, now, &mut am.flies, &mut a);
         let values = am.manager.values(&world, &facts);
         am.frame = Some((values, facts));
     }

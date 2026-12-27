@@ -47,6 +47,7 @@ use zomboid_engine::zombie::lua::ui_runtime::MouseEvent as LuaMouseEvent;
 use zomboid_engine::zombie::lua::vehicles::draw::VehicleDraw;
 mod byte_cache;
 mod fbo_trace;
+mod flames;
 mod frame_profile;
 mod gpu_instance;
 mod gpu_pages;
@@ -3463,6 +3464,10 @@ impl LiveSky {
                     weather.options = o.weather;
                 }
                 weather.update(&cl.manager, multiplier, 1.0 / cam.zoom);
+                let packs = gfx.world_depth.as_ref().and_then(|d| d.texture_packs());
+                if let Some(packs) = packs {
+                    weather.load_flames(&gfx.device, &gfx.queue, &self.root, &packs);
+                }
             }
         }
     }

@@ -24,6 +24,8 @@ use crate::se::krka::kahlua::vm::object::{JavaClass, Object, Throwable, Userdata
 use crate::zombie::audio::ambient_stream_manager::{AmbientFacts, AmbientStreamManager};
 use crate::zombie::audio::ambient_walls::FmodAmbientWalls;
 use crate::zombie::audio::audio_system::{AudioSystem, EmitterId};
+use crate::zombie::audio::fire_sounds::FireSounds;
+use crate::zombie::audio::flies_sound::FliesSound;
 use crate::zombie::audio::meta_sounds::MetaSounds;
 use crate::zombie::audio::music_status::MusicStatus;
 use crate::zombie::audio::object_ambient_emitters::{ObjectAmbientEmitters, TreeSoundManager};
@@ -60,6 +62,8 @@ pub struct Ambience {
     pub trees: TreeSoundManager,
     pub music: MusicStatus,
     pub meta: MetaSounds,
+    pub fires: FireSounds,
+    pub flies: FliesSound,
     /// What the player hears this frame: the values of the global parameters and the facts they came from
     pub frame: Option<(Vec<(&'static str, f32)>, AmbientFacts)>,
 }
@@ -1073,6 +1077,8 @@ impl super::client_boot::MenuSession {
                 let now = self.lm.platform.current_time_millis.get();
                 h.system.borrow_mut().update_world_emitters(now);
             }
+                w.fires.reset(&mut a);
+                w.flies.reset(&mut a);
             "audio.LoopedRangedWeaponSounds.update" => h
                 .player
                 .borrow_mut()

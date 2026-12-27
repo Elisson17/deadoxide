@@ -351,6 +351,11 @@ impl MenuSession {
         items
     }
 
+    /// What burns, for the world's drawing and its sounds.
+    pub fn flames(&self) -> super::fire::Flames {
+        super::fire::flames(&self.lm.statics)
+    }
+
     /// What this frame's Lua changed in the world, for the world scene.
     pub fn take_world_requests(&self) -> Vec<WorldRequest> {
         super::container_follow::changed_containers(&self.lm.statics);

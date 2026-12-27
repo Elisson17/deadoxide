@@ -27,6 +27,28 @@ fn not_ported(what: &str) -> String {
     format!("not ported: {what}")
 }
 
+/// zombie.characters.BodyDamage.BodyDamage.getSicknessFromCorpsesRate, with the sandbox's DecayingCorpseHealthImpact and
+/// ZomboidGlobals.foodSicknessDecrease
+pub fn sickness_from_corpses_rate(impact: i32, decrease: f64, corpse_count: i32) -> f32 {
+    if impact == 1 {
+        return 0.0;
+    }
+    if corpse_count > 5 {
+        let mut inc = (decrease as f32) * 0.07;
+        match impact {
+            2 => inc = (decrease as f32) * 0.01,
+            4 => inc = (decrease as f32) * 0.11,
+            5 => inc = decrease as f32,
+            _ => {}
+        }
+        // FliesSound.maxCorpseCount is 25
+        let cap = std::cmp::min(corpse_count - 5, 25 - 5);
+        inc * cap as f32
+    } else {
+        0.0
+    }
+}
+
 impl<G: java::JavaRandom> PlayerBody<G> {
     fn wound_stage(&mut self) -> WoundTick<'_, G> {
         // The headless body oracle uses a dedicated server; the zombie-attack
@@ -166,25 +188,11 @@ impl<G: java::JavaRandom> PlayerBody<G> {
 
     /// zombie.characters.BodyDamage.BodyDamage.getSicknessFromCorpsesRate
     fn get_sickness_from_corpses_rate(&self, corpse_count: i32) -> f32 {
-        let impact = self.world.sandbox_int("DecayingCorpseHealthImpact");
-        if impact == 1 {
-            return 0.0;
-        }
-        if corpse_count > 5 {
-            let decrease = self.world.globals.field("foodSicknessDecrease");
-            let mut inc = (decrease as f32) * 0.07;
-            match impact {
-                2 => inc = (decrease as f32) * 0.01,
-                4 => inc = (decrease as f32) * 0.11,
-                5 => inc = decrease as f32,
-                _ => {}
-            }
-            // FliesSound.maxCorpseCount is 25
-            let cap = std::cmp::min(corpse_count - 5, 25 - 5);
-            inc * cap as f32
-        } else {
-            0.0
-        }
+        sickness_from_corpses_rate(
+            self.world.sandbox_int("DecayingCorpseHealthImpact"),
+            self.world.globals.field("foodSicknessDecrease"),
+            corpse_count,
+        )
     }
 
     /// zombie.characters.BodyDamage.BodyDamage.UpdateDraggingCorpse

@@ -3,6 +3,8 @@
 pub mod ambient_stream_manager;
 pub mod ambient_walls;
 pub mod audio_system;
+pub mod fire_sounds;
+pub mod flies_sound;
 pub mod fmod_parameter;
 pub mod footstep;
 pub mod game_sound;

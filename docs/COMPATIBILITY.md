@@ -4726,8 +4726,8 @@ A chunk of a continued game with a generator or a switched stove is written by t
   a script set. `building.forceAwake` wakes a player in one of the building's rooms (the original takes the whole rectangle).
 - Fire (`iso/iso_fire.rs`, `lua/fire.rs`): `IsoFireManager.StartFire`/`StartSmoke`/`explode`, the stack of 75, the stages, the spread, the burnt tiles of
   `BurnWalls`, the save (class id 32), the lamp, fireplace and barbecue fuel, the worn generator, burnt food and metal in a microwave, the burning player
-  (`FireCheck`, `ReduceHealthWhenBurning`, `SetOnFire`), `square:haveFire`/`stopFire`, `OnNewFire`, `OnGridBurnt`. PLACEHOLDER: the flames are drawn over the
-  world with the interface, never behind a wall. Not ported: fire sounds, corpses and zombies burning, sheet ropes and window sheets, the other squares of a
+  (`FireCheck`, `ReduceHealthWhenBurning`, `SetOnFire`), `square:haveFire`/`stopFire`, `OnNewFire`, `OnGridBurnt`. The flames, their
+  depth and their sounds came later (section "Fire and flies"). Not ported: corpses and zombies burning, sheet ropes and window sheets, the other squares of a
   multi-square object, explosive items in a burning container, `perm` fires, the flame on the burning player. No oracle; not compared with the original.
 - Also since the fire pass (NOT RUN): the improvised gas mask's icon, the hearing of worn items for alarm clocks, `MapObjects.OnLoadWithSprite` and
   `LoadGridsquare` for every chunk the session takes in (`lua/map_load.rs`; a chunk read again runs them again).
@@ -5168,6 +5168,18 @@ run for it: nothing here is a claim that it behaves like the original. Each part
 - TO RUN: `cargo test --release -p zomboid-engine dead_body_rot`; oracle `zombieai`; in the window: a corpse that plays dead
   (story of a new house, sandbox DisableFakeDead 1), walk 3 squares from it; sleep days with HoursForCorpseRemoval 9 and watch the stages, the skeleton and the
   removal; die infected with Reanimate = instant and stay; kill the zombie that woke and see that its items are still there; a pipe bomb among cows.
+### Fire and flies
+
+- Fire, smoke, campfires, hearths and barbecues are drawn in the world with their depth (`flames.rs`, `weather_renderer.rs`), no longer with the
+  interface: a wall in front hides them. The session says which flames there are (`lua/fire.rs` `flames`); the smoke fades as in `IsoFireManager`.
+- `FireSounds` (20 slots, the nearest fires) and `CorpseFlies` (seen over many corpses, and heard) are new: `audio/fire_sounds.rs`, `audio/flies_sound.rs`.
+- Performance: one draw for every flame and fly of the frame; the corpses are counted once a second.
+- PLACEHOLDER: a flame has one depth, its square's centre; the levels over a player indoors are left out instead of asking the cutaway;
+  ZombieHealthImpact does not count for the flies.
+- NOT PORTED: the hearth's first frame from `Rand`; the flames on a burning player or zombie.
+- TO RUN: `cargo test --release -p zomboid-engine fire_sounds`; `cargo test --release -p zomboid-client flames`; in the window: a fire behind and before a
+  wall, a campfire, a lit fireplace, a barbecue's smoke, the fire's sound near and far, 20 or more corpses together (flies seen and heard), the same with
+  the Deaf trait and with DecayingCorpseHealthImpact at None.
 
 ### Snow on the ground
 

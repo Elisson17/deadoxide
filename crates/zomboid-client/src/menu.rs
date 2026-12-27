@@ -394,6 +394,7 @@ impl App {
         crate::session_ui::set_world_time(self.session.world_time(), sounds);
         crate::session_ui::push_world_requests(self.session.take_world_requests());
         crate::session_ui::set_cursor_items(self.session.take_cursor_items());
+        crate::flames::set(self.session.flames());
         if let Some(r) = self.session.take_exercise() {
             crate::session_ui::ask_exercise(r);
         }

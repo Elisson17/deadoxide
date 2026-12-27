@@ -76,7 +76,7 @@ pub mod exposed_world;
 pub mod exposed_world_map;
 pub mod exposed_xp;
 pub mod exposer;
-mod fire;
+pub mod fire;
 pub mod firearm;
 pub mod floor_items;
 pub mod fluid_container;

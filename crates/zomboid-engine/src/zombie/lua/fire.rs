@@ -1,7 +1,7 @@
 //! zombie.iso.objects.IsoFireManager and IsoFire in the menu session: the fire stack, what each fire does on its
 //! square and to its neighbours, what a burning square loses, and what Lua calls.
 //!
-//! NOT PORTED: the fire's sounds, the tutorial, corpses burning on the square (IsoGridSquare.BurnTick), sheet ropes
+//! NOT PORTED: the tutorial, corpses burning on the square (IsoGridSquare.BurnTick), sheet ropes
 //! and window sheets, the parts of a multi-square object on other squares, what the items of a burning container add
 //! to an explosion, and the fire of a fireplace that is `perm` (no Lua makes one outside debug).
 use std::cell::{Cell, RefCell};
@@ -17,9 +17,10 @@ use super::item_place::not_ported;
 use crate::java::JavaRandom;
 use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
 use crate::se::krka::kahlua::vm::object::{Object, Userdata};
+use crate::zombie::audio::fire_sounds::BurningFire;
 use crate::zombie::characters::body_damage::body_part_type;
+use crate::zombie::core::tile_property_alias_map::TilePropertyAliasMap;
 use crate::zombie::iso::chunk_save::{ClassSave, ObjectSave};
-use crate::zombie::iso::fbo_render_chunk::fbo_render_levels::{x_to_screen, y_to_screen};
 use crate::zombie::iso::iso_fire::{self, FireStep, IsoFire};
 use crate::zombie::iso::iso_grid_square::IsoGridSquare;
 use crate::zombie::iso::iso_object::{IsoObject, ObjectKind};
@@ -45,6 +46,8 @@ pub struct Fires(
     pub(super) Cell<bool>,
     /// The fireplaces and barbecues of the loaded chunks, with their `minuteAccumulator`.
     pub(super) RefCell<Vec<(At, f32)>>,
+    /// The frame of their flames, between 0 and 30
+    pub(super) Cell<f32>,
 );
 
 /// The session's Rand.
@@ -87,6 +90,21 @@ fn with_square<R>(
         let mut grid = grid.borrow_mut();
         Ok(grid.square_mut(at).map(|q| f(q, &mut t.sprites)))
     })
+}
+
+/// `with_square` with the names of the tile properties too.
+fn with_square_and_names<R>(
+    s: &Js,
+    at: At,
+    f: impl FnOnce(&IsoGridSquare, &IsoSpriteManager, &TilePropertyAliasMap) -> Option<R>,
+) -> Option<R> {
+    let grid = s.state.world_grid.borrow().clone()?;
+    with_sprites(s, |t| {
+        let mut grid = grid.borrow_mut();
+        Ok(grid.square_mut(at).and_then(|q| f(q, &t.sprites, &t.alias)))
+    })
+    .ok()
+    .flatten()
 }
 
 pub(super) fn has_square(s: &Js, at: At) -> bool {
@@ -837,58 +855,159 @@ fn at_of(u: &Rc<dyn Userdata>) -> Result<At, Fail> {
 
 // ---- the flames ----
 
-/// zombie.iso.objects.IsoFire.render: the frames of the fire's attached animations, their bottom centre at the middle
-/// of the square.
+/// A frame of an attached animation of a fire, a fireplace or a barbecue.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Flame {
+    pub at: At,
+    /// "Fire", or "Smoke"
+    pub fire: bool,
+    /// the number of the animation: `Fire_0<kind>_<frame>`
+    pub kind: u8,
+    pub frame: u8,
+    pub scale: f32,
+    pub alpha: f32,
+    /// From the top corner of the square to the texture's bottom centre, or to its top left corner (`top_left`), in
+    /// pixels of zoom 1
+    pub offset: [f32; 2],
+    pub top_left: bool,
+}
+
+/// What burns in the loaded chunks: its flames, and the fires as FireSounds hears them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Flames {
+    pub sprites: Vec<Flame>,
+    pub fires: Vec<BurningFire>,
+}
+
+/// zombie.iso.objects.IsoFire.isCampfire
+fn is_campfire(q: &IsoGridSquare) -> bool {
+    q.objects.iter().skip(1).any(|o| {
+        let saved = o.save.as_deref().and_then(|v| v.name.as_deref());
+        !matches!(o.kind, ObjectKind::IsoWorldInventoryObject)
+            && saved
+                .or(o.name.as_deref())
+                .is_some_and(|n| n.eq_ignore_ascii_case("Campfire"))
+    })
+}
+
+/// zombie.iso.objects.IsoFire.renderAnimatedAttachments: the alpha of its smoke, which fades as the fire goes out
+fn smoke_alpha(f: &IsoFire) -> f32 {
+    if f.life_stage != 5 {
+        return 1.0;
+    }
+    let duration = f.life_stage_duration as f32 / 2.0;
+    let v = 1.0 - f.life_stage_timer as f32 / duration;
+    // setAlphaAndTarget takes it between 0 and 1
+    let gone = if v == 0.0 {
+        0.0
+    } else {
+        2.0f32.powf(10.0 * v - 10.0)
+    };
+    (1.0 - gone).clamp(0.0, 1.0)
+}
+
+/// Where the flame of a lit fireplace is attached: IsoFireplace.updateFireSprite. None: the overlay alone shows the fire.
+fn fireplace_flame(
+    o: &IsoObject,
+    sm: &IsoSpriteManager,
+    custom: Option<&str>,
+) -> Option<(i32, i32)> {
+    let sprite = sm.sprite(o.sprite?);
+    let name = sprite.name.as_deref().unwrap_or_default();
+    match name {
+        "camping_03_16" => return Some((4, -26)),
+        "camping_03_19" => return Some((4, -14)),
+        "crafted_02_42" => return Some((4, -4)),
+        "crafted_05_6"
+        | "crafted_05_7"
+        | "appliances_cooking_01_16"
+        | "appliances_cooking_01_17" => return None,
+        _ => {}
+    }
+    if custom == Some("Metal Drum") {
+        Some((0, 20))
+    } else if sprite.properties.has(F::collideW) {
+        Some((30, -16))
+    } else if sprite.properties.has(F::collideN) {
+        Some((-22, -16))
+    } else {
+        None
+    }
+}
+
+/// The flames of this frame: IsoFire, IsoFireplace and IsoBarbecue.renderAnimatedAttachments.
 ///
-/// PLACEHOLDER: drawn over the world with the interface, never behind a wall, without the light's colour or the fade
-/// of a smoke that ends.
-pub(super) fn render(s: &Js) -> Result<(), Fail> {
+/// NOT PORTED: the frame a fireplace's flame starts at is drawn from the square, not from Rand; the 2 pixels a `perm` fire
+/// is moved by.
+pub(super) fn flames(s: &Js) -> Flames {
+    let mut out = Flames::default();
     for (at, nth) in stack(s) {
         let Some(f) = nth_fire(s, at, nth) else {
             continue;
         };
+        let campfire = with_square(s, at, |q, _| is_campfire(q))
+            .ok()
+            .flatten()
+            .unwrap_or(false);
         for a in &f.anims {
-            let kind = if a.fire { "Fire" } else { "Smoke" };
-            let name = format!("{kind}_0{}_{}", a.kind, a.frame as i32);
-            let Some(texture) = super::instance_item::shared_texture(s, &name)? else {
-                continue;
-            };
-            let camera = s.state.camera.borrow();
-            let Some(c) = &*camera else {
-                return Ok(());
-            };
-            let (x, y, z) = (at.0 as f32 + 0.5, at.1 as f32 + 0.5, at.2 as f32);
-            let sx = x_to_screen(x, y, 2) - c.get_off_x();
-            let sy = y_to_screen(x, y, z, 0, 2) - c.get_off_y();
-            let (dx, dy, w, h) = {
-                let t = texture.borrow();
-                (
-                    t.offset_x as f32 - t.width_orig as f32 / 2.0,
-                    t.offset_y as f32 - t.height_orig as f32,
-                    t.width as f32,
-                    t.height as f32,
-                )
-            };
-            let zoom = c.zoom;
-            s.state
-                .sprite_renderer
-                .borrow_mut()
-                .populating
-                .get_active_state()
-                .render(
-                    Some(&texture),
-                    (sx + dx) / zoom,
-                    (sy + dy) / zoom,
-                    w / zoom,
-                    h / zoom,
-                    1.0,
-                    1.0,
-                    1.0,
-                    1.0,
-                );
+            out.sprites.push(Flame {
+                at,
+                fire: a.fire,
+                kind: a.kind,
+                frame: a.frame.clamp(0.0, 29.0) as u8,
+                scale: if campfire { 0.75 } else { 1.0 },
+                alpha: if a.fire { 1.0 } else { smoke_alpha(&f) },
+                offset: [0.0, 32.0],
+                top_left: false,
+            });
         }
+        out.fires.push(BurningFire {
+            fire: (at, nth),
+            life_stage: f.life_stage,
+            smoke: f.smoke,
+            campfire,
+        });
     }
-    Ok(())
+    let clock = s.state.fires.3.get();
+    for &(at, _) in s.state.fires.2.borrow().iter() {
+        let flame = with_square_and_names(s, at, |q, sm, alias| {
+            let o = &q.objects[heater_index(q)?];
+            match &o.save.as_deref()?.class {
+                ClassSave::Fireplace { lit: true, .. } => {
+                    let custom = sm
+                        .sprite(o.sprite?)
+                        .properties
+                        .get(alias, "CustomName")
+                        .map(str::to_owned);
+                    let (x, y) = fireplace_flame(o, sm, custom.as_deref())?;
+                    let start = (at.0 * 7 + at.1 * 13).rem_euclid(30);
+                    Some(Flame {
+                        at,
+                        fire: true,
+                        kind: 1,
+                        frame: ((clock as i32 + start) % 30) as u8,
+                        scale: 0.5,
+                        alpha: 1.0,
+                        offset: [-x as f32, -y as f32],
+                        top_left: false,
+                    })
+                }
+                ClassSave::Barbecue { lit: true, .. } => Some(Flame {
+                    at,
+                    fire: false,
+                    kind: 1,
+                    frame: clock as u8 % 30,
+                    scale: 2.0,
+                    alpha: 1.0,
+                    offset: [-64.0, -192.0 - 116.0],
+                    top_left: true,
+                }),
+                _ => None,
+            }
+        });
+        out.sprites.extend(flame);
+    }
+    out
 }
 
 // ---- fireplaces and barbecues ----
@@ -1008,6 +1127,11 @@ pub(super) fn update_heaters(s: &Js) -> Result<(), Fail> {
     if all.is_empty() {
         return Ok(());
     }
+    // `frame += animFrameIncrease * dt`, as in `update`
+    let mut timer = 0.0;
+    super::exposed_game_time::with_game_time(s, |g| timer = g.get_thirty_fps_multiplier());
+    let frame = s.state.fires.3.get() + 0.5 * timer * 2.0;
+    s.state.fires.3.set(if frame >= 30.0 { 0.0 } else { frame });
     let mut kept = Vec::with_capacity(all.len());
     for (at, accumulator) in all {
         if let Some(accumulator) = update_heater(s, at, accumulator)? {

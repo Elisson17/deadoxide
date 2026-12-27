@@ -7,6 +7,7 @@ use super::action::{
     action_context::ActionContext,
     action_group::{ActionGroup, ActionGroups},
 };
+use super::body_damage::body_update::sickness_from_corpses_rate;
 use super::live_body::{BodyActivity, BodyFacts, LiveBody};
 use super::player_collision::{
     bump_fall_bound, bump_side, BumpChance, BumpSide, CharacterBump, CharacterContact, WallContact,
@@ -193,6 +194,15 @@ impl PlayerLocomotionAssets {
 
     pub fn inventory_sandbox(&self) -> &SandboxOptions {
         &self.sandbox
+    }
+
+    /// `BodyDamage.getSicknessFromCorpsesRate(corpseCount) > ZomboidGlobals.foodSicknessDecrease`, the corpses that draw
+    /// flies in zombie.FliesSound. None when the sandbox's DecayingCorpseHealthImpact turns FliesSound.update off.
+    pub fn corpses_draw_flies(&self, corpse_count: i32) -> Option<bool> {
+        let impact = self.sandbox.get_int("DecayingCorpseHealthImpact")?;
+        let decrease = self.globals.field("foodSicknessDecrease");
+        let rate = sickness_from_corpses_rate(impact, decrease, corpse_count);
+        (impact != 1).then_some(f64::from(rate) > decrease)
     }
 
     pub fn equipped_encumbrance_multiplier(&self) -> f64 {
