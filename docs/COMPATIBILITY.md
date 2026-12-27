@@ -4820,7 +4820,7 @@ driven car's way; 3 s of throttle give the 35 to 39 km/h that `CarController`'s 
 - Sounds (`sounds.rs`): the vehicle's own emitter, the loops of `VehicleSounds` and the hits on characters and bodies. The road material never tells of
   snow or puddles. The dashboard radio turns on and off, keeps channel and volume, tells `ZomboidRadio` what is listened to, drains the
   car battery with the engine off and stops without power (`vehicle_drive`); its programmes, text and static are written
-  but not compared nor seen ("Radios and televisions that play"). The music gets `VehicleHitObject`, `VehicleCrash`, `VehicleHitCharacter`, `VehicleHorn` and
+  and seen, not compared ("Radios and televisions that play"). The music gets `VehicleHitObject`, `VehicleCrash`, `VehicleHitCharacter`, `VehicleHorn` and
   `AlarmNearby`, `VehicleFailsToStartWithZombiesTargeting` and `VehicleStartsWithZombiesTargeting` (the client's `updateLOS`
   counts the near zombies after the player; not heard: nothing of it ran in a window).
 - Headlights and the lightbar light the world as well as the vehicle's model since 2026-12-25; nothing of it has run (next section).
@@ -5173,10 +5173,22 @@ and of the walkie-talkie; a tape; the test picture, the pictures of a programme,
   `luamoveables`; `oracle_hashes`: 197 pass, `luagame` and `msstartup` fail as before.
 - Known limit: a television on its test picture, whose chunk left the scene and was read from the file again, stays dark until its next picture.
 
+Seen while driving in Rosewood on 2026-12-27 (muted, 1280x720, a copy of the same save, 9x9 chunks, up to about 38 km/h):
+
+- The car's radio: on, tuned, its programme's lines over the car, its window, off with a flat battery. A script's `VehiclePart:getChatElement` is
+  NOT PORTED (no Lua of the game asked for it in these runs).
+- Fixed from it: no vehicle or trailer had wheels. `Vehicles_Wheel`, the only mesh of the scripts that is a `media/models/*.txt`, was not looked for
+  there (`FileTask_AbstractLoadModel.checkExtensionType`); it is read by `ModelLoader.loadTxt`'s port. Seen on cars, a step van and two trailers.
+- Fixed from it: new chunks waited behind the scripts' changes of objects. Each change published the whole window, 324 of them for a garden after the
+  test had moved the clock; the changes that wait are published once now (`persist_worldgen`, `the_worker_of_a_new_world_fills_and_saves_it`).
+- NOT fixed here: pauses of about 300 ms at the hot saves, and black borders in a large window (this branch has 9x9 chunks at any size, the original
+  13x13 at 1280x720 and 19x19 from 1920x1080 up). The branch `feat/perf2` has changes for both.
+- UNKNOWN: what many televisions cost while driving (the window's size changed between the two runs), and the original on the same street.
+
 Left to test:
 
 - Oracle cases to WRITE (none exists): the devices in single player (`DistributeTransmission`, `DeviceData.update`, presets and draws of
   `IsoWaveSignal.init`), and `ChatElement.getScrambleValue` with the scrambled line.
 - In the window: a television and a radio on in a house (text, screen, light, sound, static); from the next room and from outside; a tape and a disc; a
-  radio in the hand, on the back and in the hotbar; headphones; a two-way radio while speaking; the car's radio; pick up, place, save and continue;
+  radio in the hand, on the back and in the hotbar; headphones; a two-way radio while speaking; pick up, place, save and continue;
   the power cut; a deaf character.

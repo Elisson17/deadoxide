@@ -15,6 +15,7 @@ use zomboid_engine::zombie::core::skinnedmodel::model::jassimp::processed_ai_sce
 };
 use zomboid_engine::zombie::core::skinnedmodel::model::jassimp::LoadMode;
 use zomboid_engine::zombie::core::skinnedmodel::model::model_instance::interpolate_light;
+use zomboid_engine::zombie::core::skinnedmodel::model::model_loader::load_txt;
 use zomboid_engine::zombie::core::skinnedmodel::model::vertex_buffer_object::VertexType;
 use zomboid_engine::zombie::core::skinnedmodel::shader::shader::set_light;
 use zomboid_engine::zombie::lua::vehicles::draw::{ModelDraw, VehicleDraw};
@@ -224,16 +225,29 @@ fn shader_kind(shader: Option<&str>) -> Option<f32> {
 }
 
 fn load_mesh(root: &Path, name: &str) -> Result<(Vec<Vertex>, Vec<u32>, Rows), String> {
-    let (path, selection) = mesh_path(root, name)?;
-    let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let imported = assimp::import_file(&path.to_string_lossy(), &bytes, "mesh")?;
-    let mut params = ProcessedAiSceneParams::create(&imported);
-    params.mode = LoadMode::StaticMesh;
-    params.mesh_name = selection;
-    let mesh = ProcessedAiScene::process(&params)?;
-    let mesh = mesh.static_meshes.into_iter().next();
-    let mesh = mesh.ok_or_else(|| format!("no mesh in {name}"))?;
-    let array = &mesh.vertices_unskinned;
+    let read = |path: &Path| std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()));
+    let (array, elements, transform) = match mesh_path(root, name) {
+        Ok((path, selection)) => {
+            let imported = assimp::import_file(&path.to_string_lossy(), &read(&path)?, "mesh")?;
+            let mut params = ProcessedAiSceneParams::create(&imported);
+            params.mode = LoadMode::StaticMesh;
+            params.mesh_name = selection;
+            let mesh = ProcessedAiScene::process(&params)?;
+            let mesh = mesh.static_meshes.into_iter().next();
+            let mesh = mesh.ok_or_else(|| format!("no mesh in {name}"))?;
+            (mesh.vertices_unskinned, mesh.elements, mesh.transform)
+        }
+        // FileTask_AbstractLoadModel.checkExtensionType: last of all `media/models/<name>.txt`, the wheel's
+        Err(missing) => {
+            let path =
+                asset_path(root, &format!("media/models/{name}.txt")).map_err(|_| missing)?;
+            let text = String::from_utf8_lossy(&read(&path)?).into_owned();
+            let mesh = load_txt(&text, true, false, None)?;
+            let none = || format!("no mesh in {name}");
+            let array = mesh.vertices.ok_or_else(none)?;
+            (array, mesh.elements.ok_or_else(none)?, None)
+        }
+    };
     let all = &array.format.elements;
     let find = |kind| (0..all.len()).filter(move |&i| all[i].element_type == Some(kind));
     let need = |kind| find(kind).next().ok_or(format!("{name}: no {kind:?}"));
@@ -251,12 +265,12 @@ fn load_mesh(root: &Path, name: &str) -> Result<(Vec<Vertex>, Vec<u32>, Rows), S
             uv2: std::array::from_fn(|k| read(i, uv2, k)),
         })
         .collect::<Vec<_>>();
-    let indices: Vec<u32> = mesh.elements.iter().map(|&i| i as u32).collect();
+    let indices: Vec<u32> = elements.iter().map(|&i| i as u32).collect();
     if indices.iter().any(|&i| i as usize >= vertices.len()) {
         return Err(format!("{name}: an index past the vertices"));
     }
     // the importer keeps the node's rows in the columns, and postMultiplyMeshTransform transposes them
-    let transform = mesh.transform.map_or(
+    let transform = transform.map_or(
         [
             [1.0, 0.0, 0.0, 0.0],
             [0.0, 1.0, 0.0, 0.0],
