@@ -884,6 +884,9 @@ pub fn global(name: &str) -> Option<Imp> {
     if let Some(f) = super::single_player::global(name) {
         return Some(f);
     }
+    if let Some(f) = super::object_extra::global(name) {
+        return Some(f);
+    }
     if let Some(f) = super::misc_extra::global(name) {
         return Some(f);
     }
@@ -1865,6 +1868,7 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         .or_else(|| super::misc_extra::instance_method(class, name))
         .or_else(|| super::seats::instance_method(class, name))
         .or_else(|| super::item_swap::instance_method(class, name))
+        .or_else(|| super::object_extra::instance_method(class, name))
         .or_else(|| super::fire::instance_method(class, name))
         .or_else(|| super::square_extra::instance_method(class, name))
         .or_else(|| super::wall_extra::instance_method(class, name))

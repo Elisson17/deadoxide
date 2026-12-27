@@ -1329,10 +1329,10 @@ fn face_object(s: &JavaStatics, cf: &FrameRef, alt: bool) -> super::exposer::Ret
     };
     let o = map_object(&u)?;
     if let Some(corpse) = &o.corpse {
-        let b = &corpse.body().moving;
+        let [x, y, _] = corpse.pos.get();
         let v = {
             let m = &p.player.borrow().character.moving;
-            Vector2::new(b.x - m.x, b.y - m.y)
+            Vector2::new(x - m.x, y - m.y)
         };
         if v.get_length() > 0.0 {
             set_forward(s, p, v.x, v.y)?;

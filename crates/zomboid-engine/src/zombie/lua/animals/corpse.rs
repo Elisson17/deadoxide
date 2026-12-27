@@ -13,7 +13,7 @@ use super::super::exposed_doors::{as_player, map_object, request, WorldRequest};
 use super::super::exposed_inventory_item::flush_mod_data;
 use super::super::exposed_methods::{
     copy_table, float_arg, int_arg, npe, ret, ret_bool, ret_float, ret_int, ret_str, string_arg_nn,
-    this, translator_get_text, ud, want_args,
+    this, translator_get_text, type_error, ud, want_args,
 };
 use super::super::exposed_player::{square_xyz, MapObjectObject};
 use super::super::exposer::{class_named, Fail, Imp, JavaStatics};
@@ -73,6 +73,31 @@ fn is_animal(o: &MapObjectObject) -> bool {
     })
 }
 
+/// zombie.iso.IsoMovingObject.setX, setY and setZ, which give back what they set. The corpse stays on its square; the
+/// world scene knows it by its place, so there it is taken away and laid down again. NOT PORTED: a person's corpse
+fn set_position(s: &Rc<JavaStatics>, cf: &FrameRef, n: i32, axis: usize) -> Result<i32, Fail> {
+    want_args(n, true, 1)?;
+    let mut v = float_arg(cf, 1)?;
+    if axis == 2 {
+        v = v.max(-32.0).min(31.0);
+    }
+    let o = receiver(cf)?;
+    if !is_animal(&o) {
+        return Err(not_ported("IsoDeadBody.setX of a person's corpse"));
+    }
+    let c = fields(&o)?;
+    let place = c.place();
+    let mut at = c.pos.get();
+    at[axis] = v;
+    c.pos.set(at);
+    if c.place() != place && near(s, &o) {
+        request(s, WorldRequest::RemoveCorpse { at: o.at, place });
+        let body = Box::new(now(s, &o)?);
+        request(s, WorldRequest::AddCorpse { at: o.at, body });
+    }
+    ret_float(cf, v)
+}
+
 /// The corpse as the session has it now, with the mod data Lua wrote
 fn now(s: &Rc<JavaStatics>, o: &MapObjectObject) -> Result<IsoDeadBody, Fail> {
     let table = o.mod_data(s)?;
@@ -128,7 +153,7 @@ fn remove_from_square(s: &Rc<JavaStatics>, o: &MapObjectObject) {
         gone = here.len() != before;
     }
     if let Some(c) = o.corpse.as_ref().filter(|_| gone) {
-        let place = c.body().place();
+        let place = c.place();
         request(s, WorldRequest::RemoveCorpse { at: o.at, place });
     }
 }
@@ -881,6 +906,23 @@ fn body_method(name: &str) -> Option<Imp> {
             want_args(n, true, 1)?;
             let o = receiver(cf)?;
             fields(&o)?.death_time.set(float_arg(cf, 1)?);
+            tell(s, &o)?;
+            Ok(0)
+        },
+        // IsoMovingObject.setX, setY, setZ
+        "setX" => |s, _, cf, n| set_position(s, cf, n, 0),
+        "setY" => |s, _, cf, n| set_position(s, cf, n, 1),
+        "setZ" => |s, _, cf, n| set_position(s, cf, n, 2),
+        // IsoObject.setModData: `table`
+        "setModData" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let table = match cf.get(1) {
+                Object::Nil => None,
+                Object::Table(t) => Some(t),
+                o => return Err(type_error("KahluaTable", &o)),
+            };
+            let o = receiver(cf)?;
+            *o.mod_data.borrow_mut() = table;
             tell(s, &o)?;
             Ok(0)
         },

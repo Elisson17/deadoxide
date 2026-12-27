@@ -115,6 +115,7 @@ pub mod moveables;
 pub mod new_game_player;
 mod object_picker;
 mod object_power;
+mod object_extra;
 mod object_state;
 pub mod object_tooltip;
 pub mod overhead_text;
