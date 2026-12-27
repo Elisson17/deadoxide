@@ -1194,6 +1194,26 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             })?;
             ret(cf, string_list(&names))
         },
+        ("zombie.scripting.objects.Item", "researchRecipes") => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            if cf.get(1).is_nil() {
+                return Ok(0);
+            }
+            let p = super::timed_action::character_arg(cf, 1)?;
+            let client = s.state.client.borrow().clone().ok_or_else(npe)?;
+            let shared = client.shared.get().ok_or_else(npe)?;
+            let mut found = Vec::new();
+            with_item(s, cf, |i| {
+                found = super::item_tooltip::researchable(s, shared, i, &p);
+                Ok(0)
+            })?;
+            for i in found {
+                if let Some(name) = &shared.scripts.craft_recipes[i].name {
+                    super::new_game_player::learn_researched(s, &p, name)?;
+                }
+            }
+            Ok(0)
+        },
         ("zombie.scripting.objects.Item", "isHidden") => |s, _, cf, n| {
             want_args(n, true, 0)?;
             with_item(s, cf, |i| {

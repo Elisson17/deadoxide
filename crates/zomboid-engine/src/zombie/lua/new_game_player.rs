@@ -902,6 +902,22 @@ fn halo_text(
     Ok(0)
 }
 
+/// One turn of the loop of zombie.scripting.objects.Item.researchRecipes: the recipe is learned, and the note over the
+/// head tells it.
+pub(super) fn learn_researched(
+    s: &Rc<JavaStatics>,
+    p: &Rc<IsoPlayerObject>,
+    recipe: &str,
+) -> Result<(), Fail> {
+    learn_recipe_named(s, p, recipe)?;
+    let name = client(s)?.translator.borrow().get_recipe_name(recipe);
+    let name = crate::java_formatter::FormatArg::Str(name);
+    let text =
+        super::exposed_methods::translator_get_text(s, "IGUI_HaloNote_LearnedRecipe", &[name])?;
+    add_text(s, p, &coloured(&text, highlight(s, true)), "[br/]");
+    Ok(())
+}
+
 /// A PerkFactory.Perk argument's id.
 pub(super) fn perk_arg(cf: &FrameRef, i: i32) -> Result<&'static str, Fail> {
     match cf.get(i) {
