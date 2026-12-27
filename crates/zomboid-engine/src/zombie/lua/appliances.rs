@@ -115,7 +115,7 @@ pub(super) fn told(s: &Js, what: &'static str) {
     }
 }
 
-fn sandbox_int(s: &Js, name: &str) -> Result<i32, Fail> {
+pub(super) fn sandbox_int(s: &Js, name: &str) -> Result<i32, Fail> {
     let o = s.state.sandbox_options.borrow().clone().ok_or_else(npe)?;
     let v = o.0.borrow().get_int(name);
     v.ok_or_else(npe)

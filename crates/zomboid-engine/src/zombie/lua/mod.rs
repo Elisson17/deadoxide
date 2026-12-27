@@ -117,6 +117,7 @@ pub mod object_tooltip;
 pub mod overhead_text;
 pub mod placement;
 pub mod player_death;
+pub mod player_extra;
 mod radio_devices;
 pub mod respawn;
 mod saved_character;

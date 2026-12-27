@@ -127,12 +127,17 @@ fn weapon_perk(categories: &str, ranged: bool) -> &'static str {
 }
 
 /// zombie.characters.IsoGameCharacter.addArmMuscleStrain / addLeftArmMuscleStrain: hand, forearm and upper arm
-fn add_arm_strain(p: &IsoPlayerObject, parts: [usize; 3], mut pain: f32, factor: f64) {
+fn add_arm_strain(p: &IsoPlayerObject, parts: [usize; 3], pain: f32, factor: f64) {
+    add_strain(p, &parts, pain, factor);
+}
+
+/// zombie.characters.IsoGameCharacter.addArmMuscleStrain, addBackMuscleStrain, ...: the same of any `parts`
+pub(super) fn add_strain(p: &IsoPlayerObject, parts: &[usize], mut pain: f32, factor: f64) {
     if factor > 0.0 {
         pain *= 2.5;
         pain = (f64::from(pain) * factor) as f32;
         let player = &mut *p.player.borrow_mut();
-        for i in parts {
+        for &i in parts {
             let part = &mut player.character.body_damage.body_parts[i];
             part.set_stiffness(part.stiffness + pain);
         }

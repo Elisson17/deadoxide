@@ -221,6 +221,9 @@ pub struct State {
     pub forage_items: RefCell<HashMap<usize, (bool, std::collections::BTreeSet<String>)>>,
     /// `Item.actualWeight` of the Moveable scripts an InstanceItem changed, by item index
     pub item_weights: RefCell<HashMap<usize, f32>>,
+    /// The global `Hook`'s events (LuaHookManager)
+    pub hooks: RefCell<Option<Rc<super::lua_event_manager::EventRegistry>>>,
+    pub player_extra: super::player_extra::PlayerExtra,
     /// InventoryItem.setReplaceOnUse (false) and DrainableComboItem.setReplaceOnDeplete (true), by item id
     pub item_replacements: RefCell<HashMap<(i32, bool), Option<String>>>,
     /// IsoWorld.instance.metaGrid's minX, minY, maxX and maxY (None: before CreateStep1)
@@ -1829,6 +1832,7 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::barricades::instance_method(class, name)
         .or_else(|| super::object_state::instance_method(class, name))
         .or_else(|| super::item_extra::instance_method(class, name))
+        .or_else(|| super::player_extra::instance_method(class, name))
     {
         return Some(f);
     }

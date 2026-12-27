@@ -189,6 +189,7 @@ impl LuaManager {
             Object::Function(Rc::new(Require(loader.clone(), Rc::downgrade(&env)))),
         );
         let statics = JavaStatics::new(platform.clone(), loader.clone(), &env, events.clone());
+        *statics.state.hooks.borrow_mut() = Some(hooks.clone());
         if let Some(startup) = startup {
             if let Some(tm) = startup.text_manager.borrow_mut().take() {
                 statics.set_singleton(
