@@ -826,7 +826,7 @@ impl EquipmentVisual {
     }
 }
 
-fn tint_texture(rgba: &mut [u8], tint: [u8; 3]) {
+pub(crate) fn tint_texture(rgba: &mut [u8], tint: [u8; 3]) {
     for pixel in rgba.as_chunks_mut::<4>().0.iter_mut() {
         for channel in 0..3 {
             pixel[channel] =

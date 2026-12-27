@@ -3,7 +3,7 @@
 //! body and each separately skinned garment. The owner supplies original
 //! ItemVisuals in BodyLocationGroup render order (innermost first).
 use crate::character_renderer::{
-    equipment_visual::{asset_path, EquipmentAssetLoader, EquipmentVisual},
+    equipment_visual::{asset_path, tint_texture, EquipmentAssetLoader, EquipmentVisual},
     load_body_texture,
 };
 use std::{
@@ -514,15 +514,6 @@ impl ZombieOutfitVisualLoader {
                 mask = c.hat_category;
             }
         }
-        if female && self.female.is_none() {
-            match EquipmentAssetLoader::new(&self.root, true) {
-                Ok(v) => self.female = Some(v),
-                Err(e) => {
-                    log::warn!("the hair of a corpse: {e}");
-                    return Vec::new();
-                }
-            }
-        }
         let root = &self.root;
         let (hairs, beards) = self
             .styles
@@ -538,26 +529,37 @@ impl ZombieOutfitVisualLoader {
         let beard = beard.and_then(|b| b.find_style(human.beard_model.as_deref()));
         let beard_color = human.beard_color.or(human.hair_color);
         let features = [
-            hair.map(|s| (&s.model, &s.texture, human.hair_color)),
-            beard.map(|s| (&s.model, &s.texture, beard_color)),
+            hair.map(|s| (s.model.clone(), s.texture.clone(), human.hair_color)),
+            beard.map(|s| (s.model.clone(), s.texture.clone(), beard_color)),
         ];
-        let loader = match (&self.female, female) {
-            (Some(f), true) => f,
-            _ => &self.male,
-        };
         let mut out = Vec::new();
         for (model, texture, color) in features.into_iter().flatten() {
-            let given = |v: &Option<String>| v.clone().filter(|v| !v.is_empty());
+            let given = |v: Option<String>| v.filter(|v| !v.is_empty());
             let (Some(model), Some(texture)) = (given(model), given(texture)) else {
                 continue;
             };
             let tint = color.unwrap_or([255; 3]).map(|v| v.clamp(0, 255) as u8);
-            match loader.load_menu_feature(&model, &texture, tint, skinning) {
+            match self.hair_model(&model, &texture, tint, female, skinning) {
                 Ok(v) => out.push(v),
-                Err(e) => log::warn!("the hair {model} of a corpse: {e}"),
+                Err(e) => log::warn!("the hair {model}: {e}"),
             }
         }
         out
+    }
+    /// EquipmentAssetLoader::load_menu_feature from the caches: a crowd shares few hair models
+    fn hair_model(
+        &mut self,
+        model: &str,
+        texture: &str,
+        tint: [u8; 3],
+        female: bool,
+        skinning: &SkinningData,
+    ) -> Result<EquipmentVisual, String> {
+        let mesh = self.garment_geometry(&ClothingItem::default(), model, female, skinning)?;
+        let texture = self.texture(&format!("media/textures/{texture}.png"))?;
+        let mut pixels = texture.pixels.clone();
+        tint_texture(&mut pixels, tint);
+        Ok(mesh.with_texture(pixels, texture.size))
     }
     pub(crate) fn cache_stats(&self) -> [crate::byte_cache::CacheStats; 3] {
         [
