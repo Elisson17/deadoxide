@@ -692,7 +692,7 @@ fn count_ropes(q: &IsoGridSquare, north: bool, g: &CellSquares, t: &ChunkTables)
 }
 
 /// zombie.iso.IsoObject.isNorthHoppable; the `north` of a window or a thumpable
-fn rope_north(o: &IsoObject, t: &ChunkTables) -> bool {
+pub(super) fn rope_north(o: &IsoObject, t: &ChunkTables) -> bool {
     match &o.kind {
         ObjectKind::IsoWindow(_) | ObjectKind::IsoThumpable(_) => north_of(o) == Some(true),
         ObjectKind::IsoWindowFrame { north } => *north,

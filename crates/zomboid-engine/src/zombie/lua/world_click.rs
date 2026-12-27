@@ -198,21 +198,46 @@ pub(super) fn is_invincible(
     }) || o.has_property(&t.sprites, F::makeWindowInvincible)
 }
 
-/// zombie.iso.objects.IsoLightSwitch.toggle: setActive(!activated), with canSwitchLight and switchLight (the room's
-/// other switches follow). NOT PORTED: the objects of the same sprite grid.
+/// zombie.iso.objects.IsoLightSwitch.toggle: setActive(!activated)
 fn toggle_light(s: &JavaStatics, o: &MapObjectObject) -> Result<bool, Fail> {
+    let on = on(s, o, |_, o, _, _| match o.save.as_ref().map(|v| &v.class) {
+        Some(ClassSave::LightSwitch(l)) => Ok(l.activated),
+        // refused in `set_active`
+        _ => Ok(false),
+    })?;
+    set_active(s, o, !on, false, false)
+}
+
+/// zombie.iso.objects.IsoLightSwitch.setActive(active, setActiveBoolOnly, ignoreSwitchCheck), with canSwitchLight and
+/// switchLight (the room's other switches follow). NOT PORTED: the objects of the same sprite grid.
+pub(super) fn set_active(
+    s: &JavaStatics,
+    o: &MapObjectObject,
+    active: bool,
+    only: bool,
+    ignore: bool,
+) -> Result<bool, Fail> {
     let (l, room) = on(s, o, |q, o, _, _| match o.save.as_ref().map(|v| &v.class) {
         Some(ClassSave::LightSwitch(l)) => Ok((l.clone(), room_index(q))),
         _ => Err(super::item_place::not_ported(
             "IsoLightSwitch.toggle of a switch that was never saved",
         )),
     })?;
-    let active = !l.activated && l.bulb_item.is_some();
+    let active = active && l.bulb_item.is_some();
     if active == l.activated
         || (room.is_none() && !l.can_be_modified)
-        || !super::exposed_doors::can_switch_light(s, o)?
+        || !(ignore || super::exposed_doors::can_switch_light(s, o)?)
     {
         return Ok(l.activated);
+    }
+    if only {
+        super::building::change(s, o, |o| {
+            if let Some(ClassSave::LightSwitch(l)) = o.save.as_mut().map(|v| &mut v.class) {
+                l.activated = active;
+            }
+            Ok(())
+        })?;
+        return Ok(active);
     }
     let mut same = vec![(o.at, o.index.get())];
     if let Some(room) = room.filter(|_| l.light_room) {

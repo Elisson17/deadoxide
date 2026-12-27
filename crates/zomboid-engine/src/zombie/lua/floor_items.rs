@@ -295,6 +295,13 @@ pub(super) fn remove_from_square(
                 | "zombie.iso.objects.IsoBarbecue"
                 | "zombie.iso.objects.IsoRadio"
                 | "zombie.iso.objects.IsoTelevision"
+                | "zombie.iso.objects.IsoBarricade"
+                | "zombie.iso.objects.IsoWindow"
+                | "zombie.iso.objects.IsoWindowFrame"
+                | "zombie.iso.objects.IsoCurtain"
+                | "zombie.iso.objects.IsoLightSwitch"
+                | "zombie.iso.objects.IsoCompost"
+                | "zombie.iso.objects.IsoMannequin"
         )
     {
         return Err(not_ported(&format!(

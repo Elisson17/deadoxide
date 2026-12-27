@@ -1374,6 +1374,9 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::window_items::static_method(class, name) {
         return Some(f);
     }
+    if let Some(f) = super::barricades::static_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::trees::static_method(class, name) {
         return Some(f);
     }
@@ -1817,6 +1820,11 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         return Some(f);
     }
     if let Some(f) = super::exposed_calendar::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::barricades::instance_method(class, name)
+        .or_else(|| super::object_state::instance_method(class, name))
+    {
         return Some(f);
     }
     if let Some(f) = super::exposed_server_settings::instance_method(class, name) {
