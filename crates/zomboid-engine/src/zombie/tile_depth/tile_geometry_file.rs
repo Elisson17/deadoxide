@@ -30,7 +30,22 @@ pub fn load(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(format!("{}: {e}", file.display())),
     };
-    init_sprite_properties(&String::from_utf8_lossy(&text), sprites, alias)
+    init_sprite_properties(&String::from_utf8_lossy(&text), sprites, alias)?;
+    // TileGeometryManager.init: the loaded mods' of their common folder, after the game's; one that does not parse is
+    // the caller's to log and leaves the others
+    let mut errors = Vec::new();
+    for m in &crate::zombie::modding::loaded_mods::of(root).mods {
+        let file = std::path::Path::new(&m.common_dir).join("media/tileGeometry.txt");
+        if let Ok(text) = crate::vfs::read(&file) {
+            let text = String::from_utf8_lossy(&text);
+            let r = init_sprite_properties(&text, sprites, alias);
+            errors.extend(r.err().map(|e| format!("{}: {e}", file.display())));
+        }
+    }
+    match errors.is_empty() {
+        true => Ok(()),
+        false => Err(errors.join("; ")),
+    }
 }
 
 /// zombie.tileDepth.TileGeometryManager.initSpriteProperties, for the game's own file `source`: each tile's

@@ -67,6 +67,7 @@ fn add_zombies_in_outfit(
             outfit: outfit.map(str::to_string),
             female,
             corpse: None,
+            eats: None,
             person: StoryPerson {
                 health: Some(health),
                 ..Default::default()

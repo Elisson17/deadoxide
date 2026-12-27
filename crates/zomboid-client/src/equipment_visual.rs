@@ -7,6 +7,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
+use zomboid_engine::zombie::modding::loaded_mods;
 use zomboid_engine::{
     native::assimp,
     org::lwjgl::util::vector::matrix4f::Matrix4f,
@@ -241,8 +242,10 @@ pub struct EquipmentAssetLoader {
 
 /// The `model` blocks of `media/scripts` by full name.
 type ModelScripts = HashMap<String, Vec<Block>>;
+/// The game folder, the ids of the mods loaded over it, and their models.
+type HeldScripts = (PathBuf, Vec<String>, Arc<ModelScripts>);
 /// The last folder's, read once for every loader of the process (they are immutable game files).
-static MODEL_SCRIPTS: Mutex<Option<(PathBuf, Arc<ModelScripts>)>> = Mutex::new(None);
+static MODEL_SCRIPTS: Mutex<Option<HeldScripts>> = Mutex::new(None);
 
 fn script_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     for entry in std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
@@ -287,6 +290,9 @@ pub(crate) fn mesh_path(root: &Path, name: &str) -> Result<(PathBuf, Option<Stri
 }
 
 pub(crate) fn asset_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
+    if let Some(of_mod) = loaded_mods::of(root).file(relative) {
+        return Ok(of_mod.into());
+    }
     let mut path = root.to_path_buf();
     for component in relative.replace('\\', "/").split('/') {
         if component.is_empty() || component == "." || component == ".." || component.contains(':')
@@ -426,12 +432,30 @@ impl EquipmentAssetLoader {
 
     fn model_scripts(root: &Path) -> Result<Arc<ModelScripts>, String> {
         let mut held = MODEL_SCRIPTS.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some((_, models)) = held.as_ref().filter(|(folder, _)| folder == root) {
+        let mods = loaded_mods::of(root);
+        let same = |h: &&HeldScripts| h.0 == root && h.1 == mods.ids;
+        if let Some((_, _, models)) = held.as_ref().filter(same) {
             return Ok(models.clone());
         }
         let mut files = Vec::new();
         script_files(&root.join("media/scripts"), &mut files)?;
         files.sort();
+        // the loaded mods' after them; one of the path of a file already there takes its place
+        let of_mods = mods.files_by_mod("media/scripts/", ".txt");
+        for mut list in of_mods {
+            list.sort_unstable();
+            for rel in list {
+                let file = mods.path(root, rel);
+                let known = files.iter().position(|p| {
+                    let of_game = p.strip_prefix(root).unwrap_or(p).to_string_lossy();
+                    p == &file || of_game.replace('\\', "/").eq_ignore_ascii_case(rel)
+                });
+                match known {
+                    Some(i) => files[i] = file,
+                    None => files.push(file),
+                }
+            }
+        }
         let mut models = ModelScripts::new();
         for path in files {
             let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -455,7 +479,7 @@ impl EquipmentAssetLoader {
             }
         }
         let models = Arc::new(models);
-        *held = Some((root.to_owned(), models.clone()));
+        *held = Some((root.to_owned(), mods.ids.clone(), models.clone()));
         Ok(models)
     }
 

@@ -819,7 +819,7 @@ fn fix_table_top_overlays(s: &Rc<JavaStatics>, _: &mut KahluaThread, cf: &FrameR
 }
 
 /// zombie.iso.IsoObject.RemoveAttachedAnim
-fn remove_attached(o: &mut IsoObject, i: usize) {
+pub(super) fn remove_attached(o: &mut IsoObject, i: usize) {
     let Some(all) = o.attached_anim_sprite.as_mut().filter(|a| i < a.len()) else {
         return;
     };

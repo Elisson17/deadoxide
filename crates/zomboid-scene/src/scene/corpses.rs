@@ -4,6 +4,7 @@ use zomboid_engine::zombie::core::skinnedmodel::population::{
     clothing_decals::ClothingDecals, zombie_outfits::OutfitGarment,
 };
 use zomboid_engine::zombie::inventory::inventory_item::InventoryItem;
+use zomboid_engine::zombie::inventory::item_container::ItemContainer;
 use zomboid_engine::zombie::inventory::runtime::{corpse_inventory::dress_corpse, Scripts};
 use zomboid_engine::zombie::iso::objects::iso_dead_body::IsoDeadBody;
 
@@ -17,6 +18,17 @@ pub struct CorpseDrop {
     /// What it has besides, in its container
     pub carried: Vec<InventoryItem>,
     pub seed: i64,
+}
+
+/// `ItemContainer.setExplored(true)`, in its saved bytes too
+fn set_explored(c: &mut ItemContainer) -> Result<(), String> {
+    if !c.explored {
+        c.explored = true;
+        // the type's length and its bytes, then `explored`
+        let flag = 2 + c.r#type.len();
+        *c.raw.get_mut(flag).ok_or("a container without bytes")? = 1;
+    }
+    Ok(())
 }
 
 impl Scene {
@@ -84,6 +96,36 @@ impl Scene {
         Ok(())
     }
 
+    /// What IsoDeadBody.updateRotting changed in a corpse
+    pub(super) fn age_corpse(
+        &mut self,
+        at: (i32, i32, i32),
+        place: [f32; 4],
+        now: &zomboid_engine::zombie::iso::objects::dead_body_rot::Aged,
+    ) -> Result<(), String> {
+        let body = self.corpse_mut(at, place)?;
+        body.age(now);
+        if now.skeleton.is_none() {
+            return Ok(());
+        }
+        // `getContainer().clear()`
+        let mut body = body.clone();
+        let mut empty = body.container.take().unwrap_or_default();
+        empty.items.clear();
+        let st = self.state.as_ref().ok_or("no scene for the corpse")?;
+        let sv = st.stream.as_ref().and_then(|s| s.save.as_ref());
+        let sv = sv.ok_or("no save for the corpse")?;
+        let factory = InventoryItemFactory::new(
+            &sv.dictionary,
+            &sv.scripts,
+            sv.recorded_media.clone(),
+            &sv.recorded_media_lua,
+        );
+        body.set_container(&empty, &[], &[], &factory, &mut Vec::new())?;
+        *self.corpse_mut(at, place)? = body;
+        Ok(())
+    }
+
     /// `ItemContainer.setExplored(true)` of a corpse's container: what follows ItemPicker.fillContainer in Lua.
     pub(super) fn explore_corpse(
         &mut self,
@@ -91,12 +133,7 @@ impl Scene {
         place: [f32; 4],
     ) -> Result<(), String> {
         if let Some(c) = &mut self.corpse_mut(at, place)?.container {
-            if !c.explored {
-                c.explored = true;
-                // the type's length and its bytes, then `explored`
-                let flag = 2 + c.r#type.len();
-                *c.raw.get_mut(flag).ok_or("a container without bytes")? = 1;
-            }
+            set_explored(c)?;
         }
         Ok(())
     }
@@ -194,6 +231,12 @@ impl Scene {
                 body.set_container(&c, &worn, &attached, &factory, &mut not_written)?;
                 for e in not_written {
                     log::warn!("a corpse without {e}");
+                }
+            }
+            // one that woke and died again: its loot was made the first time
+            if drop.body.container.as_ref().is_some_and(|c| c.explored) {
+                if let Some(c) = &mut body.container {
+                    set_explored(c)?;
                 }
             }
         }

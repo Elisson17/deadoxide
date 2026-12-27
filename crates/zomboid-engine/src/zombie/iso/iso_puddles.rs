@@ -13,6 +13,16 @@ pub struct PuddlesFloat {
     pub name: String,
 }
 
+/// What the drawing and the steps ask of it: wetGround, muddyPuddles, puddlesSize and Core.getPerfPuddles.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PuddlesNow {
+    pub wet_ground: f32,
+    pub muddy: f32,
+    pub size: f32,
+    /// 0 everywhere, 1 the ground with the ruts of the roads, 2 the ground alone, 3 nowhere
+    pub perf: i32,
+}
+
 /// zombie.iso.IsoPuddles.FLOAT_RAIN .. FLOAT_RAININTENSITY's names, the translation keys `setup` reads in order.
 const FLOAT_NAMES: [&str; 5] = [
     "IGUI_PuddlesControl_Rain",
@@ -69,6 +79,16 @@ impl IsoPuddles {
         puddles.puddles_param_wind_int = (0.0, 0.0);
         puddles.setup(get_text);
         puddles
+    }
+
+    pub fn now(&self, perf: i32) -> PuddlesNow {
+        let [_, wet, muddy, size, _] = &self.climate_floats;
+        PuddlesNow {
+            wet_ground: wet.value(),
+            muddy: muddy.value(),
+            size: size.value(),
+            perf,
+        }
     }
 
     /// zombie.iso.IsoPuddles.update, in single player (no network values): how wet the ground is, its mud and the size

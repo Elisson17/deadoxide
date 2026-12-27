@@ -1,6 +1,6 @@
 //! The weather of the live climate drawn over the world: ImprovedFog after the translucent objects
-//! (FBORenderCell.renderFog), the rain splashes before it, then the rain, the snow and the clouds of IsoWeatherFX
-//! through the mask of WeatherFxMask (IsoWorld.renderWeatherFX). The state is ported in the engine; this is its GPU side.
+//! (FBORenderCell.renderFog), the flames, the flies and the rain splashes before it, then the rain, the snow and the clouds
+//! of IsoWeatherFX through the mask of WeatherFxMask (IsoWorld.renderWeatherFX). The state is ported in the engine; this is its GPU side.
 //!
 //! PLACEHOLDER: the mask is the floors and whole walls of the player's building as flat shapes (the original draws the
 //! mask sprites with their cutaways, the doors, and the objects and characters at openings; rooms the player built
@@ -125,6 +125,9 @@ pub struct Weather {
     pages: Vec<wgpu::BindGroup>,
     parts: HashMap<FxTexture, Part>,
     splash_parts: Vec<Part>,
+    flames: FlameParts,
+    texture_layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
     noise: wgpu::BindGroup,
     uniform: wgpu::Buffer,
     layout: wgpu::BindGroupLayout,
@@ -133,6 +136,70 @@ pub struct Weather {
     fog_pipeline: wgpu::RenderPipeline,
     mask_pipeline: wgpu::RenderPipeline,
     mask: Option<((u32, u32), wgpu::TextureView)>,
+}
+
+/// A texture of the pack or of a loose file, as the shader takes it.
+fn upload_page(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    (layout, sampler): (&wgpu::BindGroupLayout, &wgpu::Sampler),
+    rgba: &[u8],
+    (width, height): (u32, u32),
+) -> wgpu::BindGroup {
+    let texture = device.create_texture_with_data(
+        queue,
+        &wgpu::TextureDescriptor {
+            label: Some("weather texture"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        },
+        wgpu::util::TextureDataOrder::LayerMajor,
+        rgba,
+    );
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("weather texture"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(
+                    &texture.create_view(&Default::default()),
+                ),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+        ],
+    })
+}
+
+/// A frame of Fire_0N or Smoke_0N, or the sheet of CorpseFlies: its page, coordinates, trim (offset and whole size) and
+/// size.
+#[derive(Clone, Copy)]
+struct FlamePart {
+    part: Part,
+    trim: (i32, i32, i32, i32),
+}
+
+/// The textures of the flames and the flies, read when the first one is seen.
+#[derive(Default)]
+struct FlameParts {
+    /// by `Flame.fire`, `kind`, `frame`; None: the pack has none
+    parts: HashMap<(bool, u8, u8), Option<FlamePart>>,
+    known: HashMap<PageId, usize>,
+    flies: Option<Option<Part>>,
+    /// CorpseFlies.counter and frame
+    since: Option<std::time::Instant>,
 }
 
 impl Weather {
@@ -196,41 +263,13 @@ impl Weather {
             ..Default::default()
         });
         let upload = |rgba: &[u8], width: u32, height: u32| {
-            let texture = device.create_texture_with_data(
+            upload_page(
+                device,
                 queue,
-                &wgpu::TextureDescriptor {
-                    label: Some("weather texture"),
-                    size: wgpu::Extent3d {
-                        width,
-                        height,
-                        depth_or_array_layers: 1,
-                    },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format: wgpu::TextureFormat::Rgba8Unorm,
-                    usage: wgpu::TextureUsages::TEXTURE_BINDING,
-                    view_formats: &[],
-                },
-                wgpu::util::TextureDataOrder::LayerMajor,
+                (&texture_layout, &sampler),
                 rgba,
-            );
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("weather texture"),
-                layout: &texture_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(
-                            &texture.create_view(&Default::default()),
-                        ),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::Sampler(&sampler),
-                    },
-                ],
-            })
+                (width, height),
+            )
         };
 
         let mut pages = Vec::new();
@@ -413,6 +452,9 @@ impl Weather {
             pages,
             parts,
             splash_parts,
+            flames: FlameParts::default(),
+            texture_layout,
+            sampler,
             noise,
             uniform: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("weather uniform"),
@@ -516,7 +558,9 @@ impl Weather {
             view.center[0] - view.size.0 as f32 * 0.5 / view.zoom,
             view.center[1] - view.size.1 as f32 * 0.5 / view.zoom,
         ];
-        let splashes = self.splash_quads(view, off, offscreen, at.2);
+        // FBORenderCell.renderAnimatedAttachments and renderFlies, before the splashes
+        let mut splashes = self.flame_quads(view, off, offscreen, at.2);
+        splashes.extend(self.splash_quads(view, off, offscreen, at.2));
         // FBORenderCell.renderFog, WeatherFxMask.renderFxMask: nothing below the ground
         let below = pz < 0.0;
         let fog = if below {
@@ -571,15 +615,12 @@ impl Weather {
         // the quads of all batches in one buffer: (pipeline, page, vertices)
         let mut verts: Vec<Vertex> = Vec::new();
         let mut draws = Vec::new();
+        let splash_draws = splashes.len();
         for (page, quads) in splashes.into_iter().chain(batches) {
             let start = verts.len() as u32;
             verts.extend(quads);
             draws.push((page, start..verts.len() as u32));
         }
-        let splash_draws = draws
-            .iter()
-            .take_while(|(page, _)| self.splash_parts.iter().any(|p| p.page == *page))
-            .count();
         let quad_buffer = (!verts.is_empty()).then(|| vertex_buffer(bytemuck::cast_slice(&verts)));
         let fog_buffer = (!fog.is_empty()).then(|| vertex_buffer(bytemuck::cast_slice(&fog)));
 
@@ -697,6 +738,166 @@ impl Weather {
                 }
             }
         }
+    }
+
+    /// The textures of the flames and flies of this frame that are not loaded yet.
+    pub fn load_flames(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        root: &Path,
+        catalog: &PackPageCatalog,
+    ) {
+        let missing: Vec<(bool, u8)> = crate::flames::with(|f| {
+            let kinds = f.sprites.iter().map(|v| (v.fire, v.kind));
+            kinds
+                .filter(|&(fire, kind)| !self.flames.parts.contains_key(&(fire, kind, 0)))
+                .collect()
+        });
+        for (fire, kind) in missing {
+            for frame in 0..30 {
+                let name = format!("{}_0{kind}_{frame}", if fire { "Fire" } else { "Smoke" });
+                let part = self.flame_part(device, queue, catalog, &name);
+                if let Err(e) = &part {
+                    log::warn!("{name}: {e}");
+                }
+                self.flames.parts.insert((fire, kind, frame), part.ok());
+            }
+        }
+        if self.flames.flies.is_none() && !crate::flames::flies().is_empty() {
+            let path = root.join("media/textures/CorpseFlies.png");
+            let read = std::fs::read(&path).map_err(|e| e.to_string());
+            let part = read.and_then(|b| decode_png(&b)).map(|(rgba, w, h)| {
+                let with = (&self.texture_layout, &self.sampler);
+                self.pages
+                    .push(upload_page(device, queue, with, &rgba, (w, h)));
+                Part {
+                    page: self.pages.len() - 1,
+                    uv: [0.0, 0.0, 1.0, 1.0],
+                    size: (w as i32, h as i32),
+                }
+            });
+            if let Err(e) = &part {
+                log::warn!("{}: {e}", path.display());
+            }
+            self.flames.flies = Some(part.ok());
+        }
+    }
+
+    fn flame_part(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        catalog: &PackPageCatalog,
+        name: &str,
+    ) -> Result<FlamePart, String> {
+        let sprite = catalog.resolve(name).ok_or("no such texture")?;
+        let info = catalog.page(&sprite.page).ok_or("unknown texture page")?;
+        let uv = sprite.uv(info.width, info.height)?;
+        let page = match self.flames.known.get(&sprite.page) {
+            Some(&p) => p,
+            None => {
+                let source = catalog.decode(&sprite.page)?;
+                let with = (&self.texture_layout, &self.sampler);
+                let size = (source.width, source.height);
+                self.pages
+                    .push(upload_page(device, queue, with, &source.rgba, size));
+                self.flames
+                    .known
+                    .insert(sprite.page.clone(), self.pages.len() - 1);
+                self.pages.len() - 1
+            }
+        };
+        let t = &sprite.tile;
+        Ok(FlamePart {
+            part: Part {
+                page,
+                uv,
+                size: (t.w, t.h),
+            },
+            trim: (t.off_x, t.off_y, t.orig_w, t.orig_h),
+        })
+    }
+
+    /// zombie.iso.fboRenderChunk.FBORenderCell.renderAnimatedAttachments, for what burns, and renderFlies.
+    ///
+    /// PLACEHOLDER: a flame has one depth, that of the middle of its square (the original spreads it over the square's
+    /// box); the levels over a player indoors are left out instead of asking the cutaway.
+    fn flame_quads(
+        &mut self,
+        view: &WeatherView,
+        off: [f32; 2],
+        size: (i32, i32),
+        player_z: i32,
+    ) -> Vec<(usize, Vec<Vertex>)> {
+        let mut out: Vec<(usize, Vec<Vertex>)> = Vec::new();
+        let centre = [view.player[0].floor(), view.player[1].floor()];
+        let (width, height) = (size.0 as f32, size.1 as f32);
+        let shown = |at: (i32, i32, i32)| {
+            !(self.indoors && at.2 > player_z)
+                && view
+                    .lights
+                    .and_then(|l| l.get(&at))
+                    .is_none_or(|l| l.vis & 4 != 0)
+        };
+        let mut push = |page: usize, r: [f32; 4], uv, color, depth| {
+            if r[2] < 0.0 || r[0] > width || r[3] < 0.0 || r[1] > height {
+                return;
+            }
+            let corners = [[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]]];
+            // in order: a flame over the smoke of its fire
+            match out.last_mut() {
+                Some((p, batch)) if *p == page => batch.extend(quad(corners, uv, color, depth)),
+                _ => out.push((page, quad(corners, uv, color, depth).to_vec())),
+            }
+        };
+        crate::flames::with(|flames| {
+            // from the back to the front, as the squares are drawn
+            let mut order: Vec<_> = flames.sprites.iter().collect();
+            order.sort_by_key(|f| (f.at.2, f.at.0 + f.at.1));
+            for f in order.into_iter().filter(|f| shown(f.at)) {
+                let part = self.flames.parts.get(&(f.fire, f.kind, f.frame));
+                let Some(Some(p)) = part else { continue };
+                let (x, y) = (f.at.0 as f32, f.at.1 as f32);
+                let corner = iso(x, y, f.at.2);
+                let corner = [corner[0] - off[0], corner[1] - off[1]];
+                let light = view.lights.and_then(|l| l.get(&f.at));
+                let [r, g, b] = match light {
+                    Some(l) if !f.fire => l.light_info,
+                    _ => [1.0; 3],
+                };
+                push(
+                    p.part.page,
+                    crate::flames::flame_rect(corner, f, p.trim, p.part.size),
+                    p.part.uv,
+                    [r, g, b, f.alpha],
+                    polygon_depth(centre, x + 0.5, y + 0.5, f.at.2 as f32) - 5.0e-5,
+                );
+            }
+        });
+        let flies = crate::flames::flies();
+        let Some(Some(sheet)) = self.flames.flies.filter(|_| !flies.is_empty()) else {
+            return out;
+        };
+        // CorpseFlies.update: 20 frames a second of the real clock
+        let since = *self
+            .flames
+            .since
+            .get_or_insert_with(std::time::Instant::now);
+        let frame = (since.elapsed().as_millis() / 50 % 56) as i32;
+        for at in flies.into_iter().filter(|&at| shown(at)) {
+            let (x, y) = (at.0 as f32, at.1 as f32);
+            let p = iso(x + 0.5, y + 0.5, at.2);
+            let (left, top) = (p[0] - off[0] - 64.0, p[1] - off[1] - 160.0);
+            push(
+                sheet.page,
+                [left, top, left + 128.0, top + 128.0],
+                crate::flames::flies_uv(frame, at, sheet.size),
+                [1.0; 4],
+                polygon_depth(centre, x + 0.75, y + 0.75, at.2 as f32 + 0.25),
+            );
+        }
+        out
     }
 
     /// zombie.iso.fboRenderChunk.FBORenderCell.renderRainSplashes and IsoGridSquare.renderRainSplash.

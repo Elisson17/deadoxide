@@ -250,6 +250,15 @@ impl LiveBody {
         std::mem::take(&mut self.body.ch.bleed_blood)
     }
 
+    pub(super) fn spill_floor_blood(&mut self, kinds: impl Iterator<Item = i32>) {
+        self.body.ch.floor_blood.extend(kinds);
+    }
+
+    /// The types of the blood that dropped on the ground since the last call (IsoGameCharacter.splatBloodFloor).
+    pub fn take_floor_blood(&mut self) -> Vec<i32> {
+        std::mem::take(&mut self.body.ch.floor_blood)
+    }
+
     /// The state both sides have, exchanged: called once before and once after the tick.
     fn exchange(&mut self, p: &mut LocalPlayer, rand: &mut RandAbstract<Random>) {
         let b = &mut self.body;

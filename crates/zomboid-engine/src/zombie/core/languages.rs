@@ -37,11 +37,20 @@ impl Languages {
     /// zombie.core.Languages.init: the built-in English, then `loadTranslateDirectory` of the game's
     /// `media/lua/shared/Translate` (`ZomboidFileSystem.getMediaPath`). Mods are not ported (no mod is active in the
     /// compared runs).
+    /// Then the loaded mods' folders, the common one before the version's.
     pub fn init(&mut self, base: &Path) {
         self.languages.clear();
         self.default_language = Arc::new(english());
         self.languages.push(self.default_language.clone());
         self.load_translate_directory(&base.join("media/lua/shared/Translate"));
+        for m in &crate::zombie::modding::loaded_mods::of(base).mods {
+            for dir in [&m.common_dir, &m.version_dir] {
+                let dir = Path::new(dir).join("media/lua/shared/Translate");
+                if dir.is_dir() {
+                    self.load_translate_directory(&dir);
+                }
+            }
+        }
     }
 
     /// zombie.core.Languages.getDefaultLanguage.

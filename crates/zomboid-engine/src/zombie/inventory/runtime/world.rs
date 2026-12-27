@@ -209,7 +209,7 @@ impl<'a> Scripts<'a> {
     /// The scripts of `manager` with the lookups of `ScriptManager`, the world dictionary's registry ids and the clothing
     /// assets `OutfitManager.loadAllClothingItems` attaches to them (read from the game folder `root`).
     pub fn new_with_clothing(manager: &'a ScriptManager, root: &Path) -> Result<Self, String> {
-        let table = FileGuidTable::load_game(root)?;
+        let table = FileGuidTable::of_game_and_mods(root)?;
         let mut outfits = OutfitManager::init(root)?
             .ok_or_else(|| "media/clothing/clothing.xml is missing".to_string())?;
         // OutfitManager.loadAllClothingItems: the `replacePrimaryHand` and `replaceSecondHand` replacements keep their own

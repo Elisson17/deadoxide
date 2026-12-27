@@ -182,8 +182,11 @@ impl BasementsPerMap {
             map_id: map_id.to_string(),
             ..Default::default()
         };
-        let dir = media.join("maps").join(map_id);
-        if let Ok(text) = crate::vfs::read(&dir.join("basements.lua"))
+        // each file through the file map, as `getString("media/maps/<map>/...")` gives it
+        let file = |name: &str| {
+            crate::zombie::modding::loaded_mods::media_path(media, &format!("maps/{map_id}/{name}"))
+        };
+        if let Ok(text) = crate::vfs::read(&file("basements.lua"))
             .map(|b| String::from_utf8_lossy(&b).into_owned())
         {
             let mut section = "";
@@ -230,8 +233,8 @@ impl BasementsPerMap {
                 }
             }
         }
-        if let Ok(text) = crate::vfs::read(&dir.join("objects.lua"))
-            .map(|b| String::from_utf8_lossy(&b).into_owned())
+        if let Ok(text) =
+            crate::vfs::read(&file("objects.lua")).map(|b| String::from_utf8_lossy(&b).into_owned())
         {
             // Entries start with "{ name" at two spaces of indentation and may continue on following lines.
             let mut entries: Vec<String> = Vec::new();

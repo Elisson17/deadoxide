@@ -2,10 +2,9 @@
 //! zombie.randomizedWorld.randomizedBuilding that paint nothing (shops, bars, schools, offices, the
 //! houses that were looted, the people with a name).
 //!
-//! NOT PORTED: the skin and the name of a zombie that has one (its clothes and its things are there), the name on the
-//! press card and on the licence, the empty pockets of the firemen of RBBurntFireman, `updateOverlaySprite` of a container that is emptied, the loot a bag of
-//! RBSchool is filled with when it is not in the tables, the sandbox's RemoveStoryLoot.
+//! NOT PORTED: the empty pockets of the firemen of RBBurntFireman, `updateOverlaySprite` of a container that is emptied.
 use super::basic_building::{Run, Seen};
+use super::fixed_stories::is_removed;
 use super::keys::{is_shop_room, on_item};
 use super::story_host::BagRequest;
 use super::vehicle::VehicleObject;
@@ -19,7 +18,7 @@ use crate::zombie::randomized_world::vehicle_story::StoryRoom;
 use crate::zombie::randomized_world::vehicle_story_bodies::{
     zombie_on_square, StoryHost, ZombieCorpse,
 };
-use crate::zombie::randomized_world::zone_story_bodies::ZoneStoryHost;
+use crate::zombie::randomized_world::zone_story_bodies::{ItemName, StoryPerson, ZoneStoryHost};
 use std::rc::Rc;
 
 /// The rooms that make a building one to loot, with those of `RoomDef.isShop`
@@ -108,6 +107,7 @@ pub(crate) fn is_place_story(class: &str) -> bool {
             "RBPoliceSiege",
             "RBSafehouse",
             "RBTrashed",
+            "RBKateAndBaldspot",
             "RBSWATStation",
             "RBGunstoreSiege",
             "RBJackieJaye",
@@ -160,10 +160,14 @@ impl<'r> Run<'r, '_, '_> {
             }
         }
         match class {
-            "RBMayorWestPoint" => self.named("Mayor_West_point", 0, None, None)?,
-            "RBNolans" => self.named("Nolan", 0, None, None)?,
+            "RBMayorWestPoint" => {
+                let name = ("Richard", "Rosenwald");
+                self.named("Mayor_West_point", 0, None, name, None)?;
+            }
+            "RBNolans" => self.named("Nolan", 0, None, ("Nolan", "Nolan"), None)?,
             "RBReverend" => {
                 if let Some(z) = self.somebody("Rev_Peter_Watts", 0, None)? {
+                    self.is_called(z, ("Peter", "Watts"));
                     self.at_death(z, "Base.Book_Bible")?;
                     let at = self.h.zombie_square(z);
                     self.somewhere("Goblet", at, (0.4, 0.8), 0.0)?;
@@ -173,23 +177,42 @@ impl<'r> Run<'r, '_, '_> {
                 "Judge_Matt_Hass",
                 0,
                 Some("judgematthassset"),
-                Some("Base.Revolver_Long"),
+                ("Matt", "Hass"),
+                Some(("Base.Revolver_Long", None)),
             )?,
             "RBTwiggy" => self.named(
                 "Sir_Twiggy",
                 0,
                 Some("barcountertwiggy"),
-                Some("Base.OfficialDocument"),
+                ("Ted", "Wigginton"),
+                Some((
+                    "Base.OfficialDocument",
+                    Some(ItemName::Text("IGUI_Document_Twiggys")),
+                )),
             )?,
             "RBWoodcraft" => {
                 if self.room_def("woodcraftset").is_some() {
-                    self.named("Woodcut", 0, Some("woodcraftset"), Some("Base.Hammer"))?;
+                    self.named(
+                        "Woodcut",
+                        0,
+                        Some("woodcraftset"),
+                        ("Jeremiah", "H. Wutkrafft"),
+                        Some(("Base.Hammer", None)),
+                    )?;
                 }
             }
             "RBJoanHartford" => {
-                self.named("Joan", 100, Some("joanstudio"), Some("Base.PressID"))?;
+                let press = ItemName::Person("Joan", "Hartford");
+                self.named(
+                    "Joan",
+                    100,
+                    Some("joanstudio"),
+                    ("Joan", "Hartford"),
+                    Some(("Base.PressID", Some(press))),
+                )?;
             }
             "RBOther" => self.toilet_paper()?,
+            "RBKateAndBaldspot" => self.kate_and_baldspot()?,
             "RBSWATStation" => self.swat()?,
             "RBTrashed" => self.trashed()?,
             "RBSafehouse" => self.safehouse()?,
@@ -520,13 +543,28 @@ impl<'r> Run<'r, '_, '_> {
         outfit: &str,
         female_chance: i32,
         room: Option<&str>,
-        item: Option<&str>,
+        name: (&'static str, &'static str),
+        item: Option<(&str, Option<ItemName>)>,
     ) -> Result<(), Fail> {
         let room = room.and_then(|r| self.room_def(r));
-        if let (Some(z), Some(item)) = (self.somebody(outfit, female_chance, room)?, item) {
-            self.at_death(z, item)?;
+        let Some(z) = self.somebody(outfit, female_chance, room)? else {
+            return Ok(());
+        };
+        self.is_called(z, name);
+        match item {
+            Some((item, Some(name))) => self.h.give_item(z, item, name),
+            Some((item, None)) => self.at_death(z, item),
+            None => Ok(()),
         }
-        Ok(())
+    }
+    /// setSkinTextureIndex(1), and the name of `getDescriptor()`
+    pub(super) fn is_called(&mut self, zombie: usize, name: (&'static str, &'static str)) {
+        let person = StoryPerson {
+            skin: Some(1),
+            name: Some(name),
+            ..StoryPerson::default()
+        };
+        self.h.person(zombie, person);
     }
 
     // ---- the buildings where something happened ----
@@ -592,6 +630,9 @@ impl<'r> Run<'r, '_, '_> {
     }
     /// addItemOnGround(square, bag) of a bag filled by its own list
     pub(super) fn bag_on_ground(&mut self, bag: &str, at: Option<At>) -> Result<(), Fail> {
+        if is_removed(self.h.cx, bag)? {
+            return Ok(());
+        }
         let (Some(item), Some(at)) = (self.h.cx.create_item(bag)?, at) else {
             return Ok(());
         };

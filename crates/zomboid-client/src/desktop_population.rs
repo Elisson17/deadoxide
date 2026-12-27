@@ -394,7 +394,9 @@ impl DesktopPopulation {
             }
             self.ids.insert(slot, pid);
         }
-        for slot in player.spawn_story_people(scene, zombies, clock)? {
+        let mut made = player.spawn_story_people(scene, zombies, clock)?;
+        made.extend(player.wake_corpses(scene, zombies, clock)?);
+        for slot in made {
             let record = player.export_population_actor(slot, 0)?;
             let pid = self
                 .bridge

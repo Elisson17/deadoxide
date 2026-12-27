@@ -231,14 +231,13 @@ impl RecipeInfo {
         Ok(self.has_tag(tag))
     }
     /// CraftRecipe.getModName
-    pub fn mod_name(&self, _: &Js) -> Result<Option<String>, Fail> {
-        let vanilla = self.mod_id.as_deref() == Some("pz-vanilla");
-        let name = if vanilla {
-            "Project Zomboid"
-        } else {
-            "<unknown_mod>"
-        };
-        Ok(Some(name.to_string()))
+    pub fn mod_name(&self, s: &Js) -> Result<Option<String>, Fail> {
+        let id = self.mod_id.as_deref().unwrap_or_default();
+        if id == "pz-vanilla" {
+            return Ok(Some("Project Zomboid".to_string()));
+        }
+        let mods = crate::zombie::modding::loaded_mods::of(s.loader.borrow().game_root());
+        Ok(Some(mods.name(id).unwrap_or("<unknown_mod>").to_string()))
     }
     pub fn is_any_surface(&self) -> bool {
         self.has_tag("AnySurfaceCraft")

@@ -18,6 +18,7 @@ use super::iso_zombie_sp::{SpRead, Sq};
 use crate::java;
 use crate::zombie::core::math::pz_math;
 use crate::zombie::core::physics::ragdoll_controller::CombatDamage;
+use crate::zombie::core::skinnedmodel::population::outfit_rng::OutfitRng;
 use crate::zombie::iso::iso_directions::IsoDirections;
 use crate::zombie::iso::iso_grid_square::IsoGridSquare;
 use crate::zombie::iso::sprite_details::iso_flag_type::IsoFlagType;
@@ -336,6 +337,48 @@ impl IsoZombie {
         Ok(damage)
     }
 
+    /// zombie.characters.IsoGameCharacter.addVisualDamage -> addBodyVisualFromItemType("Base." + texture)
+    pub fn add_visual_damage(
+        &mut self,
+        outfit_rng: &mut OutfitRng,
+        asset: &DamageAsset,
+    ) -> Result<(), String> {
+        // ClothingItemReference.randomize: `active = OutfitRNG.Next(0, 1) <= probability`, the hue and tint, the
+        // picked base texture and texture choice, the decal
+        let _ = outfit_rng.next_float(0.0, 1.0);
+        if asset.allow_random_hue || asset.allow_random_tint || asset.decal_group {
+            return Err(format!(
+                "addVisualDamage: the clothing item {} has a random hue, tint or decal (not ported)",
+                asset.name
+            ));
+        }
+        let base_texture = outfit_rng
+            .pick_random_index(asset.base_textures)
+            .map_or(-1, |i| i as i32);
+        let texture_choice = outfit_rng
+            .pick_random_index(asset.texture_choices)
+            .map_or(-1, |i| i as i32);
+        // isDuplicateBodyVisual: the same clothing item, texture choice and base texture
+        let visuals = &mut self.character.human_visual.body_visuals;
+        let duplicate = visuals.iter().any(|v| {
+            v.clothing_item_name == asset.name
+                && v.texture_choice == texture_choice
+                && v.base_texture == base_texture
+        });
+        if !duplicate {
+            visuals.push(
+                crate::zombie::core::skinnedmodel::visual::item_visual::ItemVisual {
+                    full_type: format!("Base.{}", asset.name),
+                    clothing_item_name: asset.name.clone(),
+                    base_texture,
+                    texture_choice,
+                    ..Default::default()
+                },
+            );
+        }
+        Ok(())
+    }
+
     /// LuaEventManager.triggerEvent("OnHitZombie", zombie, wielder, bodyPart, weapon): the game's one handler,
     /// `DamageModelDefinitions.OnHitZombie` (media/lua/shared/Definitions/DamageModelDefinitions.lua). Its table has
     /// one row for every body part a melee hit picks (torso, head) and critical state, all for the damage category
@@ -381,40 +424,7 @@ impl IsoZombie {
             .damage_assets
             .get(*texture)
             .ok_or_else(|| format!("OnHitZombie: the clothing item {texture} is not loaded"))?;
-        // ClothingItemReference.randomize: `active = OutfitRNG.Next(0, 1) <= probability`, the hue and tint, the
-        // picked base texture and texture choice, the decal
-        let _ = world.outfit_rng.next_float(0.0, 1.0);
-        if asset.allow_random_hue || asset.allow_random_tint || asset.decal_group {
-            return Err(format!(
-                "OnHitZombie: the clothing item {texture} has a random hue, tint or decal (not ported)"
-            ));
-        }
-        let base_texture = world
-            .outfit_rng
-            .pick_random_index(asset.base_textures)
-            .map_or(-1, |i| i as i32);
-        let texture_choice = world
-            .outfit_rng
-            .pick_random_index(asset.texture_choices)
-            .map_or(-1, |i| i as i32);
-        // isDuplicateBodyVisual: the same clothing item, texture choice and base texture
-        let visuals = &mut self.character.human_visual.body_visuals;
-        let duplicate = visuals.iter().any(|v| {
-            v.clothing_item_name == asset.name
-                && v.texture_choice == texture_choice
-                && v.base_texture == base_texture
-        });
-        if !duplicate {
-            visuals.push(
-                crate::zombie::core::skinnedmodel::visual::item_visual::ItemVisual {
-                    full_type: format!("Base.{texture}"),
-                    clothing_item_name: asset.name.clone(),
-                    base_texture,
-                    texture_choice,
-                    ..Default::default()
-                },
-            );
-        }
+        self.add_visual_damage(&mut world.outfit_rng, asset)?;
         // `weapon:isDamageMakeHole()`: three `addHole(BloodBodyPartType.FromIndex(BodyPartType.ToIndex(part)))`: with
         // nothing worn the hole goes on the HumanVisual (`setHole`: -1)
         if weapon.damage_make_hole {

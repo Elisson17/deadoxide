@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use crate::java::equals_ignore_case;
+use crate::zombie::modding::loaded_mods;
 use crate::zombie::util::pz_xml_util::{jaxb_parse_boolean, jaxb_parse_int, parse_xml, XmlElement};
 
 /// zombie.core.skinnedmodel.population.HairStyle.Alternate (`category` and `style` attributes, null when absent).
@@ -112,11 +113,32 @@ impl HairStyles {
     /// `media/hairStyles/hairStyles.xml` (`None` where the original's instance stays null: a missing file or one that
     /// does not parse). The mods' styles are not ported (the startup loads no mod: `getModIDs` is empty).
     pub fn init(game_root: &Path) -> Option<Self> {
-        let path = game_root.join("media/hairStyles/hairStyles.xml");
+        const FILE: &str = "media/hairStyles/hairStyles.xml";
+        let mut all = HairStyles::parse(&game_root.join(FILE))?;
+        // the loaded mods' styles: one of a name already there takes its place
+        let mods = loaded_mods::of(game_root);
+        for of_mod in mods.each_version_or_common(FILE, |_, path| HairStyles::parse(path)) {
+            for (styles, new) in [
+                (&mut all.female_styles, of_mod.female_styles),
+                (&mut all.male_styles, of_mod.male_styles),
+            ] {
+                for style in new {
+                    match find_index(styles, Some(&style.name)) {
+                        Some(i) => styles[i] = style,
+                        None => styles.push(style),
+                    }
+                }
+            }
+        }
+        Some(all)
+    }
+
+    /// zombie.core.skinnedmodel.population.HairStyles.Parse
+    fn parse(path: &Path) -> Option<Self> {
         if !path.is_file() {
             return None;
         }
-        parse_xml(&path)
+        parse_xml(path)
             .and_then(|root| HairStyles::from_xml(&root))
             .ok()
     }
@@ -163,15 +185,14 @@ impl HairStyles {
 /// zombie.core.skinnedmodel.population.HairStyles.FindStyle: the first style whose name equals `name` ignoring case
 /// (`equalsIgnoreCase(null)` is false), or for "" the first named "bald".
 fn find_style<'a>(list: &'a [HairStyle], name: Option<&str>) -> Option<&'a HairStyle> {
-    for style in list {
-        if name.is_some_and(|n| equals_ignore_case(&style.name, n)) {
-            return Some(style);
-        }
-        if name == Some("") && equals_ignore_case(&style.name, "bald") {
-            return Some(style);
-        }
-    }
-    None
+    find_index(list, name).map(|i| &list[i])
+}
+
+fn find_index(list: &[HairStyle], name: Option<&str>) -> Option<usize> {
+    list.iter().position(|style| {
+        name.is_some_and(|n| equals_ignore_case(&style.name, n))
+            || name == Some("") && equals_ignore_case(&style.name, "bald")
+    })
 }
 
 #[cfg(test)]

@@ -7,10 +7,11 @@
 //!
 //! NOT PORTED: `alarmed = false` of a building with a window moved,
 //! the plank stash (one building in a hundred, on a few floors), `randomizeFirearmAsLoot`, `getOnCooked` of a cooked food,
-//! `unsealIfNotFull`, the sandbox's RemoveStoryLoot.
+//! `unsealIfNotFull`.
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use super::fixed_stories::is_removed;
 use super::keys::on_item;
 use super::object_hits::objects_of;
 use super::part::Item;
@@ -317,6 +318,9 @@ impl Run<'_, '_, '_> {
     }
     /// trySpawnStoryItem(type, square, x, y, z)
     pub(super) fn try_spawn(&mut self, item: &str, at: At, place: [f32; 3]) -> Result<(), Fail> {
+        if is_removed(self.h.cx, item)? {
+            return Ok(());
+        }
         match self.h.cx.create_item(item)? {
             Some(item) => self.put(item, at, place),
             None => Ok(()),
@@ -324,6 +328,9 @@ impl Run<'_, '_, '_> {
     }
     /// The item of addWorldItem before it is put down
     pub(super) fn world_item(&mut self, item: &str, rotation: i32) -> Result<Option<Item>, Fail> {
+        if is_removed(self.h.cx, item)? {
+            return Ok(None);
+        }
         let Some(item) = self.h.cx.create_item(item)? else {
             return Ok(None);
         };
@@ -357,6 +364,9 @@ impl Run<'_, '_, '_> {
         o: &Seen,
     ) -> Result<(), Fail> {
         let Some(item) = item else { return Ok(()) };
+        if is_removed(self.h.cx, &item)? {
+            return Ok(());
+        }
         let (x, y) = match o.facing {
             Some(D::E) => (self.float(0.4, 0.42)?, self.float(0.19, 0.34)?),
             Some(D::W) => (self.float(0.6, 0.64)?, self.float(0.19, 0.34)?),
@@ -435,6 +445,9 @@ impl Run<'_, '_, '_> {
 
     /// addItemOnGround(square, type)
     pub(super) fn on_ground(&mut self, at: At, item: &str) -> Result<(), Fail> {
+        if is_removed(self.h.cx, item)? {
+            return Ok(());
+        }
         // the place is drawn before the item is made
         let place = [self.float(0.2, 0.8)?, self.float(0.2, 0.8)?];
         self.h

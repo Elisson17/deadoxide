@@ -1,8 +1,7 @@
 //! zombie.iso.fboRenderChunk.FBORenderSnow: which e_newsnow_ground_1 tiles lie on a chunk level's squares for a snow
 //! target (`IsoCell.snowFracTarget`). A tile is its number in the tileset.
 //!
-//! NOT PORTED: the drawing (the scene does not draw snow: the tiles with their vertex lights and floor shapers),
-//! getChunkLevel's cache on the chunk and its adjacentChunkLoadedCounter.
+//! The drawing is `world_ground` of the client. NOT PORTED: getChunkLevel's cache on the chunk and its adjacentChunkLoadedCounter.
 use crate::zombie::erosion::utils::noise2d::Noise2D;
 
 const N: u8 = 1;
@@ -316,6 +315,12 @@ fn pick(n: bool, e: bool, s: bool, w: bool) -> [Option<SnowGridTiles>; 2] {
     }
 }
 
+/// The noise SnowGrid.init asks for one square: whether a target covers it fully (in winter, and where the ground takes it)
+pub fn is_covered((x, y): (i32, i32), frac: i32) -> bool {
+    let (nx, ny) = (x.rem_euclid(256), y.rem_euclid(256));
+    snow_noise().layered_noise(nx as f32 / 10.0, ny as f32 / 10.0) <= frac as f32 / 100.0
+}
+
 /// FBORenderSnow.getShoreInt: the sides whose level 0 square exists and is land.
 pub fn shore_int((x, y): (i32, i32), land: &dyn Fn(i32, i32) -> bool) -> u8 {
     [(N, 0, -1), (E, 1, 0), (S, 0, 1), (W, -1, 0)]
@@ -343,6 +348,7 @@ mod tests {
                 assert!(t[0].diamond);
             }
         }
+        assert!(is_covered((3, 3), 100) && !is_covered((3, 3), -1));
         // the south edge of a chunk gets the seam tile under it
         assert_eq!(full.tiles_of((0, 7), 0, (true, false))[1].tile, 28);
         // nothing where the ground is refused

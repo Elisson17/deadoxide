@@ -342,6 +342,11 @@ pub fn world_time() -> Option<(u64, WorldTime)> {
     WORLD_TIME.with_borrow(Clone::clone)
 }
 
+/// The session's wet ground and puddles (dry without one)
+pub fn puddles() -> zomboid_engine::zombie::iso::iso_puddles::PuddlesNow {
+    WORLD_TIME.with_borrow(|w| w.as_ref().map_or(Default::default(), |(_, t)| t.puddles))
+}
+
 pub fn take_meta_sounds() -> (Vec<MetaSoundRequest>, Vec<ThunderEvent>) {
     META_SOUNDS.take()
 }
@@ -363,6 +368,7 @@ pub fn time_scale() -> Option<f32> {
 
 /// The game was left for the main menu: the next one starts with none of its player, input or status.
 pub fn reset() {
+    crate::flames::reset();
     set_world_time(None, Vec::new());
     take_meta_sounds();
     set_player(None);
@@ -373,6 +379,7 @@ pub fn reset() {
     }
     take_pick();
     take_corpses();
+    take_blood();
     with_input(|i| *i = SessionInput::default());
     if let Ok(mut status) = STATUS.lock() {
         status.valid = false;
@@ -514,6 +521,25 @@ pub fn push_corpses(
         }
         told.insert(chunk, (revision, (chunk, bodies)));
     }
+}
+
+type Spill = zomboid_engine::zombie::iso::floor_blood::Spill;
+/// The blood the scene's fights spilled, for the scripts' world.
+static BLOOD: Mutex<Vec<Spill>> = Mutex::new(Vec::new());
+
+pub fn push_blood(spills: &[Spill]) {
+    if let Ok(mut g) = BLOOD.lock() {
+        // without a session nobody takes them
+        let room = 1000usize.saturating_sub(g.len());
+        g.extend(spills.iter().take(room));
+    }
+}
+
+pub fn take_blood() -> Vec<Spill> {
+    BLOOD
+        .lock()
+        .map(|mut g| std::mem::take(&mut *g))
+        .unwrap_or_default()
 }
 
 pub fn take_corpses() -> Vec<ChunkBodies> {

@@ -91,13 +91,15 @@
 //! Windows luaexpose measurement (java classes 530-530).
 //! HAND-SPLICED (2026-12-26, branch feat/oficios): the classes of tools/lua_expose_classes.d/drying.txt, from the same
 //! Windows luaexpose measurement (java classes 531-538).
+//! HAND-SPLICED (2026-12-26): ChooseGameInfo.Mod and GameVersion (java classes 539-540) likewise, via
+//! tools/lua_expose_classes.d/mods.txt.
 
 use super::exposer::{Exposed, Static as S};
 use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 539] = [
+pub static JAVA_CLASSES: [JavaClass; 541] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -639,10 +641,12 @@ pub static JAVA_CLASSES: [JavaClass; 539] = [
     JavaClass { name: "zombie.entity.util.enums.EnumBitStore", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.entity.components.resources.ResourceFlag", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.entity.components.resources.ResourceIO", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.gameStates.ChooseGameInfo$Mod", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.core.GameVersion", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 497] = [
+pub static CLASSES: [Exposed; 499] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -4122,6 +4126,20 @@ pub static CLASSES: [Exposed; 497] = [
         has_metatable: true,
         statics: &[("class", S::Class), ("values", S::Method(1)), ("valueOf", S::Method(2)), ("fromId", S::Method(1)), ("Input", S::Enum(538, "Input", 0)), ("Output", S::Enum(538, "Output", 1)), ("Any", S::Enum(538, "Any", 2))],
         methods: &[("getId", 1), ("name", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("compareTo", 2), ("describeConstable", 1), ("getDeclaringClass", 1), ("ordinal", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 539,
+        global: Some("Mod"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("getName", 1), ("setName", 1), ("getId", 1), ("isAvailable", 1), ("getUrl", 1), ("addPack", 1), ("setRequire", 1), ("addTileDef", 1), ("getSource", 1), ("setUrl", 1), ("setId", 1), ("getPoster", 1), ("setAuthor", 1), ("setIcon", 1), ("getIcon", 1), ("getRequire", 1), ("getCategory", 1), ("getDir", 1), ("getAuthor", 1), ("setDescription", 1), ("setModVersion", 1), ("getIncompatible", 1), ("getVersionMax", 1), ("getModVersion", 1), ("getWorkshopID", 1), ("setCategory", 1), ("isAvailableSelf", 1), ("setAvailable", 1), ("setLoadAfter", 1), ("setLoadBefore", 1), ("setIncompatible", 1), ("getVersionMin", 1), ("getLoadBefore", 1), ("getPosterCount", 1), ("getLoadAfter", 1), ("getTileDefs", 1), ("getPacks", 1), ("getVersionDir", 1), ("getCommonDir", 1), ("getDescription", 1), ("getTexture", 1), ("setTexture", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 540,
+        global: Some("GameVersion"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("parse", S::Method(2)), ("new", S::Method(1))],
+        methods: &[("equals", 1), ("toString", 1), ("hashCode", 1), ("getInt", 1), ("isGreaterThanOrEqualTo", 1), ("isGreaterThan", 1), ("isLessThanOrEqualTo", 1), ("getMajor", 1), ("getMinor", 1), ("getPatch", 1), ("getSuffix", 1), ("isLessThan", 1), ("getClass", 1)],
     },
 ];
 

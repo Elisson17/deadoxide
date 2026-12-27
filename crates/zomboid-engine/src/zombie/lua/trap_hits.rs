@@ -1,9 +1,11 @@
 //! zombie.iso.objects.IsoTrap.explosion and smoke: whom a device's blast meets. The player's wounds are dealt here; the
 //! zombies are the scene's, which takes the blasts and gives them `IsoZombie::explode_sp`.
 //! The player's reaction is `PlayerController::request_blast_reaction`, called by the client.
-//! NOT PORTED: the blood on the floor (only its draws), the hits on animals.
+//! NOT PORTED: the burns of an animal (only their draws: animals have no body parts here), the events and the sound of the
+//! wielder in IsoGameCharacter.Hit.
 use std::rc::Rc;
 
+use super::animals::{on_all, with_live};
 use super::exposed_methods::npe;
 use super::exposed_player::{has_trait, IsoPlayerObject};
 use super::exposer::{Fail, JavaStatics};
@@ -11,6 +13,7 @@ use super::iso_trap::Traps;
 use super::item_place::not_ported;
 use crate::org::uncommons::maths::random::cellular_automaton_rng::CellularAutomatonRng;
 use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
+use crate::zombie::characters::animals::live::ground::Who;
 use crate::zombie::characters::body_damage::body_part::BodySandbox;
 use crate::zombie::characters::body_damage::body_part_type as bpt;
 use crate::zombie::characters::iso_zombie_hit::HitWeapon;
@@ -68,6 +71,7 @@ pub(super) fn explosion(
             from: w.from,
         },
     });
+    hit_animals(s, t, at, v, w.from.is_some())?;
     super::iso_trap::with_player_on(s, at, |p| {
         // moving.Hit: IsoPlayer.hitConsequences leaves the damage unused, but it is drawn
         let power = v.explosion_power.min(100) as f32;
@@ -84,6 +88,43 @@ pub(super) fn explosion(
         }
         if v.fire_starting_chance > 0 {
             super::fire::burn_parts(s, t, p, v.fire_starting_chance)?;
+        }
+        Ok(())
+    })
+}
+
+/// The part of IsoTrap.explosion for the animals on the square. `thrown`: a player did it (`getAttacker`), else
+/// `getFakeZombieForHit` did.
+fn hit_animals(
+    s: &Js,
+    t: &mut KahluaThread,
+    at: At,
+    v: &TrapSave,
+    thrown: bool,
+) -> Result<(), Fail> {
+    let here = |(key, a): (_, &crate::zombie::characters::animals::live::LiveAnimal)| {
+        (a.current == Some(at) && a.exists()).then_some(key)
+    };
+    let hit: Vec<_> = on_all(s, |live| live.iter().filter_map(here).collect())?;
+    if hit.is_empty() {
+        return Ok(());
+    }
+    let wielder = if thrown {
+        Who::Player(0)
+    } else {
+        // no such zombie: it has no perks
+        Who::Zombie(u32::MAX)
+    };
+    let power = v.explosion_power.min(100) as f32;
+    with_live(s, t, |live, cx| {
+        for key in hit {
+            let damage = cx.rand.next_float(power / 20.0, power / 20.0 * 2.0) + v.extra_damage;
+            live.hit_consequences(key, Some(wielder), false, damage, cx)?;
+            if v.fire_starting_chance > 0 {
+                for _ in 0..bpt::MAX {
+                    let _ = cx.rand.next(100);
+                }
+            }
         }
         Ok(())
     })
@@ -125,8 +166,13 @@ fn damage_from_weapon(
     }
     super::item_garment::add_hole(s, t, p, part)?;
     // splatBloodFloorBig
+    let at = {
+        let m = &p.player.borrow().character.moving;
+        [m.x, m.y, m.z]
+    };
     for _ in 0..3 {
-        next(20);
+        let kind = next(20);
+        super::floor_blood::spill(s, at, kind);
     }
     let standard = &client.rand_standard;
     let rand = &mut *standard.borrow_mut();

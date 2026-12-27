@@ -140,6 +140,19 @@ pub struct StoryCorpse {
     pub skeleton: bool,
     /// RandomizedWorldBase.createBodyFromZombie: a dead person, who never gets up
     pub human: bool,
+    /// `addVisualDamage(...)`
+    pub wound: Option<&'static str>,
+}
+
+/// `zombie.setEatBodyTarget(body, true)` of a story's zombie, which looks at the corpse from beside it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EatsCorpse {
+    /// The number of the corpse among those the story made
+    pub corpse: usize,
+    /// From the place of the corpse
+    pub offset: [f32; 2],
+    /// VirtualZombieManager.pickEatingZombieSquare: not made where one cannot stand, or behind a wall
+    pub checked: bool,
 }
 
 /// A zombie of `addZombiesOnSquare`.
@@ -154,6 +167,7 @@ pub struct StoryZombie {
     pub corpse: Option<ZombieCorpse>,
     /// What a zone story changed on it
     pub person: super::zone_story_bodies::StoryPerson,
+    pub eats: Option<EatsCorpse>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1091,6 +1105,7 @@ impl<H: StoryHost> Run<'_, H> {
                 female: None,
                 skeleton: false,
                 human: false,
+                wound: None,
             });
         }
         Ok(())
@@ -1360,6 +1375,7 @@ pub(crate) fn zombie_on_square<H: StoryHost>(
         female,
         corpse: None,
         person: Default::default(),
+        eats: None,
     })))
 }
 

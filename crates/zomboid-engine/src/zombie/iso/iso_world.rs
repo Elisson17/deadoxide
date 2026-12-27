@@ -357,13 +357,18 @@ impl TileDefinitionLoad {
         }
     }
 
-    /// The steps up to the missing-tile sprite with the game's own files.
+    /// The steps up to the missing-tile sprite with the game's own files and the loaded mods' (`loadModTileDefs`).
     fn vanilla(
         root: &std::path::Path,
         scripts: &crate::zombie::scripting::script_manager::ScriptManager,
     ) -> Result<Self, String> {
-        let media = root.join("media");
-        let files = VANILLA_TILE_DEFINITION_FILES.map(|(f, n)| (media.join(f), f, n));
+        let mods = crate::zombie::modding::loaded_mods::of(root);
+        let mut files: Vec<_> = VANILLA_TILE_DEFINITION_FILES
+            .iter()
+            .map(|(f, n)| (mods.path(root, &format!("media/{f}")), *f, *n))
+            .collect();
+        let of_mods = mods.tile_defs.iter();
+        files.extend(of_mods.map(|(f, n)| (std::path::PathBuf::from(f), f.as_str(), *n)));
         let mut t = Self::new();
         for (path, name, n) in &files {
             t.property_strings(path, name, *n)?;

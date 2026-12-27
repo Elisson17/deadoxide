@@ -12,6 +12,7 @@ use crate::zombie::ai::states::attack_state::{Bite, ZombieAttackContact};
 use crate::zombie::core::math::pz_math;
 use crate::zombie::core::random::rand_abstract::RandAbstract;
 use crate::zombie::core::skinnedmodel::advancedanimation::anim_event::AnimEvent;
+use crate::zombie::iso::floor_blood::Spill;
 use crate::zombie::iso::iso_directions::IsoDirections;
 use crate::zombie::iso::vector2::Vector2;
 
@@ -184,10 +185,15 @@ impl IsoZombie {
         play_sound_impl(rd.world.game_sounds.as_ref(), Some(file), &mut world.rand)
     }
 
-    /// IsoGameCharacter.splatBloodFloorBig: the splat is only its draw, as in `iso_zombie_kill`
-    fn splat_blood_floor_big(&self, world: &mut ZombieWorld) {
+    /// zombie.characters.IsoGameCharacter.splatBloodFloorBig
+    pub(super) fn splat_blood_floor_big(&self, world: &mut ZombieWorld) {
         if self.sp.current.is_some() {
-            let _ = world.rand.next(20);
+            let kind = world.rand.next(20);
+            let m = &self.character.moving;
+            world.floor_blood.push(Spill {
+                at: [m.x, m.y, m.z],
+                kind,
+            });
         }
     }
 

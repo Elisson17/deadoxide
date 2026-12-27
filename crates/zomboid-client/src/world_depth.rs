@@ -30,9 +30,14 @@ mod world_cutaway;
 mod world_fbo;
 #[path = "world_fbo_seams.rs"]
 mod world_fbo_seams;
+#[path = "world_ground.rs"]
+mod world_ground;
+#[path = "world_puddles.rs"]
+mod world_puddles;
 pub use world_fbo::FboCacheStats;
 use world_fbo::{CutMask, FboCache, FboInput, ParentDepth, SeamDraw, SourceBindings, TreeRole};
 use world_fbo_seams::{seam_quad, SeamAssets, STATIC_LAYERS};
+use world_ground::Repaint;
 use zomboid_scene::cutaway_view::{CutawayFrame, CutawayView};
 
 /// zombie.iso.IsoDepthHelper.getSquareDepthData and FBORenderLevels.calculateMinLevel.
@@ -208,6 +213,10 @@ pub struct WorldDepth {
     fbo: Option<FboCache>,
     gpu_pages: Option<GpuPages>,
     page_binds: HashMap<PageHandle, wgpu::BindGroup>,
+    /// what lies on the floors; None without source pages
+    ground: Option<world_ground::Ground>,
+    /// the chunks whose ground waits to be painted again
+    ground_dirty: Vec<ChunkKey>,
     parent_maps: wgpu::Texture,
     parent_slots: HashMap<String, (u32, u32)>,
     parent_generation: u32,
@@ -746,6 +755,8 @@ impl WorldDepth {
             fbo_high_res: false,
             fbo: None,
             gpu_pages: None,
+            ground: None,
+            ground_dirty: Vec::new(),
             page_binds: HashMap::new(),
             parent_maps: parent_texture(device, 1),
             parent_slots: HashMap::new(),
@@ -884,12 +895,49 @@ impl WorldDepth {
         } else {
             None
         };
+        self.ground =
+            (self.texture_packs()).map(|p| world_ground::Ground::new(p, root.to_path_buf()));
         self.fbo = None;
         Ok(())
     }
     /// The directory of the texture packs, when the pages are drawn from them.
     pub fn texture_packs(&self) -> Option<std::sync::Arc<zomboid_content::atlas::PackPageCatalog>> {
         self.gpu_pages.as_ref().map(|p| p.catalog().clone())
+    }
+    /// The chunks whose blood changed: `refresh_cutaway` paints them again.
+    pub fn blood_changed(&mut self, chunks: HashSet<ChunkKey>) {
+        let known = &self.chunk_usage;
+        let known = chunks.into_iter().filter(|k| known.contains_key(k));
+        self.cut_dirty.extend(known);
+    }
+    /// The option BloodDecals, the hours of the world and the snow of its climate. What they change is painted a few chunks a frame, where the
+    /// original paints every chunk again in one frame.
+    pub fn apply_ground(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        scene: &Scene,
+        decals: i32,
+        world_age: f32,
+    ) {
+        let Some(ground) = self.ground.as_mut() else {
+            return;
+        };
+        let (snow, puddles) =
+            (scene.state.as_ref()).map_or(Default::default(), |s| (s.snow, s.puddles));
+        match ground.update(device, queue, (decals, world_age, snow, puddles)) {
+            Repaint::No => {}
+            Repaint::Blood => self.ground_dirty = scene.chunks_with_blood().into_iter().collect(),
+            Repaint::All => self.ground_dirty = self.chunk_usage.keys().copied().collect(),
+        }
+        for key in self
+            .ground_dirty
+            .drain(self.ground_dirty.len().saturating_sub(4)..)
+        {
+            if self.chunk_usage.contains_key(&key) {
+                self.cut_dirty.insert(key);
+            }
+        }
     }
     pub fn uses_gpu_pages(&self) -> bool {
         self.gpu_pages.is_some()
@@ -1417,48 +1465,63 @@ impl WorldDepth {
         let mut active_generations = HashSet::new();
         let parent_view = array_view(&self.parent_maps);
         let cut_view = array_view(&self.cut_masks);
+        let page_bind = |color: wgpu::TextureView, depth: &wgpu::TextureView| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("resident source page color/depth"),
+                layout: &self.layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: self.uniform.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&color),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(depth),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::TextureView(&parent_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: wgpu::BindingResource::Sampler(&self.world_sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 6,
+                        resource: wgpu::BindingResource::TextureView(&cut_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 7,
+                        resource: self.wind_table.as_entire_binding(),
+                    },
+                ],
+            })
+        };
         for handle in pages.active_handles() {
             active_generations.insert(handle.generation);
             let views = pages.views(handle).ok_or("missing active source page")?;
             if !self.page_binds.contains_key(handle) {
-                let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("resident source page color/depth"),
-                    layout: &self.layout,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: self.uniform.as_entire_binding(),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 1,
-                            resource: wgpu::BindingResource::TextureView(&views.color),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 2,
-                            resource: wgpu::BindingResource::TextureView(&views.depth),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 3,
-                            resource: wgpu::BindingResource::Sampler(&self.sampler),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 4,
-                            resource: wgpu::BindingResource::TextureView(&parent_view),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 5,
-                            resource: wgpu::BindingResource::Sampler(&self.world_sampler),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 6,
-                            resource: wgpu::BindingResource::TextureView(&cut_view),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 7,
-                            resource: self.wind_table.as_entire_binding(),
-                        },
-                    ],
-                });
+                let bind = page_bind(views.color.clone(), &views.depth);
+                self.page_binds.insert(handle.clone(), bind);
+            }
+        }
+        let ground = self.ground.as_ref();
+        let ground = [
+            ground.and_then(|g| g.texture()),
+            ground.and_then(|g| g.heights()),
+        ];
+        for (handle, texture) in ground.into_iter().flatten() {
+            if !self.page_binds.contains_key(handle) {
+                // never read: its tiles have no depth map
+                let bind = page_bind(array_view(texture), &parent_view);
                 self.page_binds.insert(handle.clone(), bind);
             }
         }
@@ -1583,6 +1646,7 @@ impl WorldDepth {
         let (updated, removed) = self.render_info_cache.last_changed_chunks();
         let mut dirty: HashSet<ChunkKey> = updated.iter().chain(removed).copied().collect();
         let mut scene_changed = !dirty.is_empty();
+        let mut fresh = Vec::new();
         let atlas = &scene.atlas;
         for key in removed {
             if let Some(usage) = self.chunk_usage.remove(key) {
@@ -1594,12 +1658,17 @@ impl WorldDepth {
                 let usage = ChunkUsage::from_chunk(chunk, atlas.width, atlas.height);
                 if let Some(old) = self.chunk_usage.insert(chunk.key, usage) {
                     self.depth_usage_index.remove(&old.depth_usage);
+                } else {
+                    fresh.push(chunk.key);
                 }
                 self.depth_usage_index.add(&chunk.depth_usage);
                 dirty.insert(chunk.key);
                 scene_changed = true;
             }
         }
+        // the blood of a chunk that came in reaches over the edge of those already painted
+        let known = |k: &ChunkKey| self.chunk_usage.contains_key(k);
+        dirty.extend(scene.blood_reaches(&fresh).into_iter().filter(known));
         log::trace!("FBO classification squares: {hits} cached, {misses} classified");
         // chunks whose cut walls changed since their tiles were built (cutaway_view.rs): the same sprites
         if self.cut_refresh {
@@ -1861,7 +1930,16 @@ impl WorldDepth {
             .get_or_insert_with(|| FboCache::new(device, self.format, &self.layout));
         fbo.set_high_res(self.fbo_high_res);
         let count = tiles.len();
-        fbo.sync_chunks(device, queue, tiles, &dirty);
+        let ground = self.ground.as_ref();
+        let quads = ground.map_or_else(Vec::new, |g| {
+            g.quads(scene, &dirty, &self.cut_frame, self.light.as_deref())
+        });
+        let pages = [
+            ground.and_then(|g| g.texture()),
+            ground.and_then(|g| g.heights()),
+        ];
+        let pages = pages.map(|p| p.map(|(h, _)| h));
+        fbo.sync_chunks(device, queue, tiles, (&quads, pages), &dirty);
         log::trace!("FBO sync classification={classify_ms:.2}ms commit={:.2}ms parent={:.2}ms remap={remap_ms:.2}ms geometry={:.2}ms parent_slots={} parent_uploaded={} dirty_chunks={} rebuilt_sprites={} source_sprites={} total_sprites={} remap_reused={}",sync.commit_ms,sync.parent_ms,timing.elapsed().as_secs_f64()*1000.,self.parent_slots.len(),sync.added,dirty.len(),rebuilt,count,scene.instances.len(),sync.reused);
         self.bind = None;
         self.bound_color = None;

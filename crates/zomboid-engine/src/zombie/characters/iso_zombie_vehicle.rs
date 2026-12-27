@@ -233,12 +233,13 @@ impl IsoZombie {
         for _ in 0..spn {
             self.splat_blood(world, rd, 2, 0.3)?;
         }
-        // splatBloodFloorBig
-        if self.sp.current.is_some() {
-            let _ = world.rand.next(20);
-        }
+        self.splat_blood_floor_big(world);
         self.play_blood_splatter_sound(world, rd)?;
-        make_giblets(world);
+        let m = &self.character.moving;
+        let at = [m.x, m.y, m.z + 0.6];
+        let hit = self.sp.hit_dir;
+        let thrown = |by: f32| [hit.x * by, hit.y * by];
+        make_giblets(world, at, thrown(1.5));
         let (rand, rand2, repeat) = match level {
             2 => (5, 2, 1),
             4 => (2, 0, 3),
@@ -247,9 +248,16 @@ impl IsoZombie {
         };
         for _ in 0..repeat {
             // the last one is the eye
-            for chance in [rand, rand, rand, rand2, rand2, 6] {
+            for (chance, by) in [
+                (rand, 1.5),
+                (rand, 1.8),
+                (rand, 1.9),
+                (rand2, 3.9),
+                (rand2, 3.8),
+                (6, 0.8),
+            ] {
                 if world.rand.next(chance) == 0 {
-                    make_giblets(world);
+                    make_giblets(world, at, thrown(by));
                 }
             }
         }

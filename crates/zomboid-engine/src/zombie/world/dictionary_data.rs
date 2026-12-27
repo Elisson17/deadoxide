@@ -35,6 +35,10 @@ pub struct LoadInfo<'a> {
     pub full_type: &'a str,
     pub mod_id: &'a str,
     pub obsolete: bool,
+    /// One of its script bodies is the game's own
+    pub exists_as_vanilla: bool,
+    /// The mods (or the game) whose bodies a later mod's went over
+    pub overrides: &'a [String],
 }
 
 /// zombie.world.DictionaryStringInfo
@@ -124,6 +128,8 @@ impl<'a> LoadInfo<'a> {
             full_type,
             mod_id: VANILLA,
             obsolete: false,
+            exists_as_vanilla: true,
+            overrides: &[],
         }
     }
 }
@@ -269,6 +275,8 @@ impl DictionaryData {
                 full_type,
                 mod_id,
                 obsolete,
+                exists_as_vanilla: mod_id == VANILLA,
+                overrides: &[],
             })
             .collect();
         self.parse_info_load_list(true, &entries, &mut Default::default())
@@ -323,10 +331,10 @@ impl DictionaryData {
                     full_type: info.full_type.to_string(),
                     mod_id: info.mod_id.to_string(),
                     is_modded: !vanilla,
-                    exists_as_vanilla: vanilla,
+                    exists_as_vanilla: info.exists_as_vanilla,
                     obsolete: false,
                     removed: false,
-                    mod_overrides: None,
+                    mod_overrides: (!info.overrides.is_empty()).then(|| info.overrides.to_vec()),
                     is_loaded: true,
                     has_script: true,
                 };

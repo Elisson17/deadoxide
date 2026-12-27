@@ -12,6 +12,8 @@ pub struct VehicleLoot {
     pub specific: Option<String>,
     /// Not a vehicle but a bag, the one of `containers`, to be rolled so many times
     pub bag: Option<i32>,
+    /// Nor a vehicle: containers of a building, filled from this list of `ItemPickerJava.rooms`
+    pub list: Option<String>,
     pub at: (i32, i32, i32),
     /// The containers that are not explored: the part's place in the vehicle, the container's type and capacity
     pub containers: Vec<(usize, String, i32)>,
@@ -34,7 +36,12 @@ impl NewChunkLoot {
         let of_skin = all.get(&format!("{}{}", v.script_type, v.skin));
         let do_specific = of_skin.is_none();
         let distribution = of_skin.or_else(|| all.get(&v.script_type));
+        let list = v.list.as_ref().and_then(|l| picker.rooms.get(l));
         let known = match v.bag {
+            _ if v.list.is_some() => list.is_some_and(|l| {
+                let mut all = v.containers.iter();
+                all.all(|(_, t, _)| l.containers.contains_key(t))
+            }),
             // `ItemPickerJava.containers` has the items' short types
             Some(_) => v.containers.iter().all(|(_, t, _)| {
                 let short = t.split_once('.').map_or(t.as_str(), |(_, t)| t);
@@ -64,6 +71,7 @@ impl NewChunkLoot {
             })
             .or(room)
         });
+        let room = list.or(room);
         let mut roller = LootRoller::new(
             &self.tables.startup,
             &self.tables.picker,

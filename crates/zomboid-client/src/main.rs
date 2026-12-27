@@ -7,6 +7,7 @@ mod cursor;
 mod desktop_animals;
 mod desktop_climate;
 mod desktop_corpses;
+mod desktop_eating;
 mod desktop_inventory;
 mod desktop_player;
 mod desktop_sight;
@@ -47,6 +48,7 @@ use zomboid_engine::zombie::lua::ui_runtime::MouseEvent as LuaMouseEvent;
 use zomboid_engine::zombie::lua::vehicles::draw::VehicleDraw;
 mod byte_cache;
 mod fbo_trace;
+mod flames;
 mod frame_profile;
 mod gpu_instance;
 mod gpu_pages;
@@ -2148,6 +2150,9 @@ impl Gfx {
                     self.light.filter(|_| lit).map(|l| l.desaturation),
                     self.light.map_or(1.0, |l| l.ambient),
                 );
+                let decals = view_options::get().map_or(10, |o| o.blood_decals);
+                let hours = scene.blood_age().unwrap_or(0.0);
+                d.apply_ground(&self.device, &self.queue, scene, decals, hours);
                 let chunk = ((p.x / 8.0).floor() as i32, (p.y / 8.0).floor() as i32);
                 d.refresh_cutaway(chunk, &self.device, &self.queue, &self.atlas_tex, scene)?;
             }
@@ -3499,6 +3504,8 @@ struct LiveSky {
     lightning_serial: u64,
     /// `SandboxOptions.maxFogIntensity`, `maxRainFxIntensity`
     weather_limits: (i32, i32),
+    /// `SandboxOptions.enableSnowOnGround`
+    snow_on_ground: bool,
     /// `SandboxOptions.generatorTileRange` and `generatorVerticalPowerRange`, `allowExteriorGenerator`
     generators: (zomboid_engine::zombie::iso::iso_chunk::GeneratorRange, bool),
     /// the textures could not be read: said once
@@ -3547,6 +3554,9 @@ impl LiveSky {
             ));
             if let Some(l) = gfx.light.as_mut() {
                 (l.power.generators, l.power.exterior_generators) = self.generators;
+                if !self.snow_on_ground {
+                    l.snow = Default::default();
+                }
             }
             // the ported light replaces the global colour proxy below
             if gfx.lit {
@@ -3606,6 +3616,10 @@ impl LiveSky {
                     weather.options = o.weather;
                 }
                 weather.update(&cl.manager, multiplier, 1.0 / cam.zoom);
+                let packs = gfx.world_depth.as_ref().and_then(|d| d.texture_packs());
+                if let Some(packs) = packs {
+                    weather.load_flames(&gfx.device, &gfx.queue, &self.root, &packs);
+                }
             }
         }
     }
@@ -4008,6 +4022,7 @@ impl App {
         // IsoWorld.isHydroPowerOn: decided once, when the world loads
         let weather_limits;
         let generators;
+        let snow_on_ground;
         let power_grid = {
             let mut sb = zomboid_engine::zombie::sandbox_options::SandboxOptions::new();
             if let Some(bytes) = self
@@ -4028,6 +4043,12 @@ impl App {
                         false
                     ))
                 ),
+            );
+            snow_on_ground = !matches!(
+                sb.get("EnableSnowOnGround"),
+                Some(zomboid_engine::zombie::sandbox_options::Value::Boolean(
+                    false
+                ))
             );
             weather_limits = (
                 sb.get_int("MaxFogIntensity").unwrap_or(1),
@@ -4067,6 +4088,7 @@ impl App {
             lightning: Default::default(),
             lightning_serial: 0,
             weather_limits,
+            snow_on_ground,
             generators,
             weather_failed: false,
             root: self.root.clone(),
@@ -5940,6 +5962,7 @@ impl ApplicationHandler for App {
                     }
                     if self.world.clock.is_some() {
                         let clock = DesktopPlayer::inventory_clock(self.world.clock.as_ref());
+                        self.scene.set_world_age(clock.get_world_age_hours() as f32);
                         if let Err(e) = worker.set_clock(&clock) {
                             log::error!("stream clock: {e}");
                         }
@@ -6264,6 +6287,9 @@ impl ApplicationHandler for App {
                             l.sky.power_grid = on;
                         }
                         if let Some(d) = l.gfx.world_depth.as_mut() {
+                            d.blood_changed(self.scene.take_changed_blood());
+                        }
+                        if let Some(d) = l.gfx.world_depth.as_mut() {
                             use zomboid_engine::zombie::iso::objects::object_render_effects::RenderEffectType;
                             for t in self.real_player.iter_mut().flat_map(|p| p.take_shaken()) {
                                 let hit = (t.x, t.y, t.z, t.index);
@@ -6276,6 +6302,10 @@ impl ApplicationHandler for App {
                             self.world.clock.as_ref(),
                             &self.scene,
                         );
+                        if let (Some(st), Some(light)) = (&mut self.scene.state, l.gfx.light) {
+                            st.snow = light.snow;
+                            st.puddles = session_ui::puddles();
+                        }
                         if let Some(hud) = &mut l.live_hud {
                             if let Some(p) = self.real_player.as_ref() {
                                 hud.poll_player_audio(p);

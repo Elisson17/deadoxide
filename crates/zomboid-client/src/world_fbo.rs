@@ -1,7 +1,7 @@
 //! Real GPU chunk color/depth raster cache, for the currently ported static
 //! object presentation. Original FBORenderChunk/Levels/Cell ordering and
 //! local depth composition. Not the unported dynamic cutaway/water renderer.
-use super::{world_fbo_seams::SeamQuad, Bounds, Tile, TreeFade};
+use super::{world_fbo_seams::SeamQuad, world_ground::GroundQuad, Bounds, Tile, TreeFade};
 use crate::gpu_pages::PageHandle;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use wgpu::util::DeviceExt;
@@ -143,6 +143,10 @@ struct SourceTile {
     page: Option<PageHandle>,
 }
 type PageRun = (std::ops::Range<u32>, Option<PageHandle>);
+/// Mode bit of what lies on the floor (`world_ground`): no depth test, nothing written to the depth
+const GROUND: u32 = 16384;
+/// Mode bit of a puddle (`world_puddles`): its quad and its colour are the shader's own
+const PUDDLE: u32 = 32768;
 pub(super) struct SourceBindings<'a> {
     pub atlas: Option<&'a wgpu::BindGroup>,
     pub pages: &'a HashMap<PageHandle, wgpu::BindGroup>,
@@ -177,8 +181,11 @@ fn remove_stale<K: Ord + Copy, V, W>(
 ) {
     current.retain(|key, _| !selected_chunk(dirty, chunk(*key)) || incoming.contains_key(key));
 }
+/// What lies on the floor of the chunks that are made again, the page it is on and the page of the puddles' heights
+pub(super) type GroundSource<'a> = (&'a [GroundQuad], [Option<&'a PageHandle>; 2]);
 fn source_batches(
     tiles: impl Iterator<Item = FboInput>,
+    ground: GroundSource<'_>,
     dirty: Option<&HashSet<(i32, i32)>>,
 ) -> (SourceBatch<GroupKey>, SourceBatch<DynamicKey>) {
     let mut groups: BTreeMap<GroupKey, Vec<(u8, SourceTile)>> = BTreeMap::new();
@@ -309,8 +316,43 @@ fn source_batches(
     }
     let order = |phase: u8, t: &SourceTile| {
         let [x, y, z] = t.tile.draw_square;
-        (z, u8::from(phase != 0), y, x, phase)
+        // the floor, what lies on it in its own order, then the rest
+        let rank = match phase {
+            0 => 0,
+            3 => 1,
+            _ => 2,
+        };
+        (z, rank, y, x, phase)
     };
+    for quad in ground.0 {
+        let Some(page) = ground.1[usize::from(quad.puddle.is_some())] else {
+            continue;
+        };
+        let [x, y, z] = quad.square;
+        // the ground of a chunk without a floor has nothing to lie on
+        let Some(group) = groups.get_mut(&group_key(x, y, z)) else {
+            continue;
+        };
+        // 1: no depth map, 8: a premultiplied page, 64: an extra of the picture, which only the picture shows
+        let tile = Tile {
+            rect: quad.rect,
+            uv: quad.uv,
+            layer: 0.,
+            square: [x as f32, y as f32, z as f32],
+            mode: 1 | 8 | 64 | GROUND | if quad.diamond { 512 } else { 0 },
+        };
+        let mut tile = FboTile::new(tile, quad.alpha, ParentDepth::default(), 0.);
+        tile.col = quad.col;
+        if let Some(p) = &quad.puddle {
+            tile.tile.mode |= PUDDLE;
+            (tile.seam_x, tile.seam_y) = (p.x, p.y);
+            tile.mask_slot = p.dirs;
+            tile.parent_origin = [p.size, p.wet];
+            tile.parent_layer = p.mud;
+        }
+        let page = Some(page.clone());
+        group.push((3, SourceTile { tile, page }));
+    }
     let ordered = |mut items: Vec<(u8, SourceTile)>| {
         items.sort_by_key(|(phase, t)| order(*phase, t));
         items.into_iter().map(|(_, t)| t).collect::<Vec<_>>()
@@ -515,18 +557,29 @@ impl Geometry {
         pass: &mut wgpu::RenderPass<'_>,
         bindings: &SourceBindings<'_>,
         count: u32,
-        extras: bool,
+        // the pipelines of a chunk's picture; None: drawn straight to the screen, without the extras
+        picture: Option<(&wgpu::RenderPipeline, &wgpu::RenderPipeline)>,
     ) -> Result<(), String> {
         pass.set_vertex_buffer(0, self.buf.slice(..));
         for (range, page) in &self.runs {
             if range.start >= count {
                 break;
             }
+            let ground = self.tiles[range.start as usize].tile.mode & GROUND != 0;
+            if ground && picture.is_none() {
+                continue;
+            }
             let bind = bindings.get(page).ok_or("FBO source page not bound")?;
             pass.set_bind_group(0, bind, &[]);
             let end = range.end.min(count);
-            if extras {
+            if let Some((local, on_floor)) = picture {
+                if ground {
+                    pass.set_pipeline(on_floor);
+                }
                 pass.draw(0..4, range.start..end);
+                if ground {
+                    pass.set_pipeline(local);
+                }
             } else {
                 // Direct fallback has no chunk boundary to repair. Never
                 // draw the seam or neighbouring roof a second time.
@@ -613,6 +666,7 @@ pub struct FboCacheStats {
 
 pub(super) struct FboCache {
     local: wgpu::RenderPipeline,
+    ground: wgpu::RenderPipeline,
     opaque_world: wgpu::RenderPipeline,
     translucent: wgpu::RenderPipeline,
     composite: wgpu::RenderPipeline,
@@ -692,7 +746,12 @@ fn pipeline(
                 wgpu::TextureFormat::Depth32Float
             },
             depth_write_enabled: Some(write_depth),
-            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            // only the ground's local pass writes no depth, and it is not tested either (IndieGL.disableDepthTest)
+            depth_compare: Some(if vertex == "vs_local" && !write_depth {
+                wgpu::CompareFunction::Always
+            } else {
+                wgpu::CompareFunction::LessEqual
+            }),
             stencil: Default::default(),
             bias: Default::default(),
         }),
@@ -862,6 +921,17 @@ impl FboCache {
                 true,
                 true,
             ),
+            ground: pipeline(
+                device,
+                &raster_layout,
+                &shader,
+                "vs_local",
+                "fs_local",
+                wgpu::TextureFormat::Rgba8Unorm,
+                composite_blend,
+                false,
+                true,
+            ),
             opaque_world: pipeline(
                 device,
                 &world_layout,
@@ -950,6 +1020,7 @@ impl FboCache {
             device,
             queue,
             tiles,
+            (&[], [None; 2]),
             None,
             changed_depth,
             atlas_size,
@@ -965,6 +1036,7 @@ impl FboCache {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         tiles: Vec<FboInput>,
+        ground: GroundSource<'_>,
         dirty: &HashSet<(i32, i32)>,
     ) {
         if dirty.is_empty() {
@@ -974,6 +1046,7 @@ impl FboCache {
             device,
             queue,
             tiles.into_iter(),
+            ground,
             Some(dirty),
             &HashSet::new(),
             (0, 0),
@@ -986,12 +1059,13 @@ impl FboCache {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         tiles: impl Iterator<Item = FboInput>,
+        ground: GroundSource<'_>,
         dirty: Option<&HashSet<(i32, i32)>>,
         changed_depth: &HashSet<(u32, u32, u32)>,
         atlas_size: (u32, u32),
         invalidate_all: bool,
     ) {
-        let (groups, dynamic) = source_batches(tiles, dirty);
+        let (groups, dynamic) = source_batches(tiles, ground, dirty);
         remove_stale(&mut self.groups, &groups, dirty, |(x, y, _)| (x, y));
         remove_stale(&mut self.dynamic, &dynamic, dirty, dynamic_chunk);
         let mut changed_groups = HashSet::new();
@@ -1291,7 +1365,12 @@ impl FboCache {
                 );
                 pass.set_pipeline(&self.local);
                 pass.set_bind_group(1, &page.chunk, &[]);
-                g.draw(&mut pass, bindings, count, true)?;
+                g.draw(
+                    &mut pass,
+                    bindings,
+                    count,
+                    Some((&self.local, &self.ground)),
+                )?;
                 drop(pass);
                 page.raster.generate_mips(enc, &self.mip_pipeline);
                 page.dirty = false;
@@ -1340,7 +1419,12 @@ impl FboCache {
                     );
                     pass.set_pipeline(&self.local);
                     pass.set_bind_group(1, &chunk, &[]);
-                    self.groups[&group].draw(&mut pass, bindings, count, true)?;
+                    self.groups[&group].draw(
+                        &mut pass,
+                        bindings,
+                        count,
+                        Some((&self.local, &self.ground)),
+                    )?;
                 }
                 raster.generate_mips(enc, &self.mip_pipeline);
                 {
@@ -1379,7 +1463,7 @@ impl FboCache {
                         // Oversized overhang or unsupported device extent:
                         // retain real geometry instead of silently clipping.
                         pass.set_pipeline(&self.opaque_world);
-                        self.groups[&group].draw(&mut pass, bindings, count, false)?;
+                        self.groups[&group].draw(&mut pass, bindings, count, None)?;
                         self.stats.direct_fallback_groups += 1;
                     }
                     i += 1;
@@ -1511,7 +1595,7 @@ impl FboCache {
             } else {
                 &self.translucent
             });
-            g.draw(&mut pass, bindings, g.count, false)?;
+            g.draw(&mut pass, bindings, g.count, None)?;
         }
         Ok(())
     }
@@ -1930,6 +2014,7 @@ mod tests {
                 input(16, 0, 0, WorldItem, 8., vec![]),
             ]
             .into_iter(),
+            (&[], [None; 2]),
             None,
         );
         let (expected_groups, expected_dynamic) = source_batches(
@@ -1942,6 +2027,7 @@ mod tests {
                 input(8, 0, 0, Translucent, 6., vec![]),
             ]
             .into_iter(),
+            (&[], [None; 2]),
             None,
         );
         let dirty = HashSet::from([(0, 0), (2, 0)]);
@@ -1955,6 +2041,7 @@ mod tests {
                 input(8, 0, 0, MinusFloor, 5., vec![]),
             ]
             .into_iter(),
+            (&[], [None; 2]),
             Some(&dirty),
         );
         assert_eq!(updates.keys().copied().collect::<Vec<_>>(), vec![(0, 0, 0)]);
@@ -1988,6 +2075,7 @@ mod tests {
             });
             source_batches(
                 vec![input(0, 0, 0, MinusFloor, 9., vec![1]), dependency].into_iter(),
+                (&[], [None; 2]),
                 Some(&dirty),
             )
             .0

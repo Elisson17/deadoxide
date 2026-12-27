@@ -3,6 +3,8 @@
 //! retain lazy construction; the live population is still provisional.
 #[path = "desktop_story_people.rs"]
 mod story_people;
+#[path = "desktop_waking.rs"]
+mod waking;
 
 use super::DesktopPlayer;
 use std::{collections::HashMap, path::Path, rc::Rc};
@@ -104,31 +106,38 @@ fn original_zombie_damage_assets(root: &Path) -> Result<Rc<HashMap<String, Damag
     ];
     let mut assets = HashMap::new();
     for name in TEXTURES {
-        let path = root.join(format!("media/clothing/clothingItems/{name}.xml"));
-        let xml = zomboid_engine::zombie::util::pz_xml_util::parse_xml(&path)?;
-        let item = ClothingItem::from_xml(&xml)?;
-        if item.failed {
-            return Err(format!("damage texture asset failed: {name}"));
-        }
-        assets.insert(
-            name.to_owned(),
-            DamageAsset {
-                name: name.to_owned(),
-                base_textures: item.base_textures.len(),
-                texture_choices: item.texture_choices.len(),
-                allow_random_hue: item.allow_random_hue,
-                allow_random_tint: item.allow_random_tint,
-                decal_group: item.decal_group.as_deref().is_some_and(|d| !d.is_empty()),
-            },
-        );
+        assets.insert(name.to_owned(), damage_asset(root, name)?);
     }
     Ok(Rc::new(assets))
+}
+
+/// The clothing item of a wound
+pub(super) fn damage_asset(root: &Path, name: &str) -> Result<DamageAsset, String> {
+    let path = zomboid_engine::zombie::modding::loaded_mods::path(
+        root,
+        &format!("media/clothing/clothingItems/{name}.xml"),
+    );
+    let xml = zomboid_engine::zombie::util::pz_xml_util::parse_xml(&path)?;
+    let item = ClothingItem::from_xml(&xml)?;
+    if item.failed {
+        return Err(format!("damage texture asset failed: {name}"));
+    }
+    Ok(DamageAsset {
+        name: name.to_owned(),
+        base_textures: item.base_textures.len(),
+        texture_choices: item.texture_choices.len(),
+        allow_random_hue: item.allow_random_hue,
+        allow_random_tint: item.allow_random_tint,
+        decal_group: item.decal_group.as_deref().is_some_and(|d| !d.is_empty()),
+    })
 }
 
 #[derive(Default)]
 pub(super) struct DesktopCombat {
     population: Option<population::DesktopPopulation>,
     pub(super) world: Option<ZombieWorld>,
+    /// The types of the blood an attack made the player spill, until `spill_blood`
+    pub(super) player_blood: Vec<i32>,
     pub(super) actors: Vec<Option<IsoZombie>>,
     pub(super) live: bool,
     pub(super) suspended: std::collections::HashSet<usize>,
@@ -162,6 +171,9 @@ pub(super) struct DesktopCombat {
     pub(super) corpses: Vec<zomboid_scene::scene::corpses::CorpseDrop>,
     /// The zombies and corpses of the vehicle stories that are not made yet
     story_people: StoryPeople,
+    /// The corpses a zombie may eat
+    pub(super) eatable: crate::desktop_eating::Eatables,
+    waking: waking::Waking,
 }
 
 /// A corpse with what the engine's actor does not know: the outfit and the time.
@@ -172,6 +184,11 @@ fn corpse_drop(
     seed: i64,
 ) -> CorpseDrop {
     let mut body = corpse.body.clone();
+    // the clothes are made with the rest, where the save's dictionary is
+    let own = body
+        .container
+        .as_mut()
+        .map(|c| std::mem::take(&mut c.items));
     body.death_time = death_time;
     // the original gives a corpse without an ID (-1, of the type DeadBody) one when it loads it
     body.object_id = (-1, 4);
@@ -185,7 +202,7 @@ fn corpse_drop(
         at,
         body,
         garments: outfit.map_or_else(Vec::new, |o| o.garments.clone()),
-        carried: Vec::new(),
+        carried: own.unwrap_or_default(),
         seed,
     }
 }
@@ -468,6 +485,8 @@ impl DesktopPlayer {
             // The live player controller owns body damage; do not create a
             // competing headless PlayerCombat instance in the zombie world.
             player_combat: None,
+            floor_blood: Vec::new(),
+            giblets: Vec::new(),
             rand: RandAbstract::new(Random::new(seed(0x434f4d424154))),
             outfit_rng,
             lore: Lore::from_sandbox(sandbox)?,
@@ -741,8 +760,11 @@ impl DesktopPlayer {
                 {
                     continue;
                 }
+                let eaten = actor.eaten_body();
                 if let Some(sp) = world.sp.as_mut() {
                     sp.zombie_object_id = (id + 1) as i32;
+                    // the zombie's own count is not among the others'
+                    crate::desktop_eating::count(&mut sp.bodies, eaten, -1);
                 }
                 let done = match &blast.kind {
                     BlastKind::Smoke => actor.smoke_sp(world, st),
@@ -912,9 +934,6 @@ impl DesktopPlayer {
                 "unknown native zombie state bits: {}",
                 record.state
             ));
-        }
-        if record.state & 8 != 0 {
-            return Err("native fake-dead zombie admission not ported".into());
         }
         if record.state & 32 != 0 {
             return Err("native grapple-only zombie admission not ported".into());
@@ -1276,6 +1295,7 @@ impl DesktopPlayer {
                 .and_then(|a| a.sp.live_outfit.as_ref());
             let seed = i64::from(world.rand.next(i32::MAX));
             let drop = corpse_drop(corpse, outfit, death_time, seed);
+            self.combat.eatable.add(&drop.body);
             self.combat.corpses.push(drop);
         }
     }
@@ -1656,6 +1676,8 @@ impl DesktopPlayer {
                 .tick_live_wounds(&mut p.stats, &p.moodles, &mut self.rng, wound)?;
         p.effects.reduce_infection_power = updated.reduce_infection_power;
         p.effects.pain_effect = updated.pain_effect;
+        let kinds = updated.floor_blood.into_iter().filter(|k| *k >= 0);
+        self.combat.player_blood.extend(kinds.map(i32::from));
         let actor = self.combat.actors.get_mut(id).and_then(Option::as_mut);
         if let Some(actor) = actor.filter(|_| !c.fake_dead) {
             actor.sp.attack_did_damage = out.attack_did_damage;
@@ -2790,6 +2812,9 @@ impl DesktopPlayer {
         world.multiplier = time.multiplier;
         if self.combat.live {
             if let Some(sp) = world.sp.as_mut() {
+                self.combat
+                    .eatable
+                    .refresh(scene, &self.combat.actors, &mut sp.bodies);
                 sp.vehicles = st.live_vehicles().into();
                 // IsoMovingObject.getSurroundingThumpers counts this zombie as
                 // well as the other resident actors, rather than an empty list.
@@ -3081,6 +3106,9 @@ impl DesktopPlayer {
                     },
                 );
                 self.combat.sim_profile.zombie_update_ms += elapsed(update_start);
+                if let Some(sp) = world.sp.as_mut() {
+                    crate::desktop_eating::count(&mut sp.bodies, actor.eaten_body(), 1);
+                }
                 if let Err(e) = result {
                     // Do not retry a partially executed state or replace it
                     // with marker AI. The actor is explicitly suspended.
@@ -3234,6 +3262,8 @@ impl DesktopPlayer {
                 self.combat.thump_batch = Some(batch);
             }
             self.collect_corpses(now.get_world_age_hours() as f32);
+            self.spill_blood(now.get_world_age_hours() as f32);
+            self.update_bodies(scene, now.get_world_age_hours());
         }
         self.combat.sim_profile.combat_thump_ms = elapsed(thump_start);
         Ok(())

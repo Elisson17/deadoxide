@@ -1,7 +1,7 @@
 //! The planks, the sheet metal and the sheets the stories put on doors and windows, and the buildings that are mostly
 //! that: RBPoliceSiege, RBGunstoreSiege and RBJackieJaye of zombie.randomizedWorld.randomizedBuilding.
 //!
-//! NOT PORTED: the sleeping bag of RBJackieJaye, the names and the skin of its zombie. A barricade with no plank
+//! NOT PORTED: a barricade with no plank
 //! (RDSBanditRaid draws 0 to 3) is not put up: it is nothing to see, and a save with one does not load.
 use super::basic_building::{Run, Seen};
 use super::object_hits::objects_of;
@@ -20,6 +20,7 @@ use crate::zombie::lua::exposed_player::{
 };
 use crate::zombie::lua::exposed_sprites::with_sprites;
 use crate::zombie::lua::exposer::Fail;
+use crate::zombie::randomized_world::zone_story_bodies::{ItemName, ZoneStoryHost};
 use std::rc::Rc;
 
 const BAGS: [&str; 5] = [
@@ -305,11 +306,17 @@ impl Run<'_, '_, '_> {
         };
         let made = self.zombies(1, Some("Jackie_Jaye"), Some(100), Some(room))?;
         if let Some(z) = made.first() {
+            self.is_called(*z, ("Jackie", "Jaye"));
             if let Some(at) = self.free_in(room)? {
                 for item in ["Base.Microphone", "Base.Notepad", "Base.Pen"] {
                     self.on_ground(at, item)?;
                 }
-                self.at_death(*z, "Base.PressID")?;
+                let press = ItemName::Person("Jackie", "Jaye");
+                self.h.give_item(*z, "Base.PressID", press)?;
+                let bed = (12482, 3910, 0);
+                if self.has(bed) {
+                    self.sleeping_bag_west_east(bed)?;
+                }
             }
         }
         Ok(())

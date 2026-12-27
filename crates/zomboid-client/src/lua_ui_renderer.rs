@@ -136,7 +136,10 @@ fn load_image(root: &Path, key: &str) -> Result<(Vec<u8>, u32, u32), String> {
         if pack.is_empty() || page.is_empty() || pack.contains(['/', '\\']) || pack == ".." {
             return Err(format!("invalid UI pack path {key}"));
         }
-        let path = root.join("media/texturepacks").join(format!("{pack}.pack"));
+        let path = zomboid_engine::zombie::modding::loaded_mods::path(
+            root,
+            &format!("media/texturepacks/{pack}.pack"),
+        );
         let mut file = zomboid_content::pack::PackFile::open(&path)
             .map_err(|e| format!("{}: {e}", path.display()))?;
         let pages = file

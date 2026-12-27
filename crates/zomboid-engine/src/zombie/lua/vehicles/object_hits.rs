@@ -311,9 +311,12 @@ pub(super) fn destroy_fence(cx: &mut Cx, u: &Held, dir: D) -> Result<(), Fail> {
         u = put_object(cx, at, &l.sprite, index as i32)?;
     }
     add_debris(cx, &u, &l, dir)?;
-    // setDestroyed: RemoveAttachedAnims, removeBlood (NOT PORTED: the blood stays), updateSprite
+    // setDestroyed: RemoveAttachedAnims, removeBlood, updateSprite
     change(cx.s, map_object(&u)?, |o| {
         o.attached_anim_sprite = None;
+        if let Some(save) = &mut o.save {
+            save.wall_blood_splats.clear();
+        }
         Ok(())
     })?;
     update_sprite(cx, &u, true, true)?;

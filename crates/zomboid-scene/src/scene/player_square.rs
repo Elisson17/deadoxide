@@ -37,11 +37,24 @@ impl Scene {
         (x, y, z): (i32, i32, i32),
         zombies: Option<&[(i32, i32, i32)]>,
     ) -> i32 {
+        let building = self.building_at((x, y, z));
+        self.corpse_count_around(
+            (coorddivision(x, 8), coorddivision(y, 8), z),
+            building,
+            zombies,
+        )
+    }
+
+    /// zombie.iso.CorpseCount.getCorpseCount(wx, wy, z, building)
+    pub fn corpse_count_around(
+        &self,
+        (wx, wy, z): (i32, i32, i32),
+        building: Option<usize>,
+        zombies: Option<&[(i32, i32, i32)]>,
+    ) -> i32 {
         let Some(st) = self.state.as_ref() else {
             return 0;
         };
-        let building = self.building_at((x, y, z));
-        let (wx, wy) = (coorddivision(x, 8), coorddivision(y, 8));
         let mut count = 0;
         for dy in -1..=1 {
             for dx in -1..=1 {

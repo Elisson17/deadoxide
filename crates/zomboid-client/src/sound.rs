@@ -152,7 +152,7 @@ fn load_world_host(
         &scripts,
         Rc::new(move |n| rand.borrow_mut().next(n)),
         Rc::new(move |f| {
-            let p = root.join(f);
+            let p = zomboid_engine::zombie::modding::loaded_mods::path(&root, f);
             p.is_file().then(|| p.to_string_lossy().into_owned())
         }),
         options,
@@ -320,8 +320,7 @@ pub struct FootstepParams {
 
 impl FootstepParams {
     /// ParameterFootstepMaterial / 2 of the player on square (x, y, z) of the scene, single player (one listener,
-    /// the player alone in IsoPlayer.players). PLACEHOLDER: no snow (gridSquareIsSnow false) and no puddles (0): the
-    /// client does not compute the snow grid or IsoPuddlesCompute yet.
+    /// the player alone in IsoPlayer.players). The puddles are the drawn ones (scene/puddles.rs).
     pub fn at(
         scene: &zomboid_scene::scene::Scene,
         x: i32,
@@ -349,14 +348,15 @@ impl FootstepParams {
             &me,
             player_z,
             sq,
-            false,
+            st.grid_square_is_snow((x, y, z)),
             &st.world.sprites,
             &st.world.alias,
         );
         if let Some(e) = err {
             log::error!("{e}");
         }
-        let material2 = footstep::footstep_material2(sq, 0.0, &st.world.sprites);
+        let material2 =
+            footstep::footstep_material2(sq, st.puddles_in_ground((x, y, z)), &st.world.sprites);
         FootstepParams {
             material,
             material2,

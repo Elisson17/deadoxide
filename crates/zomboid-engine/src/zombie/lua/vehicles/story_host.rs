@@ -2,11 +2,11 @@
 //! vehicles, items and animals are made here, the zombies and the corpses by the host that has the scene
 //! (`VehicleWorld.story_people`), the loot of the bags by its tables (`VehicleWorld.bags`).
 //!
-//! NOT PORTED: the blood on the ground and the giblets (the scene draws neither); the bandages of a zombie; the sandbox
-//! option RemoveStoryLoot for an item whose loot is set to none.
+//! NOT PORTED: the picture of the giblets, of which only the blood falls; the bandages of a zombie.
 use std::rc::Rc;
 
 use super::exposed::get_vehicle_container;
+use super::fixed_stories::is_removed;
 use super::part::Item;
 use super::store::VehicleStore;
 use super::vehicle::VehicleObject;
@@ -25,6 +25,7 @@ use crate::zombie::lua::animals::story as animals;
 use crate::zombie::lua::exposed_item_container::MapContainerObject;
 use crate::zombie::lua::exposed_player::square_object;
 use crate::zombie::lua::exposer::Fail;
+use crate::zombie::lua::floor_blood;
 use crate::zombie::lua::floor_items::{add_to_ground, with_factory};
 use crate::zombie::lua::item_place::read_item;
 use crate::zombie::lua::new_game_player::add_item_type;
@@ -246,9 +247,10 @@ impl SessionStoryHost<'_, '_> {
     pub(super) fn last_corpse(&self) -> usize {
         self.cx.world().story_people.borrow().corpses.len() - 1
     }
-    pub(super) fn human_corpse(&mut self, corpse: usize) {
+    pub(super) fn human_corpse(&mut self, corpse: usize, wound: Option<&'static str>) {
         let mut people = self.cx.world().story_people.borrow_mut();
         people.corpses[corpse].0.human = true;
+        people.corpses[corpse].0.wound = wound;
     }
     /// `body.getContainer().AddItem(item)`
     pub(super) fn give_corpse(&mut self, corpse: usize, item: &Item) -> Result<(), Fail> {
@@ -256,6 +258,12 @@ impl SessionStoryHost<'_, '_> {
         let mut people = self.cx.world().story_people.borrow_mut();
         people.corpses[corpse].1.push(item);
         Ok(())
+    }
+    /// ItemPickerJava.getSquareRegion
+    pub(super) fn region(&self, (x, y, _): At) -> Option<String> {
+        let mut zones = self.cx.zones(x, y).into_iter();
+        let region = zones.find(|(t, _)| t == "Region");
+        region.map_or(Some("General".into()), |(_, name)| name)
     }
     /// RandomizedWorldBase.spawnCar
     pub(super) fn spawn_car(
@@ -633,8 +641,14 @@ impl StoryHost for SessionStoryHost<'_, '_> {
         let mut people = self.cx.world().story_people.borrow_mut();
         people.corpses.push((c, Vec::new()));
     }
-    fn add_giblet(&mut self, _at: [f32; 3], _velocity: [f32; 2]) {}
-    fn add_blood_splat(&mut self, _at: [f32; 3], _kind: i32) {}
+    fn add_giblet(&mut self, at: [f32; 3], velocity: [f32; 2]) {
+        let s = self.cx.s;
+        // the generator is there: the velocity came from it
+        let _ = self.cx.rand(|r| floor_blood::throw(s, r, at, velocity));
+    }
+    fn add_blood_splat(&mut self, at: [f32; 3], kind: i32) {
+        floor_blood::spill(self.cx.s, at, kind);
+    }
 
     fn clutter(&self, list: Clutter) -> Vec<String> {
         let name = match list {
@@ -662,7 +676,7 @@ impl StoryHost for SessionStoryHost<'_, '_> {
         offset: Option<[f32; 2]>,
         after: ItemChange,
     ) -> Result<(), Fail> {
-        if item.trim().is_empty() || !self.has_square(square) {
+        if item.trim().is_empty() || !self.has_square(square) || is_removed(self.cx, item)? {
             return Ok(());
         }
         let Some(made) = self.cx.create_item(item)? else {
@@ -718,10 +732,7 @@ impl StoryHost for SessionStoryHost<'_, '_> {
         animals::trailer_animals(self.cx.s, self.cx.t, square, trailer.map(|t| &**t))
     }
     fn profession_vehicle(&mut self, square: At, dir: IsoDirections) -> Result<(), Fail> {
-        // ItemPickerJava.getSquareRegion
-        let zones = self.cx.zones(square.0, square.1);
-        let region = zones.into_iter().find(|(t, _)| t == "Region");
-        let region = region.map_or(Some("General".into()), |(_, name)| name);
+        let region = self.region(square);
         let q: Rc<dyn Userdata> = square_object(&self.cx.s.state, square.0, square.1, square.2);
         let args = [
             region.map_or(Object::Nil, |r| Object::str(&r)),

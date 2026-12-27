@@ -104,6 +104,13 @@ pub enum WorldRequest {
         at: At,
         body: Box<crate::zombie::iso::objects::iso_dead_body::IsoDeadBody>,
     },
+    /// `addBloodSplat` of each, at that `GameTime.getWorldAgeHours`
+    Blood {
+        spills: Vec<crate::zombie::iso::floor_blood::Spill>,
+        world_age: f32,
+    },
+    /// IsoGridSquare.removeBlood(false, onlyWall)
+    RemoveBlood { at: At, only_wall: bool },
     /// IsoGridSquare.addCorpse
     AddCorpse {
         at: At,
@@ -111,6 +118,12 @@ pub enum WorldRequest {
     },
     /// IsoGridSquare.removeCorpse of the corpse of that `place`
     RemoveCorpse { at: At, place: [f32; 4] },
+    /// IsoDeadBody.updateRotting changed the corpse of that `place`
+    AgeCorpse {
+        at: At,
+        place: [f32; 4],
+        now: crate::zombie::iso::objects::dead_body_rot::Aged,
+    },
     /// ItemPickerJava.fillContainer of that corpse's container.
     FillCorpse { at: At, place: [f32; 4] },
     /// An object a script put in the square's `objects` at `index`.

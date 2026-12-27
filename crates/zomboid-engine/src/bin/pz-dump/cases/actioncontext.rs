@@ -1,10 +1,13 @@
 //! pz-dump actioncontext: moved out of pz-dump.rs unchanged (see `route` for the arms).
 
+use crate::common::{
+    anim_options_line, animation_clips, zombie_anim_assets, zombie_chunks, zombie_sandbox,
+    zombie_survivors, ZombieGrid,
+};
 use std::fmt::Write as _;
 use std::path::Path;
 use std::rc::Rc;
 use zomboid_engine::zombie::core::random::rand_abstract::RandAbstract;
-use crate::common::{ZombieGrid, anim_options_line, animation_clips, zombie_anim_assets, zombie_chunks, zombie_sandbox, zombie_survivors};
 
 /// ActionContextProbe.dumpAnimator for the port: per layer (the root, then the sub layers in the animator's order) its
 /// depth, state and live nodes, then the tracks of the animation player's multi track.
@@ -389,6 +392,8 @@ fn zombie_anim_scenario(sb: &mut String, root: &Path, spec: &str) -> Result<(), 
     let set_name = assets.anim_set.name.clone();
     let mut world = ZombieWorld {
         player_combat: None,
+        floor_blood: Vec::new(),
+        giblets: Vec::new(),
         rand: RandAbstract::new(Random::new(seed)),
         outfit_rng,
         lore,

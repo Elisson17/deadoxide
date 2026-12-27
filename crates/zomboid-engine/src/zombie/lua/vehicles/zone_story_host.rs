@@ -1,8 +1,7 @@
 //! The running game as the world of the zone stories (`randomized_world::zone_story_bodies::ZoneStoryHost`): the squares
 //! that are cleaned, the dirt, the tents and the fires, and the items made before they are put down.
 //!
-//! NOT PORTED: `removeBlood` (no blood on the ground to take away); the zombie that eats the last corpse (no corpse of the
-//! world is among those a zombie eats); addRandomVisualDamages; the two `randomizeCondition` of the clothing of
+//! NOT PORTED: the two `randomizeCondition` of the clothing of
 //! RZSMurderScene. A bag comes to the ground when its loot is ready, some frames after the rest of the story: a square
 //! cleaned after it does not lose it, as in the original, where ground items stay.
 use std::rc::Rc;
@@ -17,7 +16,7 @@ use crate::zombie::inventory::inventory_item::{ItemKind, ItemType};
 use crate::zombie::iso::iso_grid_square::{GetSquare, IsoGridSquare};
 use crate::zombie::iso::iso_object::{IsoObject, ObjectKind};
 use crate::zombie::lua::animals::{self, corpse::take_away};
-use crate::zombie::lua::building::{add_object, change, is_multi_square};
+use crate::zombie::lua::building::{add_object, change, is_multi_square, new_object};
 use crate::zombie::lua::container_items::{function_object, inner};
 use crate::zombie::lua::corpse_object::on_square;
 use crate::zombie::lua::crafting::{game_entity_script, item_ops};
@@ -31,6 +30,7 @@ use crate::zombie::lua::item_place::read_item;
 use crate::zombie::lua::map_load::new_and_load_square;
 use crate::zombie::lua::new_game_player::add_item_type;
 use crate::zombie::lua::world_object::sprite_grid_objects;
+use crate::zombie::randomized_world::vehicle_story_bodies::EatsCorpse;
 use crate::zombie::randomized_world::zone_story_bodies::{
     ItemEdit, ItemName, PutDown, StoryObject, StoryPerson, ZoneStoryHost,
 };
@@ -172,6 +172,9 @@ impl ZoneStoryHost for SessionStoryHost<'_, '_> {
     }
 
     fn clean_square(&mut self, at: At, vegetation: bool) -> Result<(), Fail> {
+        if self.cx.square(at.0, at.1, at.2).is_some() {
+            super::super::floor_blood::remove_blood(self.cx.s, at, false);
+        }
         // the objects that go: an unnamed sprite is a ground item's
         let gone = with_tables(self.cx.s, |g, t| {
             let Some(q) = g.get_grid_square(at.0, at.1, at.2) else {
@@ -361,7 +364,15 @@ impl ZoneStoryHost for SessionStoryHost<'_, '_> {
         people.zombies[zombie].1.push(item);
         Ok(())
     }
-    fn eats_last_corpse(&mut self, _zombie: usize) {}
+    fn eats_last_corpse(&mut self, zombie: usize) {
+        let mut people = self.cx.world().story_people.borrow_mut();
+        let corpse = people.corpses.len() - 1;
+        people.zombies[zombie].0.eats = Some(EatsCorpse {
+            corpse,
+            offset: [1.0, 0.0],
+            checked: false,
+        });
+    }
 
     fn unlock_first_door(&mut self, v: &Rc<VehicleObject>) {
         let door = v.get_passenger_door(0);
@@ -381,6 +392,32 @@ impl ZoneStoryHost for SessionStoryHost<'_, '_> {
 }
 
 impl SessionStoryHost<'_, '_> {
+    /// `ScriptManager.instance.getGameEntityScript(name)`
+    pub(super) fn entity_script(&mut self, name: &str) -> Result<Option<Object>, Fail> {
+        let script = game_entity_script(self.cx.s, name)?;
+        Ok((!script.is_nil()).then_some(script))
+    }
+    /// zombie.iso.IsoGridSquare.addWorkstationEntity(script, sprite)
+    pub(super) fn put_workstation(
+        &mut self,
+        at: At,
+        script: &str,
+        sprite: &str,
+    ) -> Result<(), Fail> {
+        let Some(script) = self.entity_script(script)? else {
+            return Ok(());
+        };
+        let q = square_object(&self.cx.s.state, at.0, at.1, at.2);
+        let square: Held = q.clone();
+        // its health is the most it can have already, its break sound "BreakObject"
+        let class = "zombie.iso.objects.IsoThumpable";
+        let o: Held = new_object(self.cx.s, &square, class, sprite, None, false, None)?;
+        let create = function_object(self.cx.s, "GameEntityFactory.CreateIsoObjectEntity")?;
+        let create = create.ok_or_else(super::npe)?;
+        let args = [Object::Userdata(o.clone()), script, Object::Boolean(true)];
+        call(self.cx, &create, &args)?;
+        add_object(self.cx.s, &q, &o, -1, true)
+    }
     /// `new <class>(getCell(), square, IsoSpriteManager.instance.getSprite(sprite))`
     fn new_of(&mut self, class: &str, at: At, sprite: &str) -> Result<Held, Fail> {
         let new = function_object(self.cx.s, class)?.ok_or_else(super::npe)?;

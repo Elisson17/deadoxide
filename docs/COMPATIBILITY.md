@@ -464,9 +464,9 @@ players.db and vehicles.db alive, dead, nulls and not a database; map_p.bin; a m
 - UNKNOWN: the other Lua members (`getLastPlayedDate`, IsoWorld's setters, `forceChangeState`, `createGroups`) have no
   oracle of their own; the click was not compared with the game, and no save written by the game was tried.
 - Dates are UTC (the port's calendar): the original shows the player's time zone, so the oracle runs it in UTC.
-- NOT PORTED: a save with active mods stops at `createGroups` ("not ported"; the Lua state holds no ChooseGameInfo,
+- (Until 2026-12-26, see "Mods" at the end.) NOT PORTED: a save with active mods stops at `createGroups` ("not ported"; the Lua state holds no ChooseGameInfo,
   and `getModInfoByID` is missing); a dead or missing player goes to character creation, not tried.
-- `getMods()` / `getMapOrder()` give Lua a copy of the list.
+- `getMods()` / `getMapOrder()` gave Lua a copy of the list; since 2026-12-26 it is a live one (section "Mods").
 - The world is not loaded and nothing is written to the save (the loading host's `no_save`). (Corrected 2026-12-07:
   the load now reads the save's first files, section below.)
 
@@ -3409,13 +3409,13 @@ NOT PORTED, and what blocks it (Rust state of each dependency at 2026-12-19):
   in each house near a save's player and counts doors, items and ovens; the text of RBBasic was compared by a second reader.
   There is NO oracle against the original and none was looked at in a window. Known differences: the containers have their
   loot before the story (after it in the original), a bag comes to the ground some frames later. NOT PORTED: `alarmed = false` when a window is moved, the plank stash, `randomizeFirearmAsLoot`,
-  `getOnCooked`, RemoveStoryLoot, `unsealIfNotFull`. The other building stories (`RB*`): see "places" below.
+  `getOnCooked`, `unsealIfNotFull`. The other building stories (`RB*`): see "places" below.
 - UPDATE 2026-12-26 (dead survivors): the story one building in four ends with is drawn after RBBasic is picked
   (`ChunkStories.rds`), and its body is `lua/vehicles/dead_survivor_stories.rs`: 32 of the 33 classes `RDS*`, from the Java text.
   The building is then explored and without an alarm (`desktop_vehicles.rs`). What a corpse carries goes in its container
   (`CorpseDrop.carried`). Proof: `tests/vehicle_stories.rs` runs each in the houses near a save's player and counts what it
-  leaves; NO oracle against the original, none looked at in a window. NOT PORTED: RDSResourceGarage (`spawnRandomWorkstation`),
-  and what the head of the file lists (blood, zombies that eat, the weapon in the
+  leaves; NO oracle against the original, none looked at in a window. RDSResourceGarage came later (`fixed_stories.rs`, see the end of this file). NOT PORTED:
+  what the head of the file lists (blood, zombies that eat, the weapon in the
   corpse's hand, the loot of a band's garage and of a profession's corpse). DEVIATION: RDSBanditRaid in a building of 50 rooms
   never ends in the original (its two loops share a counter); here it stops after the rounds it means to do.
 - UPDATE 2026-12-26 (places): `lua/vehicles/place_stories.rs` has the body of 32 classes `RB*` (three burnt houses; with
@@ -3424,15 +3424,14 @@ NOT PORTED, and what blocks it (Rust state of each dependency at 2026-12-19):
   crepes, Spiffo's, clinic, barn, bar, dorm, school, bank robbery, strip club, looted house, looted shop, RBOther and the seven
   people with a name), from the Java text. Proof: `tests/vehicle_stories.rs` runs them in the houses near a save's player with
   the living room and the kitchen renamed, and counts what each leaves; NO oracle, none looked at in a
-  window. Still only picked (`ChunkStories.not_run`): RBKateAndBaldspot. NOT PORTED: what the heads of
+  window. RBKateAndBaldspot came later (`fixed_stories.rs`, see the end of this file). NOT PORTED: what the heads of
   the three files list (the loot lists `SafehouseLoot*`, the sleeping bag of Jackie Jaye, names and skins, clothes' dirt).
 - A door can be taken off its square (`IsoGridSquare.RemoveTileObject`), for the stories and for the Lua.
 - UPDATE 2026-12-26 (zone stories): the bodies of the 41 zone stories (camps, parties, dumps, the animals that got away)
   are `zone_story_bodies.rs`, from the Java text, run in the session by `lua/vehicles/zone_story_host.rs` when the chunks
   around their spot are here; their sprites then get the functions of MapObjects (`map_load.rs`, `new_and_load_square`), so a
   camp fire is a real one. Proof: `tests/vehicle_stories.rs` runs each three times in a session and counts what it leaves;
-  there is NO oracle against the original and none was looked at in a window. NOT PORTED: `removeBlood`, the zombie that
-  eats the last corpse, addRandomVisualDamages, the condition of the clothes in RZSMurderScene, and an object of a door on
+  there is NO oracle against the original and none was looked at in a window. NOT PORTED: `removeBlood`, the condition of the clothes in RZSMurderScene, and an object of a door on
   several squares is not cleaned away. The same holds for the corpse of RZSRangerSmith. Known differences: a bag gets its
   loot some frames later and the roll does not see what the story put in it (it can end over its capacity); with zombies
   switched off RZSMurderScene and RZSHogWild draw other random numbers; RZSHogWild always leaves its skeleton.
@@ -3442,8 +3441,8 @@ NOT PORTED, and what blocks it (Rust state of each dependency at 2026-12-19):
   `lua/animals/story.rs` and, for the zombies and corpses, `zomboid-client/src/desktop_story_people.rs`. Proof: oracle
   `storylayout` (the layout of every story, 40 seeds each) and `tests/vehicle_stories.rs` (every story in a session, on a flat
   street). What the bodies then do with each element follows the Java text and has no oracle. NOT PORTED: blood on the
-  ground and on corpses, giblets, the bandages of a zombie, the texture of a skeleton, a corpse that plays dead getting up, the
-  sandbox option RemoveStoryLoot, `trySpawnBuildingKey`. An outfit a zombie's sex does not have gives a random one (naked
+  ground, giblets, the bandages of a zombie, the texture of a skeleton, a corpse that plays dead getting up, the
+  `trySpawnBuildingKey`. An outfit a zombie's sex does not have gives a random one (naked
   in the original). The notes below are from before, and still hold for the building and survivor stories.
 - What every story does (`randomizeBuilding`, `randomizeDeadSurvivor`, `randomizeZoneStory`, `randomizeVehicleStory` and the
   RandomizedWorldBase helpers): zombies (`VirtualZombieManager.createRealZombieAlways`, only a note at
@@ -4778,14 +4777,13 @@ A chunk of a continued game with a generator or a switched stove is written by t
 
 ### Left out, or not as the original
 
-- The body: `updateLOS` (darkness of the head's square, the jump scare, the return to speed 1); puddles and mud are always none; stress from sounds; the size of a room is its area; the own weight of a partly eaten food; the cough of a smoker; the drying of worn clothes by the air
+- The body: `updateLOS` (darkness of the head's square, the jump scare, the return to speed 1); mud is always none; stress from sounds; the size of a room is its area; the own weight of a partly eaten food; the cough of a smoker; the drying of worn clothes by the air
   (only a dryer dries what is not worn); `removeOnBroken` garments that get wet; filters of gas masks and air tanks; the words and animation of a sneeze; dirt; the wet
   weight of clothes; beds of shelters; vehicles.
 - Sleep: zombies that break in, music, sitting on furniture, `save(false)`; zombies and sounds keep
   their pace. The place of `SleepingEvent` and `IsoGenerator` in the exposed Lua table was added by hand: UNKNOWN whether the original's order is the same.
 - Weather: `FBORenderSnow`'s tile choice (`iso/fbo_render_chunk/fbo_render_snow.rs`) and `IsoPuddlesCompute.computePuddle` (`iso/iso_puddles_compute.rs`) are
-  ported with unit tests, without an oracle and with no caller yet: snow and puddles are still not drawn (the scene's chunk instances and the puddle
-  shader), and `getPuddlesInGround`/`gridSquareIsSnow` stay 0/false. Still out: the sky box, moving water, flares; the flash does not brighten the daylight's strength. Fog rectangles, splashes and
+  ported with unit tests, without an oracle; both are drawn since (see "Snow on the ground" and "Puddles"). Still out: the sky box, moving water, flares; the flash does not brighten the daylight's strength. Fog rectangles, splashes and
   the flash have no oracle.
 - Items on the ground: UNKNOWN: which side of a triangle is drawn, the depth of an icon. All are drawn in one pass before the player. No
   `HighResDepthMultiplier`, weapon parts, highlight, ghost of the item being placed, `WorldItemAtlas`. The random look of a garment not seen yet is its first. An item that
@@ -4807,8 +4805,8 @@ A chunk of a continued game with a generator or a switched stove is written by t
   a script set. `building.forceAwake` wakes a player in one of the building's rooms (the original takes the whole rectangle).
 - Fire (`iso/iso_fire.rs`, `lua/fire.rs`): `IsoFireManager.StartFire`/`StartSmoke`/`explode`, the stack of 75, the stages, the spread, the burnt tiles of
   `BurnWalls`, the save (class id 32), the lamp, fireplace and barbecue fuel, the worn generator, burnt food and metal in a microwave, the burning player
-  (`FireCheck`, `ReduceHealthWhenBurning`, `SetOnFire`), `square:haveFire`/`stopFire`, `OnNewFire`, `OnGridBurnt`. PLACEHOLDER: the flames are drawn over the
-  world with the interface, never behind a wall. Not ported: fire sounds, corpses and zombies burning, sheet ropes and window sheets, the other squares of a
+  (`FireCheck`, `ReduceHealthWhenBurning`, `SetOnFire`), `square:haveFire`/`stopFire`, `OnNewFire`, `OnGridBurnt`. The flames, their
+  depth and their sounds came later (section "Fire and flies"). Not ported: corpses and zombies burning, sheet ropes and window sheets, the other squares of a
   multi-square object, explosive items in a burning container, `perm` fires, the flame on the burning player. No oracle; not compared with the original.
 - Also since the fire pass (NOT RUN): the improvised gas mask's icon, the hearing of worn items for alarm clocks, `MapObjects.OnLoadWithSprite` and
   `LoadGridsquare` for every chunk the session takes in (`lua/map_load.rs`; a chunk read again runs them again).
@@ -5045,7 +5043,7 @@ its own uses.
 Blocked, with the reason:
 - Live animals: a trap's catch taken alive (`STrapGlobalObject:addAliveAnimal`), tracks (`IsoAnimalTrack`, `getAndFindNearestTracks`): the
   session has no animals.
-- An explosion's hits on the player and the zombies are in `lua/trap_hits.rs` (see "Ragdolls and hits"); its hits on animals are not ported.
+- An explosion's hits on the player, the zombies and the animals are in `lua/trap_hits.rs` (see "Ragdolls and hits").
 - `getLightLevel` and `getDarkMulti` are PLACEHOLDER 1: the dark does not hide a find.
 - The search mode's blur, grey and dark ring are kept as values and not drawn by the client.
 - The finds' pictures are drawn over the world, without a depth test: PLACEHOLDER. An item's model does not fade with the distance.
@@ -5378,3 +5376,109 @@ Left to test:
 - In the window: a television and a radio on in a house (text, screen, light, sound, static); from the next room and from outside; a tape and a disc; a
   radio in the hand, on the back and in the hotbar; headphones; a two-way radio while speaking; the car's radio; pick up, place, save and continue;
   the power cut; a deaf character.
+
+## Written and only compiled (branch `feat/portes`, 2026-12-26, 42.23)
+
+Everything in this section was written from the Java text and passed `cargo check --release --all-targets`. NO test, oracle, clippy or window was
+run for it: nothing here is a claim that it behaves like the original. Each part ends with what is left to run.
+
+### Map stories: the two that were missing, looks, wounds, meals and lists
+
+- `lua/vehicles/fixed_stories.rs`: RBKateAndBaldspot, RDSResourceGarage, `RemoveStoryLoot`.
+- People of a story have the hair, beard, colours and wounds the story gives them (`StoryLook`, `StoryCorpse.wound`), corpses their stage of decay and blood
+  (`desktop_story_people.rs`); `IsoZombie.addRandomVisualDamages` for the zombies that get it.
+- The live zombies know the corpses of the world (`desktop_eating.rs`, read again only when a chunk changes): the zombies of RDSZombiesEating and of the
+  zone stories start on theirs, and a zombie that finds one by itself may eat it (`iso_zombie_eat.rs`).
+- `SafehouseLoot*` and `BandPractice` (`lua/vehicles/list_loot.rs`): rolled in the loot thread, put in the container when ready.
+- NOT PORTED: what the heads of the files list. The Raider's shotgun is not drawn on the zombie's back.
+- TO RUN: `cargo test --release -p zomboid-engine --test vehicle_stories`; oracles `storylayout`, `zombieai`; in the window, a new game near Muldraugh with
+  a survivor's shelter (loot in its containers) and a house of RDSZombiesEating (zombies kneeling at the corpse).
+
+### Blood on the ground
+
+- `iso/floor_blood.rs`: `IsoFloorBloodSplat`, `IsoChunk.addBloodSplat` and its ageing, `IsoZombieGiblets` (all its falls at once, no walls), the colours of
+  `FBORenderCell.renderOneLevel_Blood`. Hits, kills, crashes, meals, wounds that bleed, falls, traps, explosions, animals and stories spill it.
+- `haveBlood*`, `haveGrime*`, `haveStains`, `removeBlood`, `removeGrime`, `removeGraffiti`, `addBloodSplat` for the Lua (`lua/floor_blood.rs`).
+- Painted into the picture of its chunk between the floor and what stands on it (`world_ground.rs`): a frame in which no blood fell costs nothing. A splat goes
+  to both copies of the chunk by itself, without a copy of the chunk (`scene/blood.rs`).
+- NOT PORTED: the fade of the oldest splats when a chunk has over 1000; the giblets' own pictures in the air and the walls that stop them; black blood in a
+  blacked-out building; blood in a chunk drawn without a picture (`direct_fallback_groups`). A change of the option BloodDecals is painted four chunks a frame.
+- TO RUN: `cargo test --release -p zomboid-engine floor_blood`, `cargo test --release -p zomboid-client world_fbo`; oracles `zombieai`, `actioncontext`,
+  `zombiesense`, `storylayout` (their dumps got a field, the output should not change); in the window: kill a zombie, look at the ground, leave and come back, save
+  and load, clean it with bleach and a mop, options with BloodDecals 0 and 10; the frame times with 20 kills in one place.
+
+### Corpses that wake, rot and are blown up
+
+- `iso/objects/dead_body_rot.rs`: `IsoDeadBody.updateBodies` for people (updateFakeDead, updateRotting, the removal by HoursForCorpseRemoval) and
+  `IsoDeadBody.update` (`reanimateTime`); `desktop_waking.rs`: `IsoDeadBody.reanimate`, which makes the zombie with the corpse's look, clothes and items.
+- A dead player who was infected gets `reanimateLater` (`lua/respawn.rs`, options Transmission and Reanimate) and stands up as a zombie.
+- The population's zombies that play dead (`state & 8`) are let in.
+- `IsoTrap.explosion` hurts the animals on its squares (`lua/trap_hits.rs`).
+- Each tick only the corpses that may wake are looked at, the others once a game minute (the original: all, each tick; so their draws come at other times).
+- NOT PORTED: maggots; the sound of the waking zombie; its attached items; `reanimated.bin` (a player who stood up is an ordinary zombie of the
+  population after a load); the camera that follows them; an animal's burns; the events of `IsoGameCharacter.Hit` for animals; `canRagdoll` corpses that are
+  grappled (`reanimateZombieForGrapple`).
+- In the original an animal's corpse changes the rot speed of the people after it in the list (`hoursPerRotStage` is shared): not followed, the order is unknown.
+- TO RUN: `cargo test --release -p zomboid-engine dead_body_rot`; oracle `zombieai`; in the window: a corpse that plays dead
+  (story of a new house, sandbox DisableFakeDead 1), walk 3 squares from it; sleep days with HoursForCorpseRemoval 9 and watch the stages, the skeleton and the
+  removal; die infected with Reanimate = instant and stay; kill the zombie that woke and see that its items are still there; a pipe bomb among cows.
+
+### Fire and flies
+
+- Fire, smoke, campfires, hearths and barbecues are drawn in the world with their depth (`flames.rs`, `weather_renderer.rs`), no longer with the
+  interface: a wall in front hides them. The session says which flames there are (`lua/fire.rs` `flames`); the smoke fades as in `IsoFireManager`.
+- `FireSounds` (20 slots, the nearest fires) and `CorpseFlies` (seen over many corpses, and heard) are new: `audio/fire_sounds.rs`, `audio/flies_sound.rs`.
+- Performance: one draw for every flame and fly of the frame; the corpses are counted once a second.
+- PLACEHOLDER: a flame has one depth, its square's centre; the levels over a player indoors are left out instead of asking the cutaway;
+  ZombieHealthImpact does not count for the flies.
+- NOT PORTED: the hearth's first frame from `Rand`; the flames on a burning player or zombie.
+- TO RUN: `cargo test --release -p zomboid-engine fire_sounds`; `cargo test --release -p zomboid-client flames`; in the window: a fire behind and before a
+  wall, a campfire, a lit fireplace, a barbecue's smoke, the fire's sound near and far, 20 or more corpses together (flies seen and heard), the same with
+  the Deaf trait and with DecayingCorpseHealthImpact at None.
+
+### Puddles
+
+- `IsoPuddlesGeometry` and the depth of a square's puddle (`getPuddlesInGround`) are in `scene/puddles.rs`; `world_puddles.rs` paints them into the chunk
+  pictures (`renderToChunkTexture`, the shader `puddles_lq`), with the ruts of the roads and the water that comes in by a door.
+- The puddles are now heard: steps (`ParameterFootstepMaterial2`) and tyres (`ParameterVehicleRoadMaterial`).
+- Performance: nothing is computed in a frame that repaints no chunk. The original repaints the screen up to once a second for each 1/500 of the size or
+  the wetness; here for each 1/100, at most every 2 seconds, 4 chunks a frame.
+- PLACEHOLDER: every quality of the option Puddles looks as "low" does (no waves, drops or sky in the water).
+- NOT PORTED: puddles over transparent floors; the rooms the player built (`isPlayerRoom`) count as outdoors here; the rain drops' objects that
+  `IsoObject` makes louder in a puddle.
+- TO RUN: `cargo test --release -p zomboid-scene puddles`; `cargo test --release -p zomboid-client world_puddles`; `cargo test --release -p zomboid-engine
+  iso_puddles`; in the window: heavy rain for some minutes on a road and on grass (the dark ground first, then the puddles), the lines between chunks,
+  an open door, the option "Puddles" at each of its places, snow (no puddle), steps and a car in the water, and the frame time while it rains.
+
+### Snow on the ground
+
+- `FBORenderSnow` (already ported) now has a world: `scene/snow.rs` gives it the squares, `world_ground.rs` paints its tiles into the chunk pictures, under
+  the blood. The amount and the winter come from the live climate (`ClimateLight.snow`); the sandbox's EnableSnowOnGround takes it away.
+- Performance: a chunk is painted again only when the snow's amount changes, 4 chunks a frame; without snow the cost is one comparison a frame.
+- The snow is a road and footstep material (`gridSquareIsSnow`).
+- NOT PORTED: the winter sprites of roofs and objects (`IsoObject.isUseSnowSprite`; `ErosionIceQueen` already finds them); the map's shore zones
+  (`IsoWaterFlow.getShore`: every natural floor beside water is a shore).
+- TO RUN: `cargo test --release -p zomboid-engine fbo_render_snow`; in the window: a new game in January (StartMonth 7) with snow falling, watch the ground
+  whiten in steps, the edges beside houses and water, the sound of the steps, blood on snow, and the frame time while it changes; the same with
+  EnableSnowOnGround off.
+
+### Mods
+
+- 2026-12-26, branch `feat/portes`: compiled only (`cargo check --release --all-targets`); nothing was run with a mod.
+- The client starts with the list of `<cache>/mods/default.txt` (`ZomboidFileSystem.loadMods("default")`, `GameWindow.init`): `ClientStartup::init_with_mods`.
+  `Core.ResetLua(list, reason)` (the mod screen's Accept, a save made with other mods) restarts the session with that list's mods: `MenuBoot::after`.
+- One record of what the loaded mods add (`modding/loaded_mods.rs`), published by that startup. Every reader that knows only the game folder asks it, so a
+  mod's folder is listed once. Without mods it is empty and every reader works as before.
+- What reads it: scripts (with the mod's id on items and recipes, and in the world dictionary), Lua (`require` and the load order), translations, texture packs,
+  loose textures, models, clothing, outfits, hair, beards, voices, decals, tile definitions and their geometry and depth, maps (`map.info`, cells,
+  zones, basements, streets, spawn points), radio, sound files.
+- Lua has `getModInfoByID`, `getModInfo`, `getActivatedMods`, `ChooseGameInfo.Mod`, `GameVersion` and the methods of `ActiveMods`, whose two lists are live.
+- NOT PORTED: a mod's own animations (`anims_X`, `AnimSets`, `actiongroups`), FMOD banks, sprite models, seams, custom perks, sandbox options and registries
+  (`ModRegistries`); the Steam workshop folders (only `<cache>/mods` counts); `Mod.getTexture` and its setters; the radio's translation files.
+  The readers that take the text of one vanilla Lua file (recorded media, the zombies' outfits by zone, default clothing, body locations, underwear,
+  hair by outfit, hair colours) do not see what a mod's Lua adds to those tables at run time. A mod's depth sheet hides the game's of the same tileset
+  whole. After `ResetLua` for the tutorial the player has to click it again.
+- TO RUN: `cargo test --release -p zomboid-engine loaded_mods`; `sh tools/oracle.sh mods choosegameinfo luaboot luaload luagame menuload menuscreens msstartup txtmodels items`
+  (all without a loaded mod except `mods` and `choosegameinfo`: they must stay as they were); in the window: a mod with an item and its icon, one with Lua, one
+  with a map, one with clothing; a save made with them, opened again with the list changed; then 200 to 300 mods, looking at the memory and the load time
+  against the original.

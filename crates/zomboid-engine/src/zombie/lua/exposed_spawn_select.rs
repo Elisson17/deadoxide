@@ -70,24 +70,11 @@ pub(super) fn default_map(s: &Rc<super::exposer::JavaStatics>) -> Result<String,
             "not ported: the DEFAULT map without a client startup",
         ))
     })?;
-    let mut mods = s.state.active_mods.borrow_mut();
-    let active = mods
-        .get_by_id("currentGame")
-        .map_err(|e| Fail::Lua(Throwable::runtime(format!("{}: {}", e.class, e.message))))?;
-    if !mods.get(active).get_mods().is_empty() {
-        return Err(Fail::Lua(Throwable::runtime(
-            "not ported: the DEFAULT map with active map mods",
-        )));
-    }
+    let mods = super::exposed_mods::current_game(s)?;
+    let dirs = super::exposed_mods::mod_dirs(s, &mods)?;
     let mut groups = MapGroups::new();
     // MapGroups.createGroups() defaults includeVanilla=true and includeChallenges=false.
-    groups.create_groups(
-        &client.fs,
-        &[],
-        mods.get(active).get_map_order(),
-        true,
-        false,
-    );
+    groups.create_groups(&client.fs, &dirs, mods.get_map_order(), true, false);
     if groups.get_number_of_groups() != 1 {
         return Err(Fail::Java(Throwable::runtime(
             "GameMap is DEFAULT but there are multiple worlds to choose from",

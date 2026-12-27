@@ -3,8 +3,8 @@
 //! zombie.core.physics.WorldSimulation.
 mod basic_building;
 mod boarded_stories;
-mod dead_survivor_stories;
 pub mod car_controller;
+mod dead_survivor_stories;
 pub mod device;
 pub mod draw;
 pub mod engine;
@@ -13,29 +13,31 @@ pub mod exposed_part;
 pub mod exposed_player;
 pub mod extra;
 pub mod fences_bent;
+mod fixed_stories;
 pub mod geometry;
 pub mod host;
 pub mod keys;
 pub mod lights;
+pub mod list_loot;
 pub mod object_hits;
 pub mod part;
-pub(crate) mod place_stories;
 pub mod path;
 pub mod pedestrians;
+pub(crate) mod place_stories;
 mod player;
 pub mod script_object;
 pub mod sounds;
 pub mod stats;
 mod store;
-mod table_stories;
 pub mod story_host;
 mod swat_stories;
-mod trashed_stories;
-mod zone_story_host;
+mod table_stories;
 pub mod towing;
+mod trashed_stories;
 pub mod update;
 pub mod vehicle;
 pub mod world_simulation;
+mod zone_story_host;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
@@ -428,6 +430,8 @@ pub struct VehicleWorld {
     pub story_people: RefCell<story_host::StoryPeople>,
     /// The bags of the stories whose loot the host's tables have to roll
     pub bags: RefCell<Vec<story_host::BagRequest>>,
+    /// The containers of a building the host's tables have to fill from a list of its story
+    pub lists: RefCell<Vec<list_loot::ListRequest>>,
     /// The zombies a collapsing fence throws down (BentFences.collapse), for the host
     pub fence_falls: RefCell<Vec<(usize, fences_bent::FenceFall)>>,
     /// IsoPlayer.triggerMusicIntensityEvent ids of the local player

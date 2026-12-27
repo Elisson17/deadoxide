@@ -44,10 +44,12 @@ use zomboid_engine::zombie::iso::worldgen::world_gen_params::WorldGenParams;
 use zomboid_engine::zombie::iso::worldgen::zones::world_gen_zone::WorldGenZone;
 use zomboid_engine::zombie::iso::zones::zone::Zone;
 use zomboid_engine::zombie::iso::zones::zone_geometry_type::ZoneGeometryType;
+use zomboid_engine::zombie::modding::loaded_mods;
 use zomboid_engine::zombie::radio::media::recorded_media::RecordedMedia;
 use zomboid_engine::zombie::sandbox_options::SandboxOptions;
 use zomboid_engine::zombie::scripting::script_manager::ScriptManager;
 use zomboid_engine::zombie::world::dictionary_data::DictionaryData;
+pub mod blood;
 mod construction_zones;
 mod context_path;
 pub mod corpses;
@@ -63,6 +65,8 @@ mod object_picker;
 mod player_square;
 pub mod population;
 pub mod population_geometry;
+pub mod puddles;
+pub mod snow;
 mod vehicle_obstruction;
 mod zombie_thump;
 pub use fbo_render_info::{
@@ -128,6 +132,7 @@ pub struct Scene {
     /// Only these chunks can differ after the last completed WorldStreamer job.
     stream_touched: HashSet<(i32, i32)>,
     interaction_dirty: HashSet<(i32, i32)>,
+    blood: blood::Blood,
     /// IsoRegions.regionWorker with the save's regions (read at the first change), and its files not written yet
     iso_regions: Option<IsoRegionWorker>,
     iso_region_files: BTreeMap<String, Vec<u8>>,
@@ -572,7 +577,8 @@ impl SaveFiles {
 fn load_worldgen_zones(root: &Path, map_name: &str) -> Result<Vec<WorldGenZone>> {
     let mut zones = Vec::new();
     for name in IsoMetaGrid::lot_directories(&root.join("media"), map_name) {
-        let path = root.join("media/maps").join(name).join("objects.lua");
+        let path =
+            loaded_mods::media_path(&root.join("media"), &format!("maps/{name}/objects.lua"));
         let bytes = match vfs::read(&path) {
             Ok(b) => b,
             Err(e) if !path.exists() => {
@@ -926,12 +932,14 @@ fn load_region_from_save_internal(
         )
         .map_err(|e| anyhow!(e))?
     };
-    zomboid_engine::zombie::tile_depth::tile_geometry_file::load(
+    // (logged, as the original does: a mod's file can be a bad one)
+    if let Err(e) = zomboid_engine::zombie::tile_depth::tile_geometry_file::load(
         root,
         &mut world.sprites,
         &world.alias,
-    )
-    .map_err(|e| anyhow!(e))?;
+    ) {
+        log::warn!("tileGeometry.txt: {e}");
+    }
     log::info!(
         "load timing: save files and IsoWorld.init {:.2}s (meta grid from the menu: {from_menu})",
         stage.elapsed().as_secs_f64()
@@ -1287,7 +1295,13 @@ fn load_region_from_save_internal(
         .filter(|n| n.ends_with(".pack"))
         .collect();
     names.sort_by_key(|n| pack_order(n));
+    // the mods' packs first: the first pack of a name wins, and the game loads them before its own
+    let mods = loaded_mods::of(root);
+    let of_mods = mods.packs.iter();
+    let of_mods = of_mods.map(|(_, p)| p.to_string_lossy().into_owned());
+    let names = of_mods.chain(names).collect::<Vec<_>>();
     let mut packs = names.into_iter().map(|n| {
+        // (a mod's is a whole path, which `join` keeps)
         let p = pack_dir.join(&n);
         // In the browser a pack is dropped from memory once read.
         match vfs::take(&p) {
@@ -1332,6 +1346,7 @@ fn load_region_from_save_internal(
         save: save.take(),
         rand,
         locked_houses: sandbox.get_int("LockedHouses").unwrap_or(6),
+        blood_lifespan: sandbox.get_int("BloodSplatLifespanDays").unwrap_or(0),
         window,
         persist_worldgen,
         zones: special_zones,
@@ -1395,6 +1410,8 @@ fn load_region_from_save_internal(
         stream,
         fixed_save: save,
         vehicle_obstruction,
+        snow: Default::default(),
+        puddles: Default::default(),
         vehicles,
     };
     let mut scene = Scene {
@@ -1415,6 +1432,7 @@ fn load_region_from_save_internal(
         presentation_bands: PresentationBands::default(),
         stream_touched: HashSet::new(),
         interaction_dirty: HashSet::new(),
+        blood: blood::Blood::default(),
         iso_regions: None,
         iso_region_files: BTreeMap::new(),
         pending_atlas_delta: AtlasDelta::default(),
@@ -1483,6 +1501,10 @@ pub struct SceneState {
     stream: Option<WorldStreamState>,
     fixed_save: Option<SaveFiles>,
     vehicle_obstruction: vehicle_obstruction::VehicleObstruction,
+    /// The snow on the ground, of the live climate
+    pub snow: snow::Snow,
+    /// The wet ground and its puddles, of the session's climate
+    pub puddles: zomboid_engine::zombie::iso::iso_puddles::PuddlesNow,
     /// Saved vehicles loaded from `<save_dir>/vehicles.db` within the loaded cell bounds.
     pub vehicles: Vec<(
         i32,
@@ -1498,6 +1520,8 @@ struct WorldStreamState {
     save: Option<SaveFiles>,
     rand: RandAbstract<java::Random>,
     locked_houses: i32,
+    /// The sandbox's BloodSplatLifespanDays
+    blood_lifespan: i32,
     window: ChunkWindow,
     persist_worldgen: bool,
     zones: Vec<WorldGenZone>,
@@ -1606,7 +1630,8 @@ impl WorldStreamState {
         }
         if self.texture_catalog.is_none() {
             self.texture_catalog = Some(
-                TextureCatalog::open(&self.root).map_err(|e| anyhow!("texture catalog: {e}"))?,
+                TextureCatalog::open_with(&self.root, &loaded_mods::of(&self.root).pack_files())
+                    .map_err(|e| anyhow!("texture catalog: {e}"))?,
             );
         }
         let delta = self
@@ -2748,6 +2773,8 @@ impl Scene {
             snapshot.chunks.iter().map(|ch| (ch.wx, ch.wy)).collect();
         for chunk in snapshot.chunks {
             if let Some(&index) = existing.get(&(chunk.wx, chunk.wy)) {
+                let mut chunk = chunk;
+                blood::keep(&mut state.chunks[index], &mut chunk);
                 state.chunks[index] = chunk;
             } else {
                 state.chunks.push(chunk);
@@ -2944,6 +2971,7 @@ impl Scene {
         if budget == 0 {
             return Ok(None);
         }
+        let world_age = self.blood_age();
         let Some(mut state) = self.state.take() else {
             return Ok(None);
         };
@@ -3061,6 +3089,10 @@ impl Scene {
                     });
                     let mut chunk = if let Some(saved) = from_save {
                         restored += 1;
+                        let mut saved = saved;
+                        if let Some(hours) = world_age {
+                            saved.age_blood(stream.blood_lifespan, hours);
+                        }
                         if let Some(runtime) = state.worldgen.as_mut() {
                             runtime.register_saved_chunk(&saved);
                         }
@@ -6127,6 +6159,13 @@ impl Scene {
         if let R::AddObject { at, .. } | R::SetObject { at, .. } | R::RemoveObject { at, .. } = r {
             return self.change_built_object(*at, r);
         }
+        if let R::Blood { spills, world_age } = r {
+            self.spill_blood(spills, *world_age);
+            return Ok(());
+        }
+        if let R::RemoveBlood { at, only_wall } = r {
+            return self.remove_blood(*at, *only_wall);
+        }
         if let R::HaveConstruction { at } = r {
             let st = self.state.as_mut().ok_or("player world unavailable")?;
             let save = st.stream.as_mut().and_then(|s| s.save.as_mut());
@@ -6180,6 +6219,9 @@ impl Scene {
         }
         if let R::RemoveCorpse { at, place } = r {
             return self.remove_corpse(*at, *place);
+        }
+        if let R::AgeCorpse { at, place, now } = r {
+            return self.age_corpse(*at, *place, now);
         }
         if let R::FillCorpse { at, place } = r {
             return self.explore_corpse(*at, *place);
@@ -10708,6 +10750,7 @@ mod world_stream_unit_tests {
             save: None,
             rand: RandAbstract::new(java::Random::new(1)),
             locked_houses: 6,
+            blood_lifespan: 0,
             window: ChunkWindow {
                 cx: 0,
                 cy: 0,
@@ -11992,6 +12035,8 @@ mod low_fence_tests {
             stream: None,
             fixed_save: None,
             vehicle_obstruction: Default::default(),
+            snow: Default::default(),
+            puddles: Default::default(),
             vehicles: Vec::new(),
         };
         let mut collision = Collision::default();
@@ -12026,6 +12071,7 @@ mod low_fence_tests {
             presentation_bands: PresentationBands::default(),
             stream_touched: HashSet::new(),
             interaction_dirty: HashSet::new(),
+            blood: blood::Blood::default(),
             iso_regions: None,
             iso_region_files: BTreeMap::new(),
             fbo_revision_clock: 0,
@@ -12864,6 +12910,7 @@ mod low_fence_tests {
             save: None,
             rand: RandAbstract::new(java::Random::new(1)),
             locked_houses: 6,
+            blood_lifespan: 0,
             window: ChunkWindow {
                 cx: 0,
                 cy: 0,

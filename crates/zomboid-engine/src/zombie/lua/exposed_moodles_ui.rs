@@ -17,7 +17,7 @@ use crate::zombie::ui::moodles_ui::{
 const CLASS: &str = "zombie.ui.MoodlesUI";
 
 /// Core.getOption* of an integer option
-fn option_int(s: &Rc<JavaStatics>, field: &str) -> i32 {
+pub(super) fn option_int(s: &Rc<JavaStatics>, field: &str) -> i32 {
     match core(s).options.borrow().get(field) {
         Opt::Int(x) => x.value,
         _ => 0,

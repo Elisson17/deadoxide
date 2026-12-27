@@ -56,6 +56,24 @@ pub struct StoryPerson {
     pub damaged: bool,
     /// LuaManager.GlobalObject.addZombiesInOutfit: `lunger = true` and `setHealth`
     pub health: Option<f32>,
+    /// The people of RBKateAndBaldspot
+    pub look: Option<&'static StoryLook>,
+}
+
+/// The hair, the colours of the clothes and the wounds a story gives a zombie of its own.
+#[derive(Debug, PartialEq)]
+pub struct StoryLook {
+    /// setHairModel, setHairColor
+    pub hair: &'static str,
+    pub hair_color: [f32; 3],
+    /// setBeardModel
+    pub beard: Option<&'static str>,
+    /// `itemVisual.setTint` of the garment with this clothing item's name
+    pub tints: &'static [(&'static str, [f32; 3])],
+    /// addBlood(LowerLeg_L, true, true, true) twice, then UpperLeg_L
+    pub bloody_leg: bool,
+    /// setCrawler(true), setCanWalk(false), setCrawlerType(1)
+    pub crawler: bool,
 }
 
 /// The name of an item a zombie carries.
@@ -864,6 +882,7 @@ impl<H: ZoneStoryHost> Run<'_, H> {
                 name: Some(name),
                 damaged,
                 health: None,
+                look: None,
             },
         );
         Ok(Some(zombie))
@@ -913,6 +932,7 @@ impl<H: ZoneStoryHost> Run<'_, H> {
             female,
             skeleton: false,
             human: false,
+            wound: None,
         });
         Ok(true)
     }
@@ -1607,6 +1627,7 @@ impl<H: ZoneStoryHost> Run<'_, H> {
             female: None,
             skeleton: true,
             human: false,
+            wound: None,
         });
         blood_splat(self.h, at, 20)
     }

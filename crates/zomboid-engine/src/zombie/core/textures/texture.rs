@@ -618,8 +618,12 @@ impl Textures {
     pub fn load_texture_pack(&mut self, fs: &ZomboidFileSystem, pack: &str) {
         let path = format!("media/texturepacks/{pack}.pack");
         let file_name = fs.get_string_or(&path).to_string();
-        let textures =
-            texture_pack_sub_textures(pack, &self.root.join(file_name)).unwrap_or_default();
+        self.load_texture_pack_file(pack, &self.root.join(file_name));
+    }
+
+    /// zombie.GameWindow.LoadTexturePack(String, int, String): the pack a mod names, from the file the file map gave.
+    pub fn load_texture_pack_file(&mut self, pack: &str, file: &std::path::Path) {
+        let textures = texture_pack_sub_textures(pack, file).unwrap_or_default();
         for s in textures.values() {
             self.page_sizes.insert(
                 format!("@pack@/{}/{}", s.pack_name, s.page_name),

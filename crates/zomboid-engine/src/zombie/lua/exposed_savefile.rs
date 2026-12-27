@@ -9,7 +9,7 @@ use super::exposed_game::MapGroupsObject;
 use super::exposed_methods::SandboxOptionsObject;
 use super::exposed_methods::{
     bool_arg, ret, ret_bool, ret_int, ret_str, string_arg_nn, translator_get_text, type_error, ud,
-    want_args, with_this, ArrayListObject,
+    want_args, with_this,
 };
 use super::exposer::{class_named, Fail, Imp, JavaStatics};
 use crate::java;
@@ -17,6 +17,7 @@ use crate::java_nio::{read_string_stream, ByteBuffer};
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, Throwable, Userdata};
+use crate::zombie::core::textures::texture::TextureRef;
 use crate::zombie::modding::active_mods::{ActiveMods, ActiveModsError};
 use crate::zombie::modding::active_mods_file;
 use crate::zombie::savefile::player_db_helper;
@@ -25,6 +26,7 @@ use crate::zombie::savefile::player_db_helper;
 pub const WORLD_VERSION: i32 = 253;
 
 /// The statics of zombie.core.Core and zombie.iso.IsoWorld that say which game is being played.
+#[derive(Clone)]
 pub struct CoreGame {
     pub game_mode: String,
     pub game_save_world: String,
@@ -69,6 +71,26 @@ impl CoreGame {
     }
 }
 
+/// What ChooseGameInfo.getMapDetails asks of the textures.
+struct MapTextures<'a>(&'a crate::zombie::game_window::ClientStartup);
+
+impl crate::zombie::game_states::choose_game_info::ChooseGameInfoHost for MapTextures<'_> {
+    fn shared_texture(
+        &mut self,
+        fs: &crate::zombie::zomboid_file_system::ZomboidFileSystem,
+        name: &str,
+    ) -> Option<TextureRef> {
+        let mut textures = self.0.textures.borrow_mut();
+        textures.get_shared_texture(fs, Some(name))
+    }
+    fn is_failure(&mut self, _: &TextureRef) -> bool {
+        false
+    }
+    fn white(&mut self) -> Option<TextureRef> {
+        None
+    }
+}
+
 /// The table `getSaveInfo` returns, as values.
 #[derive(Default)]
 pub struct SaveInfo {
@@ -95,7 +117,7 @@ fn last_played(path: &Path) -> Result<String, Fail> {
     super::exposed_calendar::format_date("dd/MM/yyyy HH:mm", millis)
 }
 
-fn mods_error(e: ActiveModsError) -> Fail {
+pub(super) fn mods_error(e: ActiveModsError) -> Fail {
     Fail::Lua(Throwable::runtime(format!("{}: {}", e.class, e.message)))
 }
 
@@ -162,7 +184,7 @@ pub enum ModsRef {
 }
 
 /// zombie.modding.ActiveMods as a Lua value.
-pub struct ActiveModsObject(pub RefCell<ModsRef>);
+pub struct ActiveModsObject(pub RefCell<ModsRef>, pub super::exposed_mods::ModsViews);
 
 impl Userdata for ActiveModsObject {
     fn class(&self) -> &'static JavaClass {
@@ -204,12 +226,15 @@ fn listed(s: &Rc<JavaStatics>, index: usize) -> Object {
         .active_mods_objects
         .borrow_mut()
         .entry(index)
-        .or_insert_with(|| Rc::new(ActiveModsObject(RefCell::new(ModsRef::Listed(index)))))
+        .or_insert_with(|| {
+            let of = RefCell::new(ModsRef::Listed(index));
+            Rc::new(ActiveModsObject(of, Default::default()))
+        })
         .clone();
     ud(object)
 }
 
-fn mods_arg(s: &Rc<JavaStatics>, cf: &FrameRef, i: i32) -> Result<ActiveMods, Fail> {
+pub(super) fn mods_arg(s: &Rc<JavaStatics>, cf: &FrameRef, i: i32) -> Result<ActiveMods, Fail> {
     let o = cf.get(i);
     if let Object::Userdata(u) = &o {
         if let Some(m) = u.as_any().downcast_ref::<ActiveModsObject>() {
@@ -220,18 +245,15 @@ fn mods_arg(s: &Rc<JavaStatics>, cf: &FrameRef, i: i32) -> Result<ActiveMods, Fa
 }
 
 /// A copy of the list behind a Lua value.
-fn read_mods(s: &Rc<JavaStatics>, m: &ActiveModsObject) -> ActiveMods {
+pub(super) fn read_mods(s: &Rc<JavaStatics>, m: &ActiveModsObject) -> ActiveMods {
     match &*m.0.borrow() {
-        ModsRef::Listed(i) => s.state.active_mods.borrow().get(*i).clone(),
-        ModsRef::Own(a) => a.clone(),
+        ModsRef::Listed(i) => super::exposed_mods::active_mods(s).get(*i).clone(),
+        ModsRef::Own(a) => {
+            let mut a = a.clone();
+            m.1.read_back(&mut a);
+            a
+        }
     }
-}
-
-// ponytail: a copy of the Java list, so Lua changes to it do not reach the ActiveMods
-fn string_list(items: &[String]) -> Object {
-    ud(Rc::new(ArrayListObject(RefCell::new(
-        items.iter().map(|m| Object::str(m)).collect(),
-    ))))
 }
 
 fn saves_dir(s: &Rc<JavaStatics>) -> Result<String, Fail> {
@@ -243,7 +265,7 @@ fn saves_dir(s: &Rc<JavaStatics>) -> Result<String, Fail> {
 }
 
 /// zombie.ZomboidFileSystem.isPlainRelativePath: every part is a name that can be a folder's, and none goes up
-fn is_plain_relative_path(path: &str) -> bool {
+pub(crate) fn is_plain_relative_path(path: &str) -> bool {
     path.split(['/', '\\']).all(|part| {
         // `C:` passes in the original and then names nothing under Saves; joined to a Rust path it would be the drive
         !part.contains(':')
@@ -359,7 +381,7 @@ fn manipulate_savefile(s: &Rc<JavaStatics>, folder: &str, action: &str) -> Resul
             delete_matching(&dir.join("zpop"), |n| numbered_bin(n, "zpop_", 2, false));
         }
         "WriteModsDotTxt" => {
-            let mut mods = s.state.active_mods.borrow_mut();
+            let mut mods = super::exposed_mods::active_mods(s);
             let i = mods.get_by_id("currentGame").map_err(mods_error)?;
             active_mods_file::write(&dir.join("mods.txt").to_string_lossy(), mods.get(i));
         }
@@ -437,8 +459,7 @@ pub fn global(name: &str) -> Option<Imp> {
         // zombie.Lua.LuaManager.GlobalObject.getMapInfo(mapDir): the part before a ';'; ChooseGameInfo.getMapDetails
         // (null: nil); else a table of its description, dir, lots (each lot set at index 1: the original's
         // `rawset(1.0, lot)`), thumb, title, worldmap, spawnSelectImagePyramid, zoomX/Y/S, demoVideo and
-        // only_for_game_mode. Only without active mod ids (the mods' map folders and translations need the mutable
-        // file system the Lua state does not hold)
+        // only_for_game_mode
         "getMapInfo" => |s, _, cf, n| {
             static_args(n, 1)?;
             let mut dir = string_arg_nn(cf, 0)?;
@@ -458,47 +479,24 @@ pub fn global(name: &str) -> Option<Imp> {
                     "not ported: getMapInfo without a client startup",
                 ))
             })?;
-            if !client.fs.get_mod_ids().is_empty() {
-                return Err(Fail::Lua(Throwable::runtime(
-                    "not ported: zombie.Lua.LuaManager$GlobalObject.getMapInfo with active mods",
-                )));
-            }
             let cached = s.state.map_details.borrow().get(&dir).cloned();
             let map = match cached {
                 Some(m) => m,
                 None => {
-                    struct Host<'a>(&'a crate::zombie::game_window::ClientStartup);
-                    impl crate::zombie::game_states::choose_game_info::ChooseGameInfoHost for Host<'_> {
-                        fn shared_texture(
-                            &mut self,
-                            fs: &crate::zombie::zomboid_file_system::ZomboidFileSystem,
-                            name: &str,
-                        ) -> Option<crate::zombie::core::textures::texture::TextureRef>
-                        {
-                            self.0
-                                .textures
-                                .borrow_mut()
-                                .get_shared_texture(fs, Some(name))
-                        }
-                        fn is_failure(
-                            &mut self,
-                            _: &crate::zombie::core::textures::texture::TextureRef,
-                        ) -> bool {
-                            false
-                        }
-                        fn white(
-                            &mut self,
-                        ) -> Option<crate::zombie::core::textures::texture::TextureRef>
-                        {
-                            None
-                        }
-                    }
-                    let read = crate::zombie::game_states::choose_game_info::read_map_info_no_mods(
-                        &client.fs,
-                        &mut client.translator.borrow_mut(),
-                        &mut Host(&client),
-                        &dir,
-                    );
+                    let read = if client.fs.get_mod_ids().is_empty() {
+                        crate::zombie::game_states::choose_game_info::read_map_info_no_mods(
+                            &client.fs,
+                            &mut client.translator.borrow_mut(),
+                            &mut MapTextures(&client),
+                            &dir,
+                        )
+                    } else {
+                        super::exposed_mods::with_lookup(s, |l, tr| {
+                            l.cgi
+                                .get_map_details(&mut l.fs, tr, &mut MapTextures(&client), &dir)
+                                .cloned()
+                        })?
+                    };
                     let Some(m) = read else {
                         return ret(cf, Object::Nil);
                     };
@@ -639,7 +637,10 @@ pub fn global(name: &str) -> Option<Imp> {
             if let Some(m) = info.active_mods {
                 put(
                     "activeMods",
-                    ud(Rc::new(ActiveModsObject(RefCell::new(ModsRef::Own(m))))),
+                    ud(Rc::new(ActiveModsObject(
+                        RefCell::new(ModsRef::Own(m)),
+                        Default::default(),
+                    ))),
                 );
             }
             put("playerAlive", Object::Boolean(info.player_alive));
@@ -825,11 +826,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         // zombie.MapGroups.createGroups() / (activeMods, includeVanilla[, includeChallenges])
         ("zombie.MapGroups", "createGroups") => |s, _, cf, n| {
             let (mods, vanilla, challenges) = match n {
-                1 => {
-                    let mut state = s.state.active_mods.borrow_mut();
-                    let i = state.get_by_id("currentGame").map_err(mods_error)?;
-                    (state.get(i).clone(), true, false)
-                }
+                1 => (super::exposed_mods::current_game(s)?, true, false),
                 3 | 4 => (
                     mods_arg(s, cf, 1)?,
                     bool_arg(cf, 2)?,
@@ -841,12 +838,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                     )))
                 }
             };
-            // the mods' folders come from ChooseGameInfo, which this Lua state does not hold yet
-            if !mods.get_mods().is_empty() {
-                return Err(Fail::Lua(Throwable::runtime(
-                    "not ported: zombie.MapGroups.createGroups with active mods",
-                )));
-            }
+            let dirs = super::exposed_mods::mod_dirs(s, &mods)?;
             let client = s.state.client.borrow().clone().ok_or_else(|| {
                 Fail::Lua(Throwable::runtime(
                     "not ported: zombie.MapGroups.createGroups without a client startup",
@@ -855,7 +847,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             with_this!(cf, MapGroupsObject, g, {
                 g.0.borrow_mut().create_groups(
                     &client.fs,
-                    &[],
+                    &dirs,
                     mods.get_map_order(),
                     vanilla,
                     challenges,
@@ -930,73 +922,6 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             want_args(n, true, 0)?;
             let v = s.state.game.borrow().game_map.clone();
             ret_str(cf, Some(&v))
-        },
-        ("zombie.modding.ActiveMods", "clear") => |s, _, cf, n| {
-            want_args(n, true, 0)?;
-            with_this!(
-                cf,
-                ActiveModsObject,
-                this,
-                match &mut *this.0.borrow_mut() {
-                    ModsRef::Listed(i) => s.state.active_mods.borrow_mut().get_mut(*i).clear(),
-                    ModsRef::Own(a) => a.clear(),
-                }
-            );
-            Ok(0)
-        },
-        ("zombie.modding.ActiveMods", "copyFrom") => |s, _, cf, n| {
-            want_args(n, true, 1)?;
-            let other = mods_arg(s, cf, 1)?;
-            with_this!(
-                cf,
-                ActiveModsObject,
-                this,
-                match &mut *this.0.borrow_mut() {
-                    ModsRef::Listed(i) => s
-                        .state
-                        .active_mods
-                        .borrow_mut()
-                        .get_mut(*i)
-                        .copy_from(&other),
-                    ModsRef::Own(a) => a.copy_from(&other),
-                }
-            );
-            Ok(0)
-        },
-        // zombie.modding.ActiveMods.checkMissingMods: nothing for an empty `mods`; otherwise each mod that
-        // ChooseGameInfo.getAvailableModDetails does not find is removed (ChooseGameInfo is not held by this Lua
-        // state: not ported for active mods)
-        ("zombie.modding.ActiveMods", "checkMissingMods") => |s, _, cf, n| {
-            want_args(n, true, 0)?;
-            let mods = with_this!(cf, ActiveModsObject, this, read_mods(s, this));
-            if !mods.get_mods().is_empty() {
-                return Err(Fail::Lua(Throwable::runtime(
-                    "not ported: zombie.modding.ActiveMods.checkMissingMods with active mods",
-                )));
-            }
-            Ok(0)
-        },
-        // zombie.modding.ActiveMods.checkMissingMaps: nothing for an empty `mapOrder`; otherwise MapGroups'
-        // createGroups / checkMapConflicts prune it (not ported)
-        ("zombie.modding.ActiveMods", "checkMissingMaps") => |s, _, cf, n| {
-            want_args(n, true, 0)?;
-            let mods = with_this!(cf, ActiveModsObject, this, read_mods(s, this));
-            if !mods.get_map_order().is_empty() {
-                return Err(Fail::Lua(Throwable::runtime(
-                    "not ported: zombie.modding.ActiveMods.checkMissingMaps with a map order",
-                )));
-            }
-            Ok(0)
-        },
-        ("zombie.modding.ActiveMods", "getMods") => |s, _, cf, n| {
-            want_args(n, true, 0)?;
-            let mods = with_this!(cf, ActiveModsObject, this, read_mods(s, this));
-            ret(cf, string_list(mods.get_mods()))
-        },
-        ("zombie.modding.ActiveMods", "getMapOrder") => |s, _, cf, n| {
-            want_args(n, true, 0)?;
-            let mods = with_this!(cf, ActiveModsObject, this, read_mods(s, this));
-            ret(cf, string_list(mods.get_map_order()))
         },
         _ => return None,
     })

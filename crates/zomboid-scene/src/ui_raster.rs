@@ -116,7 +116,8 @@ impl ImageCache {
             return std::fs::read(path).ok();
         };
         let (pack, page) = rest.split_once('/')?;
-        let path = root.join("media/texturepacks").join(format!("{pack}.pack"));
+        let pack = format!("media/texturepacks/{pack}.pack");
+        let path = zomboid_engine::zombie::modding::loaded_mods::path(root, &pack);
         let mut file = zomboid_content::pack::PackFile::open(&path).ok()?;
         let p = file.pages().ok()?.into_iter().find(|p| p.name == page)?;
         file.read(p.png).ok()
