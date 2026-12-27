@@ -533,6 +533,38 @@ impl GroundItems {
                             ));
                             continue;
                         }
+                        // zombie.iso.objects.IsoCarBatteryCharger.renderAnimatedAttachments: the charger in the middle
+                        // of the square and its battery beside it, each with a turn of its own
+                        Some(ClassSave::Charger(c)) => {
+                            let (x, y) = (chunk.wx * 8 + i % 8, chunk.wy * 8 + i / 8);
+                            let on_carpet = square.properties.property_equals(
+                                &world.alias,
+                                "FootstepMaterial",
+                                "Carpet",
+                            );
+                            for (part, at, turn) in
+                                [(&c.item, 0.5, 315.0), (&c.battery, 0.75, 90.0)]
+                            {
+                                let Some(part) = part else { continue };
+                                let mut item = part.item.clone();
+                                item.world_z_rotation = turn;
+                                let Some(script) = world.scripts.item(&item.full_type) else {
+                                    continue;
+                                };
+                                let position = [x as f32 + at, y as f32 + at, z as f32];
+                                out.push(self.ground_item(
+                                    world,
+                                    &item,
+                                    script,
+                                    None,
+                                    position,
+                                    (x, y, z),
+                                    0.0,
+                                    on_carpet,
+                                ));
+                            }
+                            continue;
+                        }
                         _ => continue,
                     };
                     let Some(item) = &w.item else { continue };

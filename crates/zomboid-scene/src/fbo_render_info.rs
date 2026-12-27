@@ -387,6 +387,10 @@ fn classify(
     if matches!(object.kind, ObjectKind::IsoWorldInventoryObject) {
         return (WorldItem, 1.0);
     }
+    // zombie.iso.objects.IsoCarBatteryCharger.render: only its items are drawn
+    if matches!(object.kind, ObjectKind::IsoCarBatteryCharger) {
+        return (WorldItem, 0.0);
+    }
     // zombie.iso.objects.IsoTrap.render: a device with a model is drawn as its item, not as its placed sprite
     if let Some(ClassSave::Trap(t)) = object.save.as_ref().map(|s| &s.class) {
         let shown_as_item = t.item.as_ref().is_some_and(|item| {
