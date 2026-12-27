@@ -1,21 +1,25 @@
 //! zombie.scripting.ui.XuiManager, XuiSkin and XuiLuaStyle as Lua values: the styles `ISXuiSkin.build` puts on the
-//! elements of a window. NOT PORTED: the entities' styles (getEntityUiStyle), the layouts.
+//! elements of a window, and the styles of the entities' windows and their panels. NOT PORTED: the layouts.
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::object::Object;
 use crate::zombie::core::color::Color;
+use crate::zombie::entity::component_type::ComponentType;
 use crate::zombie::lua::exposed_boot::ColorObject;
+use crate::zombie::lua::exposed_inventory_item::try_get_texture;
 use crate::zombie::lua::exposed_methods::{
-    npe, ret, ret_bool, ret_float, ret_str, string_arg, ud, want_args,
+    npe, ret, ret_bool, ret_float, ret_int, ret_str, string_arg, ud, want_args,
 };
 use crate::zombie::lua::exposer::{Fail, Imp};
-use crate::zombie::lua::instance_item::texture_value;
+use crate::zombie::lua::fluid_container::component_id;
+use crate::zombie::lua::instance_item::{shared_texture, texture_value};
 use crate::zombie::lua::new_game_player::client;
 use crate::zombie::scripting::script_manager::ScriptManager;
 use crate::zombie::scripting::ui::xui_lua_style::{XuiLuaStyle, XuiValue, XuiVar, XuiVarClass};
-use crate::zombie::scripting::ui::xui_skin::XuiSkin;
+use crate::zombie::scripting::ui::xui_skin::{ComponentUiStyle, EntityUiStyle, XuiSkin};
 
 use super::{as_list, enum_field, java_class, own, scripts, Js};
 
@@ -24,6 +28,8 @@ const SKIN: &str = "zombie.scripting.ui.XuiSkin";
 const STYLE: &str = "zombie.scripting.ui.XuiLuaStyle";
 const COLOR: &str = "zombie.scripting.ui.XuiLuaStyle$XuiColor";
 const TEXTURE: &str = "zombie.scripting.ui.XuiLuaStyle$XuiTexture";
+const ENTITY_STYLE: &str = "zombie.scripting.ui.XuiSkin$EntityUiStyle";
+const COMPONENT_STYLE: &str = "zombie.scripting.ui.XuiSkin$ComponentUiStyle";
 const VAR: &str = "zombie.scripting.ui.XuiLuaStyle$XuiVar";
 
 /// The skin of this name
@@ -37,11 +43,93 @@ struct ColorVarObject(VarObject);
 java_class!(ColorVarObject, COLOR);
 struct TextureVarObject(VarObject);
 java_class!(TextureVarObject, TEXTURE);
+/// XuiSkin.EntityUiStyle: the skin and the alias it was asked by
+struct EntityStyleObject(Rc<SkinObject>, Option<String>);
+java_class!(EntityStyleObject, ENTITY_STYLE);
+/// XuiSkin.ComponentUiStyle
+struct ComponentStyleObject(Rc<EntityStyleObject>, ComponentType);
+java_class!(ComponentStyleObject, COMPONENT_STYLE);
 
 impl SkinObject {
     fn get(&self) -> Result<&XuiSkin, Fail> {
         self.0.xui_manager.get_skin(Some(&self.1)).ok_or_else(npe)
     }
+}
+
+impl EntityStyleObject {
+    fn get(&self) -> Result<&EntityUiStyle, Fail> {
+        Ok(self.0.get()?.get_entity_ui_style(self.1.as_deref()))
+    }
+}
+
+impl ComponentStyleObject {
+    fn get(&self) -> Result<&ComponentUiStyle, Fail> {
+        let style = self.0.get()?;
+        style.get_component_ui_style(self.1).ok_or_else(npe)
+    }
+}
+
+/// `Translator.getText(displayName)`: null of null
+fn translated(s: &Js, key: Option<&str>) -> Result<Option<String>, Fail> {
+    key.map(|k| super::text(s, k, &[])).transpose()
+}
+
+/// The icon the paths of the scripts leave: the last with a texture; the question mark when the first had none.
+fn icon(s: &Js, paths: &[String]) -> Result<Object, Fail> {
+    let mut icon = None;
+    for path in paths {
+        match try_get_texture(s, path)? {
+            Some(t) => icon = Some(t),
+            None if icon.is_none() => icon = shared_texture(s, "media/inventory/Question_On.png")?,
+            None => {}
+        }
+    }
+    Ok(texture_value(s, icon.as_ref()))
+}
+
+/// XuiManager.GetSkin(name), else GetDefaultSkin
+pub(super) fn skin_or_default(s: &Js, name: Option<&str>) -> Result<Object, Fail> {
+    let scripts = scripts(s)?;
+    let named = name.and_then(|n| scripts.xui_manager.get_skin(Some(n)));
+    let skin = named.or_else(|| scripts.xui_manager.get_default_skin());
+    let name = skin.map(|k| k.name.clone());
+    Ok(name.map_or(Object::Nil, |k| ud(Rc::new(SkinObject(scripts, k)))))
+}
+
+/// XuiSkin.getEntityUiStyle
+pub(super) fn entity_ui_style(skin: &Object, alias: Option<String>) -> Result<Object, Fail> {
+    let skin = own::<SkinObject>(skin)?;
+    Ok(ud(Rc::new(EntityStyleObject(skin, alias))))
+}
+
+/// XuiSkin.getEntityDisplayName
+pub(super) fn entity_display_name(
+    s: &Js,
+    skin: &Object,
+    alias: Option<&str>,
+) -> Result<Option<String>, Fail> {
+    let skin = own::<SkinObject>(skin)?;
+    translated(
+        s,
+        skin.get()?
+            .get_entity_ui_style(alias)
+            .display_name
+            .as_deref(),
+    )
+}
+
+/// `getComponentUiStyle(componentType)`; nil without one
+fn component_style(style: &Rc<EntityStyleObject>, id: Option<i16>) -> Result<Object, Fail> {
+    let of = |id: i16| ComponentType::all().find(|t| t.get_id() == id);
+    let kind = id.and_then(of);
+    let there = match kind {
+        Some(t) => style.get()?.get_component_ui_style(t).is_some(),
+        None => false,
+    };
+    let made = kind.filter(|_| there);
+    Ok(made.map_or(Object::Nil, |t| {
+        ud(Rc::new(ComponentStyleObject(style.clone(), t)))
+    }))
 }
 
 impl VarObject {
@@ -133,6 +221,8 @@ pub(super) fn method(class: &str, name: &str) -> Option<Imp> {
     match class {
         SKIN => skin_method(name),
         STYLE => style_method(name),
+        ENTITY_STYLE => entity_style_method(name),
+        COMPONENT_STYLE => component_style_method(name),
         VAR => var_method(name),
         COLOR => color_method(name).or_else(|| var_method(name)),
         TEXTURE => texture_method(name).or_else(|| var_method(name)),
@@ -165,6 +255,117 @@ fn skin_method(name: &str) -> Option<Imp> {
             let c = skin.get()?.color(&skin.0.colors, name.as_deref());
             ret(cf, c.map_or(Object::Nil, color_object))
         },
+        "getEntityUiStyle" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = entity_ui_style(&cf.get(0), string_arg(cf, 1)?)?;
+            ret(cf, v)
+        },
+        "getEntityDisplayName" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let alias = string_arg(cf, 1)?;
+            let v = entity_display_name(s, &cf.get(0), alias.as_deref())?;
+            ret_str(cf, v.as_deref())
+        },
+        // XuiSkin.getComponentUiStyle(entityAlias, componentType)
+        "getComponentUiStyle" => |_, _, cf, n| {
+            want_args(n, true, 2)?;
+            let skin = own::<SkinObject>(&cf.get(0))?;
+            let style = Rc::new(EntityStyleObject(skin, string_arg(cf, 1)?));
+            let v = component_style(&style, component_id(cf, 2)?)?;
+            ret(cf, v)
+        },
+        // the scripts are loaded once here: no skin is ever invalidated
+        "isInvalidated" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            ret_bool(cf, false)
+        },
+        _ => return None,
+    })
+}
+
+fn entity_style_method(name: &str) -> Option<Imp> {
+    fn me(cf: &FrameRef) -> Result<Rc<EntityStyleObject>, Fail> {
+        own::<EntityStyleObject>(&cf.get(0))
+    }
+    macro_rules! get {
+        ($ret:ident, |$s:ident, $o:ident| $body:expr) => {
+            |$s, _, cf, n| {
+                want_args(n, true, 0)?;
+                let me = me(cf)?;
+                let $o = me.get()?;
+                $ret(cf, $body)
+            }
+        };
+    }
+    /// LuaManager.getFunctionObject; nil without a name
+    fn function(s: &Js, name: Option<&str>) -> Result<Object, Fail> {
+        let Some(name) = name else {
+            return Ok(Object::Nil);
+        };
+        let f = crate::zombie::lua::container_items::function_object(s, name)?;
+        Ok(f.unwrap_or(Object::Nil))
+    }
+    Some(match name {
+        "getLuaWindowClass" => get!(ret_str, |_s, o| o.lua_window_class.as_deref()),
+        "getXuiStyle" => get!(ret_str, |_s, o| o.xui_style.as_deref()),
+        "getLuaCanOpenWindow" => {
+            get!(ret, |s, o| function(s, o.lua_can_open_window.as_deref())?)
+        }
+        "getLuaOpenWindow" => get!(ret, |s, o| function(s, o.lua_open_window.as_deref())?),
+        "getDisplayName" => {
+            get!(ret_str, |s, o| translated(s, o.display_name.as_deref())?
+                .as_deref())
+        }
+        "getDescription" => {
+            get!(ret_str, |s, o| translated(s, o.description.as_deref())?
+                .as_deref())
+        }
+        "getBuildDescription" => {
+            get!(ret_str, |s, o| translated(
+                s,
+                o.build_description.as_deref()
+            )?
+            .as_deref())
+        }
+        "getIcon" => get!(ret, |s, o| icon(s, &o.icon_paths)?),
+        "getComponentUiStyle" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = component_style(&me(cf)?, component_id(cf, 1)?)?;
+            ret(cf, v)
+        },
+        "isComponentEnabled" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let id = component_id(cf, 1)?;
+            let kind = ComponentType::all().find(|t| Some(t.get_id()) == id);
+            let me = me(cf)?;
+            let style = me.get()?;
+            ret_bool(cf, kind.is_some_and(|t| style.is_component_enabled(t)))
+        },
+        _ => return None,
+    })
+}
+
+fn component_style_method(name: &str) -> Option<Imp> {
+    macro_rules! get {
+        ($ret:ident, |$s:ident, $o:ident| $body:expr) => {
+            |$s, _, cf, n| {
+                want_args(n, true, 0)?;
+                let me = own::<ComponentStyleObject>(&cf.get(0))?;
+                let $o = me.get()?;
+                $ret(cf, $body)
+            }
+        };
+    }
+    Some(match name {
+        "getLuaPanelClass" => get!(ret_str, |_s, o| o.lua_panel_class.as_deref()),
+        "getXuiStyle" => get!(ret_str, |_s, o| o.xui_style.as_deref()),
+        "isEnabled" => get!(ret_bool, |_s, o| o.enabled),
+        "getListOrderZ" => get!(ret_int, |_s, o| o.list_order_z),
+        "getDisplayName" => {
+            get!(ret_str, |s, o| translated(s, o.display_name.as_deref())?
+                .as_deref())
+        }
+        "getIcon" => get!(ret, |s, o| icon(s, &o.icon_paths)?),
         _ => return None,
     })
 }

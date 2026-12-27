@@ -4229,7 +4229,7 @@ and `PlayerCraftHistory`, and the recipes' Lua-named Java functions (`recipe_cod
   runs `OnCreate` as the game does) and is written with it (`InventoryItem.save`'s texture; tested by a drop and a pick-up).
 - CORRECTED: an item picked up from the ground lost its map object as soon as the square let go of it, and `transferItem` stopped with
   an error when nothing else held it. The item keeps it until `setWorldItem(nil)`, as in the original.
-- NOT PORTED: workbenches and crafting in entities (`CraftBench`, `CraftLogic`, their windows), building; live animals as items;
+- Workbenches: see "Workbenches (2026-12-26)". NOT PORTED: `CraftLogic` (drying racks, furnaces) and its windows; live animals as items;
   `setKnowAllRecipes`, `isFavouriteRecipe`, `makeCoffee`, `shotgunSawnoff`, the cut from a can, sitting on the ground; the titles,
   authors and recipes most `ItemCodeOnCreate` functions write (books, magazines, photos). PLACEHOLDER: it is never too dark to
   read, and no open fire is near.
@@ -5201,3 +5201,21 @@ when the chunk comes in. In the original both are one `IsoWorld`.
 - NOT PORTED: the head square of a zombie in a window (`canSeeHeadSquare`); an animal on the player's rope (always shown); hearing under a helmet.
 - The zombies that break in while the player sleeps never come in the original either: `SleepingEvent.zombiesInvasion` starts false and nothing in the
   jar or in `media/lua` sets it (searched 2026-12-26, class file included); `forceZombieEvent` is false in both `setPlayerFallAsleep` calls of the game's Lua.
+
+## Workbenches (2026-12-26, 42.23, Windows)
+
+COMPILED ONLY, NOT RUN: no test, no oracle, no window.
+
+- `entity/game_entity_factory.rs`: a new chunk's objects whose sprite has `EntityScriptName` get their components, as `GameEntityFactory.createEntity`
+  makes them, in the bytes `Component.save` writes (`SpriteConfig`, `UiConfig`, `CraftBench`, `CraftRecipeComponent`, `ContextMenuConfig`,
+  `CraftBenchSounds`, `EntityScriptInfo`). The session's Lua reads them from there.
+- `lua/crafting/entity.rs`: those components as Lua values; `GameEntity` methods of a map object (`getComponent`, `getEntityScript`, `getSpriteConfig`,
+  `getMasterObject`, `setUsingPlayer`, ...); `CraftBench.getRecipes`; `GameEntityFactory.CreateIsoEntityFromCellLoading` and `TransferComponents`
+  (moved furniture). `lua/crafting/skin.rs`: `XuiSkin.EntityUiStyle` and `ComponentUiStyle`. `logic.rs`: `craftBench` and the test of the workstation
+  a recipe asks for.
+- NOT PORTED: the drying racks and every other entity with `Resources` or a `CraftLogic` (they get no components, one line in the log for each script);
+  the entity of a `CustomItem` sprite; moving a fluid container with `TransferComponents`.
+- A chunk already in a save keeps what the save has: benches of a world made by an earlier build of the port have no components.
+- TO TEST: right click on a workbench in a NEW world opens its window; a recipe that needs the bench is made at it and refused away from it; the window
+  closes over 4 squares away; a two-square bench opens from either half; a bench picked up and put down still works; save, load, open again; a
+  neighbouring window or door still opens (`is_map_entity` in `saved_static`).

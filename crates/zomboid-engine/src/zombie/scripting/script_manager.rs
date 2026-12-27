@@ -50,8 +50,18 @@ pub struct GameEntityScript {
     /// `componentScripts`: the names of the component types, in the order they were first loaded
     pub components: Vec<String>,
     pub craft_bench: Option<CraftBenchScript>,
+    /// `CraftBenchSoundsScript.sounds`
+    pub craft_bench_sounds: Vec<CraftBenchSound>,
     /// The last `component CraftRecipe` block: each load makes the recipe anew
     recipe_block: Option<Block>,
+}
+
+/// zombie.scripting.entity.components.sound.CraftBenchSound, what is read of it
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct CraftBenchSound {
+    pub id: String,
+    pub game_sound: String,
+    pub param1: Option<String>,
 }
 
 /// zombie.scripting.entity.components.crafting.CraftBenchScript
@@ -1299,6 +1309,19 @@ impl GameEntityScript {
                     .craft_bench
                     .get_or_insert_with(CraftBenchScript::default)
                     .load(block),
+                Some("CraftBenchSounds") => {
+                    // CraftBenchSoundsScript.load
+                    let sounds = block.values.iter().filter_map(|value| {
+                        let key = java::trim(value.get_key());
+                        let mut parts = java::trim(value.get_value()).split_ascii_whitespace();
+                        Some(CraftBenchSound {
+                            id: Some(key).filter(|k| !k.is_empty())?.to_string(),
+                            game_sound: parts.next()?.to_string(),
+                            param1: parts.next().map(str::to_string),
+                        })
+                    });
+                    self.craft_bench_sounds.extend(sounds);
+                }
                 Some("SpriteConfig") => self
                     .sprite_config
                     .get_or_insert_with(SpriteConfigScript::default)

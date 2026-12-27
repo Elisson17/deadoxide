@@ -1,8 +1,9 @@
 //! zombie.entity.components.crafting.BaseCraftingLogic with its HandcraftLogic and BuildLogic: the recipes the window
 //! lists, sorted and filtered, the chosen one, what it takes and whether it can be made.
 //!
-//! NOT PORTED: a workbench (`craftBench` is always null) and its resources; the vehicle and the lock tests of
-//! isContainersAccessible.
+//! A CraftBench has no resources (`getResources` makes an empty list), so `sourceResources` stays empty.
+//!
+//! NOT PORTED: the vehicle and the lock tests of isContainersAccessible.
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
@@ -91,6 +92,8 @@ pub(super) struct HandcraftLogic {
     in_progress: Option<Rc<RecipeData>>,
     player: Rc<IsoPlayerObject>,
     iso_object: RefCell<Object>,
+    /// `craftBench`: the component's Lua value, nil without one
+    craft_bench: Object,
     events: RefCell<HashMap<&'static str, Vec<Handler>>>,
     all_items: Rc<ArrayListObject>,
     containers: Rc<ArrayListObject>,
@@ -183,19 +186,21 @@ impl HandcraftLogic {
         player: Rc<IsoPlayerObject>,
         iso_object: Object,
     ) -> Result<Rc<HandcraftLogic>, Fail> {
-        HandcraftLogic::make(s, t, player, iso_object, false)
+        HandcraftLogic::make(s, t, player, Object::Nil, iso_object, false)
     }
 
     fn make(
         s: &Js,
         t: &mut KahluaThread,
         player: Rc<IsoPlayerObject>,
+        craft_bench: Object,
         iso_object: Object,
         build: bool,
     ) -> Result<Rc<HandcraftLogic>, Fail> {
         let logic = Rc::new(HandcraftLogic {
             in_progress: build.then(|| RecipeData::new(Some(player.clone()))),
             iso_object: RefCell::new(iso_object),
+            craft_bench,
             events: RefCell::new(EVENTS.iter().map(|e| (*e, Vec::new())).collect()),
             all_items: Rc::default(),
             containers: Rc::default(),
@@ -625,12 +630,24 @@ impl HandcraftLogic {
         Ok(at.is_some_and(|at| distance(at, &self.player) < 3.0))
     }
 
-    /// BaseCraftingLogic.hasRequiredWorkstation: no workbench is ported, so a recipe that asks for one has none
+    /// BaseCraftingLogic.hasRequiredWorkstation
     fn has_required_workstation(&self, s: &Js) -> Result<bool, Fail> {
-        match self.data.recipe() {
-            None => Ok(false),
-            Some(r) => Ok(!recipe_info(s, r)?.requires_specific_workstation()),
+        let Some(r) = self.data.recipe() else {
+            return Ok(false);
+        };
+        if !recipe_info(s, r)?.requires_specific_workstation() {
+            return Ok(true);
         }
+        if !self.in_range()? || matches!(self.craft_bench, Object::Nil) {
+            return Ok(false);
+        }
+        // the recipes of the entity's script, not of the bench itself
+        Ok(
+            match super::entity::script_recipe_query(s, &self.iso_object.borrow())? {
+                Some(query) => manager::query_recipes(s, &query)?.contains(&r),
+                None => false,
+            },
+        )
     }
 
     /// HandcraftLogic.setRecipe
@@ -1301,10 +1318,8 @@ pub(super) fn static_method(class: &str, name: &str) -> Option<Imp> {
         (HANDCRAFT, "new") => |s, t, cf, n| {
             want_args(n, false, 3)?;
             let player = manager::player_of(&cf.get(0))?.ok_or_else(npe)?;
-            if !matches!(cf.get(1), Object::Nil) {
-                return Err(crate::zombie::lua::item_place::not_ported("CraftBench"));
-            }
-            let logic = HandcraftLogic::new(s, t, player, cf.get(2))?;
+            let bench = super::entity::craft_bench_arg(cf, 1)?;
+            let logic = HandcraftLogic::make(s, t, player, bench, cf.get(2), false)?;
             ret(cf, ud(logic))
         },
         (HANDCRAFT | BUILD | BASE, "callLuaBool") => |s, t, cf, n| {
@@ -1330,10 +1345,8 @@ pub(super) fn static_method(class: &str, name: &str) -> Option<Imp> {
         (BUILD, "new") => |s, t, cf, n| {
             want_args(n, false, 3)?;
             let player = manager::player_of(&cf.get(0))?.ok_or_else(npe)?;
-            if !matches!(cf.get(1), Object::Nil) {
-                return Err(crate::zombie::lua::item_place::not_ported("CraftBench"));
-            }
-            let logic = HandcraftLogic::make(s, t, player, cf.get(2), true)?;
+            let bench = super::entity::craft_bench_arg(cf, 1)?;
+            let logic = HandcraftLogic::make(s, t, player, bench, cf.get(2), true)?;
             ret(cf, ud(logic))
         },
         // getFavouriteModDataString(CraftRecipe) and (String)
@@ -1409,7 +1422,8 @@ pub(super) fn method(class: &str, name: &str) -> Option<Imp> {
         },
         "getCraftBench" => |_, _, cf, n| {
             want_args(n, true, 0)?;
-            ret(cf, Object::Nil)
+            let bench = logic(cf)?.craft_bench.clone();
+            ret(cf, bench)
         },
         "getIsoObject" => |_, _, cf, n| {
             want_args(n, true, 0)?;

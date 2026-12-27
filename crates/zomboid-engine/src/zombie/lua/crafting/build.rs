@@ -1,14 +1,14 @@
 //! What zombie.entity.components.build.BuildLogic adds to BaseCraftingLogic (`logic`), and
 //! zombie.entity.components.spriteconfig.SpriteConfigManager: the objects the scripts can build, face by face.
 //!
-//! NOT PORTED: FaceInfo.verifyObject and TileInfo.verifyObject, ObjectInfo.getVersion, the layers of a FaceScript.
+//! NOT PORTED: FaceInfo.verifyObject, ObjectInfo.getVersion, the layers of a FaceScript.
 use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::java;
-use crate::java_nio::{write_string, ByteBufferWriter};
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
 use crate::se::krka::kahlua::vm::object::{rstr, Object, TableRef};
+use crate::zombie::entity::game_entity_factory::{create_entity, COMPONENTS};
 use crate::zombie::lua::exposed_inventory_item::try_get_texture;
 use crate::zombie::lua::exposed_methods::{
     int_arg, npe, ret, ret_bool, ret_int, ret_str, string_arg, ud, want_args,
@@ -38,7 +38,7 @@ const WALL_COVERING: &str = "zombie.scripting.objects.WallCoveringType";
 
 /// The entity a script object belongs to: its place in `ScriptManager::entities`.
 #[derive(Clone)]
-struct Entity(Arc<ScriptManager>, usize);
+pub(super) struct Entity(Arc<ScriptManager>, usize);
 
 /// `ScriptManager.instance.getGameEntityScript(name)`
 pub(in crate::zombie::lua) fn game_entity_script(s: &Js, name: &str) -> Result<Object, Fail> {
@@ -78,24 +78,24 @@ impl FaceScriptObject {
 }
 
 /// SpriteConfigManager.TileInfo
-struct TileInfo {
-    sprite: Option<String>,
-    at: [i32; 3],
-    master_offset: [i32; 3],
-    master: bool,
-    empty: bool,
+pub(super) struct TileInfo {
+    pub(super) sprite: Option<String>,
+    pub(super) at: [i32; 3],
+    pub(super) master_offset: [i32; 3],
+    pub(super) master: bool,
+    pub(super) empty: bool,
     blocking: bool,
 }
 java_class!(TileInfo, TILE_INFO);
 
 /// SpriteConfigManager.FaceInfo
-struct FaceInfo {
+pub(super) struct FaceInfo {
     name: String,
     /// width, height, zLayers
-    size: [i32; 3],
+    pub(super) size: [i32; 3],
     /// `tileInfos[z][x][y]`
     tiles: Vec<Rc<TileInfo>>,
-    master: [i32; 3],
+    pub(super) master: [i32; 3],
     master_set: bool,
 }
 java_class!(FaceInfo, FACE_INFO);
@@ -146,7 +146,7 @@ impl FaceInfo {
         }
     }
 
-    fn tile(&self, at: [i32; 3]) -> Result<&Rc<TileInfo>, Fail> {
+    pub(super) fn tile(&self, at: [i32; 3]) -> Result<&Rc<TileInfo>, Fail> {
         let ([x, y, z], [w, h, l]) = (at, self.size);
         if !(0..w).contains(&x) || !(0..h).contains(&y) || !(0..l).contains(&z) {
             // ArrayIndexOutOfBoundsException
@@ -155,8 +155,13 @@ impl FaceInfo {
         Ok(&self.tiles[((z * w + x) * h + y) as usize])
     }
 
+    /// FaceInfo.isMultiSquare
+    pub(super) fn is_multi_square(&self) -> bool {
+        self.size.iter().any(|v| *v > 1)
+    }
+
     /// `sprites`, a HashMap: no face names a sprite twice
-    fn of_sprite(&self, name: &str) -> Option<&Rc<TileInfo>> {
+    pub(super) fn of_sprite(&self, name: &str) -> Option<&Rc<TileInfo>> {
         let mut tiles = self.tiles.iter();
         tiles.find(|t| t.sprite.as_deref() == Some(name))
     }
@@ -170,10 +175,15 @@ pub(super) struct ObjectInfo {
 java_class!(ObjectInfo, OBJECT_INFO);
 
 impl ObjectInfo {
-    fn name(&self) -> &str {
+    pub(super) fn name(&self) -> &str {
         &self.entity.get().name
     }
-    fn face_for_sprite(&self, name: &str) -> Option<&Rc<FaceInfo>> {
+    /// ObjectInfo.canRotate
+    pub(super) fn can_rotate(&self) -> Result<bool, Fail> {
+        let faces = self.faces[..4].iter().flatten().count();
+        Ok(!self.entity.config()?.is_single_face && faces > 1)
+    }
+    pub(super) fn face_for_sprite(&self, name: &str) -> Option<&Rc<FaceInfo>> {
         let mut faces = self.faces.iter().flatten();
         faces.find(|f| f.of_sprite(name).is_some())
     }
@@ -181,7 +191,7 @@ impl ObjectInfo {
 
 /// SpriteConfigManager.objectInfosList, as InitScriptsPostTileDef fills it: an entity whose sprites another one took is
 /// an error of the loading world (`sprite_config::init_scripts_post_tile_def`), but its info is there.
-fn object_infos(s: &Js) -> Result<Rc<Vec<Rc<ObjectInfo>>>, Fail> {
+pub(super) fn object_infos(s: &Js) -> Result<Rc<Vec<Rc<ObjectInfo>>>, Fail> {
     if let Some(all) = &*s.state.crafting.object_infos.borrow() {
         return Ok(all.clone());
     }
@@ -242,95 +252,17 @@ pub(super) fn not_buildable(s: &Js, recipe: Option<usize>) -> Result<Option<Stri
     Ok(missing.map(|c| format!("building {}: its {c} component", e.name)))
 }
 
-/// The component types a built object can have here, with their ComponentType ids.
-const COMPONENTS: [(&str, i16); 6] = [
-    ("SpriteConfig", 3),
-    ("UiConfig", 11),
-    ("CraftBench", 19),
-    ("CraftRecipe", 20),
-    ("ContextMenuConfig", 23),
-    ("CraftBenchSounds", 25),
-];
-const SCRIPT_COMPONENT: i16 = 9;
-
-/// zombie.entity.GameEntityFactory.createEntity of an IsoObject with this sprite: the bytes Component.save writes, by
-/// component id. `instanceComponents` puts SpriteConfig first, then the script's others in its order, those only on
-/// the master tile (every ComponentScript but SpriteConfig is isoMasterOnly); EntityScriptInfo is last.
+/// zombie.entity.GameEntityFactory.createEntity of an IsoObject with this sprite (`game_entity_factory`)
 pub(in crate::zombie::lua) fn entity_components(
     s: &Js,
     script: &Object,
     sprite: Option<&str>,
 ) -> Result<Vec<(i16, Vec<u8>)>, Fail> {
     let o = own::<EntityObject>(script)?;
-    let e = o.0.get();
-    let full_type = format!("{}.{}", e.module, e.name);
-    let mut out = Vec::new();
-    let mut master = true;
-    if let Some(config) = &e.sprite_config {
-        let mut tiles = config.faces.iter().flatten().flat_map(|f| {
-            let f = FaceInfo::new(f);
-            f.tiles.into_iter().filter(|t| t.sprite.is_some())
-        });
-        let tile = tiles.find(|t| t.sprite.as_deref() == sprite);
-        master = tile.is_some_and(|t| t.master);
-        let mut w = ByteBufferWriter::new();
-        // ScriptsDictionary.spriteConfigs.saveScript
-        let info = crate::zombie::lua::exposed_sprites::with_sprites(s, |t| {
-            let registers = &t.dictionary.script_registers;
-            let all = registers.iter().find(|r| r.name == "SpriteConfigs");
-            let mut all = all.into_iter().flat_map(|r| r.by_id.values());
-            Ok(all.find(|i| i.name == full_type).cloned())
-        })?;
-        match info {
-            Some(info) => {
-                w.put(1);
-                w.put_short(info.registry_id);
-                w.put_long(info.version);
-                w.put(i8::from(master));
-            }
-            None => w.put(0),
-        }
-        out.push((3, w.bytes().to_vec()));
-    }
-    for name in e.components.iter().filter(|_| master) {
-        let mut w = ByteBufferWriter::new();
-        match name.as_str() {
-            "SpriteConfig" => continue,
-            "UiConfig" => {
-                let c = e.ui_config.as_ref().ok_or_else(npe)?;
-                for v in [&c.xui_skin_name, &c.entity_style] {
-                    w.put(i8::from(v.is_some()));
-                    if v.is_some() {
-                        write_string(&mut w, v.as_deref());
-                    }
-                }
-                w.put(i8::from(c.ui_enabled));
-            }
-            "CraftBench" => {
-                let c = e.craft_bench.as_ref().ok_or_else(npe)?;
-                write_string(&mut w, Some(&c.recipe_tag_query));
-                w.put_int(c.fluid_input_channels);
-                w.put_int(c.energy_input_channels);
-            }
-            _ => {}
-        }
-        let id = COMPONENTS
-            .iter()
-            .find(|(n, _)| n == name)
-            .map(|(_, id)| *id);
-        let id = id.ok_or_else(|| {
-            crate::zombie::lua::item_place::not_ported(&format!(
-                "the {name} component of {full_type}"
-            ))
-        })?;
-        out.push((id, w.bytes().to_vec()));
-    }
-    let mut w = ByteBufferWriter::new();
-    w.put(0);
-    w.put(1);
-    write_string(&mut w, Some(&full_type));
-    out.push((SCRIPT_COMPONENT, w.bytes().to_vec()));
-    Ok(out)
+    crate::zombie::lua::exposed_sprites::with_sprites(s, |t| {
+        create_entity(o.0.get(), &t.dictionary, sprite)
+            .map_err(|e| crate::zombie::lua::item_place::not_ported(&e))
+    })
 }
 
 /// BuildLogic.getWallCoveringParams
@@ -500,10 +432,7 @@ fn object_info_method(name: &str) -> Option<Imp> {
                 .config()?
                 .is_single_face)
         }
-        "canRotate" => getter!(ObjectInfo, ret_bool, |_s, o| {
-            let faces = o.faces[..4].iter().flatten().count();
-            !o.entity.config()?.is_single_face && faces > 1
-        }),
+        "canRotate" => getter!(ObjectInfo, ret_bool, |_s, o| o.can_rotate()?),
         // (String) and (int)
         "getFace" => |_, _, cf, n| {
             want_args(n, true, 1)?;
@@ -556,7 +485,7 @@ fn face_info_method(name: &str) -> Option<Imp> {
         "getMasterY" => get!(ret_int, |o| o.master[1]),
         "getMasterZ" => get!(ret_int, |o| o.master[2]),
         "isMasterSet" => get!(ret_bool, |o| o.master_set),
-        "isMultiSquare" => get!(ret_bool, |o| o.size.iter().any(|v| *v > 1)),
+        "isMultiSquare" => get!(ret_bool, |o| o.is_multi_square()),
         "getMasterTileInfo" => get!(ret, |o| ud(o.tile(o.master)?.clone())),
         "getTileInfo" => |_, _, cf, n| {
             want_args(n, true, 3)?;

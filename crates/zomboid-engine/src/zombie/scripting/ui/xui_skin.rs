@@ -28,6 +28,8 @@ pub struct ComponentUiStyle {
     pub display_name: Option<String>,
     /// ComponentUiStyle.icon, a Texture by name (always null on the server).
     pub icon: Option<String>,
+    /// As `EntityUiStyle::icon_paths`
+    pub icon_paths: Vec<String>,
     pub list_order_z: i32,
     pub enabled: bool,
 }
@@ -39,6 +41,7 @@ impl Default for ComponentUiStyle {
             xui_style: None,
             display_name: None,
             icon: None,
+            icon_paths: Vec::new(),
             list_order_z: 0,
             enabled: true,
         }
@@ -144,6 +147,7 @@ impl EntityUiStyle {
                 info.display_name = s.display_name.clone();
             }
             if let Some(path) = &s.icon_path {
+                info.icon_paths.push(path.clone());
                 match try_get_texture(path) {
                     Some(tex) => info.icon = Some(tex),
                     None => {

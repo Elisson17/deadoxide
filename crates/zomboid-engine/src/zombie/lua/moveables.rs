@@ -522,25 +522,6 @@ fn construct(
 
 // ---- statics and globals ----
 
-fn components_of(u: &Object, s: &JavaStatics) -> Result<bool, Fail> {
-    let Object::Userdata(u) = u else {
-        return Ok(false);
-    };
-    if let Some(o) = u.as_any().downcast_ref::<MapObjectObject>() {
-        return on(s, o, |_, o, _, _| {
-            Ok(o.save.as_ref().is_some_and(|v| !v.components.is_empty()))
-        });
-    }
-    if u.as_any()
-        .is::<super::exposed_inventory_item::LoadedItemObject>()
-    {
-        return read_item(u, |i| {
-            Ok(i.components.as_ref().is_some_and(|c| !c.is_empty()))
-        });
-    }
-    Ok(false)
-}
-
 pub(super) fn static_method(class: &str, name: &str) -> Option<Imp> {
     macro_rules! new {
         ($($class:literal)*) => {
@@ -571,17 +552,15 @@ pub(super) fn static_method(class: &str, name: &str) -> Option<Imp> {
             want_args(n, false, 1)?;
             Ok(0)
         },
-        // NOT PORTED: the entity of an `EntityScript` or `CustomItem` sprite, which placed here gets no components
-        (FACTORY, "CreateIsoEntityFromCellLoading") => |_, _, _, n| {
+        // GameEntityFactory.CreateIsoEntityFromCellLoading
+        (FACTORY, "CreateIsoEntityFromCellLoading") => |s, _, cf, n| {
             want_args(n, false, 1)?;
+            super::crafting::create_iso_entity_from_cell_loading(s, map_object(&receiver(cf)?)?)?;
             Ok(0)
         },
-        // GameEntityFactory.TransferComponents: nothing without components; moving them is NOT PORTED
         (FACTORY, "TransferComponents") => |s, _, cf, n| {
             want_args(n, false, 2)?;
-            if components_of(&cf.get(0), s)? {
-                return Err(not_ported("GameEntityFactory.TransferComponents"));
-            }
+            super::crafting::transfer_components(s, &cf.get(0), &cf.get(1))?;
             Ok(0)
         },
         ("zombie.iso.objects.IsoThumpable", "GetBreakFurnitureSound") => |s, _, cf, n| {

@@ -166,6 +166,10 @@ pub struct MapObjectObject {
     pub(super) floor_item: RefCell<Option<Rc<dyn Userdata>>>,
     /// The FluidContainer component as a Lua value
     fluid: RefCell<Option<Weak<super::fluid_container::FluidContainerObject>>>,
+    /// The other components Lua holds (`crafting::entity`)
+    pub(super) components: RefCell<Vec<Weak<super::crafting::EntityComponent>>>,
+    /// GameEntity.usingPlayer: the one player
+    pub(super) used: std::cell::Cell<bool>,
     /// An IsoDeadBody: none of the square's `objects`, `index` is past their end
     pub(super) corpse: Option<super::corpse_object::CorpseFields>,
     /// IsoObject.table as Lua has it (made by the first getModData)
@@ -229,6 +233,8 @@ impl MapObjectObject {
             containers: RefCell::new(None),
             floor_item: RefCell::new(None),
             fluid: RefCell::new(None),
+            components: RefCell::default(),
+            used: Default::default(),
             mod_data: RefCell::new(None),
             mod_data_read: Default::default(),
             loose: Default::default(),

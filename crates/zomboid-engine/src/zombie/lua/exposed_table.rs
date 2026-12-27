@@ -85,13 +85,15 @@
 //! IsoGameCharacter.Location are from the Windows luaexpose measurement (tools/lua_expose_classes.d/rest-activities.txt).
 //! HAND-SPLICED (2026-12-25, branch feat/animals): the classes of tools/lua_expose_classes.d/live-animals.txt, from the
 //! same Windows luaexpose measurement (java classes 504-515).
+//! HAND-SPLICED (2026-12-26, branch feat/oficios): the classes of tools/lua_expose_classes.d/workbenches.txt, from the same
+//! Windows luaexpose measurement (java classes 516-529).
 
 use super::exposer::{Exposed, Static as S};
 use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 516] = [
+pub static JAVA_CLASSES: [JavaClass; 530] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -610,10 +612,24 @@ pub static JAVA_CLASSES: [JavaClass; 516] = [
     JavaClass { name: "zombie.iso.objects.IsoAnimalTrack", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.iso.IsoButcherHook", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.iso.objects.IsoHutch$NestBox", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.entity.Component", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.entity.GameEntity", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.entity.GameEntityType", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.entity.components.ui.UiConfig", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.entity.components.crafting.CraftBench", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.entity.components.crafting.CraftRecipeComponent", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.entity.components.crafting.DryingCraftLogic", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.entity.components.resources.Resource", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.entity.components.resources.ResourceItem", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.entity.components.resources.Resources", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.entity.components.script.EntityScriptInfo", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.entity.components.sounds.CraftBenchSounds", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.entity.components.spriteconfig.SpriteConfig", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.entity.components.spriteconfig.SpriteOverlayConfig", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 475] = [
+pub static CLASSES: [Exposed; 489] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -3939,6 +3955,104 @@ pub static CLASSES: [Exposed; 475] = [
         has_metatable: true,
         statics: &[("class", S::Class), ("maxEggs", S::Object(124, "")), ("new", S::Method(1))],
         methods: &[("getIndex", 1), ("removeEgg", 2), ("replaceEgg", 1), ("getEggsNb", 1), ("getEgg", 1), ("addEgg", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 516,
+        global: Some("Component"),
+        has_metatable: true,
+        statics: &[("class", S::Class)],
+        methods: &[("toString", 1), ("getComponentType", 1), ("getOwner", 1), ("isValid", 1), ("getComponent", 1), ("isQualifiesForMetaStorage", 1), ("isAddedToEngine", 1), ("getGameEntity", 1), ("isRenderLast", 1), ("isRunningInMeta", 1), ("isValidOwnerType", 1), ("sendServerPacketTo", 1), ("getRenderLastPriority", 1), ("dumpContentsInSquare", 1), ("isNoContainerOrEmpty", 1), ("getUsingPlayer", 1), ("isUsingPlayer", 1), ("DoTooltip", 2), ("equals", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 517,
+        global: Some("GameEntity"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("getDefaultEntityDisplayName", S::Method(1)), ("DEFAULT_ENTITY_DISPLAY_NAME", S::Str("EC_Entity_DisplayName_Default")), ("new", S::Method(1))],
+        methods: &[("reset", 1), ("getAttributes", 1), ("getComponent", 1), ("attrib", 1), ("getX", 1), ("getZ", 1), ("getY", 1), ("getFluidContainer", 1), ("hasComponent", 1), ("renderlast", 1), ("isOutside", 1), ("getSquare", 1), ("getXi", 1), ("getYi", 1), ("getZi", 1), ("getSpriteConfig", 1), ("getComponentForIndex", 1), ("componentSize", 1), ("getGameEntityType", 1), ("getEntityNetID", 1), ("isEntityValid", 1), ("hasRenderers", 1), ("getEntityDisplayName", 1), ("isScheduledForBucketUpdate", 1), ("getComponentAny", 1), ("isValidEngineEntity", 1), ("getEntityFullTypeDebug", 1), ("getDurabilityComponent", 1), ("hasComponents", 1), ("hasComponentAny", 1), ("containsComponent", 1), ("getComponentFromID", 1), ("getUsingPlayer", 1), ("renderlastComponents", 1), ("isUsingPlayer", 1), ("setUsingPlayer", 1), ("getEntityScript", 1), ("isRemovingFromEngine", 1), ("sendSyncEntity", 1), ("sendRequestSyncGameEntity", 1), ("onFluidContainerUpdate", 1), ("removeFromWorld", 2), ("addToWorld", 1), ("loadEntity", 2), ("saveEntity", 1), ("requiresEntitySave", 1), ("isMeta", 1), ("onEquip", 2), ("onUnEquip", 1), ("isAddedOrScheduledForEngine", 1), ("isScheduledForEngineRemoval", 1), ("getExceptionCompatibleString", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 518,
+        global: Some("GameEntityType"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("values", S::Method(1)), ("valueOf", S::Method(2)), ("FromID", S::Method(1)), ("IsoObject", S::Enum(518, "IsoObject", 0)), ("InventoryItem", S::Enum(518, "InventoryItem", 1)), ("VehiclePart", S::Enum(518, "VehiclePart", 2)), ("IsoMovingObject", S::Enum(518, "IsoMovingObject", 3)), ("Template", S::Enum(518, "Template", 4)), ("MetaEntity", S::Enum(518, "MetaEntity", 5))],
+        methods: &[("getId", 1), ("getBits", 1), ("getByteId", 1), ("name", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("compareTo", 2), ("describeConstable", 1), ("getDeclaringClass", 1), ("ordinal", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 519,
+        global: Some("UiConfig"),
+        has_metatable: true,
+        statics: &[("class", S::Class)],
+        methods: &[("isUiEnabled", 1), ("getEntityUiStyle", 1), ("getSkin", 2), ("getSkinOrDefault", 1), ("getEntityStyleName", 1), ("getEntityDisplayName", 1), ("toString", 1), ("getComponentType", 1), ("getOwner", 1), ("isValid", 1), ("getComponent", 1), ("isQualifiesForMetaStorage", 1), ("isAddedToEngine", 1), ("getGameEntity", 1), ("isRenderLast", 1), ("isRunningInMeta", 1), ("isValidOwnerType", 1), ("sendServerPacketTo", 1), ("getRenderLastPriority", 1), ("dumpContentsInSquare", 1), ("isNoContainerOrEmpty", 1), ("getUsingPlayer", 1), ("isUsingPlayer", 1), ("DoTooltip", 2), ("equals", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 520,
+        global: Some("CraftBench"),
+        has_metatable: true,
+        statics: &[("class", S::Class)],
+        methods: &[("getResources", 1), ("getRecipes", 1), ("getFluidInputChannels", 1), ("getEnergyInputChannels", 1), ("getRecipeTagQuery", 1), ("setRecipeTagQuery", 1), ("toString", 1), ("getComponentType", 1), ("getOwner", 1), ("isValid", 1), ("getComponent", 1), ("isQualifiesForMetaStorage", 1), ("isAddedToEngine", 1), ("getGameEntity", 1), ("isRenderLast", 1), ("isRunningInMeta", 1), ("isValidOwnerType", 1), ("sendServerPacketTo", 1), ("getRenderLastPriority", 1), ("dumpContentsInSquare", 1), ("isNoContainerOrEmpty", 1), ("getUsingPlayer", 1), ("isUsingPlayer", 1), ("DoTooltip", 2), ("equals", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 521,
+        global: Some("CraftRecipeComponent"),
+        has_metatable: true,
+        statics: &[("class", S::Class)],
+        methods: &[("toString", 1), ("getComponentType", 1), ("getOwner", 1), ("isValid", 1), ("getComponent", 1), ("isQualifiesForMetaStorage", 1), ("isAddedToEngine", 1), ("getGameEntity", 1), ("isRenderLast", 1), ("isRunningInMeta", 1), ("isValidOwnerType", 1), ("sendServerPacketTo", 1), ("getRenderLastPriority", 1), ("dumpContentsInSquare", 1), ("isNoContainerOrEmpty", 1), ("getUsingPlayer", 1), ("isUsingPlayer", 1), ("DoTooltip", 2), ("equals", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 522,
+        global: Some("DryingCraftLogic"),
+        has_metatable: true,
+        statics: &[("class", S::Class)],
+        methods: &[("onStart", 1), ("onUpdate", 1), ("doProgressTooltip", 1), ("getStatusIconsForInputItem", 1), ("start", 1), ("stop", 2), ("isValid", 1), ("setRecipe", 1), ("getRecipes", 2), ("onStop", 1), ("canStart", 1), ("returnConsumedItemsToResourcesOrSquare", 1), ("dumpContentsInSquare", 1), ("isNoContainerOrEmpty", 1), ("isRunning", 1), ("getOutputResources", 1), ("getStartMode", 1), ("getInputsGroupName", 1), ("getOutputsGroupName", 1), ("getRecipeTagQuery", 1), ("setRecipeTagQuery", 1), ("getInputResources", 1), ("sendCraftLogicSync", 1), ("isStartRequested", 1), ("isStopRequested", 1), ("isDoAutomaticCraftCheck", 1), ("getPossibleRecipe", 1), ("getFreeOutputSlotCount", 1), ("sendStartRequest", 1), ("getProgress", 1), ("willInputsAccommodate", 1), ("getActionAnimOverride", 1), ("getRequestingPlayer", 1), ("debugCanStart", 1), ("sendStopRequest", 1), ("getActiveCraftCount", 1), ("getCurrentRecipe", 1), ("canStartWithInventoryItems", 1), ("finaliseRecipe", 1), ("toString", 1), ("getComponentType", 1), ("getOwner", 1), ("getComponent", 1), ("isQualifiesForMetaStorage", 1), ("isAddedToEngine", 1), ("getGameEntity", 1), ("isRenderLast", 1), ("isRunningInMeta", 1), ("isValidOwnerType", 1), ("sendServerPacketTo", 1), ("getRenderLastPriority", 1), ("getUsingPlayer", 1), ("isUsingPlayer", 1), ("DoTooltip", 2), ("equals", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 523,
+        global: Some("Resource"),
+        has_metatable: true,
+        statics: &[("class", S::Class)],
+        methods: &[("load", 1), ("clear", 1), ("isEmpty", 1), ("getId", 1), ("save", 1), ("getType", 1), ("sync", 1), ("isLocked", 1), ("getChannel", 1), ("isDirty", 1), ("hasFlag", 1), ("offerItem", 3), ("peekItem", 2), ("getIO", 1), ("pollItem", 2), ("saveSync", 1), ("loadSync", 1), ("setLocked", 1), ("setDirty", 1), ("isFull", 1), ("getFreeItemUsesCapacity", 1), ("canDrainToItem", 1), ("drainToItem", 1), ("canDrainFromItem", 1), ("getResourcesComponent", 1), ("acceptsItem", 2), ("getItemUses", 1), ("isAutoDecay", 1), ("getFilterName", 1), ("getItemUsesAmount", 1), ("getItemCapacity", 1), ("getItemUsesCapacity", 1), ("isTemporary", 1), ("tryTransferTo", 2), ("drainFromItem", 1), ("getGameEntity", 1), ("DoTooltip", 2), ("getFluidAmount", 1), ("getFluidCapacity", 1), ("setProgress", 1), ("canMoveItemsToOutput", 1), ("getFreeItemCapacity", 1), ("getItemAmount", 1), ("containsItem", 1), ("getEnergyCapacity", 1), ("getEnergyAmount", 1), ("canStackItem", 2), ("getProgress", 1), ("getDebugFlagsString", 1), ("getFreeEnergyCapacity", 1), ("getFreeFluidCapacity", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 524,
+        global: Some("ResourceItem"),
+        has_metatable: true,
+        statics: &[("class", S::Class)],
+        methods: &[("load", 1), ("clear", 1), ("isEmpty", 1), ("save", 1), ("transferTo", 1), ("removeItem", 1), ("offerItem", 3), ("peekItem", 2), ("pollItem", 2), ("saveSync", 1), ("loadSync", 1), ("storedSize", 1), ("offerItems", 2), ("isFull", 1), ("getFreeItemUsesCapacity", 1), ("acceptsItem", 2), ("getItemUses", 1), ("getItemUsesAmount", 1), ("getItemCapacity", 1), ("getItemUsesCapacity", 1), ("getItemById", 1), ("removeItemById", 1), ("getStoredItemsOfType", 1), ("tryTransferTo", 2), ("getUniqueItems", 1), ("tryLoadSyncItems", 1), ("removeAllItems", 2), ("DoTooltip", 2), ("getFluidAmount", 1), ("getFluidCapacity", 1), ("getStoredItems", 1), ("getFreeItemCapacity", 1), ("getItemAmount", 2), ("containsItem", 1), ("getEnergyCapacity", 1), ("getEnergyAmount", 1), ("canStackItem", 2), ("isStackAnyItem", 1), ("getItemFilter", 1), ("getFreeEnergyCapacity", 1), ("getFreeFluidCapacity", 1), ("getId", 1), ("getType", 1), ("sync", 1), ("isLocked", 1), ("getChannel", 1), ("isDirty", 1), ("hasFlag", 1), ("getIO", 1), ("setLocked", 1), ("setDirty", 1), ("canDrainToItem", 1), ("drainToItem", 1), ("canDrainFromItem", 1), ("getResourcesComponent", 1), ("isAutoDecay", 1), ("getFilterName", 1), ("isTemporary", 1), ("drainFromItem", 1), ("getGameEntity", 1), ("setProgress", 1), ("canMoveItemsToOutput", 1), ("getProgress", 1), ("getDebugFlagsString", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 525,
+        global: Some("Resources"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("defaultGroup", S::Str("resources"))],
+        methods: &[("getResource", 2), ("getResources", 6), ("getResourceCount", 1), ("createResource", 2), ("getResourceIndex", 1), ("getResourcesFromGroup", 5), ("createResourceFromSerial", 2), ("getResourcesForGroup", 1), ("removeResourceGroup", 2), ("removeResource", 2), ("dumpContentsInSquare", 1), ("isNoContainerOrEmpty", 1), ("getResourceGroup", 1), ("toString", 1), ("getComponentType", 1), ("getOwner", 1), ("isValid", 1), ("getComponent", 1), ("isQualifiesForMetaStorage", 1), ("isAddedToEngine", 1), ("getGameEntity", 1), ("isRenderLast", 1), ("isRunningInMeta", 1), ("isValidOwnerType", 1), ("sendServerPacketTo", 1), ("getRenderLastPriority", 1), ("getUsingPlayer", 1), ("isUsingPlayer", 1), ("DoTooltip", 2), ("equals", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 526,
+        global: Some("EntityScriptInfo"),
+        has_metatable: true,
+        statics: &[("class", S::Class)],
+        methods: &[("getScript", 1), ("isOriginalIsItem", 1), ("getOriginalScript", 1), ("setOriginalScript", 1), ("toString", 1), ("getComponentType", 1), ("getOwner", 1), ("isValid", 1), ("getComponent", 1), ("isQualifiesForMetaStorage", 1), ("isAddedToEngine", 1), ("getGameEntity", 1), ("isRenderLast", 1), ("isRunningInMeta", 1), ("isValidOwnerType", 1), ("sendServerPacketTo", 1), ("getRenderLastPriority", 1), ("dumpContentsInSquare", 1), ("isNoContainerOrEmpty", 1), ("getUsingPlayer", 1), ("isUsingPlayer", 1), ("DoTooltip", 2), ("equals", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 527,
+        global: Some("CraftBenchSounds"),
+        has_metatable: true,
+        statics: &[("class", S::Class)],
+        methods: &[("getSoundName", 1), ("toString", 1), ("getComponentType", 1), ("getOwner", 1), ("isValid", 1), ("getComponent", 1), ("isQualifiesForMetaStorage", 1), ("isAddedToEngine", 1), ("getGameEntity", 1), ("isRenderLast", 1), ("isRunningInMeta", 1), ("isValidOwnerType", 1), ("sendServerPacketTo", 1), ("getRenderLastPriority", 1), ("dumpContentsInSquare", 1), ("isNoContainerOrEmpty", 1), ("getUsingPlayer", 1), ("isUsingPlayer", 1), ("DoTooltip", 2), ("equals", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 528,
+        global: Some("SpriteConfig"),
+        has_metatable: true,
+        statics: &[("class", S::Class)],
+        methods: &[("isValid", 1), ("isWasLoadedAsMaster", 1), ("getMasterOffsetX", 1), ("getMasterOffsetY", 1), ("isMultiSquareFullyLoaded", 1), ("getTileInfo", 1), ("isCanRotate", 1), ("getObjectInfo", 1), ("getMasterOffsetZ", 1), ("getFaceInfo", 1), ("isMultiSquareSlave", 1), ("getMultiSquareMaster", 1), ("getAllMultiSquareObjects", 1), ("isValidMultiSquare", 1), ("isMultiSquareMaster", 1), ("toString", 1), ("getComponentType", 1), ("getOwner", 1), ("getComponent", 1), ("isQualifiesForMetaStorage", 1), ("isAddedToEngine", 1), ("getGameEntity", 1), ("isRenderLast", 1), ("isRunningInMeta", 1), ("isValidOwnerType", 1), ("sendServerPacketTo", 1), ("getRenderLastPriority", 1), ("dumpContentsInSquare", 1), ("isNoContainerOrEmpty", 1), ("getUsingPlayer", 1), ("isUsingPlayer", 1), ("DoTooltip", 2), ("equals", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 529,
+        global: Some("SpriteOverlayConfig"),
+        has_metatable: true,
+        statics: &[("class", S::Class)],
+        methods: &[("isValid", 1), ("setStyle", 1), ("clearStyle", 1), ("hasStyle", 1), ("getAvailableStyles", 1), ("toString", 1), ("getComponentType", 1), ("getOwner", 1), ("getComponent", 1), ("isQualifiesForMetaStorage", 1), ("isAddedToEngine", 1), ("getGameEntity", 1), ("isRenderLast", 1), ("isRunningInMeta", 1), ("isValidOwnerType", 1), ("sendServerPacketTo", 1), ("getRenderLastPriority", 1), ("dumpContentsInSquare", 1), ("isNoContainerOrEmpty", 1), ("getUsingPlayer", 1), ("isUsingPlayer", 1), ("DoTooltip", 2), ("equals", 1), ("hashCode", 1), ("getClass", 1)],
     },
 ];
 

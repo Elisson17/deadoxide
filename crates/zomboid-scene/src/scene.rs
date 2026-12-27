@@ -17,6 +17,7 @@ use zomboid_content::tiledefs::TileDefs;
 use zomboid_engine::java;
 use zomboid_engine::vfs;
 use zomboid_engine::zombie::core::random::rand_abstract::RandAbstract;
+use zomboid_engine::zombie::entity::game_entity_factory;
 use zomboid_engine::zombie::inventory::inventory_item_factory::InventoryItemFactory;
 use zomboid_engine::zombie::iso::areas::isoregion::iso_region_worker::{
     calculate_square_flags, IsoRegionWorker, SquareChange,
@@ -464,6 +465,16 @@ pub fn load_region(root: &Path, x0: i32, y0: i32, x1: i32, y1: i32) -> Result<Sc
     load_region_from_save(root, None, x0, y0, x1, y1)
 }
 
+/// A workbench: a plain object that is only in the save for its components
+fn is_map_entity(o: &zomboid_engine::zombie::iso::iso_object::IsoObject) -> bool {
+    use zomboid_engine::zombie::iso::chunk_save::ClassSave;
+    let save = o.save.as_ref();
+    matches!(o.kind, ObjectKind::IsoObject)
+        && save.is_some_and(|s| {
+            !s.components.is_empty() && matches!(s.class, ClassSave::None) && !s.moved_thumpable
+        })
+}
+
 /// What chunk loading reads from a save folder (`Saves/<mode>/<name>`).
 struct SaveFiles {
     dir: std::path::PathBuf,
@@ -474,6 +485,8 @@ struct SaveFiles {
     /// The item factory of the streamed chunk loads, made by the first
     item_factory:
         Option<zomboid_engine::zombie::inventory::inventory_item_factory::ItemFactoryTables>,
+    /// The components of the map's entities (workbenches), by sprite
+    entities: std::cell::RefCell<game_entity_factory::MadeEntities>,
     construction_zones: std::result::Result<Option<construction_zones::ConstructionZones>, String>,
     native_baseline: std::result::Result<
         std::collections::BTreeMap<std::path::PathBuf, native_transaction::Stamp>,
@@ -514,9 +527,32 @@ impl SaveFiles {
             recorded_media,
             recorded_media_lua: String::from_utf8_lossy(&lua).into_owned(),
             item_factory: None,
+            entities: Default::default(),
             native_baseline,
             construction_zones,
         })
+    }
+
+    /// `game_entity_factory::create_iso_entities` for a chunk made now
+    fn create_iso_entities(
+        &self,
+        chunk: &mut IsoChunk,
+        sprites: &zomboid_engine::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager,
+        alias: &zomboid_engine::zombie::core::tile_property_alias_map::TilePropertyAliasMap,
+    ) {
+        let mut made = self.entities.borrow_mut();
+        let known = made.not_ported.len();
+        game_entity_factory::create_iso_entities(
+            chunk,
+            sprites,
+            alias,
+            &self.scripts,
+            &self.dictionary,
+            &mut made,
+        );
+        for m in &made.not_ported[known..] {
+            log::warn!("a map entity stays without components, not ported: {m}");
+        }
     }
 
     /// zombie.iso.worldgen.WorldGenParams.load: retain seed text and generation bounds from the save.
@@ -1088,6 +1124,9 @@ fn load_region_from_save_internal(
                             ));
                             for e in errors {
                                 log::warn!("chunk {wx},{wy}: {e}");
+                            }
+                            if let Some(sv) = &save {
+                                sv.create_iso_entities(&mut ch, ctx.sprites, ctx.alias);
                             }
                             ch.population_new = true;
                             #[cfg(not(target_arch = "wasm32"))]
@@ -3062,6 +3101,9 @@ impl Scene {
                         for e in errors {
                             log::warn!("stream chunk {wx},{wy}: {e}");
                         }
+                        if let Some(sv) = &stream.save {
+                            sv.create_iso_entities(&mut generated_chunk, ctx.sprites, ctx.alias);
+                        }
                         generated_chunk.population_new = true;
                         #[cfg(not(target_arch = "wasm32"))]
                         if stream.persist_worldgen {
@@ -4940,7 +4982,7 @@ fn checked_window_geometry(
                         || (matches!(o.kind, ObjectKind::IsoObject)
                             && o.sprite
                                 .is_some_and(|r| sm.sprite(r).properties.has(F::solidfloor))))
-            });
+            }) || is_map_entity(o);
             if (o.save.is_some()
                 && !saved_static
                 && !((rope_side || rope_anchor) && is_ordinary_rope_object(o, sm)))

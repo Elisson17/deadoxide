@@ -966,7 +966,7 @@ fn unique_recipe_items(
     Ok(out)
 }
 
-fn recipes(s: &Js, v: Vec<usize>) -> Vec<Object> {
+pub(super) fn recipes(s: &Js, v: Vec<usize>) -> Vec<Object> {
     v.into_iter().map(|r| recipe_object(s, Some(r))).collect()
 }
 

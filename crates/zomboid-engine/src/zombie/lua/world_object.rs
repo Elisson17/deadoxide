@@ -138,6 +138,15 @@ struct Water<'a> {
     t: &'a mut KahluaThread,
 }
 
+/// GameEntity.getFluidContainer of a map object
+pub(super) fn fluid_container_of(
+    s: &Rc<JavaStatics>,
+    t: &mut KahluaThread,
+    o: &Rc<dyn Userdata>,
+) -> Result<Object, Fail> {
+    Water { s, t }.container(o)
+}
+
 impl Water<'_> {
     fn fc(&mut self, o: &Object, name: &'static str, args: &[Object]) -> Result<Object, Fail> {
         let mut all = vec![o.clone()];
@@ -919,6 +928,9 @@ pub(super) fn use_fluid(
 
 /// Methods of the map's objects by their class.
 pub(super) fn object_method(class: &str, name: &str) -> Option<Imp> {
+    if let Some(f) = super::crafting::map_object_method(name) {
+        return Some(f);
+    }
     let class = class.strip_prefix("zombie.iso.objects.").unwrap_or("");
     Some(match (class, name) {
         (_, "hasFluid") => water!(ret_bool, |w, o| w.has_fluid(o)),
@@ -975,24 +987,6 @@ pub(super) fn object_method(class: &str, name: &str) -> Option<Imp> {
                 Ok(all.iter().any(|(i, _)| Some(*i) == id))
             })?;
             ret_bool(cf, b)
-        },
-        // GameEntity.getComponent. NOT PORTED: a component other than the fluid container
-        (_, "getComponent") => |s, t, cf, n| {
-            want_args(n, true, 1)?;
-            let u = receiver(cf)?;
-            let id = component_id(cf, 1)?;
-            if id == Some(2) {
-                let v = Water { s, t }.container(&u)?;
-                return ret(cf, v);
-            }
-            let there = on(s, map_object(&u)?, |_, o, _, _| {
-                let all = o.save.as_ref().map_or(&[][..], |v| &v.components);
-                Ok(all.iter().any(|(i, _)| Some(*i) == id))
-            })?;
-            if there {
-                return Err(not_ported("GameEntity.getComponent of a map object"));
-            }
-            ret(cf, Object::Nil)
         },
         // IsoObject.hasModData: `table != null && !table.isEmpty()`
         (_, "hasModData") => |s, _, cf, n| {

@@ -2,8 +2,10 @@
 //! (`script_objects`), what an item satisfies and what a craft does to it (`manager`, `item_ops`), the state of one
 //! craft (`data`), the window's logic and its lists (`logic`, `nodes`).
 //!
-//! NOT PORTED: the workbenches and their resources (zombie.entity.components.crafting.CraftBench, CraftLogic, the
-//! dryer, the furnace, the masher), CraftRecipeMonitor (a debug aid), the saves of a craft under way, the server.
+//! The workbenches are map objects with components (`entity`).
+//!
+//! NOT PORTED: the resources and what works with them (zombie.entity.components.crafting.CraftLogic: the dryer, the
+//! furnace, the masher), CraftRecipeMonitor (a debug aid), the saves of a craft under way, the server.
 use std::cmp::Ordering;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -18,6 +20,7 @@ use crate::zombie::scripting::script_manager::ScriptManager;
 mod build;
 mod character;
 mod data;
+mod entity;
 pub(super) mod item_ops;
 mod logic;
 pub(in crate::zombie::lua) mod manager;
@@ -27,6 +30,7 @@ mod script_objects;
 pub(super) mod skin;
 
 pub use character::player_method;
+pub use entity::EntityComponent;
 pub use item_ops::item_method;
 pub use script_objects::CraftingState;
 
@@ -176,13 +180,17 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         .or_else(|| data::method(class, name))
         .or_else(|| logic::method(class, name))
         .or_else(|| build::method(class, name))
+        .or_else(|| entity::method(class, name))
         .or_else(|| skin::method(class, name))
 }
 
 pub(super) use build::{entity_components, game_entity_script};
+pub(super) use entity::{
+    create_iso_entity_from_cell_loading, map_object_method, transfer_components,
+};
+pub(super) use logic::call_lua_bool;
 pub(super) use logic::favourite_mod_data_string;
 pub(super) use script_objects::recipe_object;
-pub(super) use logic::call_lua_bool;
 
 pub fn static_method(class: &str, name: &str) -> Option<Imp> {
     match class {
@@ -193,5 +201,6 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
     manager::static_method(class, name)
         .or_else(|| logic::static_method(class, name))
         .or_else(|| build::static_method(class, name))
+        .or_else(|| entity::static_method(class, name))
         .or_else(|| skin::static_method(class, name))
 }

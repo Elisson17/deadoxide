@@ -279,12 +279,6 @@ pub(super) fn object_method(class: &str, name: &str) -> Option<Imp> {
                 r.map_or(Object::Nil, |r| sprite_object(s, r, PROPERTIES)),
             )
         },
-        // GameEntity.getSpriteConfig. PLACEHOLDER: null (the entity components of a map object are not kept)
-        (_, "getSpriteConfig") => |_, _, cf, n| {
-            want_args(n, true, 0)?;
-            receiver(cf)?;
-            ret(cf, Object::Nil)
-        },
         // IsoObject.getContainerClickedOn: the lower or the upper container of two by where the texture was hit
         (_, "getContainerClickedOn") => |s, _, cf, n| {
             want_args(n, true, 2)?;
