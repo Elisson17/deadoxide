@@ -17,7 +17,7 @@ use super::item_place::{hand, read_item};
 use super::world_object::{BLOOD_PART, BLOOD_PARTS};
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
-use crate::se::krka::kahlua::vm::object::Object;
+use crate::se::krka::kahlua::vm::object::{Object, Userdata};
 use crate::zombie::inventory::inventory_item::ItemKind;
 use crate::zombie::inventory::item_picker_roll::{script_complex, script_int};
 use crate::zombie::iso::iso_directions::IsoDirections as D;
@@ -27,18 +27,17 @@ use crate::zombie::iso::iso_object::ObjectKind;
 const BLOOD_TYPE: &str = "zombie.characterTextures.BloodClothingType";
 
 /// HandWeapon.getTreeDamage: the script's, less for a blunt axe, but never under 1 for a weapon that can fell
-fn tree_damage(s: &Rc<JavaStatics>, cf: &FrameRef) -> Ret {
-    let u = item_arg(cf, 0)?;
-    let damage = ops::script(s, &u, |_, i| script_int(i, "treeDamage"))?;
+pub(super) fn tree_damage(s: &Rc<JavaStatics>, u: &Rc<dyn Userdata>) -> Result<i32, Fail> {
+    let damage = ops::script(s, u, |_, i| script_int(i, "treeDamage"))?;
     if damage < 1 {
-        return ret_int(cf, 0);
+        return Ok(0);
     }
     // InventoryItem.getSharpnessMultiplier reads the attribute itself, not getSharpness
-    let multiplier = match ops::sharpness_attribute(&u)? {
+    let multiplier = match ops::sharpness_attribute(u)? {
         Some(v) => (v + 1.0f32) / 2.0f32,
         None => 1.0,
     };
-    ret_int(cf, ((damage as f32 * multiplier) as i32).max(1))
+    Ok(((damage as f32 * multiplier) as i32).max(1))
 }
 
 /// getAddSheetSquare(character) of a door, a window (getSquareFacingCharacter) and a wall that takes a sheet: the
@@ -258,7 +257,8 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         ("zombie.characters.IsoPlayer", _) => return player_method(name),
         ("zombie.inventory.types.HandWeapon", "getTreeDamage") => |s, _, cf, n| {
             want_args(n, true, 0)?;
-            tree_damage(s, cf)
+            let v = tree_damage(s, &item_arg(cf, 0)?)?;
+            ret_int(cf, v)
         },
         // Literature.getCustomPages. shortcut: the pages as a list, not a map from 1; the scripts only ask its size
         ("zombie.inventory.types.Literature", "getCustomPages") => |_, _, cf, n| {

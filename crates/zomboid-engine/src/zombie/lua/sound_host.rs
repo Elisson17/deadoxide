@@ -240,7 +240,7 @@ fn ret_handle(cf: &FrameRef, v: i64) -> Ret {
 }
 
 /// The argument count (without the receiver) is one of `counts`.
-fn want_one_of(n: i32, counts: &[i32]) -> Result<i32, Fail> {
+pub(super) fn want_one_of(n: i32, counts: &[i32]) -> Result<i32, Fail> {
     let got = n - 1;
     if !counts.contains(&got) {
         want_args(n, true, counts[0])?;

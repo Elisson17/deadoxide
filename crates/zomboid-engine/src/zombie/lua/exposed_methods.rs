@@ -1363,6 +1363,9 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::window_items::static_method(class, name) {
         return Some(f);
     }
+    if let Some(f) = super::trees::static_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::building::static_method(class, name)
         .or_else(|| super::fire::static_method(class, name))
     {
@@ -1649,6 +1652,9 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         return Some(f);
     }
     if let Some(f) = super::vehicles::exposed::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::trees::instance_method(class, name) {
         return Some(f);
     }
     if let Some(f) = super::building::instance_method(class, name) {

@@ -61,6 +61,7 @@ mod iso_trap;
 pub mod live_zones;
 pub mod trap_hits;
 mod traps;
+mod trees;
 #[rustfmt::skip] // generated, one entry per line
 pub mod exposed_table;
 pub mod character_spawn;

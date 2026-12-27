@@ -2,7 +2,7 @@
 //! own, and zombie.iso.BrokenFences.destroyFence. The fences that bend are in `fences_bent.rs`.
 //!
 //! The session's squares change, and the world scene follows through its requests (`building.rs`).
-//! NOT PORTED: the stump of a jumbo tree, the tile type a damaged sprite takes, `triggerMusicIntensityEvent`.
+//! NOT PORTED: the tile type a damaged sprite takes, `triggerMusicIntensityEvent`.
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -12,10 +12,11 @@ use super::{Cx, HitObject};
 use crate::se::krka::kahlua::vm::object::{Object, Userdata};
 use crate::zombie::iso::iso_directions::IsoDirections as D;
 use crate::zombie::iso::iso_object::ObjectKind;
+use crate::zombie::iso::iso_tree_jumbo::JUMBOS;
 use crate::zombie::iso::sprite_details::iso_flag_type::IsoFlagType as F;
 use crate::zombie::lua::building::{add_object, change, new_object};
 use crate::zombie::lua::exposed_doors::{map_object, on, At};
-use crate::zombie::lua::exposed_player::{square_object, MapObjectObject};
+use crate::zombie::lua::exposed_player::{square_object, IsoPlayerObject, MapObjectObject};
 use crate::zombie::lua::exposed_sprites::{with_erosion, with_sprites};
 use crate::zombie::lua::exposed_world::{the, BrokenFencesObject};
 use crate::zombie::lua::exposer::Fail;
@@ -144,7 +145,7 @@ fn hit(cx: &mut Cx, h: &ObjectHit) -> Result<(), Fail> {
             Ok(())
         })?;
         return if left <= 0 {
-            topple_tree(cx, &u, &l)
+            topple_tree(cx, &u, None)
         } else {
             Ok(())
         };
@@ -480,11 +481,24 @@ pub(super) fn add_items(cx: &mut Cx, l: &Look, at: At) -> Result<(), Fail> {
     Ok(())
 }
 
-/// zombie.iso.objects.IsoTree.toppleTree(null)
-fn topple_tree(cx: &mut Cx, u: &Held, l: &Look) -> Result<(), Fail> {
+/// zombie.iso.objects.IsoTree.toppleTree(owner). The light and the sight of the place follow the changed square
+pub(in crate::zombie::lua) fn topple_tree(
+    cx: &mut Cx,
+    u: &Held,
+    owner: Option<&Rc<IsoPlayerObject>>,
+) -> Result<(), Fail> {
+    let l = look(cx, map_object(u)?)?;
     let at = map_object(u)?.at;
     transmit_remove(cx.s, cx.t, &held(u)?)?;
-    drop_wood(cx, at, l)?;
+    if let Some(p) = owner {
+        crate::zombie::lua::timed_action::play_sound(cx.s, p, "FallingTree".into())?;
+    }
+    drop_wood(cx, at, &l)?;
+    // CellLoader.DoTileObjectCreation of a sprite without a class of its own
+    if let Some(tree) = JUMBOS.get(&l.sprite) {
+        put_object(cx, at, &tree.stump, -1)?;
+        recalc(cx, at)?;
+    }
     cx.trigger("OnContainerUpdate", &[])
 }
 

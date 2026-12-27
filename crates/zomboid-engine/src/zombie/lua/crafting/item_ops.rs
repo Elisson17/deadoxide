@@ -370,7 +370,7 @@ pub(in crate::zombie::lua) fn condition_lower_chance(s: &Js, u: &Value) -> Resul
 
 /// zombie.characters.IsoGameCharacter.getWeaponLevel(HandWeapon): by the categories of the weapon in the primary hand.
 /// `level` starts at -1 and an axe replaces it, the others add to it, as in the original.
-fn weapon_level(s: &Js, p: &Rc<IsoPlayerObject>) -> Result<i32, Fail> {
+pub(in crate::zombie::lua) fn weapon_level(s: &Js, p: &Rc<IsoPlayerObject>) -> Result<i32, Fail> {
     let mut level = -1;
     if let Some(weapon) = hand(p, true)? {
         let weapon_ = read_item(&weapon, |i| Ok(matches!(i.kind, ItemKind::Weapon(_))))?;

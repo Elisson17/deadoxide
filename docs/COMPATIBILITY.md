@@ -5202,6 +5202,16 @@ when the chunk comes in. In the original both are one `IsoWorld`.
 - The zombies that break in while the player sleeps never come in the original either: `SleepingEvent.zombiesInvasion` starts false and nothing in the
   jar or in `media/lua` sets it (searched 2026-12-26, class file included); `forceZombieEvent` is false in both `setPlayerFallAsleep` calls of the game's Lua.
 
+## Felling trees (2026-12-26, 42.23, Windows)
+
+COMPILED ONLY, NOT RUN: no test, no oracle, no game.
+
+- `lua/trees.rs`: `IsoTree.WeaponHit` and `WeaponHitEffects` for `ISChopTreeAction.lua`: the tree's health in its saved state, the weapon's tree damage with
+  the `Axeman` trait and the skill, the wear, the tired arms, the sound, the event `OnWeaponHitTree` (its experience comes from `XpUpdate.lua`).
+- `toppleTree` was there for vehicles; the axe now uses it too: logs, branches, twigs, the fall's sound, the stump of a giant tree (vehicles now leave it as well).
+- NOT PORTED: a swing at a tree outside the action (`CombatManager.processTreeHit`), the outline of the trees around the cursor, the muscle strain of a firearm.
+- TO TEST: blows needed per axe and tree size against the original; logs and stump left; the experience and the axe's wear for one tree; a chopped tree
+  stays gone after save and load; the moodle that stops the action.
 ## Workbenches (2026-12-26, 42.23, Windows)
 
 COMPILED ONLY, NOT RUN: no test, no oracle, no window.
@@ -5265,7 +5275,7 @@ COMPILED ONLY, NOT RUN: no test, no oracle, no game.
 - An item on the belt or the back counts its own weight (`getHotbarEquippedWeight`); before, the inventory's weight was an error with one.
 - DIFFERENT: the event `OnWeaponHitXp` does not run, since the world scene gives that experience itself (a mod that listens to it hears nothing, and the
   favourite weapon is not counted). `isCurrentActionPathfinding` is the path alone.
-- NOT PORTED: `IsoTree.WeaponHit` and `toppleTree`, so no tree falls to an axe and `OnWeaponHitTree` never runs; the experience of driving and of live animals was not reviewed.
+- NOT PORTED: the experience of driving and of live animals was not reviewed.
 - TO TEST: gain by running, aiming and carrying, against the original in the same time; a level gained in a fight (text, sound, trait once and not twice);
   sneaking near zombies; two idle weeks take strength; fast forward stops on walking but not on a walk an action started; frame time while walking with a
   full inventory (its weight is summed every frame, as in the original).
