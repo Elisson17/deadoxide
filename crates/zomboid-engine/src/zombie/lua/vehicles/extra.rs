@@ -13,7 +13,8 @@ use crate::zombie::iso::iso_directions::IsoDirections;
 use crate::zombie::iso::iso_grid_square::GetSquare;
 use crate::zombie::lua::exposed_character::{owner, part_object, BODY_DAMAGE, BODY_PART};
 use crate::zombie::lua::exposed_methods::{
-    npe, ret, ret_opt, ret_str, string_arg, string_arg_nn, this, want_args,
+    float_arg, int_arg, npe, ret, ret_opt, ret_str, string_arg, string_arg_nn, this, want_args,
+    ArrayListObject,
 };
 use crate::zombie::lua::exposed_player::{has_trait, square_arg, square_xyz, xyz, MapObjectObject};
 use crate::zombie::lua::exposed_world::direction_or_null;
@@ -22,6 +23,8 @@ use crate::zombie::lua::item_place::not_ported;
 use crate::zombie::lua::new_game_player::{client, shared};
 use crate::zombie::lua::world_object::grid_power;
 use crate::zombie::radio::devices::device_data::DevicePresets;
+use crate::zombie::randomized_world::vehicle_story_bodies::StoryZombie;
+use crate::zombie::randomized_world::zone_story_bodies::StoryPerson;
 
 const PRESETS: &str = "zombie.radio.devices.DevicePresets";
 /// `IsoPropertyType.FUEL_AMOUNT.getName()`
@@ -40,6 +43,62 @@ impl Userdata for PresetsObject {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+}
+
+/// A zombie that `addZombiesInOutfit` gives the Lua. The scene owns the zombies and makes this one in its next step:
+/// NOT PORTED: every method of it.
+struct NewZombie;
+
+impl Userdata for NewZombie {
+    fn class(&self) -> &'static JavaClass {
+        class_named("zombie.characters.IsoZombie")
+    }
+    fn java_to_string(&self) -> String {
+        super::java_name("zombie.characters.IsoZombie", self)
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+/// zombie.Lua.LuaManager.GlobalObject.addZombiesInOutfit, standing zombies. NOT PORTED: the other states (crawler,
+/// fake dead, knocked down...), `Core.getDebug()`, ZombieSpawnRecorder.
+fn add_zombies_in_outfit(
+    cx: &mut Cx,
+    at: (i32, i32, i32),
+    total: i32,
+    outfit: Option<&str>,
+    female_chance: Option<i32>,
+    health: f32,
+) -> Result<Vec<Object>, Fail> {
+    let mut result = Vec::new();
+    // IsoWorld.getZombiesDisabled
+    if cx.sandbox_int("Zombies")? == 6 || cx.square(at.0, at.1, at.2).is_none() {
+        return Ok(result);
+    }
+    for _ in 0..total {
+        let dir = cx.rand(IsoDirections::get_random)?;
+        let female = match female_chance {
+            Some(c) => Some(cx.rand(|r| r.next(100))? < c),
+            None => None,
+        };
+        let zombie = StoryZombie {
+            square: at,
+            dir,
+            outfit: outfit.map(str::to_string),
+            female,
+            corpse: None,
+            person: StoryPerson {
+                health: Some(health),
+                ..Default::default()
+            },
+        };
+        let mut people = cx.world().story_people.borrow_mut();
+        people.zombies.push((zombie, Vec::new()));
+        drop(people);
+        result.push(Object::Userdata(Rc::new(NewZombie)));
+    }
+    Ok(result)
 }
 
 /// zombie.iso.IsoObject.getPipedFuelAmount of an object with a sprite. An empty pump may get the "out of gas"
@@ -250,6 +309,53 @@ pub fn global(name: &str) -> Option<Imp> {
             let at = xyz(&square_arg(cf, 3)?)?;
             let v = add_vehicle_debug(&mut Cx { s, t }, script.as_deref(), dir, skin, at)?;
             ret(cf, v.object())
+        },
+        "addZombiesInOutfit" => |s, t, cf, n| {
+            // the shorter overloads give the longer ones these values
+            const PLAIN: [Object; 12] = [
+                Object::Boolean(false),
+                Object::Boolean(false),
+                Object::Boolean(false),
+                Object::Boolean(false),
+                Object::Boolean(false),
+                Object::Boolean(false),
+                Object::Number(1.0),
+                Object::Boolean(false),
+                Object::Number(0.0),
+                Object::Boolean(false),
+                Object::Boolean(false),
+                Object::Boolean(false),
+            ];
+            if !matches!(n, 6 | 13 | 14 | 15 | 16 | 17 | 18) {
+                return want_args(n, false, 6).map(|()| 0);
+            }
+            let at = (int_arg(cf, 0)?, int_arg(cf, 1)?, int_arg(cf, 2)?);
+            let total = int_arg(cf, 3)?;
+            let outfit = string_arg(cf, 4)?;
+            let female_chance = match cf.get(5) {
+                Object::Nil => None,
+                _ => Some(int_arg(cf, 5)?),
+            };
+            for i in 6..n {
+                let same = match (&PLAIN[i as usize - 6], cf.get(i)) {
+                    (Object::Boolean(a), Object::Boolean(b)) => *a == b,
+                    (Object::Number(a), Object::Number(b)) => i == 12 && b > 0.0 || *a == b,
+                    _ => false,
+                };
+                if !same {
+                    return Err(not_ported("addZombiesInOutfit: a zombie made in a state"));
+                }
+            }
+            let health = if n > 12 { float_arg(cf, 12)? } else { 1.0 };
+            let all = add_zombies_in_outfit(
+                &mut Cx { s, t },
+                at,
+                total,
+                outfit.as_deref(),
+                female_chance,
+                health,
+            )?;
+            ret(cf, Object::Userdata(Rc::new(ArrayListObject(all.into()))))
         },
         // GameServer.PlayWorldSound: only a server plays it
         "playServerSound" => |_, _, _, n| want_args(n, false, 2).map(|()| 0),

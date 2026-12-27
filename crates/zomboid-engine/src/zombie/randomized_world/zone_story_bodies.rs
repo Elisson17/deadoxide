@@ -54,6 +54,8 @@ pub struct StoryPerson {
     pub name: Option<(&'static str, &'static str)>,
     /// addRandomVisualDamages
     pub damaged: bool,
+    /// LuaManager.GlobalObject.addZombiesInOutfit: `lunger = true` and `setHealth`
+    pub health: Option<f32>,
 }
 
 /// The name of an item a zombie carries.
@@ -861,6 +863,7 @@ impl<H: ZoneStoryHost> Run<'_, H> {
                 skin: Some(skin),
                 name: Some(name),
                 damaged,
+                health: None,
             },
         );
         Ok(Some(zombie))

@@ -28,6 +28,24 @@ pub enum AnimalState {
 }
 
 impl AnimalState {
+    /// zombie.ai.State.getName: the simple name of its class
+    pub fn name(self) -> &'static str {
+        match self {
+            AnimalState::Idle => "AnimalIdleState",
+            AnimalState::Eating => "AnimalEatState",
+            AnimalState::Attack => "AnimalAttackState",
+            AnimalState::Walk => "AnimalWalkState",
+            AnimalState::PathFind => "AnimalPathFindState",
+            AnimalState::FollowWall => "AnimalFollowWallState",
+            AnimalState::HitReaction => "AnimalHitReactionState",
+            AnimalState::FallDown => "AnimalFalldownState",
+            AnimalState::OnGround => "AnimalOnGroundState",
+            AnimalState::Zone => "AnimalZoneState",
+            AnimalState::Alerted => "AnimalAlertedState",
+            AnimalState::ClimbFence => "AnimalClimbOverFenceState",
+        }
+    }
+
     /// zombie.characters.animals.IsoAnimal.initializeStates: the state of an action state; the others
     /// (`onhook`, `trailer`) have none
     pub fn of_action_state(name: &str) -> Option<Self> {

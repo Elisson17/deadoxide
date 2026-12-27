@@ -5173,7 +5173,7 @@ The same staged script in both windows (world, items on the ground, 3D placement
   Not compared: `luaexpose` (measures only), `menucharacter` (diagnostic), `corpsesave` (needs `PZ_CORPSE_SAVE`).
 - Ignored tests with `PZ_ROOT` and `DEADOXIDE_GAME_ROOT`: scene 26 of 33, client 34 of 46, engine 48 of 52, content 1 of 4; the failures miss an
   old save, a probe's file or a variable. `population_soak` was not run.
-- NOT LOOKED AT in a window: ragdolls (`addZombiesInOutfit` of 6 arguments is not exposed to Lua).
+- NOT LOOKED AT in a window: ragdolls (`addZombiesInOutfit` is exposed to Lua since 2026-12-26 for standing zombies only, compiled only, NOT RUN).
 - Fixed from it: `getDropSound` of a plain item; `customName` of the items in saved vehicles; zones of version 253; `Base.WaterBottleEmpty`.
 
 ## Farm plants outside the drawn chunks (2026-12-26, 42.23, Windows)
@@ -5196,7 +5196,8 @@ when the chunk comes in. In the original both are one `IsoWorld`.
   black dots, in the original too.
 - Looked at in both windows, same save, same place (`target/compare/sight.sh`): with the back turned the sheep 7 squares away goes and the one 3
   squares away stays; the tree by the fence looks the same. The original's own numbers with four zombies there: alpha 0 at 5, 7 and 9 squares behind the
-  player, 1 at 3 squares. Zombies NOT seen in the port's window: its Lua has no `addZombiesInOutfit` with six arguments.
+  player, 1 at 3 squares. Zombies NOT seen in the port's window: its Lua had no `addZombiesInOutfit` with six arguments (added on 2026-12-26: standing zombies, 6 and 13 to 18 arguments,
+  the returned zombies have no methods; also `die` and `getCurrentStateName` of animals; compiled only, NOT RUN).
 - NOT PORTED: the head square of a zombie in a window (`canSeeHeadSquare`); an animal on the player's rope (always shown); hearing under a helmet.
 - The zombies that break in while the player sleeps never come in the original either: `SleepingEvent.zombiesInvasion` starts false and nothing in the
   jar or in `media/lua` sets it (searched 2026-12-26, class file included); `forceZombieEvent` is false in both `setPlayerFallAsleep` calls of the game's Lua.

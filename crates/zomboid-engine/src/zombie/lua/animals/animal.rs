@@ -1249,6 +1249,21 @@ fn keeping(name: &str) -> Option<Imp> {
             with_live(s, t, |live, cx| live.killed(id, who, cx))?;
             Ok(0)
         },
+        // IsoGameCharacter.die; Kill is part of OnDeath and the body, which the host does
+        "die" => |s, t, cf, n| {
+            want_args(n, true, 0)?;
+            let id = key(cf)?;
+            with_live(s, t, |live, _| {
+                live.die(id);
+                Ok(())
+            })?;
+            Ok(0)
+        },
+        "getCurrentStateName" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let name = on_animal(s, key(cf)?, |a| a.state.name())?;
+            ret_str(cf, Some(name))
+        },
         "setHook" => |s, _, cf, n| {
             want_args(n, true, 1)?;
             let at = match cf.get(1) {

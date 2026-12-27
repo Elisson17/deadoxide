@@ -178,6 +178,10 @@ impl DesktopPlayer {
         let look = (z.female, z.outfit.as_deref());
         let mut actor = self.story_actor(scene, zombies, z.square, z.dir, look, hours)?;
         actor.sp.items_to_spawn_at_death = items;
+        if let Some(health) = z.person.health {
+            actor.lunger = true;
+            actor.character.health = health;
+        }
         if let Some(skin) = z.person.skin {
             actor.character.human_visual.skin_texture = skin;
             // the look has a name already here; the original's is made from the number when it is drawn
