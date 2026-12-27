@@ -142,6 +142,9 @@ pub struct NewWorld {
 // atlas deltas. The worker may hold one more completion while publishing.
 const COMPLETION_BACKLOG: usize = 4;
 
+/// Chunks of one publication: each one also prepares the 8 chunks around it again, and chunks loaded together share them.
+const CHUNKS_PER_PUBLICATION: usize = 4;
+
 fn poll_budget(ready: usize, width: usize) -> usize {
     if ready == 0 {
         0
@@ -1173,11 +1176,16 @@ fn run_worker(
             continue;
         };
         let batch_start = std::time::Instant::now();
-        // Like WorldStreamer.threadLoop, process one pending chunk per iteration.
+        // WorldStreamer.threadLoop processes one pending chunk per iteration; here a few, for one publication.
         // Rendering integrates a variable number of completed chunks independently.
-        match scene
-            .stream_around_budget_projected_priority(x, y, previous.0, previous.1, 1, priority)
-        {
+        match scene.stream_around_budget_projected_priority(
+            x,
+            y,
+            previous.0,
+            previous.1,
+            CHUNKS_PER_PUBLICATION,
+            priority,
+        ) {
             Ok(Some(report)) => {
                 if priority.is_some_and(|(wx, wy)| scene.stream_chunk_resident(wx, wy)) {
                     priority = None;

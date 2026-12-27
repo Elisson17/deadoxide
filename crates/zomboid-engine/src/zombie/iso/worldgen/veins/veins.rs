@@ -17,6 +17,8 @@ pub struct Veins {
     /// `private final Map&lt;String, OreVeinConfig&gt; config` (Veins.java:13): a java.util.HashMap in the
     /// loader, kept as the JavaHashMap port so `values()` keeps Java's iteration order.
     config: JavaHashMap<OreVeinConfig>,
+    /// `around`'s answer for the cell it was asked for last
+    around: Option<((i32, i32), Vec<OreVein>)>,
 }
 
 impl Veins {
@@ -27,6 +29,7 @@ impl Veins {
         Veins {
             cache: LongMap::new(),
             config,
+            around: None,
         }
     }
 
@@ -62,5 +65,22 @@ impl Veins {
         }
         self.cache.put(key, ret);
         self.cache.get(key).expect("the key was just put")
+    }
+
+    /// The veins `WorldGenChunk.applyOreVeins` goes through: those of the 21x21 cells around one, in its order. It asks for
+    /// them at every square; a cell's veins only depend on the cell, so they are put together once for a centre.
+    pub fn around(&mut self, cell_x: i32, cell_y: i32, params: &WorldGenParams) -> &[OreVein] {
+        let at = (cell_x, cell_y);
+        let known = self.around.take().filter(|a| a.0 == at);
+        let known = known.unwrap_or_else(|| {
+            let mut all = Vec::new();
+            for px in -10..=10 {
+                for py in -10..=10 {
+                    all.extend_from_slice(self.get(cell_x + px, cell_y + py, params));
+                }
+            }
+            (at, all)
+        });
+        &self.around.insert(known).1
     }
 }

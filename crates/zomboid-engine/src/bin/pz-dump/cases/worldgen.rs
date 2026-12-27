@@ -206,7 +206,7 @@ pub fn chunk(root: &Path) -> Result<String, String> {
         for x in [-1, 0, 8, 1574] {
             for y in [-1, 0, 8, 1574] {
                 let b = chunk.get_map_biome(x, y, Some(&filter))?;
-                let _ = writeln!(out, "MAP {filter} {x} {y} {}", b.map_or("nil".to_string(), |b| b.name));
+                let _ = writeln!(out, "MAP {filter} {x} {y} {}", b.map_or("nil".to_string(), |b| b.name.clone()));
             }
         }
     }

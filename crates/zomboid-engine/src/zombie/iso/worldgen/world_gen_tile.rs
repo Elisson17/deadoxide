@@ -71,9 +71,9 @@ pub struct WorldGenTile;
 impl WorldGenTile {
     /// WorldGenTile.findFeature: one nextFloat for a nonempty candidate list, then accumulate the
     /// *filtered* features scaled by the ratio of unfiltered to filtered total probability.
-    pub fn find_feature<'a>(
+    pub fn find_feature<'a, F: std::borrow::Borrow<Feature>>(
         &self,
-        features: &'a [Feature],
+        features: &'a [F],
         prefilter_proba: f32,
         postfilter_proba: f32,
         rnd: &mut java::Random,
@@ -83,7 +83,7 @@ impl WorldGenTile {
         }
         let rnd_value = rnd.next_float();
         let mut probability = 0.0f32;
-        for feature in features {
+        for feature in features.iter().map(F::borrow) {
             probability += feature.probability.get_value() / postfilter_proba * prefilter_proba;
             #[allow(clippy::neg_cmp_op_on_partial_ord)]
             // the Java `!(a < b)` form: also true when an operand is NaN
@@ -172,10 +172,9 @@ impl WorldGenTile {
             if feature_list.is_empty() {
                 return TileLookupRetValue::new(L::FeaturesListEmpty, None);
             }
-            let filtered: Vec<Feature> = feature_list
+            let filtered: Vec<&Feature> = feature_list
                 .iter()
                 .filter(|f| f.min_size <= target_size)
-                .cloned()
                 .collect();
             let mut prefilter_proba = 0.0f32;
             for feature in feature_list {

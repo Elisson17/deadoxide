@@ -571,7 +571,7 @@ impl WorldGenReader<'_> {
                     };
                     let name = java::double_to_string(number);
                     let biome = self.load_biome(&name, &cast_table(&biome_value)?)?;
-                    inner_biomes.push(biome);
+                    inner_biomes.push(std::rc::Rc::new(biome));
                 }
                 sub_type_map.by_type[sub_type.index()] = Some(inner_biomes);
             }

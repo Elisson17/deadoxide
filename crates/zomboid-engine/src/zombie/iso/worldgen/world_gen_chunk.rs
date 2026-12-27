@@ -4,6 +4,7 @@
 //! the biome map) explicitly. This preserves the Java algorithm without depending on IsoWorld.instance.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use crate::java::{self, JavaHashMap};
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
@@ -106,6 +107,8 @@ pub struct WorldGenChunk {
     pub road_generators: Vec<RoadGenerator>,
     pub params: WorldGenParams,
     pub chunk_states: HashMap<(i32, i32), WorldGenChunkState>,
+    /// The biomes picked so far, by name, of `biomes_map` and of `biomes`: Java's references to them
+    picked: [HashMap<String, Rc<Biome>>; 2],
 }
 
 impl WorldGenChunk {
@@ -212,6 +215,7 @@ impl WorldGenChunk {
             road_generators,
             params,
             chunk_states: HashMap::new(),
+            picked: Default::default(),
         })
     }
 
@@ -221,7 +225,7 @@ impl WorldGenChunk {
     }
 
     /// WorldGenChunk.getBiome: the original six-field noise and selector through BiomeRegistry.
-    pub fn get_biome(&mut self, x: i32, y: i32) -> Result<Biome, String> {
+    pub fn get_biome(&mut self, x: i32, y: i32) -> Result<Rc<Biome>, String> {
         let selection = self.registry.get(
             &self.biomes,
             self.simplex.noise(x as f64, y as f64),
@@ -242,7 +246,7 @@ impl WorldGenChunk {
         x: i32,
         y: i32,
         filter: Option<&str>,
-    ) -> Result<Option<Biome>, String> {
+    ) -> Result<Option<Rc<Biome>>, String> {
         let selection = self.registry.get_filtered(
             &self.biomes_map,
             filter,
@@ -254,16 +258,23 @@ impl WorldGenChunk {
         Ok(selection.map(|selection| self.resolve_biome(selection, true)))
     }
 
-    fn resolve_biome(&self, selection: BiomeSelection, mapped: bool) -> Biome {
+    fn resolve_biome(&mut self, selection: BiomeSelection, mapped: bool) -> Rc<Biome> {
         match selection {
-            BiomeSelection::Default => Biome::default_biome(),
+            BiomeSelection::Default => Rc::new(Biome::default_biome()),
             BiomeSelection::Named(name) => {
+                let picked = &mut self.picked[usize::from(mapped)];
+                if let Some(biome) = picked.get(&name) {
+                    return Rc::clone(biome);
+                }
                 let map = if mapped {
                     &self.biomes_map
                 } else {
                     &self.biomes
                 };
-                map.get(&name).cloned().unwrap_or_else(Biome::default_biome)
+                let biome = map.get(&name).cloned().unwrap_or_else(Biome::default_biome);
+                let biome = Rc::new(biome);
+                picked.insert(name, Rc::clone(&biome));
+                biome
             }
         }
     }
@@ -466,6 +477,7 @@ impl WorldGenChunk {
             }
             Some(module) => {
                 if let Some(biome) = &module.biome {
+                    let biome = &Rc::new(biome.clone());
                     self.gen_random_tiles(
                         chunks, key, x, y, biome, done, cc_x, cc_y, ctx, cell, &mut rnd,
                     )?;
@@ -503,7 +515,7 @@ impl WorldGenChunk {
         key: ChunkCoord,
         x: i32,
         y: i32,
-        initial: &Biome,
+        initial: &Rc<Biome>,
         done: &mut PendingTiles,
         cc_x: i32,
         cc_y: i32,
@@ -511,7 +523,7 @@ impl WorldGenChunk {
         cell: WorldGenCell,
         rnd: &mut java::Random,
     ) -> Result<(), String> {
-        let mut sub_biomes: HashMap<usize, Biome> = HashMap::new();
+        let mut sub_biomes: HashMap<usize, Rc<Biome>> = HashMap::new();
         self.do_pending(
             chunks,
             key,
@@ -657,7 +669,7 @@ impl WorldGenChunk {
         done: &mut PendingTiles,
         lookup: Option<&Biome>,
         ore: Option<&Biome>,
-        sub_biomes: &mut HashMap<usize, Biome>,
+        sub_biomes: &mut HashMap<usize, Rc<Biome>>,
         ctx: &mut LoadContext<R>,
         _rnd: &mut java::Random,
     ) -> Result<(), String> {
@@ -733,20 +745,14 @@ impl WorldGenChunk {
         ctx: &mut LoadContext<R>,
         rnd: &mut java::Random,
     ) -> Result<(), String> {
-        for px in -10..=10 {
-            for py in -10..=10 {
-                let veins = self
-                    .veins
-                    .get(cell.world_x + px, cell.world_y + py, &self.params);
-                for vein in veins {
-                    if vein.is_valid(x, y, rnd) {
-                        let sq = chunks
-                            .get_mut(key)
-                            .and_then(|c| c.get_grid_square_mut(x - key.x * 8, y - key.y * 8, 0))
-                            .ok_or("missing square")?;
-                        self.tile.set_ore_tile(vein, sq, ctx, rnd)?;
-                    }
-                }
+        let veins = self.veins.around(cell.world_x, cell.world_y, &self.params);
+        for vein in veins {
+            if vein.is_valid(x, y, rnd) {
+                let sq = chunks
+                    .get_mut(key)
+                    .and_then(|c| c.get_grid_square_mut(x - key.x * 8, y - key.y * 8, 0))
+                    .ok_or("missing square")?;
+                self.tile.set_ore_tile(vein, sq, ctx, rnd)?;
             }
         }
         Ok(())
@@ -916,8 +922,8 @@ impl WorldGenChunk {
             cx,
             cy,
             done,
-            lookup_biome.as_ref(),
-            lookup_ore.as_ref(),
+            lookup_biome.as_deref(),
+            lookup_ore.as_deref(),
             &mut sub_biomes,
             ctx,
             &mut rnd,
@@ -1003,8 +1009,8 @@ impl WorldGenChunk {
                         cx,
                         cy,
                         done,
-                        lookup_biome.as_ref(),
-                        lookup_ore.as_ref(),
+                        lookup_biome.as_deref(),
+                        lookup_ore.as_deref(),
                         &mut sub_biomes,
                         ctx,
                         &mut rnd,
@@ -1115,8 +1121,8 @@ impl WorldGenChunk {
                         cx,
                         cy,
                         done,
-                        lookup_biome.as_ref(),
-                        lookup_ore.as_ref(),
+                        lookup_biome.as_deref(),
+                        lookup_ore.as_deref(),
                         &mut sub_biomes,
                         ctx,
                         &mut rnd,

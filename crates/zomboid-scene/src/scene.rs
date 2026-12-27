@@ -490,6 +490,8 @@ struct SaveFiles {
     /// The item factory of the streamed chunk loads, made by the first
     item_factory:
         Option<zomboid_engine::zombie::inventory::inventory_item_factory::ItemFactoryTables>,
+    /// The item scripts' lookups of the new chunks' loot, made by the first
+    script_lookups: Option<zomboid_engine::zombie::inventory::runtime::world::ScriptLookups>,
     /// The components of the map's entities (workbenches), by sprite
     entities: std::cell::RefCell<game_entity_factory::MadeEntities>,
     construction_zones: std::result::Result<Option<construction_zones::ConstructionZones>, String>,
@@ -532,6 +534,7 @@ impl SaveFiles {
             recorded_media,
             recorded_media_lua: String::from_utf8_lossy(&lua).into_owned(),
             item_factory: None,
+            script_lookups: None,
             entities: Default::default(),
             native_baseline,
             construction_zones,
@@ -1860,12 +1863,52 @@ fn room_index(state: &SceneState) -> HashMap<(i32, i32, i32), i32> {
 /// A square's matrix change found while presenting a chunk: x, y, z, matrix, path, vision.
 type MatrixUpdate = (i32, i32, i32, i32, i32, i32);
 
+/// A chunk and the 8 around it: what `SceneState` finds, without its lookup by position.
+struct NearChunks<'a> {
+    west: i32,
+    north: i32,
+    chunks: [Option<&'a IsoChunk>; 9],
+}
+
+impl<'a> NearChunks<'a> {
+    fn new(state: &'a SceneState, wx: i32, wy: i32) -> Self {
+        let (west, north) = (wx - 1, wy - 1);
+        let chunks = std::array::from_fn(|i| {
+            let key = (west + i as i32 % 3, north + i as i32 / 3);
+            state.chunk_index.get(&key).map(|&at| &state.chunks[at])
+        });
+        NearChunks {
+            west,
+            north,
+            chunks,
+        }
+    }
+    fn chunk(&self, x: i32, y: i32) -> Option<&'a IsoChunk> {
+        let (dx, dy) = (x.div_euclid(8) - self.west, y.div_euclid(8) - self.north);
+        let inside = (0..3).contains(&dx) && (0..3).contains(&dy);
+        self.chunks[inside.then_some((dx + dy * 3) as usize)?]
+    }
+}
+
+impl GetSquare for NearChunks<'_> {
+    fn chunk_min_level(&self, x: i32, y: i32) -> i32 {
+        self.chunk(x, y).map_or(0, IsoChunk::get_min_level)
+    }
+    fn get_grid_square(&self, x: i32, y: i32, z: i32) -> Option<&IsoGridSquare> {
+        self.chunk(x, y)?
+            .get_grid_square(x.rem_euclid(8), y.rem_euclid(8), z)
+    }
+}
+
+/// `collision`: `sprite_collision_flags` of the sprites met so far.
 fn present_chunk(
     state: &SceneState,
     chunk: &IsoChunk,
     atlas: &Atlas,
     rooms: &HashMap<(i32, i32, i32), i32>,
+    collision: &mut HashMap<SpriteRef, u16>,
 ) -> (ChunkPresentation, Vec<MatrixUpdate>) {
+    let near = &NearChunks::new(state, chunk.wx, chunk.wy);
     let mut out = ChunkPresentation::default();
     let mut matrix_updates = Vec::new();
     let world = &state.world;
@@ -1877,21 +1920,16 @@ fn present_chunk(
             let Some(sq) = chunk.get_grid_square(i % 8, i / 8, z) else {
                 continue;
             };
-            let (matrix, path, vision) = sq.calculate_matrices(&world.alias, state);
+            let (matrix, path, vision) = sq.calculate_matrices(&world.alias, near);
             out.collision.set_collide_matrix(sq.x, sq.y, sq.z, matrix);
             matrix_updates.push((sq.x, sq.y, sq.z, matrix, path, vision));
             let mut mask = 0u16;
             for dy in -1..=1 {
                 for dx in -1..=1 {
-                    let other = state.get_grid_square(sq.x + dx, sq.y + dy, sq.z);
+                    let other = near.get_grid_square(sq.x + dx, sq.y + dy, sq.z);
                     if (dx != 0 || dy != 0)
                         && sq
-                            .test_collide_special_objects(
-                                &world.sprites,
-                                &world.alias,
-                                other,
-                                state,
-                            )
+                            .test_collide_special_objects(&world.sprites, &world.alias, other, near)
                             .is_some()
                     {
                         mask |= 1 << ((dx + 1) + (dy + 1) * 3);
@@ -1914,7 +1952,8 @@ fn present_chunk(
                     .enumerate()
                 {
                     if k == 0 {
-                        let flags = sprite_collision_flags(world, *spr);
+                        let flags = *(collision.entry(*spr))
+                            .or_insert_with(|| sprite_collision_flags(world, *spr));
                         if flags != 0 {
                             out.collision.add(gx, gy, z, flags);
                         }
@@ -2317,12 +2356,18 @@ impl Scene {
             self.rooms = room_index(state);
         }
         let mut rendered = Vec::new();
+        let mut collision = HashMap::new();
         for key in dirty {
             let Some(&ci) = state.chunk_index.get(key) else {
                 continue;
             };
-            let (part, matrices) =
-                present_chunk(state, &state.chunks[ci], &self.atlas, &self.rooms);
+            let (part, matrices) = present_chunk(
+                state,
+                &state.chunks[ci],
+                &self.atlas,
+                &self.rooms,
+                &mut collision,
+            );
             rendered.push((*key, part, matrices));
         }
         let Some(state) = self.state.as_mut() else {
@@ -3464,16 +3509,16 @@ impl Scene {
         clock: &zomboid_engine::zombie::game_time::GameTime,
         player: (f32, f32),
     ) -> Result<usize> {
-        use zomboid_engine::zombie::inventory::runtime::world::Scripts;
+        use zomboid_engine::zombie::inventory::runtime::world::{ScriptLookups, Scripts};
         let Some(st) = self.state.as_mut() else {
             return Ok(0);
         };
         let Some(stream) = st.stream.as_mut().filter(|s| s.persist_worldgen) else {
             return Ok(0);
         };
-        let Some(sv) = stream.save.as_ref() else {
+        if stream.save.is_none() {
             return Ok(0);
-        };
+        }
         let around = |(wx, wy): (i32, i32)| {
             (-1..=1).flat_map(move |dx| (-1..=1).map(move |dy| (wx + dx, wy + dy)))
         };
@@ -3502,24 +3547,37 @@ impl Scene {
             return Ok(0);
         }
         ready.sort_unstable();
-        let factory = InventoryItemFactory::new(
-            &sv.dictionary,
-            &sv.scripts,
-            sv.recorded_media.clone(),
-            &sv.recorded_media_lua,
-        );
+        // both read every item script: they are kept for the next chunk
+        let Some(sv) = stream.save.as_mut() else {
+            return Ok(0);
+        };
+        let (made, lookups) = (sv.item_factory.take(), sv.script_lookups.take());
+        let factory = match made {
+            Some(made) => InventoryItemFactory::from_tables(&sv.dictionary, made),
+            None => InventoryItemFactory::new(
+                &sv.dictionary,
+                &sv.scripts,
+                sv.recorded_media.clone(),
+                &sv.recorded_media_lua,
+            ),
+        };
+        let lookups = lookups.unwrap_or_else(|| ScriptLookups::new(&sv.scripts));
+        let scripts = Scripts::from_lookups(&sv.scripts, lookups, &sv.dictionary);
         let batch = crate::new_chunk_loot::Batch {
             chunks: &mut st.chunks,
             sprites: &st.world.sprites,
             alias: &st.world.alias,
             meta_grid: &mut st.world.meta_grid,
             rand: &mut stream.rand,
-            scripts: &Scripts::from_dictionary(&sv.scripts, &sv.dictionary),
+            scripts: &scripts,
             factory: &factory,
             clock,
             player,
         };
-        loot.fill(batch, &ready)?;
+        let filled = loot.fill(batch, &ready);
+        let (made, lookups) = (factory.into_tables(), scripts.into_lookups());
+        (sv.item_factory, sv.script_lookups) = (Some(made), Some(lookups));
+        filled?;
         stream.dirty.extend(ready.iter().copied());
         self.stream_touched.extend(ready.iter().copied());
         Ok(ready.len())
