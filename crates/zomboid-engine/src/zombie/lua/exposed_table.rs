@@ -101,7 +101,7 @@ use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 552] = [
+pub static JAVA_CLASSES: [JavaClass; 553] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -656,10 +656,11 @@ pub static JAVA_CLASSES: [JavaClass; 552] = [
     JavaClass { name: "zombie.characters.Position3D", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.iso.BuildingDef", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "java.lang.Math", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.characters.AttachedItems.AttachedItems", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 507] = [
+pub static CLASSES: [Exposed; 508] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -4209,6 +4210,13 @@ pub static CLASSES: [Exposed; 507] = [
         has_metatable: true,
         statics: &[("class", S::Class), ("abs", S::Method(4)), ("sin", S::Method(1)), ("cos", S::Method(1)), ("tan", S::Method(1)), ("atan2", S::Method(1)), ("sqrt", S::Method(1)), ("log", S::Method(1)), ("log10", S::Method(1)), ("pow", S::Method(1)), ("exp", S::Method(1)), ("min", S::Method(4)), ("max", S::Method(4)), ("floor", S::Method(1)), ("ceil", S::Method(1)), ("rint", S::Method(1)), ("round", S::Method(2)), ("sinh", S::Method(1)), ("tanh", S::Method(1)), ("cbrt", S::Method(1)), ("addExact", S::Method(2)), ("decrementExact", S::Method(2)), ("incrementExact", S::Method(2)), ("multiplyExact", S::Method(3)), ("multiplyHigh", S::Method(1)), ("unsignedMultiplyHigh", S::Method(1)), ("negateExact", S::Method(2)), ("subtractExact", S::Method(2)), ("fma", S::Method(2)), ("copySign", S::Method(2)), ("signum", S::Method(2)), ("clamp", S::Method(4)), ("scalb", S::Method(2)), ("getExponent", S::Method(2)), ("floorMod", S::Method(3)), ("asin", S::Method(1)), ("acos", S::Method(1)), ("atan", S::Method(1)), ("IEEEremainder", S::Method(1)), ("floorDiv", S::Method(3)), ("ceilDiv", S::Method(3)), ("ceilMod", S::Method(3)), ("cosh", S::Method(1)), ("asinh", S::Method(1)), ("acosh", S::Method(1)), ("atanh", S::Method(1)), ("hypot", S::Method(1)), ("expm1", S::Method(1)), ("log1p", S::Method(1)), ("unsignedMultiplyExact", S::Method(3)), ("toRadians", S::Method(1)), ("toDegrees", S::Method(1)), ("random", S::Method(1)), ("divideExact", S::Method(2)), ("floorDivExact", S::Method(2)), ("ceilDivExact", S::Method(2)), ("toIntExact", S::Method(1)), ("multiplyFull", S::Method(1)), ("absExact", S::Method(2)), ("ulp", S::Method(2)), ("nextAfter", S::Method(2)), ("nextUp", S::Method(2)), ("nextDown", S::Method(2)), ("powExact", S::Method(2)), ("unsignedPowExact", S::Method(2)), ("E", S::Number(0x4005bf0a8b145769)), ("PI", S::Number(0x400921fb54442d18)), ("TAU", S::Number(0x401921fb54442d18))],
         methods: &[("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 552,
+        global: Some("AttachedItems"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(2))],
+        methods: &[("remove", 1), ("size", 1), ("clear", 1), ("isEmpty", 1), ("get", 1), ("contains", 1), ("getLocation", 1), ("forEach", 1), ("copyFrom", 1), ("getItem", 1), ("getItemByIndex", 1), ("getGroup", 1), ("setItem", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
     },
 ];
 

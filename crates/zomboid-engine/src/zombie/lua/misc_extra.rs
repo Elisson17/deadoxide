@@ -46,6 +46,7 @@ type Held = Rc<dyn Userdata>;
 
 const PLAYER: &str = "zombie.characters.IsoPlayer";
 const HISTORY: &str = "zombie.characters.PlayerCraftHistory";
+const ATTACHED: &str = "zombie.characters.AttachedItems.AttachedItems";
 const WEAPON_TYPE: &str = "zombie.inventory.types.WeaponType";
 const SANDBOX: &str = "zombie.SandboxOptions";
 const POSITION: &str = "zombie.characters.Position3D";
@@ -59,6 +60,29 @@ struct Position(Cell<[f32; 3]>);
 
 /// zombie.scripting.objects.ChamberRoundType: what `tostring` gives, its id
 struct ChamberRound(String);
+
+/// zombie.characters.AttachedItems.AttachedItems of a player: what hangs on the belt and the back, as `actions` keeps it
+struct AttachedItemsObject(Rc<IsoPlayerObject>);
+
+impl Userdata for AttachedItemsObject {
+    fn class(&self) -> &'static JavaClass {
+        class_named(ATTACHED)
+    }
+    fn java_to_string(&self) -> String {
+        let at = (Rc::as_ptr(&self.0) as usize >> 4) & 0x7fff_ffff;
+        format!("{ATTACHED}@{at:x}")
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+fn attached_items(cf: &FrameRef) -> Result<Vec<Held>, Fail> {
+    let u = this::<AttachedItemsObject>(cf)?;
+    let u = u.as_any().downcast_ref::<AttachedItemsObject>();
+    let all = u.ok_or_else(npe)?.0.actions.attached.borrow();
+    Ok(all.iter().map(|(_, i)| i.clone()).collect())
+}
 
 impl Userdata for CraftHistoryObject {
     fn class(&self) -> &'static JavaClass {
@@ -918,6 +942,12 @@ fn player_method(name: &str) -> Option<Imp> {
             }
             Ok(0)
         },
+        // IsoGameCharacter.getAttachedItems
+        "getAttachedItems" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let p = player_receiver(cf)?;
+            ret(cf, ud(Rc::new(AttachedItemsObject(p))))
+        },
         // IsoGameCharacter.setFireMode does nothing in the original
         "setFireMode" => |_, _, cf, n| {
             want_args(n, true, 1)?;
@@ -952,6 +982,16 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         return player_method(name);
     }
     Some(match (class, name) {
+        (ATTACHED, "size") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            ret_int(cf, attached_items(cf)?.len() as i32)
+        },
+        (ATTACHED, "getItemByIndex") => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let i = usize::try_from(int_arg(cf, 1)?).ok();
+            let v = i.and_then(|i| attached_items(cf).ok()?.get(i).cloned());
+            ret(cf, v.map_or(Object::Nil, Object::Userdata))
+        },
         ("zombie.core.Color", "changeHSBValue") => |_, _, cf, n| {
             want_args(n, true, 3)?;
             let by = [float_arg(cf, 1)?, float_arg(cf, 2)?, float_arg(cf, 3)?];

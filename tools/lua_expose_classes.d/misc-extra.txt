@@ -8,3 +8,5 @@ zombie.characters.PlayerCraftHistory
 zombie.characters.Position3D
 zombie.iso.BuildingDef
 java.lang.Math
+# What hangs on a belt
+zombie.characters.AttachedItems.AttachedItems
