@@ -18,9 +18,9 @@ Pares classe + método distintos. "Em jogo" exclui `DebugUIs`, testes, tutorial 
 
 | | No começo (em jogo) | Agora (em jogo) |
 |---|---|---|
-| Funções globais | 349 (232) | 265 (148) |
-| Métodos estáticos | 242 (108) | 199 (65) |
-| Métodos de objeto | 1331 (721) | 1076 (471) |
+| Funções globais | 349 (232) | 263 (146) |
+| Métodos estáticos | 242 (108) | 193 (59) |
+| Métodos de objeto | 1331 (721) | 1049 (445) |
 
 Parte da queda são funções só de rede que agora respondem o que o original responde fora de um servidor
 (`single_player.rs`): nada, falso ou vazio.
@@ -36,7 +36,7 @@ Parte da queda são funções só de rede que agora respondem o que o original r
   `grep -rn "PLACEHOLDER\|NOT PORTED" crates/zomboid-engine/src/zombie/lua --include=*.rs`.
 - **Classe sem entrada em `exposed_table.rs`** responde no despacho mas o Lua não a alcança. Emendadas neste ramo:
   FluidUtil, IsoDirectionSet, IsoChunkMap, ClothingPatchFabricType, PlayerCraftHistory, Position3D, BuildingDef,
-  java.lang.Math, AttachedItems. Entre as globais, 9 do 42.23 ainda não têm
+  java.lang.Math, AttachedItems, IsoCarBatteryCharger, SeatingManager. Entre as globais, 9 do 42.23 ainda não têm
   linha na tabela (lista e ping de servidores, `getCallingModId`, `sendDebugRemoveItemFromContainer`,
   `isPlayerProfileReceived`). As classes que já estavam na tabela não foram conferidas uma a uma.
 
@@ -63,6 +63,12 @@ Parte da queda são funções só de rede que agora respondem o que o original r
 | `loadPresetFile` | arquivos de versão anterior à 6 |
 | `ScriptManager.getRecipe` | devolve nil: os scripts do jogo não têm bloco `recipe`; um mod pode ter |
 | cocho: `setMaxWater`, `setMaxFeed`, `setDef` | PLACEHOLDER: os números vêm da definição do sprite; outros, de um mod, são ignorados |
+| manequim | o que ele veste responde e muda; faltam a roupa sorteada de um manequim nunca salvo (`initOutfit`), a direção de um item sem manequim dentro e o desenho sob o cursor de móveis (PLACEHOLDER) |
+| `ItemContainer.getBestWeapon(desc)` | PLACEHOLDER: o nível de ameaça conta como no máximo 2 (a lista de zumbis perto não está no motor) |
+| `IsoObject.getNew` | com `bShareTilesWithMap` verdadeiro |
+| barba e cabelo por fazer | a escolha fica no visual do menu; o cliente ainda grava `body_visuals` vazio (`new_game_save.rs`) |
+| `IsoDeadBody.setX/setY/setZ` | corpo de pessoa (só o de animal é movido) |
+| carregador de bateria | o cliente ainda não desenha o carregador nem a bateria |
 | fluido das entidades do mapa | sorteado, mas a ordem entre os outros sorteios do chunk não foi conferida; filtro de fluido é recusado |
 
 <!-- tabelas: tools/lua_api_doc.py -->
@@ -71,10 +77,10 @@ Parte da queda são funções só de rede que agora respondem o que o original r
 
 | Estado | Chamada em jogo | Só fora do jogo |
 |---|---|---|
-| falso alarme | 67 | 13 |
-| fora: depuração | 122 | 843 |
-| fora: multijogador | 227 | 0 |
-| não portada | 268 | 0 |
+| falso alarme | 66 | 13 |
+| fora: depuração | 134 | 842 |
+| fora: multijogador | 241 | 0 |
+| não portada | 209 | 0 |
 
 ## Funções globais
 
@@ -128,7 +134,7 @@ Parte da queda são funções só de rede que agora respondem o que o original r
 | `_G` | `isValidUserName` | 2 / 2 | CoopOptionsScreen, CoopUserName | fora: multijogador | só servidor, cliente de rede, Steam ou tela de administração |
 | `_G` | `queueCharEvent` | 2 / 2 | ISOnScreenKeyboard | não portada | teclado na tela, área de transferência e navegador: pedem o sistema operacional, no cliente |
 | `_G` | `reloadServerLuaFile` | 2 / 2 | SpawnRegions | fora: multijogador | só servidor, cliente de rede, Steam ou tela de administração |
-| `_G` | `reloadSoundFiles` | 2 / 2 | ISGameSounds, MainOptions | não portada | tela de volume por som (GameSounds): sem o catálogo por categoria no port |
+| `_G` | `reloadSoundFiles` | 2 / 2 | ISGameSounds, MainOptions | não portada | tela de volume por som: o botão só existe com SystemDisabler.enableAdvancedSoundOptions, falso no jogo; as outras são ferramentas de som |
 | `_G` | `saveControllerSettings` | 2 / 2 | ISControllerTestPanel | não portada | controle: a leitura e as ligações do controle não existem no port; sem controle ligado a tela não abre |
 | `_G` | `sendFactionRemoveMember` | 2 / 2 | ISFactionUI | fora: multijogador | só servidor, cliente de rede, Steam ou tela de administração |
 | `_G` | `sendFactionStatsChange` | 2 / 2 | ISFactionUI | fora: multijogador | só servidor, cliente de rede, Steam ou tela de administração |
@@ -156,8 +162,6 @@ Parte da queda são funções só de rede que agora respondem o que o original r
 | `_G` | `deleteServerToAccountList` | 1 / 1 | MultiplayerUI | fora: multijogador | só servidor, cliente de rede, Steam ou tela de administração |
 | `_G` | `focusOnTab` | 1 / 1 | ISChat | fora: multijogador | só servidor, cliente de rede, Steam ou tela de administração |
 | `_G` | `generateSecretKey` | 1 / 1 | ISMPEditAccount | fora: multijogador | só servidor, cliente de rede, Steam ou tela de administração |
-| `_G` | `getAllItemsForBodyLocation` | 1 / 1 | CharacterCreationMain | não portada | StashSystem.doStashItem/keyNamerBuilding: ferramenta de administrador; pelos/barba por fazer e roupa por nome na criação: o visual do port só guarda o tipo do item, sem textura, e o cliente não os desenha nem grava |
-| `_G` | `getAllOutfits` | 1 / 3 | CharacterCreationMain, ISSpawnHordeUI | não portada | StashSystem.doStashItem/keyNamerBuilding: ferramenta de administrador; pelos/barba por fazer e roupa por nome na criação: o visual do port só guarda o tipo do item, sem textura, e o cliente não os desenha nem grava |
 | `_G` | `getAnimalChunk` | 1 / 1 | ISWorldMap | fora: depuração | editor, ferramenta de desenvolvedor ou trapaça |
 | `_G` | `getBreakModGameVersion` | 1 / 1 | ModListPanel | não portada | aviso de mod antigo na lista de mods |
 | `_G` | `getCameraOffX` | 1 / 1 | ISCoordConversion | não portada | desenho: o pedido à tela não existe na camada do Lua |
@@ -351,13 +355,13 @@ Parte da queda são funções só de rede que agora respondem o que o original r
 | Classe | Método | Chamadas em jogo / todas | Quem chama | Estado | Motivo |
 |---|---|---|---|---|---|
 | `org.joml.Vector2f` | `new` | 3 / 14 | EditVehicleState, WorldMapEditorMode_Streets, TileGeometryEditor_Tools +2 | fora: depuração | editor, ferramenta de desenvolvedor ou trapaça |
-| `GameSounds` | `saveINI` | 2 / 2 | ISGameSounds | não portada | tela de volume por som (GameSounds): sem o catálogo por categoria no port |
-| `GameSounds` | `getCategories` | 1 / 2 | ISGameSounds, AnimationClipViewer | não portada | tela de volume por som (GameSounds): sem o catálogo por categoria no port |
-| `GameSounds` | `getSoundsInCategory` | 1 / 2 | ISGameSounds, AnimationClipViewer | não portada | tela de volume por som (GameSounds): sem o catálogo por categoria no port |
-| `GameSounds` | `isPreviewPlaying` | 1 / 1 | ISGameSounds | não portada | tela de volume por som (GameSounds): sem o catálogo por categoria no port |
-| `GameSounds` | `previewSound` | 1 / 1 | ISGameSounds | não portada | tela de volume por som (GameSounds): sem o catálogo por categoria no port |
-| `GameSounds` | `stopPreview` | 1 / 1 | ISGameSounds | não portada | tela de volume por som (GameSounds): sem o catálogo por categoria no port |
-| `ai.states.PlayerSitOnGroundState` | `instance` | 1 / 1 | ISJoystickButtonRadialMenu | não portada | sentar em móvel: faltam os dados de assento (SeatingManager) e o estado PlayerSitOnFurnitureState |
+| `GameSounds` | `saveINI` | 2 / 2 | ISGameSounds | não portada | tela de volume por som: o botão só existe com SystemDisabler.enableAdvancedSoundOptions, falso no jogo; as outras são ferramentas de som |
+| `GameSounds` | `getCategories` | 1 / 2 | ISGameSounds, AnimationClipViewer | não portada | tela de volume por som: o botão só existe com SystemDisabler.enableAdvancedSoundOptions, falso no jogo; as outras são ferramentas de som |
+| `GameSounds` | `getSoundsInCategory` | 1 / 2 | ISGameSounds, AnimationClipViewer | não portada | tela de volume por som: o botão só existe com SystemDisabler.enableAdvancedSoundOptions, falso no jogo; as outras são ferramentas de som |
+| `GameSounds` | `isPreviewPlaying` | 1 / 1 | ISGameSounds | não portada | tela de volume por som: o botão só existe com SystemDisabler.enableAdvancedSoundOptions, falso no jogo; as outras são ferramentas de som |
+| `GameSounds` | `previewSound` | 1 / 1 | ISGameSounds | não portada | tela de volume por som: o botão só existe com SystemDisabler.enableAdvancedSoundOptions, falso no jogo; as outras são ferramentas de som |
+| `GameSounds` | `stopPreview` | 1 / 1 | ISGameSounds | não portada | tela de volume por som: o botão só existe com SystemDisabler.enableAdvancedSoundOptions, falso no jogo; as outras são ferramentas de som |
+| `ai.states.PlayerSitOnGroundState` | `instance` | 1 / 1 | ISJoystickButtonRadialMenu | não portada | sentar em móvel: getAdjacentPosition pede os quadros da animação e o modelo, e o estado PlayerSitOnFurnitureState é do cliente |
 | `characters.CharacterInputBindingSet` | `createNewFromCurrent` | 1 / 1 | gamepadBinding | não portada | controle: a leitura e as ligações do controle não existem no port; sem controle ligado a tela não abre |
 | `characters.CharacterJoypadAxis2dBinding` | `fromString` | 1 / 1 | JoyPadSetup | não portada | controle: a leitura e as ligações do controle não existem no port; sem controle ligado a tela não abre |
 | `characters.CharacterJoypadButtonBinding` | `allBindings` | 1 / 1 | JoyPadSetup | não portada | controle: a leitura e as ligações do controle não existem no port; sem controle ligado a tela não abre |
@@ -372,7 +376,7 @@ Parte da queda são funções só de rede que agora respondem o que o original r
 | `characters.IsoPlayer` | `setCoopPVP` | 1 / 1 | Player | fora: multijogador | só servidor, cliente de rede, Steam ou tela de administração |
 | `core.Clipboard` | `setClipboard` | 4 / 6 | ISVersionWaterMark, WorldMapEditor, MainScreen +3 | não portada | teclado na tela, área de transferência e navegador: pedem o sistema operacional, no cliente |
 | `core.Core` | `getMyDocumentFolder` | 1 / 1 | WorkshopSubmitScreen | não portada | teclado na tela, área de transferência e navegador: pedem o sistema operacional, no cliente |
-| `core.stash.StashSystem` | `doStashItem` | 1 / 2 | ClientCommands, StashDebug | não portada | StashSystem.doStashItem/keyNamerBuilding: ferramenta de administrador; pelos/barba por fazer e roupa por nome na criação: o visual do port só guarda o tipo do item, sem textura, e o cliente não os desenha nem grava |
+| `core.stash.StashSystem` | `doStashItem` | 1 / 2 | ClientCommands, StashDebug | fora: depuração | ferramenta de administrador (ClientCommands.debugAction, StashDebug) |
 | `core.znet.SteamWorkshopItem` | `getAllowedTags` | 1 / 1 | WorkshopSubmitScreen | fora: multijogador | só servidor, cliente de rede, Steam ou tela de administração |
 | `entity.GameEntityFactory` | `AddComponent` | 1 / 1 | ClientCommands | fora: depuração | ferramenta de desenvolvedor ou de cenário (saveGameFile devolve falso sem o modo de depuração) |
 | `entity.GameEntityFactory` | `RemoveComponentType` | 1 / 1 | ClientCommands | fora: depuração | ferramenta de desenvolvedor ou de cenário (saveGameFile devolve falso sem o modo de depuração) |
@@ -384,7 +388,7 @@ Parte da queda são funções só de rede que agora respondem o que o original r
 | `input.JoypadButton` | `fromIndex` | 4 / 4 | JoyPadSetup, ISControllerTestPanel | não portada | controle: a leitura e as ligações do controle não existem no port; sem controle ligado a tela não abre |
 | `input.JoypadButton` | `isButtonDown` | 2 / 2 | JoyPadSetup | não portada | controle: a leitura e as ligações do controle não existem no port; sem controle ligado a tela não abre |
 | `input.JoypadButton` | `getButtonCount` | 1 / 1 | ISControllerTestPanel | não portada | controle: a leitura e as ligações do controle não existem no port; sem controle ligado a tela não abre |
-| `inventory.ItemPickerJava` | `keyNamerBuilding` | 1 / 2 | ClientCommands, DebugContextMenu | não portada | StashSystem.doStashItem/keyNamerBuilding: ferramenta de administrador; pelos/barba por fazer e roupa por nome na criação: o visual do port só guarda o tipo do item, sem textura, e o cliente não os desenha nem grava |
+| `inventory.ItemPickerJava` | `keyNamerBuilding` | 1 / 2 | ClientCommands, DebugContextMenu | fora: depuração | ferramenta de administrador (ClientCommands.debugAction, StashDebug) |
 | `inventory.RecipeManager` | `getNumberOfTimesRecipeCanBeDone` | 7 / 9 | ISLightSourceRadialMenu, ISInventoryPaneContextMenu, RecipeTests | não portada | sistema antigo de receitas (bloco `recipe`): os scripts do jogo não têm nenhum; faria falta só a mods. Se for CraftRecipe, só edição e texto de depuração |
 | `inventory.RecipeManager` | `getAvailableItemsNeeded` | 4 / 5 | ISInventoryPaneContextMenu, ISCraftAction, RecipeTests | não portada | sistema antigo de receitas (bloco `recipe`): os scripts do jogo não têm nenhum; faria falta só a mods. Se for CraftRecipe, só edição e texto de depuração |
 | `inventory.RecipeManager` | `GetMovableRecipeTool` | 2 / 2 | ISInventoryPaneContextMenu | não portada | sistema antigo de receitas (bloco `recipe`): os scripts do jogo não têm nenhum; faria falta só a mods. Se for CraftRecipe, só edição e texto de depuração |
@@ -394,15 +398,10 @@ Parte da queda são funções só de rede que agora respondem o que o original r
 | `inventory.RecipeManager` | `getAvailableItemsAll` | 1 / 2 | ISInventoryPaneContextMenu, RecipeTests | não portada | sistema antigo de receitas (bloco `recipe`): os scripts do jogo não têm nenhum; faria falta só a mods. Se for CraftRecipe, só edição e texto de depuração |
 | `inventory.RecipeManager` | `getSourceItemsNeeded` | 1 / 1 | ISCraftAction | não portada | sistema antigo de receitas (bloco `recipe`): os scripts do jogo não têm nenhum; faria falta só a mods. Se for CraftRecipe, só edição e texto de depuração |
 | `iso.IsoGridSquare` | `getNew` | 1 / 1 | buildRecipeCode | não portada | faltam no objeto do mundo do port; sem efeito pronto na cena (ver NOT PORTED no código) |
-| `iso.IsoObject` | `getNew` | 1 / 2 | ISDestroyStuffAction, DebugAddEnclosure | não portada | faltam no objeto do mundo do port; sem efeito pronto na cena (ver NOT PORTED no código) |
 | `iso.areas.NonPvpZone` | `getNonPvpZone` | 1 / 1 | ISEquippedItem | fora: multijogador | só servidor, cliente de rede, Steam ou tela de administração |
 | `iso.areas.SafeHouse` | `isSafeHouse` | 8 / 8 | ISBuildUtil, ISInventoryTransferAction, ISBuildIsoEntity +4 | fora: multijogador | só servidor, cliente de rede, Steam ou tela de administração |
 | `iso.areas.SafeHouse` | `hasSafehouse` | 4 / 4 | ISUserPanelUI, ISSafehouseUI | fora: multijogador | só servidor, cliente de rede, Steam ou tela de administração |
 | `iso.areas.SafeHouse` | `getSafehouseList` | 3 / 11 | MapSpawnSelect, ISSafehouseUI, MultiplayerZoneEditorMode_Safehouse +3 | fora: multijogador | só servidor, cliente de rede, Steam ou tela de administração |
-| `iso.objects.IsoCarBatteryCharger` | `new` | 1 / 3 | ISPlaceCarBatteryChargerAction, TimedActionsTests | não portada | o port não tem esse tipo de objeto |
-| `iso.objects.IsoMannequin` | `getDirectionFromItem` | 3 / 3 | ISMoveableCursor | não portada | roupa, direção e modelo do manequim vivo não existem no port; só os bytes gravados (MannequinSave) |
-| `iso.objects.IsoMannequin` | `renderMoveableItem` | 1 / 1 | ISMoveableCursor | não portada | roupa, direção e modelo do manequim vivo não existem no port; só os bytes gravados (MannequinSave) |
-| `iso.objects.IsoMannequin` | `renderMoveableObject` | 1 / 1 | ISMoveableCursor | não portada | roupa, direção e modelo do manequim vivo não existem no port; só os bytes gravados (MannequinSave) |
 | `network.Account` | `new` | 1 / 1 | ISMPEditAccount | fora: multijogador | só servidor, cliente de rede, Steam ou tela de administração |
 | `network.PVPLogTool` | `logKill` | 2 / 2 | ISKillAnimal, ISKillAnimalInInventory | fora: multijogador | só servidor, cliente de rede, Steam ou tela de administração |
 | `network.Server` | `new` | 1 / 1 | ISMPEditServer | fora: multijogador | só servidor, cliente de rede, Steam ou tela de administração |
@@ -410,9 +409,8 @@ Parte da queda são funções só de rede que agora respondem o que o original r
 | `scripting.objects.ModelAttachment` | `new` | 1 / 2 | EditVehicleState, AttachmentEditorUI | fora: depuração | editor, ferramenta de desenvolvedor ou trapaça |
 | `scripting.ui.XuiManager` | `GetLayout` | 1 / 1 | ISXuiBuilder | não portada | biblioteca de telas XUI/Atom: sem as classes de estilo no port |
 | `scripting.ui.XuiManager` | `GetSkin` | 1 / 1 | ISEntityBuildMenu | não portada | biblioteca de telas XUI/Atom: sem as classes de estilo no port |
-| `seating.SeatingManager` | `getInstance` | 5 / 21 | ISGetOnBedAction, ISRestAction, ISWorldObjectContextMenu +1 | não portada | sentar em móvel: faltam os dados de assento (SeatingManager) e o estado PlayerSitOnFurnitureState |
 | `text.templating.ReplaceProviderCharacter` | `new` | 2 / 2 | TemplateReplacers | não portada | OnBreak: a arma quebrada presa no zumbi é do combate, que está no cliente |
-| `ui.RadialProgressBar` | `new` | 1 / 1 | ISRadialProgressBar | não portada | biblioteca de telas XUI/Atom: sem as classes de estilo no port |
+| `ui.RadialProgressBar` | `new` | 1 / 1 | ISRadialProgressBar | fora: multijogador | só o botão de segurança do PvP (ISEquippedItem) cria essa barra |
 | `vehicles.UI3DScene` | `new` | 1 / 1 | ISUI3DScene | fora: depuração | editor, ferramenta de desenvolvedor ou trapaça |
 | `worldMap.WorldMapVisitedServer` | `getInstance` | 3 / 3 | ClientCommands, ISReadABook | fora: multijogador | só servidor, cliente de rede, Steam ou tela de administração |
 | `fmod.fmod.FMODDebugEventPlayer` | `new` | 0 / 1 | ISFMODEventPlayerPanel | fora: depuração | só telas de depuração, testes, tutorial ou editor chamam |
@@ -589,17 +587,17 @@ Parte da queda são funções só de rede que agora respondem o que o original r
 | `org.joml.Vector3f` | `mul` | 4 / 7 | EditVehicleState, TileGeometryEditor_Tools, SpriteModelEditor | falso alarme | a medida errou o dono da chamada: classe-pai, texto ou tabela do Lua, ou a lista que o port devolve com outra classe; a classe de verdade responde |
 | `org.joml.Vector3f` | `set` | 4 / 7 | EditVehicleState, SpriteModelEditor, TileGeometryEditor_EditMode | falso alarme | a medida errou o dono da chamada: classe-pai, texto ou tabela do Lua, ou a lista que o port devolve com outra classe; a classe de verdade responde |
 | `SandboxOptions` | `saveGameFile` | 1 / 1 | SandboxOptions | fora: depuração | ferramenta de desenvolvedor ou de cenário (saveGameFile devolve falso sem o modo de depuração) |
-| `audio.GameSound` | `getMasterName` | 2 / 2 | ISGameSoundVolumeControl | não portada | tela de volume por som (GameSounds): sem o catálogo por categoria no port |
-| `audio.GameSound` | `getName` | 2 / 3 | ISGameSounds, AnimationClipViewer | não portada | tela de volume por som (GameSounds): sem o catálogo por categoria no port |
-| `audio.GameSound` | `getUserVolume` | 1 / 1 | ISGameSounds | não portada | tela de volume por som (GameSounds): sem o catálogo por categoria no port |
-| `audio.GameSound` | `setUserVolume` | 1 / 1 | ISGameSounds | não portada | tela de volume por som (GameSounds): sem o catálogo por categoria no port |
+| `audio.GameSound` | `getMasterName` | 2 / 2 | ISGameSoundVolumeControl | não portada | tela de volume por som: o botão só existe com SystemDisabler.enableAdvancedSoundOptions, falso no jogo; as outras são ferramentas de som |
+| `audio.GameSound` | `getName` | 2 / 3 | ISGameSounds, AnimationClipViewer | não portada | tela de volume por som: o botão só existe com SystemDisabler.enableAdvancedSoundOptions, falso no jogo; as outras são ferramentas de som |
+| `audio.GameSound` | `getUserVolume` | 1 / 1 | ISGameSounds | não portada | tela de volume por som: o botão só existe com SystemDisabler.enableAdvancedSoundOptions, falso no jogo; as outras são ferramentas de som |
+| `audio.GameSound` | `setUserVolume` | 1 / 1 | ISGameSounds | não portada | tela de volume por som: o botão só existe com SystemDisabler.enableAdvancedSoundOptions, falso no jogo; as outras são ferramentas de som |
 | `buildingRooms.BREBuilding` | `createRoom` | 2 / 2 | ISBuildingRoomsEditor_ToolAddRect | fora: depuração | editor, ferramenta de desenvolvedor ou trapaça |
 | `buildingRooms.BRERoom` | `addRectangle` | 3 / 3 | ISBuildingRoomsEditor_ToolAddRect | fora: depuração | editor, ferramenta de desenvolvedor ou trapaça |
 | `buildingRooms.BRERoom` | `removeRectangle` | 1 / 1 | ISBuildingRoomsEditor_ToolRemoveRect | fora: depuração | editor, ferramenta de desenvolvedor ou trapaça |
 | `buildingRooms.BuildingRoomsEditor` | `canAddRoomRectangle` | 3 / 3 | ISBuildingRoomsEditor_ToolAddRect | fora: depuração | editor, ferramenta de desenvolvedor ou trapaça |
 | `buildingRooms.BuildingRoomsEditor` | `setHighlightRectForDeletion` | 2 / 2 | ISBuildingRoomsEditor_ToolRemoveRect | fora: depuração | editor, ferramenta de desenvolvedor ou trapaça |
 | `buildingRooms.BuildingRoomsEditor` | `createBuilding` | 1 / 1 | ISBuildingRoomsEditor_ToolAddRect | fora: depuração | editor, ferramenta de desenvolvedor ou trapaça |
-| `characters.BodyDamage.Thermoregulator` | `reset` | 1 / 1 | ISClothingInsPanel | não portada | a simulação do corpo não recebe esse pedido |
+| `characters.BodyDamage.Thermoregulator` | `reset` | 1 / 1 | ISClothingInsPanel | fora: depuração | botão -reset- que só aparece no modo de depuração |
 | `characters.CharacterInputBindingSet` | `setBindingsToCurrent` | 1 / 1 | gamepadBinding | não portada | controle: a leitura e as ligações do controle não existem no port; sem controle ligado a tela não abre |
 | `characters.CharacterJoypadButtonBinding` | `addBinding` | 1 / 1 | CharacterJoypadBindingUIRow | não portada | controle: a leitura e as ligações do controle não existem no port; sem controle ligado a tela não abre |
 | `characters.CheatType` | `getTooltip` | 1 / 1 | ISVersionWaterMark | fora: multijogador | só servidor, cliente de rede, Steam ou tela de administração |
@@ -618,7 +616,7 @@ Parte da queda são funções só de rede que agora respondem o que o original r
 | `characters.IsoPlayer` | `getLastHitCharacter` | 6 / 6 | OnBreak | não portada | OnBreak: a arma quebrada presa no zumbi é do combate, que está no cliente |
 | `characters.IsoPlayer` | `DoAttack` | 4 / 4 | ISReloadWeaponAction | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
 | `characters.IsoPlayer` | `setDoGrappleLetGo` | 4 / 4 | ISWorldObjectContextMenu, ISCampingMenu, ISDropCorpseAction +1 | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
-| `characters.IsoPlayer` | `setSitOnFurnitureObject` | 4 / 4 | ISRestAction, ISGetOnBedAction | não portada | sentar em móvel: faltam os dados de assento (SeatingManager) e o estado PlayerSitOnFurnitureState |
+| `characters.IsoPlayer` | `setSitOnFurnitureObject` | 4 / 4 | ISRestAction, ISGetOnBedAction | não portada | sentar em móvel: getAdjacentPosition pede os quadros da animação e o modelo, e o estado PlayerSitOnFurnitureState é do cliente |
 | `characters.IsoPlayer` | `teleportTo` | 4 / 15 | ISInventoryPaneContextMenu, ISMiniMap, ISWorldMap +11 | não portada | não há pedido à cena para mudar o jogador de lugar; só mapa com trapaça |
 | `characters.IsoPlayer` | `climb` | 2 / 2 | ISClimbLadderAction, ISClimbSheetRopeAction | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
 | `characters.IsoPlayer` | `climbDown` | 2 / 2 | ISClimbLadderAction, ISClimbSheetRopeAction | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
@@ -663,7 +661,7 @@ Parte da queda são funções só de rede que agora respondem o que o original r
 | `characters.IsoZombie` | `setAttachedItem` | 1 / 1 | OnBreak | não portada | OnBreak: a arma quebrada presa no zumbi é do combate, que está no cliente |
 | `characters.MoveDeltaModifiers` | `setMaxTurnDelta` | 2 / 2 | ISClimbOverFence, ISClimbThroughWindow | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
 | `characters.Safety` | `isToggleAllowed` | 1 / 1 | Player | fora: multijogador | só servidor, cliente de rede, Steam ou tela de administração |
-| `characters.SurvivorDesc` | `dressInNamedOutfit` | 1 / 1 | CharacterCreationMain | não portada | StashSystem.doStashItem/keyNamerBuilding: ferramenta de administrador; pelos/barba por fazer e roupa por nome na criação: o visual do port só guarda o tipo do item, sem textura, e o cliente não os desenha nem grava |
+| `characters.SurvivorDesc` | `dressInNamedOutfit` | 1 / 1 | CharacterCreationMain | não portada | roupa pronta por nome na criação (opção All Clothes Unlocked): a montagem da roupa só existe dentro do sorteio dos zumbis (zombie_outfits.rs) |
 | `characters.animals.AnimalChunk` | `addTracksStr` | 5 / 5 | ISWorldMap | fora: depuração | editor, ferramenta de desenvolvedor ou trapaça |
 | `characters.animals.AnimalChunk` | `getVirtualAnimals` | 2 / 2 | ISWorldMap | fora: depuração | editor, ferramenta de desenvolvedor ou trapaça |
 | `characters.animals.AnimalChunk` | `deleteTracks` | 1 / 1 | ISWorldMap | fora: depuração | editor, ferramenta de desenvolvedor ou trapaça |
@@ -692,7 +690,6 @@ Parte da queda são funções só de rede que agora respondem o que o original r
 | `core.SpriteRenderer` | `render` | 1 / 1 | GridSquareSelector | fora: depuração | editor, ferramenta de desenvolvedor ou trapaça |
 | `core.SpriteRenderer` | `renderPoly` | 1 / 1 | ISBuildingBlueprintManager | fora: depuração | editor, ferramenta de desenvolvedor ou trapaça |
 | `core.SpriteRenderer` | `renderRect` | 1 / 1 | ISBuildingBlueprintManager | fora: depuração | editor, ferramenta de desenvolvedor ou trapaça |
-| `core.skinnedmodel.visual.HumanVisual` | `addBodyVisualFromItemType` | 2 / 2 | CharacterCreationMain | não portada | StashSystem.doStashItem/keyNamerBuilding: ferramenta de administrador; pelos/barba por fazer e roupa por nome na criação: o visual do port só guarda o tipo do item, sem textura, e o cliente não os desenha nem grava |
 | `core.znet.SteamUGCDetails` | `getFileSize` | 1 / 1 | ServerWorkshopItemScreen | fora: multijogador | só servidor, cliente de rede, Steam ou tela de administração |
 | `core.znet.SteamWorkshopItem` | `getFolderName` | 1 / 1 | WorkshopSubmitScreen | fora: multijogador | só servidor, cliente de rede, Steam ou tela de administração |
 | `debug.DebugOptions` | `getBoolean` | 12 / 30 | ISComponentsTabPanel, ISEntityWindow, ISContextMenu +13 | fora: depuração | editor, ferramenta de desenvolvedor ou trapaça |
@@ -708,16 +705,11 @@ Parte da queda são funções só de rede que agora respondem o que o original r
 | `gizmo.Gizmos` | `getTranslateGizmo` | 1 / 1 | ISExtendedPlacementUI | fora: depuração | editor, ferramenta de desenvolvedor ou trapaça |
 | `input.JoypadAxis1d` | `getDeadZone` | 3 / 3 | ISControllerTestPanel | não portada | controle: a leitura e as ligações do controle não existem no port; sem controle ligado a tela não abre |
 | `input.JoypadAxis1d` | `setDeadZone` | 2 / 2 | ISControllerTestPanel | não portada | controle: a leitura e as ligações do controle não existem no port; sem controle ligado a tela não abre |
-| `inventory.InventoryItem` | `getUsingPlayer` | 2 / 2 | ISEntityUI | não portada | caso raro ou de depuração do item (ver NOT PORTED no código) |
+| `inventory.InventoryItem` | `getUsingPlayer` | 2 / 2 | ISEntityUI | não portada | tela de entidade aberta a partir de um item na mão; a dos objetos do mapa responde |
 | `inventory.InventoryItem` | `setTexture` | 2 / 2 | ServerCommands | não portada | caso raro ou de depuração do item (ver NOT PORTED no código) |
 | `inventory.InventoryItem` | `removeFromWorld` | 1 / 1 | ISGrabItemAction | não portada | caso raro ou de depuração do item (ver NOT PORTED no código) |
-| `inventory.ItemContainer` | `canCharacterUnlockVehicleDoor` | 2 / 2 | corpseStorageCheck | não portada | caso raro ou de depuração do item (ver NOT PORTED no código) |
-| `inventory.ItemContainer` | `getBestWeapon` | 2 / 2 | ItemUtils, luautils | não portada | caso raro ou de depuração do item (ver NOT PORTED no código) |
-| `inventory.ItemContainer` | `getVehicleSeatDoorPart` | 2 / 2 | corpseStorageCheck | não portada | caso raro ou de depuração do item (ver NOT PORTED no código) |
-| `inventory.ItemContainer` | `setCapacity` | 1 / 1 | SCampfireGlobalObject | não portada | caso raro ou de depuração do item (ver NOT PORTED no código) |
-| `inventory.types.AlarmClockClothing` | `copyModData` | 1 / 1 | ISClothingExtraAction | não portada | caso raro ou de depuração do item (ver NOT PORTED no código) |
-| `inventory.types.AlarmClockClothing` | `synchWithVisual` | 1 / 1 | ISClothingExtraAction | não portada | caso raro ou de depuração do item (ver NOT PORTED no código) |
-| `inventory.types.InventoryContainer` | `generateLoot` | 2 / 2 | TheBunker | não portada | caso raro ou de depuração do item (ver NOT PORTED no código) |
+| `inventory.ItemContainer` | `setCapacity` | 1 / 1 | SCampfireGlobalObject | não portada | fogueira e cocho: o recipiente do sprite já existe; na fogueira o original nem chega aqui (ItemContainer.new com 5 argumentos falha) |
+| `inventory.types.InventoryContainer` | `generateLoot` | 2 / 2 | TheBunker | não portada | só cenário de desafio (TheBunker) |
 | `iso.BuildingDef` | `getRooms` | 2 / 2 | BuildingHelper | não portada | só cenário de desafio, ou código que o jogo não alcança |
 | `iso.IsoCell` | `getFreeTile` | 2 / 2 | BuildingHelper | não portada | só cenário de desafio, ou código que o jogo não alcança |
 | `iso.IsoCell` | `getHeight` | 2 / 2 | ISTableLayout, ISWidgetRecipesPanel | falso alarme | a medida errou o dono da chamada: classe-pai, texto ou tabela do Lua, ou a lista que o port devolve com outra classe; a classe de verdade responde |
@@ -727,18 +719,14 @@ Parte da queda são funções só de rede que agora respondem o que o original r
 | `iso.IsoChunkMap` | `getChunk` | 1 / 1 | ChunkReader | fora: depuração | editor, ferramenta de desenvolvedor ou trapaça |
 | `iso.IsoChunkMap` | `getWidthInTiles` | 1 / 1 | ChunkReader | fora: depuração | editor, ferramenta de desenvolvedor ou trapaça |
 | `iso.IsoGridSquare` | `AddStairs` | 1 / 1 | ISWoodenStairs | não portada | faltam no objeto do mundo do port; sem efeito pronto na cena (ver NOT PORTED no código) |
-| `iso.IsoGridSquare` | `getDeviceData` | 1 / 1 | ISDeviceBatteryAction | não portada | faltam no objeto do mundo do port; sem efeito pronto na cena (ver NOT PORTED no código) |
 | `iso.IsoMovingObject` | `getContainer` | 7 / 7 | ISInventoryPage, ISButtonPrompt, ISObjectClickHandler | falso alarme | a medida errou o dono da chamada: classe-pai, texto ou tabela do Lua, ou a lista que o port devolve com outra classe; a classe de verdade responde |
 | `iso.IsoMovingObject` | `getCurrentSquare` | 4 / 4 | ISObjectClickHandler | falso alarme | a medida errou o dono da chamada: classe-pai, texto ou tabela do Lua, ou a lista que o port devolve com outra classe; a classe de verdade responde |
 | `iso.IsoMovingObject` | `getID` | 2 / 2 | ISRadioAndTvMenu, ISMoveableCursor | falso alarme | a medida errou o dono da chamada: classe-pai, texto ou tabela do Lua, ou a lista que o port devolve com outra classe; a classe de verdade responde |
 | `iso.IsoMovingObject` | `getModData` | 2 / 2 | ISBuryCorpse | falso alarme | a medida errou o dono da chamada: classe-pai, texto ou tabela do Lua, ou a lista que o port devolve com outra classe; a classe de verdade responde |
 | `iso.IsoMovingObject` | `getSquare` | 2 / 2 | ISObjectClickHandler, ISBuryCorpse | falso alarme | a medida errou o dono da chamada: classe-pai, texto ou tabela do Lua, ou a lista que o port devolve com outra classe; a classe de verdade responde |
-| `iso.IsoObject` | `setContainer` | 2 / 2 | ISFeedingTroughMenu, SCampfireGlobalObject | não portada | faltam no objeto do mundo do port; sem efeito pronto na cena (ver NOT PORTED no código) |
+| `iso.IsoObject` | `setContainer` | 2 / 2 | ISFeedingTroughMenu, SCampfireGlobalObject | não portada | fogueira e cocho: o recipiente do sprite já existe; na fogueira o original nem chega aqui (ItemContainer.new com 5 argumentos falha) |
 | `iso.IsoObject` | `setDoRender` | 2 / 2 | ISMoveableCursor | não portada | faltam no objeto do mundo do port; sem efeito pronto na cena (ver NOT PORTED no código) |
 | `iso.IsoObject` | `isDestroyed` | 1 / 1 | ISObjectClickHandler | não portada | faltam no objeto do mundo do port; sem efeito pronto na cena (ver NOT PORTED no código) |
-| `iso.IsoObject` | `removeFromSquare` | 1 / 1 | MOButcherHook | não portada | faltam no objeto do mundo do port; sem efeito pronto na cena (ver NOT PORTED no código) |
-| `iso.IsoObject` | `removeFromWorld` | 1 / 1 | MOButcherHook | não portada | faltam no objeto do mundo do port; sem efeito pronto na cena (ver NOT PORTED no código) |
-| `iso.IsoObject` | `setAttachedAnimSprite` | 1 / 3 | ISDestroyStuffAction, TimedActionsTests | não portada | faltam no objeto do mundo do port; sem efeito pronto na cena (ver NOT PORTED no código) |
 | `iso.RoomDef` | `getProceduralSpawnedContainer` | 4 / 4 | ISInventoryPage, ClientCommands | fora: depuração | ferramenta de desenvolvedor ou de cenário (saveGameFile devolve falso sem o modo de depuração) |
 | `iso.areas.IsoBuilding` | `removeZombies` | 2 / 2 | TheBunker | não portada | só cenário de desafio, ou código que o jogo não alcança |
 | `iso.areas.IsoBuilding` | `getRandomRoomExcluding` | 1 / 1 | AReallyCDDAy | não portada | só cenário de desafio, ou código que o jogo não alcança |
@@ -758,25 +746,12 @@ Parte da queda são funções só de rede que agora respondem o que o original r
 | `iso.areas.SafeHouse` | `getW` | 1 / 1 | MapSpawnSelect | fora: multijogador | só servidor, cliente de rede, Steam ou tela de administração |
 | `iso.areas.SafeHouse` | `getX` | 1 / 4 | MapSpawnSelect, MultiplayerZoneEditorMode_Safehouse | fora: multijogador | só servidor, cliente de rede, Steam ou tela de administração |
 | `iso.areas.SafeHouse` | `getY` | 1 / 4 | MapSpawnSelect, MultiplayerZoneEditorMode_Safehouse | fora: multijogador | só servidor, cliente de rede, Steam ou tela de administração |
-| `iso.objects.IsoBarricade` | `setModData` | 1 / 1 | buildRecipeCode | não portada | faltam no objeto do mundo do port; sem efeito pronto na cena (ver NOT PORTED no código) |
-| `iso.objects.IsoCarBatteryCharger` | `isActivated` | 14 / 15 | ISInventoryPage, ClothingDryerToggle, ClothingWasherToggle +7 | falso alarme | a medida errou o dono da chamada: classe-pai, texto ou tabela do Lua, ou a lista que o port devolve com outra classe; a classe de verdade responde |
-| `iso.objects.IsoCarBatteryCharger` | `setActivated` | 5 / 5 | ISInventoryTransferAction, ISToggleClothingDryer, ISToggleClothingWasher +1 | não portada | o port não tem esse tipo de objeto |
-| `iso.objects.IsoCarBatteryCharger` | `getItem` | 4 / 4 | ISAnimalTracksFinder, ISSearchManager, ISBuildIsoEntity +1 | não portada | o port não tem esse tipo de objeto |
-| `iso.objects.IsoCarBatteryCharger` | `setBattery` | 2 / 3 | ISConnectCarBatteryToChargerAction, ISRemoveCarBatteryFromChargerAction, TimedActionsTests | não portada | o port não tem esse tipo de objeto |
-| `iso.objects.IsoCarBatteryCharger` | `transmitCompleteItemToClients` | 1 / 1 | ISPlaceCarBatteryChargerAction | não portada | o port não tem esse tipo de objeto |
 | `iso.objects.IsoDeadBody` | `getWornItems` | 14 / 14 | MannequinSwitchOutfit, MannequinWearAll | falso alarme | a medida errou o dono da chamada: classe-pai, texto ou tabela do Lua, ou a lista que o port devolve com outra classe; a classe de verdade responde |
 | `iso.objects.IsoDeadBody` | `getObjectIDAsLong` | 1 / 1 | ISButcherAnimal | fora: multijogador | só servidor, cliente de rede, Steam ou tela de administração |
-| `iso.objects.IsoDeadBody` | `setModData` | 1 / 1 | ButcheringUtil | não portada | faltam no objeto do mundo do port; sem efeito pronto na cena (ver NOT PORTED no código) |
-| `iso.objects.IsoDeadBody` | `setX` | 1 / 3 | ButcheringUtil, Steps | não portada | faltam no objeto do mundo do port; sem efeito pronto na cena (ver NOT PORTED no código) |
-| `iso.objects.IsoDeadBody` | `setY` | 1 / 3 | ButcheringUtil, Steps | não portada | faltam no objeto do mundo do port; sem efeito pronto na cena (ver NOT PORTED no código) |
-| `iso.objects.IsoDeadBody` | `setZ` | 1 / 1 | ButcheringUtil | não portada | faltam no objeto do mundo do port; sem efeito pronto na cena (ver NOT PORTED no código) |
 | `iso.objects.IsoFeedingTrough` | `sendSyncEntity` | 4 / 4 | ClientCommands | não portada | recipiente e campos do cocho: o port os tira da definição do sprite; sendSyncEntity é só de rede |
 | `iso.objects.IsoFeedingTrough` | `setContainer` | 1 / 1 | ClientCommands | não portada | recipiente e campos do cocho: o port os tira da definição do sprite; sendSyncEntity é só de rede |
 | `iso.objects.IsoLightSwitch` | `createLightSource` | 1 / 1 | ISMoveableSpriteProps | não portada | faltam no objeto do mundo do port; sem efeito pronto na cena (ver NOT PORTED no código) |
-| `iso.objects.IsoMannequin` | `getWornItems` | 14 / 14 | MannequinSwitchOutfit, MannequinWearAll | não portada | roupa, direção e modelo do manequim vivo não existem no port; só os bytes gravados (MannequinSave) |
-| `iso.objects.IsoMannequin` | `rotate` | 1 / 1 | ClientCommands | não portada | roupa, direção e modelo do manequim vivo não existem no port; só os bytes gravados (MannequinSave) |
-| `iso.objects.IsoMannequin` | `setMannequinScriptName` | 1 / 3 | ClientCommands, DebugContextMenu | não portada | roupa, direção e modelo do manequim vivo não existem no port; só os bytes gravados (MannequinSave) |
-| `iso.objects.IsoMannequin` | `wearItem` | 1 / 1 | ISInventoryTransferAction | não portada | roupa, direção e modelo do manequim vivo não existem no port; só os bytes gravados (MannequinSave) |
+| `iso.objects.IsoMannequin` | `setMannequinScriptName` | 1 / 3 | ClientCommands, DebugContextMenu | fora: depuração | só o comando de depuração mannequinCreateItem chama |
 | `iso.objects.IsoWaveSignal` | `getDeviceData` | 3 / 3 | ISMoveablesAction, ISMoveableSpriteProps | falso alarme | a medida errou o dono da chamada: classe-pai, texto ou tabela do Lua, ou a lista que o port devolve com outra classe; a classe de verdade responde |
 | `iso.objects.IsoWaveSignal` | `getSpriteConfig` | 3 / 3 | ISObjectClickHandler | falso alarme | a medida errou o dono da chamada: classe-pai, texto ou tabela do Lua, ou a lista que o port devolve com outra classe; a classe de verdade responde |
 | `iso.objects.IsoWaveSignal` | `getSquare` | 2 / 2 | ISObjectClickHandler | falso alarme | a medida errou o dono da chamada: classe-pai, texto ou tabela do Lua, ou a lista que o port devolve com outra classe; a classe de verdade responde |
@@ -784,7 +759,6 @@ Parte da queda são funções só de rede que agora respondem o que o original r
 | `iso.objects.IsoWaveSignal` | `getX` | 1 / 1 | ISObjectClickHandler | falso alarme | a medida errou o dono da chamada: classe-pai, texto ou tabela do Lua, ou a lista que o port devolve com outra classe; a classe de verdade responde |
 | `iso.objects.IsoWaveSignal` | `getY` | 1 / 1 | ISObjectClickHandler | falso alarme | a medida errou o dono da chamada: classe-pai, texto ou tabela do Lua, ou a lista que o port devolve com outra classe; a classe de verdade responde |
 | `iso.objects.interfaces.BarricadeAble` | `getNorth` | 1 / 1 | MOBarricade | falso alarme | a medida errou o dono da chamada: classe-pai, texto ou tabela do Lua, ou a lista que o port devolve com outra classe; a classe de verdade responde |
-| `iso.sprite.IsoSprite` | `newInstance` | 1 / 3 | ISDestroyStuffAction, TimedActionsTests | não portada | faltam no objeto do mundo do port; sem efeito pronto na cena (ver NOT PORTED no código) |
 | `iso.sprite.IsoSprite` | `setName` | 1 / 1 | TransactionProcessor | não portada | faltam no objeto do mundo do port; sem efeito pronto na cena (ver NOT PORTED no código) |
 | `iso.weather.ClimateManager` | `getThunderStorm` | 2 / 4 | ClientCommands, Trailer3Scenario_Roadtrip | fora: depuração | editor, ferramenta de desenvolvedor ou trapaça |
 | `iso.weather.ClimateManager` | `triggerWinterIsComingStorm` | 2 / 2 | WinterIsComing | fora: depuração | editor, ferramenta de desenvolvedor ou trapaça |
@@ -864,15 +838,15 @@ Parte da queda são funções só de rede que agora respondem o que o original r
 | `popman.ZombiePopulationRenderer` | `setWallFollowerEnd` | 2 / 2 | ZombiePopulationWindow | fora: depuração | editor, ferramenta de desenvolvedor ou trapaça |
 | `popman.ZombiePopulationRenderer` | `setWallFollowerStart` | 1 / 1 | ZombiePopulationWindow | fora: depuração | editor, ferramenta de desenvolvedor ou trapaça |
 | `popman.ZombiePopulationRenderer` | `wallFollowerMouseMove` | 1 / 1 | ZombiePopulationWindow | fora: depuração | editor, ferramenta de desenvolvedor ou trapaça |
-| `radio.StorySounds.EventSound` | `getDataPoints` | 2 / 2 | ISSLEvent, ISSLFrame | não portada | tela de volume por som (GameSounds): sem o catálogo por categoria no port |
-| `radio.StorySounds.SLSoundManager` | `getStorySounds` | 1 / 1 | ISSLSounds | não portada | tela de volume por som (GameSounds): sem o catálogo por categoria no port |
-| `radio.StorySounds.StorySound` | `getName` | 1 / 1 | ISSLSounds | não portada | tela de volume por som (GameSounds): sem o catálogo por categoria no port |
-| `radio.StorySounds.StorySoundEvent` | `getEventSounds` | 2 / 2 | ISSLEvent, ISSLFrame | não portada | tela de volume por som (GameSounds): sem o catálogo por categoria no port |
+| `radio.StorySounds.EventSound` | `getDataPoints` | 2 / 2 | ISSLEvent, ISSLFrame | não portada | tela de volume por som: o botão só existe com SystemDisabler.enableAdvancedSoundOptions, falso no jogo; as outras são ferramentas de som |
+| `radio.StorySounds.SLSoundManager` | `getStorySounds` | 1 / 1 | ISSLSounds | não portada | tela de volume por som: o botão só existe com SystemDisabler.enableAdvancedSoundOptions, falso no jogo; as outras são ferramentas de som |
+| `radio.StorySounds.StorySound` | `getName` | 1 / 1 | ISSLSounds | não portada | tela de volume por som: o botão só existe com SystemDisabler.enableAdvancedSoundOptions, falso no jogo; as outras são ferramentas de som |
+| `radio.StorySounds.StorySoundEvent` | `getEventSounds` | 2 / 2 | ISSLEvent, ISSLFrame | não portada | tela de volume por som: o botão só existe com SystemDisabler.enableAdvancedSoundOptions, falso no jogo; as outras são ferramentas de som |
 | `randomizedWorld.RandomizedWorldBase` | `addVehicle` | 1 / 1 | TopOfTheWorld | fora: depuração | editor, ferramenta de desenvolvedor ou trapaça |
 | `scripting.ScriptManager` | `getAllVehicleScripts` | 2 / 4 | EditVehicleState, ISVehicleMenu, AttachmentEditorUI +1 | fora: depuração | editor, ferramenta de desenvolvedor ou trapaça |
 | `scripting.ScriptManager` | `getAllPhysicsShapes` | 1 / 1 | EditVehicleState | fora: depuração | editor, ferramenta de desenvolvedor ou trapaça |
 | `scripting.ScriptManager` | `getGameSound` | 1 / 1 | ISReloadWeaponAction | não portada | é da máquina de estados da animação e do combate, que estão no cliente (zomboid-client, fora desta tarefa) |
-| `scripting.ScriptManager` | `getMannequinScript` | 1 / 1 | ClientCommands | não portada | roupa, direção e modelo do manequim vivo não existem no port; só os bytes gravados (MannequinSave) |
+| `scripting.ScriptManager` | `getMannequinScript` | 1 / 1 | ClientCommands | fora: depuração | só o comando de depuração mannequinCreateItem chama |
 | `scripting.ScriptManager` | `getModelScript` | 1 / 7 | EditVehicleState, SpriteModelEditor, AttachmentEditorUI +1 | fora: depuração | ferramenta de desenvolvedor ou de cenário (saveGameFile devolve falso sem o modo de depuração) |
 | `scripting.entity.GameEntityScript` | `getComponentScriptFor` | 1 / 4 | ISEntityBuildMenu, ISEntityScriptsPanel, ISEntityViewPanel | não portada | biblioteca de telas XUI/Atom: sem as classes de estilo no port |
 | `scripting.entity.components.crafting.CraftRecipe` | `setProp1` | 2 / 2 | ISMoveableSpriteProps | não portada | sistema antigo de receitas (bloco `recipe`): os scripts do jogo não têm nenhum; faria falta só a mods. Se for CraftRecipe, só edição e texto de depuração |
@@ -880,21 +854,21 @@ Parte da queda são funções só de rede que agora respondem o que o original r
 | `scripting.entity.components.crafting.CraftRecipe` | `setProp2` | 1 / 1 | ISMoveableSpriteProps | não portada | sistema antigo de receitas (bloco `recipe`): os scripts do jogo não têm nenhum; faria falta só a mods. Se for CraftRecipe, só edição e texto de depuração |
 | `scripting.entity.components.ui.UiConfigScript` | `getEntityStyle` | 1 / 1 | ISEntityBuildMenu | não portada | biblioteca de telas XUI/Atom: sem as classes de estilo no port |
 | `scripting.entity.components.ui.UiConfigScript` | `getXuiSkinName` | 1 / 1 | ISEntityBuildMenu | não portada | biblioteca de telas XUI/Atom: sem as classes de estilo no port |
-| `scripting.objects.BaseScriptObject` | `getScriptObjectFullType` | 3 / 5 | ISCraftInventoryPanel, ISCraftInputItems, ISScriptsDebugWindow | não portada | caso raro ou de depuração do item (ver NOT PORTED no código) |
+| `scripting.objects.BaseScriptObject` | `getScriptObjectFullType` | 3 / 5 | ISCraftInventoryPanel, ISCraftInputItems, ISScriptsDebugWindow | fora: depuração | painel de administrador, opção de depuração ou tela de teste do controle |
 | `scripting.objects.BaseScriptObject` | `getObsolete` | 1 / 1 | forageSystem | não portada | caso raro ou de depuração do item (ver NOT PORTED no código) |
-| `scripting.objects.Item` | `canBeForaged` | 1 / 2 | ISInventoryPaneContextMenu, ISItemsListTable | não portada | caso raro ou de depuração do item (ver NOT PORTED no código) |
-| `scripting.objects.Item` | `canSpawnAsLoot` | 1 / 2 | ISInventoryPaneContextMenu, ISItemsListTable | não portada | caso raro ou de depuração do item (ver NOT PORTED no código) |
+| `scripting.objects.Item` | `canBeForaged` | 1 / 2 | ISInventoryPaneContextMenu, ISItemsListTable | fora: depuração | painel de administrador, opção de depuração ou tela de teste do controle |
+| `scripting.objects.Item` | `canSpawnAsLoot` | 1 / 2 | ISInventoryPaneContextMenu, ISItemsListTable | fora: depuração | painel de administrador, opção de depuração ou tela de teste do controle |
 | `scripting.objects.Item` | `getModule` | 1 / 1 | ISInventoryPaneContextMenu | não portada | caso raro ou de depuração do item (ver NOT PORTED no código) |
-| `scripting.objects.Item` | `isCraftRecipeProduct` | 1 / 2 | ISInventoryPaneContextMenu, ISItemsListTable | não portada | caso raro ou de depuração do item (ver NOT PORTED no código) |
-| `scripting.objects.MannequinScript` | `getName` | 1 / 3 | ClientCommands, DebugContextMenu | não portada | roupa, direção e modelo do manequim vivo não existem no port; só os bytes gravados (MannequinSave) |
-| `scripting.objects.MannequinScript` | `isFemale` | 1 / 1 | ClientCommands | não portada | roupa, direção e modelo do manequim vivo não existem no port; só os bytes gravados (MannequinSave) |
+| `scripting.objects.Item` | `isCraftRecipeProduct` | 1 / 2 | ISInventoryPaneContextMenu, ISItemsListTable | fora: depuração | painel de administrador, opção de depuração ou tela de teste do controle |
+| `scripting.objects.MannequinScript` | `getName` | 1 / 3 | ClientCommands, DebugContextMenu | fora: depuração | só o comando de depuração mannequinCreateItem chama |
+| `scripting.objects.MannequinScript` | `isFemale` | 1 / 1 | ClientCommands | fora: depuração | só o comando de depuração mannequinCreateItem chama |
 | `scripting.objects.ModelAttachment` | `getBone` | 1 / 2 | EditVehicleState, AttachmentEditorUI | fora: depuração | editor, ferramenta de desenvolvedor ou trapaça |
 | `scripting.objects.ModelAttachment` | `setBone` | 1 / 2 | EditVehicleState, AttachmentEditorUI | fora: depuração | editor, ferramenta de desenvolvedor ou trapaça |
 | `scripting.objects.MovableRecipe` | `setTool` | 2 / 2 | ISMoveableSpriteProps | não portada | sistema antigo de receitas (bloco `recipe`): os scripts do jogo não têm nenhum; faria falta só a mods. Se for CraftRecipe, só edição e texto de depuração |
 | `scripting.objects.MovableRecipe` | `setResult` | 1 / 1 | ISMoveableSpriteProps | não portada | sistema antigo de receitas (bloco `recipe`): os scripts do jogo não têm nenhum; faria falta só a mods. Se for CraftRecipe, só edição e texto de depuração |
 | `scripting.objects.MovableRecipe` | `setSource` | 1 / 1 | ISMoveableSpriteProps | não portada | sistema antigo de receitas (bloco `recipe`): os scripts do jogo não têm nenhum; faria falta só a mods. Se for CraftRecipe, só edição e texto de depuração |
 | `scripting.objects.MovableRecipe` | `setXpPerk` | 1 / 1 | ISMoveableSpriteProps | não portada | sistema antigo de receitas (bloco `recipe`): os scripts do jogo não têm nenhum; faria falta só a mods. Se for CraftRecipe, só edição e texto de depuração |
-| `scripting.objects.PhysicsShapeScript` | `getScriptObjectFullType` | 1 / 1 | EditVehicleState | fora: depuração | editor, ferramenta de desenvolvedor ou trapaça |
+| `scripting.objects.PhysicsShapeScript` | `getScriptObjectFullType` | 1 / 1 | EditVehicleState | fora: depuração | painel de administrador, opção de depuração ou tela de teste do controle |
 | `scripting.objects.Recipe` | `getName` | 4 / 4 | ISLightSourceRadialMenu | não portada | sistema antigo de receitas (bloco `recipe`): os scripts do jogo não têm nenhum; faria falta só a mods. Se for CraftRecipe, só edição e texto de depuração |
 | `scripting.objects.Recipe` | `findSource` | 3 / 3 | ISLightSourceRadialMenu | não portada | sistema antigo de receitas (bloco `recipe`): os scripts do jogo não têm nenhum; faria falta só a mods. Se for CraftRecipe, só edição e texto de depuração |
 | `scripting.objects.Recipe` | `getResult` | 3 / 3 | ISLightSourceRadialMenu, ISMoveableSpriteProps | não portada | sistema antigo de receitas (bloco `recipe`): os scripts do jogo não têm nenhum; faria falta só a mods. Se for CraftRecipe, só edição e texto de depuração |
@@ -945,9 +919,7 @@ Parte da queda são funções só de rede que agora respondem o que o original r
 | `scripting.ui.XuiScript$XuiVectorPosAlign` | `value` | 1 / 1 | ISXuiBuilder | não portada | biblioteca de telas XUI/Atom: sem as classes de estilo no port |
 | `scripting.ui.XuiTableScript` | `getColumnCount` | 1 / 3 | ISXuiBuilder, XuiDebugWindow | não portada | biblioteca de telas XUI/Atom: sem as classes de estilo no port |
 | `scripting.ui.XuiTableScript` | `getRowCount` | 1 / 3 | ISXuiBuilder, XuiDebugWindow | não portada | biblioteca de telas XUI/Atom: sem as classes de estilo no port |
-| `seating.SeatingManager` | `getFacingDirection` | 3 / 4 | ISGetOnBedAction, ISWorldObjectContextMenu, TileGeometryEditor_EditMode | não portada | sentar em móvel: faltam os dados de assento (SeatingManager) e o estado PlayerSitOnFurnitureState |
-| `seating.SeatingManager` | `getAdjacentPosition` | 1 / 1 | ISRestAction | não portada | sentar em móvel: faltam os dados de assento (SeatingManager) e o estado PlayerSitOnFurnitureState |
-| `seating.SeatingManager` | `getTilePositionCount` | 1 / 4 | ISRestAction, TileGeometryEditor_EditMode | não portada | sentar em móvel: faltam os dados de assento (SeatingManager) e o estado PlayerSitOnFurnitureState |
+| `seating.SeatingManager` | `getAdjacentPosition` | 1 / 1 | ISRestAction | não portada | sentar em móvel: getAdjacentPosition pede os quadros da animação e o modelo, e o estado PlayerSitOnFurnitureState é do cliente |
 | `text.templating.ReplaceProviderCharacter` | `addKey` | 1 / 1 | TemplateReplacers | não portada | OnBreak: a arma quebrada presa no zumbi é do combate, que está no cliente |
 | `ui.AtomUI` | `setScaleX` | 5 / 5 | PrintMedia, Node, BuildUI +1 | não portada | biblioteca de telas XUI/Atom: sem as classes de estilo no port |
 | `ui.AtomUI` | `setScaleY` | 5 / 5 | PrintMedia, Node, BuildUI +1 | não portada | biblioteca de telas XUI/Atom: sem as classes de estilo no port |
@@ -966,20 +938,20 @@ Parte da queda são funções só de rede que agora respondem o que o original r
 | `ui.Clock` | `getX` | 1 / 1 | ISButtonPrompt | falso alarme | a medida errou o dono da chamada: classe-pai, texto ou tabela do Lua, ou a lista que o port devolve com outra classe; a classe de verdade responde |
 | `ui.Clock` | `getY` | 1 / 1 | ISButtonPrompt | falso alarme | a medida errou o dono da chamada: classe-pai, texto ou tabela do Lua, ou a lista que o port devolve com outra classe; a classe de verdade responde |
 | `ui.Clock` | `isVisible` | 1 / 1 | ISButtonPrompt | falso alarme | a medida errou o dono da chamada: classe-pai, texto ou tabela do Lua, ou a lista que o port devolve com outra classe; a classe de verdade responde |
-| `ui.RadialProgressBar` | `getTexture` | 1 / 1 | ISRadialProgressBar | não portada | biblioteca de telas XUI/Atom: sem as classes de estilo no port |
-| `ui.RadialProgressBar` | `getValue` | 1 / 1 | ISRadialProgressBar | não portada | biblioteca de telas XUI/Atom: sem as classes de estilo no port |
-| `ui.RadialProgressBar` | `setAnchorBottom` | 1 / 1 | ISRadialProgressBar | não portada | biblioteca de telas XUI/Atom: sem as classes de estilo no port |
-| `ui.RadialProgressBar` | `setAnchorLeft` | 1 / 1 | ISRadialProgressBar | não portada | biblioteca de telas XUI/Atom: sem as classes de estilo no port |
-| `ui.RadialProgressBar` | `setAnchorRight` | 1 / 1 | ISRadialProgressBar | não portada | biblioteca de telas XUI/Atom: sem as classes de estilo no port |
-| `ui.RadialProgressBar` | `setAnchorTop` | 1 / 1 | ISRadialProgressBar | não portada | biblioteca de telas XUI/Atom: sem as classes de estilo no port |
-| `ui.RadialProgressBar` | `setColor` | 1 / 1 | ISRadialProgressBar | não portada | biblioteca de telas XUI/Atom: sem as classes de estilo no port |
-| `ui.RadialProgressBar` | `setHeight` | 1 / 1 | ISRadialProgressBar | não portada | biblioteca de telas XUI/Atom: sem as classes de estilo no port |
-| `ui.RadialProgressBar` | `setTexture` | 1 / 1 | ISRadialProgressBar | não portada | biblioteca de telas XUI/Atom: sem as classes de estilo no port |
-| `ui.RadialProgressBar` | `setValue` | 1 / 1 | ISRadialProgressBar | não portada | biblioteca de telas XUI/Atom: sem as classes de estilo no port |
-| `ui.RadialProgressBar` | `setWidth` | 1 / 1 | ISRadialProgressBar | não portada | biblioteca de telas XUI/Atom: sem as classes de estilo no port |
-| `ui.RadialProgressBar` | `setX` | 1 / 1 | ISRadialProgressBar | não portada | biblioteca de telas XUI/Atom: sem as classes de estilo no port |
-| `ui.RadialProgressBar` | `setY` | 1 / 1 | ISRadialProgressBar | não portada | biblioteca de telas XUI/Atom: sem as classes de estilo no port |
-| `ui.TextManager` | `CentreStringYOffset` | 1 / 1 | ISControllerTestPanel | não portada | desenho: o pedido à tela não existe na camada do Lua |
+| `ui.RadialProgressBar` | `getTexture` | 1 / 1 | ISRadialProgressBar | fora: multijogador | só o botão de segurança do PvP (ISEquippedItem) cria essa barra |
+| `ui.RadialProgressBar` | `getValue` | 1 / 1 | ISRadialProgressBar | fora: multijogador | só o botão de segurança do PvP (ISEquippedItem) cria essa barra |
+| `ui.RadialProgressBar` | `setAnchorBottom` | 1 / 1 | ISRadialProgressBar | fora: multijogador | só o botão de segurança do PvP (ISEquippedItem) cria essa barra |
+| `ui.RadialProgressBar` | `setAnchorLeft` | 1 / 1 | ISRadialProgressBar | fora: multijogador | só o botão de segurança do PvP (ISEquippedItem) cria essa barra |
+| `ui.RadialProgressBar` | `setAnchorRight` | 1 / 1 | ISRadialProgressBar | fora: multijogador | só o botão de segurança do PvP (ISEquippedItem) cria essa barra |
+| `ui.RadialProgressBar` | `setAnchorTop` | 1 / 1 | ISRadialProgressBar | fora: multijogador | só o botão de segurança do PvP (ISEquippedItem) cria essa barra |
+| `ui.RadialProgressBar` | `setColor` | 1 / 1 | ISRadialProgressBar | fora: multijogador | só o botão de segurança do PvP (ISEquippedItem) cria essa barra |
+| `ui.RadialProgressBar` | `setHeight` | 1 / 1 | ISRadialProgressBar | fora: multijogador | só o botão de segurança do PvP (ISEquippedItem) cria essa barra |
+| `ui.RadialProgressBar` | `setTexture` | 1 / 1 | ISRadialProgressBar | fora: multijogador | só o botão de segurança do PvP (ISEquippedItem) cria essa barra |
+| `ui.RadialProgressBar` | `setValue` | 1 / 1 | ISRadialProgressBar | fora: multijogador | só o botão de segurança do PvP (ISEquippedItem) cria essa barra |
+| `ui.RadialProgressBar` | `setWidth` | 1 / 1 | ISRadialProgressBar | fora: multijogador | só o botão de segurança do PvP (ISEquippedItem) cria essa barra |
+| `ui.RadialProgressBar` | `setX` | 1 / 1 | ISRadialProgressBar | fora: multijogador | só o botão de segurança do PvP (ISEquippedItem) cria essa barra |
+| `ui.RadialProgressBar` | `setY` | 1 / 1 | ISRadialProgressBar | fora: multijogador | só o botão de segurança do PvP (ISEquippedItem) cria essa barra |
+| `ui.TextManager` | `CentreStringYOffset` | 1 / 1 | ISControllerTestPanel | fora: depuração | painel de administrador, opção de depuração ou tela de teste do controle |
 | `ui.TextManager` | `getAllFonts` | 1 / 1 | WorldMapEditorMode_Style | fora: depuração | editor, ferramenta de desenvolvedor ou trapaça |
 | `ui.UI3DModel` | `clearVariable` | 1 / 1 | ISUI3DModel | fora: depuração | editor, ferramenta de desenvolvedor ou trapaça |
 | `ui.UI3DModel` | `clearVariables` | 1 / 1 | ISUI3DModel | fora: depuração | editor, ferramenta de desenvolvedor ou trapaça |
@@ -1255,7 +1227,6 @@ Parte da queda são funções só de rede que agora respondem o que o original r
 | `inventory.InventoryItem` | `getClass` | 0 / 1 | DebugChunkStateUI | fora: depuração | só telas de depuração, testes, tutorial ou editor chamam |
 | `inventory.InventoryItem` | `getIconsForTexture` | 0 / 3 | ISItemsListTable | fora: depuração | só telas de depuração, testes, tutorial ou editor chamam |
 | `inventory.InventoryItem` | `getLootType` | 0 / 2 | ISItemsListTable | fora: depuração | só telas de depuração, testes, tutorial ou editor chamam |
-| `inventory.InventoryItem` | `synchWithVisual` | 0 / 4 | Tutorial1 | fora: depuração | só telas de depuração, testes, tutorial ou editor chamam |
 | `inventory.ItemContainer` | `emptyIt` | 0 / 1 | Tutorial1 | fora: depuração | só telas de depuração, testes, tutorial ou editor chamam |
 | `inventory.types.Clothing` | `fullyRestore` | 0 / 1 | ISItemEditPanel | fora: depuração | só telas de depuração, testes, tutorial ou editor chamam |
 | `inventory.types.HandWeapon` | `setMaxRange` | 0 / 1 | Steps | fora: depuração | só telas de depuração, testes, tutorial ou editor chamam |
