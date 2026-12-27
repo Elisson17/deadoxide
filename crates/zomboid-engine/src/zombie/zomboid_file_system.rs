@@ -7,7 +7,8 @@
 //! as java.io.File writes it (see `absolute_native`); the process working directory is the game folder, as when the
 //! game runs. Directory listings are in the file system's own order, like `File.list`/`File.listFiles`.
 //! Not ported: Steam (the `workshop`/`steam` mod folders need Steam mode, off here as in the standalone oracle), the
-//! file watchers, `loadModPackFiles`/`loadModTileDefs`, the client's translation-only mods, `ActiveModsFile.write`.
+//! file watchers, the client's translation-only mods. What `loadMods` leaves is published to the readers that only know
+//! the game folder in `modding::loaded_mods`.
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
@@ -15,7 +16,9 @@ use std::sync::{Arc, Mutex, Weak};
 use super::core::translator::Translator;
 use super::file_guid_table::FileGuidTable;
 use super::game_states::choose_game_info::{ChooseGameInfo, Mod};
+use super::map_groups::MapGroups;
 use super::modding::active_mods::{ActiveModsError, ActiveModsState};
+use super::modding::loaded_mods::{self, ModFolderFiles};
 use crate::java;
 
 /// `value`, or the equal one another instance still holds: the port has a ZomboidFileSystem per Lua state and world, all
@@ -73,6 +76,27 @@ pub struct ZomboidFileSystem {
     mod_folders: Option<Vec<String>>,
     /// `modFoldersOrder` (`-modfolders`, default "workshop,steam,mods").
     mod_folders_order: Option<Vec<String>>,
+    /// What each `loadMod` listed, for the readers that ask the mods one by one (they would list the folders again).
+    mod_folder_files: Arc<Vec<ModFolderFiles>>,
+}
+
+/// The parts of a `ZomboidFileSystem` whose mods are loaded that another instance shares (`init_again`): all but the
+/// `ChooseGameInfo.Mod` objects, whose textures stay on their thread and which are read again where asked for.
+pub struct SharedFiles {
+    base: String,
+    base_lower_uri: String,
+    active_file_map: Arc<HashMap<String, String>>,
+    all_absolute_paths: Arc<HashSet<String>>,
+    file_guid_table: Option<Arc<FileGuidTable>>,
+    mod_id_to_dir: HashMap<String, String>,
+    mods: Vec<String>,
+    mod_folder_files: Arc<Vec<ModFolderFiles>>,
+}
+
+impl SharedFiles {
+    pub fn file_guid_table(&self) -> Option<&FileGuidTable> {
+        self.file_guid_table.as_deref()
+    }
 }
 
 /// zombie.core.Core.optionModsEnabled (its default; the options file is not read here).
@@ -231,8 +255,26 @@ impl ZomboidFileSystem {
 
     /// `init` for one more instance over a game folder this process already works from. The original has one
     /// `ZomboidFileSystem.instance`, read once; here every Lua state and model loader has its own, so the listing of the
-    /// ~49000 files is taken from an instance that is still alive, if there is one.
+    /// ~49000 files is taken from an instance that is still alive, if there is one. With mods loaded
+    /// (`loaded_mods::publish`) it is theirs: their files, ids and guids.
     pub fn init_again(game_root: &Path) -> Result<ZomboidFileSystem, String> {
+        if let Some(s) = loaded_mods::of(game_root).shared_files() {
+            return Ok(ZomboidFileSystem {
+                base: s.base.clone(),
+                base_lower_uri: s.base_lower_uri.clone(),
+                active_file_map: s.active_file_map.clone(),
+                all_absolute_paths: s.all_absolute_paths.clone(),
+                file_guid_table: s.file_guid_table.clone(),
+                cache_dir: None,
+                mod_id_to_dir: s.mod_id_to_dir.clone(),
+                mod_dir_to_mod: HashMap::new(),
+                mod_infos: Vec::new(),
+                mods: s.mods.clone(),
+                mod_folders: None,
+                mod_folders_order: None,
+                mod_folder_files: s.mod_folder_files.clone(),
+            });
+        }
         Self::init_folder(game_root, true)
     }
 
@@ -265,6 +307,7 @@ impl ZomboidFileSystem {
                 mods: Vec::new(),
                 mod_folders: None,
                 mod_folders_order: None,
+                mod_folder_files: Default::default(),
             });
         }
         let mut fs = ZomboidFileSystem {
@@ -282,6 +325,7 @@ impl ZomboidFileSystem {
             mods: Vec::new(),
             mod_folders: None,
             mod_folders_order: None,
+            mod_folder_files: Default::default(),
         };
         let mut load_list = Vec::new();
         let media = canonical.join("media");
@@ -348,6 +392,7 @@ impl ZomboidFileSystem {
         self.mod_dir_to_mod.clear();
         self.mod_infos.clear();
         self.mods.clear();
+        self.mod_folder_files = Default::default();
         active_mods.reset();
         self.file_guid_table = None;
         self.reset_mod_folders();
@@ -357,6 +402,55 @@ impl ZomboidFileSystem {
     /// `activeFileMap` itself: instances over the same files share it, so its address tells them apart.
     pub(crate) fn active_files(&self) -> &Arc<HashMap<String, String>> {
         &self.active_file_map
+    }
+
+    /// What each `loadMod` listed.
+    pub(crate) fn mod_folder_files(&self) -> &Arc<Vec<ModFolderFiles>> {
+        &self.mod_folder_files
+    }
+
+    /// This instance's files and mods for another one (`init_again`).
+    pub(crate) fn shared_files(&self) -> SharedFiles {
+        SharedFiles {
+            base: self.base.clone(),
+            base_lower_uri: self.base_lower_uri.clone(),
+            active_file_map: self.active_file_map.clone(),
+            all_absolute_paths: self.all_absolute_paths.clone(),
+            file_guid_table: self.file_guid_table.clone(),
+            mod_id_to_dir: self.mod_id_to_dir.clone(),
+            mods: self.mods.clone(),
+            mod_folder_files: self.mod_folder_files.clone(),
+        }
+    }
+
+    /// zombie.ZomboidFileSystem.loadFileGuidTable with the loaded mods: the game's table, then each available mod's
+    /// common and version `media/fileGuidTable.xml` under the mod's id, without the paths that leave the folder. A
+    /// mod's file that is missing or does not parse adds nothing (the original logs the second).
+    pub fn load_mods_guid_table(&mut self, cgi: &mut ChooseGameInfo, tr: &mut Translator) {
+        let mut tables = Vec::new();
+        for id in self.mods.clone() {
+            let Some(m) = cgi.get_available_mod_details(self, tr, &id) else {
+                continue;
+            };
+            let info = self.mod_info(m);
+            for dir in [&info.common_dir, &info.version_dir] {
+                let path = Path::new(dir).join("media/fileGuidTable.xml");
+                if let Some(mut t) = FileGuidTable::load_mod(&path, &id) {
+                    t.drop_entries_with_unsafe_paths();
+                    tables.push(t);
+                }
+            }
+        }
+        let Some(game) = self.file_guid_table.as_ref().filter(|_| !tables.is_empty()) else {
+            return;
+        };
+        let mut all = FileGuidTable::clone(game);
+        for t in tables {
+            all.merge_from(t);
+        }
+        if all.loaded().is_ok() {
+            self.file_guid_table = Some(Arc::new(all));
+        }
     }
 
     pub fn base(&self) -> &Path {
@@ -826,15 +920,21 @@ impl ZomboidFileSystem {
             let mut load_list = Vec::new();
             let sub_path = Path::new(&sub);
             search_folders(sub_path, sub_path.is_dir(), &mut load_list);
+            let mut listed = Vec::with_capacity(load_list.len());
             for (entry, is_dir) in load_list {
                 let rel = self
                     .get_relative_file_known(&mod_pathbase_uri, &entry, is_dir)
                     .to_lowercase();
                 // DebugType.Mod.println("mod \"<id>\" overrides <rel>") for a known path other than mod.info/poster.png
                 let abs_path = self.absolute_native(&entry);
+                listed.push((rel.clone(), abs_path.clone()));
                 Arc::make_mut(&mut self.active_file_map).insert(rel, abs_path.clone());
                 Arc::make_mut(&mut self.all_absolute_paths).insert(abs_path);
             }
+            Arc::make_mut(&mut self.mod_folder_files).push(ModFolderFiles {
+                mod_id: mod_id.to_string(),
+                files: listed,
+            });
         }
     }
 
@@ -946,8 +1046,8 @@ impl ZomboidFileSystem {
 
     /// zombie.ZomboidFileSystem.loadMods(String) outside a client: with mods enabled, the ActiveMods list of that id
     /// becomes the loaded list and is loaded; for "default" (any letter case) the list is first read from the cache
-    /// dir's `mods/default.txt` and its unavailable mods dropped (`checkMissingMods`; `checkMissingMaps` is not
-    /// ported: a list with maps is an `Err`). `Err` is also the exception of an invalid id; the original logs and
+    /// dir's `mods/default.txt` and its unavailable mods dropped (`checkMissingMods`; `checkMissingMaps`
+    /// for the maps no mod has). `Err` is also the exception of an invalid id; the original logs and
     /// skips the default list's other failures.
     pub fn load_mods_by_id(
         &mut self,
@@ -968,20 +1068,111 @@ impl ZomboidFileSystem {
         }
         let list = self.read_default_mods_txt(active_mods)?;
         active_mods.check_missing_mods(list, cgi, self, tr);
-        if !active_mods.get(list).get_map_order().is_empty() {
-            return Err(ActiveModsError::not_ported(
-                "ActiveMods.checkMissingMaps (MapGroups)",
-            ));
-        }
+        let mut checked = active_mods.get(list).clone();
+        self.check_missing_maps(cgi, tr, &mut checked);
+        *active_mods.get_mut(list) = checked;
         active_mods.set_loaded_mods(list);
         let mods = active_mods.get(list).get_mods().to_vec();
         self.load_mods(cgi, tr, &mods);
         Ok(())
     }
 
-    /// zombie.ZomboidFileSystem.readDefaultModsTxt: the "default" list, cleared and read from
-    /// `<cacheDir>/mods/default.txt` (`ActiveModsFile.read`). A `mods/loaded.txt` (an older game's list, merged in and
-    /// saved back) is not ported: `Err`.
+    /// The folders of `list`'s mods that `ChooseGameInfo.getAvailableModDetails` finds, in order, for `MapGroups`.
+    pub fn mod_dirs(
+        &mut self,
+        cgi: &mut ChooseGameInfo,
+        tr: &mut Translator,
+        list: &[String],
+    ) -> Vec<super::map_groups::ModDirs> {
+        let mut out = Vec::new();
+        for id in list {
+            if let Some(m) = cgi.get_available_mod_details(self, tr, id) {
+                let info = self.mod_info(m);
+                out.push(super::map_groups::ModDirs {
+                    common_dir: info.common_dir.clone(),
+                    version_dir: info.version_dir.clone(),
+                });
+            }
+        }
+        out
+    }
+
+    /// zombie.modding.ActiveMods.checkMissingMaps: nothing for an empty map order; the folders no mod has left out when
+    /// the maps conflict, the order forgotten when they do not. A header that cannot be read is the original's
+    /// exception: the order stays.
+    pub fn check_missing_maps(
+        &mut self,
+        cgi: &mut ChooseGameInfo,
+        tr: &mut Translator,
+        list: &mut super::modding::active_mods::ActiveMods,
+    ) {
+        if list.get_map_order().is_empty() {
+            return;
+        }
+        let dirs = self.mod_dirs(cgi, tr, list.get_mods());
+        let mut groups = MapGroups::new();
+        groups.create_groups(self, &dirs, list.get_map_order(), false, false);
+        match groups.check_map_conflicts(tr) {
+            Ok(true) => {
+                let all = groups.get_all_maps_in_order();
+                list.get_map_order_mut().retain(|m| all.contains(m));
+            }
+            Ok(false) => list.get_map_order_mut().clear(),
+            Err(_) => {}
+        }
+    }
+
+    /// zombie.ZomboidFileSystem.resetDefaultModsForNewRelease: the first start of a release (`mods/reset-mods-<version>.txt`
+    /// not there yet) writes that file and empties the "default" list and its file.
+    pub fn reset_default_mods_for_new_release(
+        &mut self,
+        active_mods: &mut ActiveModsState,
+        version: &str,
+    ) -> Result<(), ActiveModsError> {
+        let Some(dir) = self.get_cache_dir_sub("mods") else {
+            return Ok(());
+        };
+        let _ = std::fs::create_dir_all(&dir);
+        let sep = java::FILE_SEPARATOR;
+        let path = format!("{dir}{sep}reset-mods-{version}.txt");
+        if Path::new(&path).exists() {
+            return Ok(());
+        }
+        const CONTENTS: &str =
+            "If this file does not exist, default.txt will be reset to empty (no mods active).";
+        if std::fs::write(&path, CONTENTS).is_err() {
+            return Ok(());
+        }
+        let list = active_mods.get_by_id("default")?;
+        active_mods.get_mut(list).clear();
+        super::modding::active_mods_file::write(
+            &format!("{dir}{sep}default.txt"),
+            active_mods.get(list),
+        );
+        Ok(())
+    }
+
+    /// zombie.ZomboidFileSystem.readLoadedDotTxt: an older game's `mods/loaded.txt`, one id per line, deleted once read;
+    /// `None` without the file.
+    fn read_loaded_dot_txt(dir: &str) -> Option<Vec<String>> {
+        let path = format!("{dir}{}loaded.txt", java::FILE_SEPARATOR);
+        if !Path::new(&path).exists() {
+            return None;
+        }
+        let read = std::fs::read(&path).ok().map(|bytes| {
+            java::buffered_reader_lines(&String::from_utf8_lossy(&bytes))
+                .iter()
+                .map(|l| java::trim(l).to_string())
+                .filter(|l| !l.is_empty())
+                .collect()
+        });
+        let _ = std::fs::remove_file(&path);
+        read
+    }
+
+    /// zombie.ZomboidFileSystem.readDefaultModsTxt: an older game's `mods/loaded.txt` added to the "default" list and
+    /// that list saved (`saveModsFile`), then the list cleared and read from `<cacheDir>/mods/default.txt`
+    /// (`ActiveModsFile.read`).
     fn read_default_mods_txt(
         &mut self,
         active_mods: &mut ActiveModsState,
@@ -992,10 +1183,12 @@ impl ZomboidFileSystem {
                 "the default cache dir (~/Zomboid)",
             ));
         };
-        if Path::new(&format!("{dir}{}loaded.txt", java::FILE_SEPARATOR)).exists() {
-            return Err(ActiveModsError::not_ported(
-                "readLoadedDotTxt/saveModsFile (ActiveModsFile.write)",
-            ));
+        if let Some(ids) = Self::read_loaded_dot_txt(&dir) {
+            active_mods.get_mut(list).get_mods_mut().extend(ids);
+            super::modding::active_mods_file::write(
+                &format!("{dir}{}default.txt", java::FILE_SEPARATOR),
+                active_mods.get(list),
+            );
         }
         active_mods.get_mut(list).clear();
         crate::zombie::modding::active_mods_file::read(

@@ -233,11 +233,6 @@ pub fn global(name: &str) -> Option<Imp> {
             static_args(n, 1)?;
             Ok(0)
         },
-        // ZomboidFileSystem.getModIDs: the port loads no mod
-        "getActivatedMods" => |_, _, cf, n| {
-            static_args(n, 0)?;
-            ret(cf, super::exposed_creation::string_list(Vec::new()))
-        },
         // no joypad is bound (`getJoypadBind() == -1`) or activated in the port
         "wasMouseActiveMoreRecentlyThanJoypad" => |_, _, cf, n| {
             static_args(n, 0)?;

@@ -113,7 +113,10 @@ fn original_zombie_damage_assets(root: &Path) -> Result<Rc<HashMap<String, Damag
 
 /// The clothing item of a wound
 pub(super) fn damage_asset(root: &Path, name: &str) -> Result<DamageAsset, String> {
-    let path = root.join(format!("media/clothing/clothingItems/{name}.xml"));
+    let path = zomboid_engine::zombie::modding::loaded_mods::path(
+        root,
+        &format!("media/clothing/clothingItems/{name}.xml"),
+    );
     let xml = zomboid_engine::zombie::util::pz_xml_util::parse_xml(&path)?;
     let item = ClothingItem::from_xml(&xml)?;
     if item.failed {

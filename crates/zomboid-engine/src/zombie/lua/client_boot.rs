@@ -23,7 +23,7 @@ use crate::zombie::game_states::game_loading_state::GameLoadingState;
 use crate::zombie::game_states::game_state_machine::{GameStateMachine, GameStates, StateAction};
 use crate::zombie::game_states::loading_queue_state::LoadingQueueRedirect;
 use crate::zombie::game_states::terms_of_service_state::{Frame, TermsOfServiceState};
-use crate::zombie::game_window::ClientStartup;
+use crate::zombie::game_window::{ClientStartup, StartupMods, StartupOptions};
 
 /// The preview mode's Lua (NOT the original's behaviour, never used by the oracles): every global class table's
 /// `create` (but MainScreen's) runs protected, so a sub-screen whose `create` reaches something not ported yet stays
@@ -1203,6 +1203,8 @@ pub struct MenuBoot {
     lm: Option<LuaManager>,
     display_request: Option<DisplayRequest>,
     display_errors: Vec<String>,
+    mods: StartupMods,
+    game: Option<super::exposed_savefile::CoreGame>,
     next: u8,
 }
 
@@ -1225,8 +1227,29 @@ impl MenuBoot {
             lm: None,
             display_request: None,
             display_errors: Vec::new(),
+            mods: StartupMods {
+                cache_dir: cache_dir.to_string(),
+                list: "default".into(),
+                active: Default::default(),
+                first: true,
+            },
+            game: None,
             next: 0,
         }
+    }
+
+    /// A session that follows `last` in the same process: ActiveMods' statics go on, and with `reset` (Core.ResetLua's
+    /// list) that list's mods are loaded and Core's current game (mode, save, map) stays, as the original's statics do.
+    /// Without it, IngameState.exit's `loadMods("default")`.
+    pub fn after(mut self, last: &MenuSession, reset: Option<&str>) -> Self {
+        let s = &last.lm.statics;
+        self.mods.active = super::exposed_mods::active_mods(s).clone();
+        self.mods.first = false;
+        if let Some(list) = reset {
+            self.mods.list = list.to_string();
+            self.game = Some(s.state.game.borrow().clone());
+        }
+        self
     }
 
     /// One part of `boot_with_display`; the session once the last part has run.
@@ -1241,19 +1264,25 @@ impl MenuBoot {
                 self.display = self.modes.as_ref().map(|m| {
                     init_display(Path::new(cache_dir), (m.desktop.width, m.desktop.height))
                 });
-                let startup = match &self.display {
-                    Some(d) => ClientStartup::init_with(root, &d.startup),
-                    None => ClientStartup::init(root),
-                }
-                .map_err(|e| format!("startup: {e}"))?;
+                let options = self
+                    .display
+                    .as_ref()
+                    .map_or_else(StartupOptions::default, |d| d.startup.clone());
+                let startup =
+                    ClientStartup::init_with_mods(root, &options, Some(self.mods.clone()))
+                        .map_err(|e| format!("startup: {e}"))?;
                 self.startup = Some(startup);
             }
             1 => {
                 let startup = self.startup.take().ok_or("startup: not made")?;
+                self.display_errors.extend(startup.mods_log.iter().cloned());
                 let lm = LuaManager::init_after(root, Some(Rc::new(startup)))
                     .map_err(|e| format!("init: {e:?}"))?;
                 lm.platform.current_time_millis.set(self.clock_ms);
                 *lm.statics.cache_dir.borrow_mut() = Some(self.cache_dir.clone());
+                if let Some(game) = self.game.take() {
+                    *lm.statics.state.game.borrow_mut() = game;
+                }
                 self.lm = Some(lm);
             }
             2 => {
@@ -1271,7 +1300,7 @@ impl MenuBoot {
                     }
                     core.display.current.set(d.request);
                     *lm.statics.state.performance_settings.borrow_mut() = d.performance;
-                    *display_errors = d.log;
+                    display_errors.extend(d.log);
                     d.request
                 });
                 super::exposed_game::init_shared(&lm.statics)

@@ -1053,11 +1053,16 @@ impl GameLoadingHost for MenuSession {
     }
 
     // mods and sandbox: exit's
-    fn check_missing_mods(&mut self) {}
-    fn check_missing_maps(&mut self) {}
+    /// zombie.modding.ActiveMods.getById("currentGame").checkMissingMods()
+    fn check_missing_mods(&mut self) {
+        super::exposed_mods::check_current_game(&self.lm.statics, false);
+    }
+    fn check_missing_maps(&mut self) {
+        super::exposed_mods::check_current_game(&self.lm.statics, true);
+    }
     /// zombie.modding.ActiveMods.setLoadedMods(ActiveMods.getById("currentGame"))
     fn set_loaded_mods(&mut self) {
-        let mut all = self.lm.statics.state.active_mods.borrow_mut();
+        let mut all = super::exposed_mods::active_mods(&self.lm.statics);
         if let Ok(i) = all.get_by_id("currentGame") {
             all.set_loaded_mods(i);
         }
@@ -1066,11 +1071,10 @@ impl GameLoadingHost for MenuSession {
     /// MainScreen.checkSaveFile reads through getSaveInfo (`saveInfo.activeMods`) when Continue is clicked. Written
     /// although this host's `no_save` is true: that flag stands in for the stubbed save directory set-up, while the
     /// client writes the save itself (`new_game_save.rs`), as the original does with `Core.isNoSave()` false. The save
-    /// folder is created first in case the client has not written it yet. checkMissingMods / checkMissingMaps
-    /// before it are still no-ops (PLACEHOLDER: right for the vanilla game, which has no mods).
+    /// folder is created first in case the client has not written it yet.
     fn write_mods_file(&mut self, path: &str) {
         let list = {
-            let mut all = self.lm.statics.state.active_mods.borrow_mut();
+            let mut all = super::exposed_mods::active_mods(&self.lm.statics);
             match all.get_by_id("currentGame") {
                 Ok(i) => all.get(i).clone(),
                 Err(_) => return,

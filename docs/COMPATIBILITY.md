@@ -464,9 +464,9 @@ players.db and vehicles.db alive, dead, nulls and not a database; map_p.bin; a m
 - UNKNOWN: the other Lua members (`getLastPlayedDate`, IsoWorld's setters, `forceChangeState`, `createGroups`) have no
   oracle of their own; the click was not compared with the game, and no save written by the game was tried.
 - Dates are UTC (the port's calendar): the original shows the player's time zone, so the oracle runs it in UTC.
-- NOT PORTED: a save with active mods stops at `createGroups` ("not ported"; the Lua state holds no ChooseGameInfo,
+- (Until 2026-12-26, see "Mods" at the end.) NOT PORTED: a save with active mods stops at `createGroups` ("not ported"; the Lua state holds no ChooseGameInfo,
   and `getModInfoByID` is missing); a dead or missing player goes to character creation, not tried.
-- `getMods()` / `getMapOrder()` give Lua a copy of the list.
+- `getMods()` / `getMapOrder()` gave Lua a copy of the list; since 2026-12-26 it is a live one (section "Mods").
 - The world is not loaded and nothing is written to the save (the loading host's `no_save`). (Corrected 2026-12-07:
   the load now reads the save's first files, section below.)
 
@@ -5167,6 +5167,7 @@ run for it: nothing here is a claim that it behaves like the original. Each part
 - TO RUN: `cargo test --release -p zomboid-engine dead_body_rot`; oracle `zombieai`; in the window: a corpse that plays dead
   (story of a new house, sandbox DisableFakeDead 1), walk 3 squares from it; sleep days with HoursForCorpseRemoval 9 and watch the stages, the skeleton and the
   removal; die infected with Reanimate = instant and stay; kill the zombie that woke and see that its items are still there; a pipe bomb among cows.
+
 ### Fire and flies
 
 - Fire, smoke, campfires, hearths and barbecues are drawn in the world with their depth (`flames.rs`, `weather_renderer.rs`), no longer with the
@@ -5180,7 +5181,6 @@ run for it: nothing here is a claim that it behaves like the original. Each part
   wall, a campfire, a lit fireplace, a barbecue's smoke, the fire's sound near and far, 20 or more corpses together (flies seen and heard), the same with
   the Deaf trait and with DecayingCorpseHealthImpact at None.
 
-### Snow on the ground
 ### Puddles
 
 - `IsoPuddlesGeometry` and the depth of a square's puddle (`getPuddlesInGround`) are in `scene/puddles.rs`; `world_puddles.rs` paints them into the chunk
@@ -5195,6 +5195,7 @@ run for it: nothing here is a claim that it behaves like the original. Each part
   iso_puddles`; in the window: heavy rain for some minutes on a road and on grass (the dark ground first, then the puddles), the lines between chunks,
   an open door, the option "Puddles" at each of its places, snow (no puddle), steps and a car in the water, and the frame time while it rains.
 
+### Snow on the ground
 
 - `FBORenderSnow` (already ported) now has a world: `scene/snow.rs` gives it the squares, `world_ground.rs` paints its tiles into the chunk pictures, under
   the blood. The amount and the winter come from the live climate (`ClimateLight.snow`); the sandbox's EnableSnowOnGround takes it away.
@@ -5206,3 +5207,23 @@ run for it: nothing here is a claim that it behaves like the original. Each part
   whiten in steps, the edges beside houses and water, the sound of the steps, blood on snow, and the frame time while it changes; the same with
   EnableSnowOnGround off.
 
+### Mods
+
+- 2026-12-26, branch `feat/portes`: compiled only (`cargo check --release --all-targets`); nothing was run with a mod.
+- The client starts with the list of `<cache>/mods/default.txt` (`ZomboidFileSystem.loadMods("default")`, `GameWindow.init`): `ClientStartup::init_with_mods`.
+  `Core.ResetLua(list, reason)` (the mod screen's Accept, a save made with other mods) restarts the session with that list's mods: `MenuBoot::after`.
+- One record of what the loaded mods add (`modding/loaded_mods.rs`), published by that startup. Every reader that knows only the game folder asks it, so a
+  mod's folder is listed once. Without mods it is empty and every reader works as before.
+- What reads it: scripts (with the mod's id on items and recipes, and in the world dictionary), Lua (`require` and the load order), translations, texture packs,
+  loose textures, models, clothing, outfits, hair, beards, voices, decals, tile definitions and their geometry and depth, maps (`map.info`, cells,
+  zones, basements, streets, spawn points), radio, sound files.
+- Lua has `getModInfoByID`, `getModInfo`, `getActivatedMods`, `ChooseGameInfo.Mod`, `GameVersion` and the methods of `ActiveMods`, whose two lists are live.
+- NOT PORTED: a mod's own animations (`anims_X`, `AnimSets`, `actiongroups`), FMOD banks, sprite models, seams, custom perks, sandbox options and registries
+  (`ModRegistries`); the Steam workshop folders (only `<cache>/mods` counts); `Mod.getTexture` and its setters; the radio's translation files.
+  The readers that take the text of one vanilla Lua file (recorded media, the zombies' outfits by zone, default clothing, body locations, underwear,
+  hair by outfit, hair colours) do not see what a mod's Lua adds to those tables at run time. A mod's depth sheet hides the game's of the same tileset
+  whole. After `ResetLua` for the tutorial the player has to click it again.
+- TO RUN: `cargo test --release -p zomboid-engine loaded_mods`; `sh tools/oracle.sh mods choosegameinfo luaboot luaload luagame menuload menuscreens msstartup txtmodels items`
+  (all without a loaded mod except `mods` and `choosegameinfo`: they must stay as they were); in the window: a mod with an item and its icon, one with Lua, one
+  with a map, one with clothing; a save made with them, opened again with the list changed; then 200 to 300 mods, looking at the memory and the load time
+  against the original.

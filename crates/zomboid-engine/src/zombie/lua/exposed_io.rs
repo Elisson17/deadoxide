@@ -313,7 +313,7 @@ pub fn global(name: &str) -> Option<Imp> {
             }
             let path = dir.join("default.txt");
             let mods = {
-                let mut all = s.state.active_mods.borrow_mut();
+                let mut all = super::exposed_mods::active_mods(s);
                 let i = all
                     .get_by_id("default")
                     .map_err(|e| Fail::Lua(Throwable::runtime(format!("{e:?}"))))?;

@@ -676,9 +676,12 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 Ok(0)
             })
         },
-        // Core.DelayResetLua(activeMods, reason): kept for Core.CheckDelayResetLua (NOT PORTED: the frame loop does
-        // not reset Lua; the options the reset is for take effect at the next launch)
-        "DelayResetLua" => |_, _, cf, n| {
+        // Core.DelayResetLua(activeMods, reason): kept for Core.CheckDelayResetLua, which the client's frame does by
+        // booting the session again. Core.ResetLua(activeMods, reason) does it at once in the original, the script that
+        // called it running on in the old Lua state; here the reset waits for the end of the frame, and what the old
+        // script still asked for (a change to the loading screen) is dropped with it: OnResetLua's handler asks again in
+        // the new state (MainScreen.onResetLua, "continueSave")
+        "DelayResetLua" | "ResetLua" => |_, _, cf, n| {
             want_args(n, true, 2)?;
             with_this!(cf, CoreObject, c, {
                 let mods = string_arg(cf, 1)?;

@@ -83,6 +83,8 @@ pub struct State {
     /// zombie.modding.ActiveMods' statics, and the Lua value of each list.
     pub active_mods: RefCell<crate::zombie::modding::active_mods::ActiveModsState>,
     pub active_mods_objects: RefCell<HashMap<usize, Rc<super::exposed_savefile::ActiveModsObject>>>,
+    /// The Lua value of each `ChooseGameInfo.Mod`, by its handle
+    pub mod_objects: RefCell<HashMap<usize, Rc<super::exposed_mods::ModObject>>>,
     /// Lua called forceChangeState(LoadingQueueState.new()); the host takes it.
     pub forced_loading: std::cell::Cell<bool>,
     /// Live UI command recording and input state (inactive in headless boot probes).
@@ -362,7 +364,8 @@ pub struct CoreObject {
     pub options_on_startup: RefCell<HashMap<Option<String>, Object>>,
     /// `displayCursor` (true until setDisplayCursor)
     pub display_cursor: std::cell::Cell<bool>,
-    /// `delayResetLuaActiveMods` / `delayResetLuaReason` (Core.DelayResetLua)
+    /// `delayResetLuaActiveMods` / `delayResetLuaReason` (Core.DelayResetLua), and what Core.ResetLua
+    /// asked for: the client boots the session again once the script is done
     pub delay_reset_lua: RefCell<Option<(Option<String>, Option<String>)>>,
     /// The display Core.setDisplayModeInternal works on (org.lwjglx.opengl.Display, owned by the window client)
     pub display: DisplayHost,
@@ -874,6 +877,9 @@ pub fn global(name: &str) -> Option<Imp> {
         return Some(method);
     }
     if let Some(f) = super::exposed_search_mode::global(name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_mods::global(name) {
         return Some(f);
     }
     if let Some(f) = super::exposed_savefile::global(name) {
@@ -1776,6 +1782,9 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         .or_else(|| super::exposed_map_style::instance_method(class, name))
         .or_else(|| super::exposed_map_streets::instance_method(class, name))
     {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_mods::instance_method(class, name) {
         return Some(f);
     }
     if let Some(f) = super::exposed_savefile::instance_method(class, name) {

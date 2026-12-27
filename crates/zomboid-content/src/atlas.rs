@@ -459,11 +459,14 @@ pub struct PackPageCatalog {
 
 impl PackPageCatalog {
     pub fn open(root: &Path) -> Result<Self, String> {
-        Self::open_with_cache(root, None)
+        Self::open_with_cache(root, &[], None)
     }
+
+    /// `first`: packs whose sprites win over the game folder's (the loaded mods').
 
     pub fn open_with_cache(
         root: &Path,
+        first: &[PathBuf],
         shared: Option<SharedDecodedPages>,
     ) -> Result<Self, String> {
         let dir = root.join("media/texturepacks");
@@ -478,7 +481,7 @@ impl PackPageCatalog {
             pages: HashMap::new(),
             shared,
         };
-        for path in files {
+        for path in first.iter().cloned().chain(files) {
             let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
             out.index_pack(&path, &bytes)?;
         }
@@ -1048,6 +1051,11 @@ pub struct TextureCatalog {
 
 impl TextureCatalog {
     pub fn open(root: &Path) -> Result<Self, String> {
+        Self::open_with(root, &[])
+    }
+
+    /// `first`: packs whose sprites win over the game folder's (the loaded mods').
+    pub fn open_with(root: &Path, first: &[PathBuf]) -> Result<Self, String> {
         let pack_dir = root.join("media/texturepacks");
         let mut paths: Vec<PathBuf> = std::fs::read_dir(&pack_dir)
             .map_err(|e| e.to_string())?
@@ -1056,7 +1064,7 @@ impl TextureCatalog {
             .collect();
         paths.sort_by_key(|p| pack_order(p.file_name().and_then(|n| n.to_str()).unwrap_or("")));
         let mut entries = HashMap::new();
-        for path in paths {
+        for path in first.iter().cloned().chain(paths) {
             let path: Arc<Path> = path.into();
             let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
             let pages = parse_pack(&bytes).map_err(|e| format!("{}: {e:?}", path.display()))?;

@@ -1163,8 +1163,8 @@ struct Reboot {
 
 impl Flow<'_, '_> {
     /// A fresh menu session on the main screen in the window in use: after a game (IngameState.exit, then MainScreenState)
-    /// and for `Core.ResetLua`, whose `OnResetLua` gets `reason`.
-    fn reboot(&mut self, window: Arc<Window>, reason: Option<String>) {
+    /// and for `Core.ResetLua(activeMods, reason)`, which loads that list's mods and whose `OnResetLua` gets `reason`.
+    fn reboot(&mut self, window: Arc<Window>, reset: Option<(String, String)>) {
         let old_world = self.world.take();
         let old_menu = self.menu.take();
         self.prefetched = false;
@@ -1180,11 +1180,16 @@ impl Flow<'_, '_> {
         crate::session_ui::reset();
         let monitor = window.current_monitor();
         let modes = crate::display::display_modes(monitor.as_ref());
+        let mut steps = (self.boot_steps)(modes.clone());
+        let (list, reason) = reset.unzip();
+        if let Some(old) = &old_menu {
+            steps = steps.after(&old.session, list.as_deref());
+        }
         // the boot's parts run one per event-loop turn (`reboot_step`), so the window keeps answering the system
         self.rebooting = Some(Reboot {
             old_world,
             old_menu,
-            steps: (self.boot_steps)(modes.clone()),
+            steps,
             modes,
             window,
             reason,
@@ -1454,14 +1459,16 @@ impl ApplicationHandler for Flow<'_, '_> {
             self.loading_frames += 1;
         }
         menu.window_event(el, id, ev);
-        // Core.DelayResetLua (the options screen after a language change): Core.CheckDelayResetLua's reset, here a fresh
-        // session; its mod list ("default") is the one a session starts with
-        if redraw && !menu.session.loading_screen_up() {
+        // Core.DelayResetLua (the options screen after a language change) and Core.ResetLua (the mod list changed, or a
+        // save with other mods is opened): here a fresh session with that list's mods. A loading screen the old script
+        // asked for after it goes with the old session
+        if redraw {
             let core = menu.session.lm.statics.state.core.borrow().clone();
             let reset = core.and_then(|c| c.delay_reset_lua.take());
-            if let (Some((_, reason)), Some(live)) = (reset, &menu.live) {
+            if let (Some((list, reason)), Some(live)) = (reset, &menu.live) {
                 let window = live.window.clone();
-                self.reboot(window, Some(reason.unwrap_or_default()));
+                let list = list.unwrap_or_else(|| "default".into());
+                self.reboot(window, Some((list, reason.unwrap_or_default())));
                 return;
             }
         }

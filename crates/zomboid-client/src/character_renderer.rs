@@ -29,9 +29,10 @@ pub fn load_body_texture(root: &Path, skin_name: &str) -> Result<(Vec<u8>, u32, 
     {
         return Err(format!("invalid Human skin texture name {skin_name:?}"));
     }
-    let path = root
-        .join("media/textures/Body")
-        .join(format!("{skin_name}.png"));
+    let path = zomboid_engine::zombie::modding::loaded_mods::path(
+        root,
+        &format!("media/textures/Body/{skin_name}.png"),
+    );
     let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     zomboid_content::atlas::decode_png(&bytes).map_err(|e| format!("{}: {e}", path.display()))
 }

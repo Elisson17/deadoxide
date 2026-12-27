@@ -68,6 +68,7 @@ pub mod character_spawn;
 pub mod client_boot;
 mod drink;
 mod eat;
+pub mod exposed_mods;
 pub mod exposed_savefile;
 pub mod exposed_spawn_select;
 pub mod exposed_ui;

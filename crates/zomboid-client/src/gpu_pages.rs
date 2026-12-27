@@ -454,7 +454,8 @@ impl GpuPages {
         budget: usize,
         shared: Option<zomboid_content::atlas::SharedDecodedPages>,
     ) -> Result<Self, String> {
-        let catalog = Arc::new(PackPageCatalog::open_with_cache(root, shared)?);
+        let of_mods = zomboid_engine::zombie::modding::loaded_mods::of(root).pack_files();
+        let catalog = Arc::new(PackPageCatalog::open_with_cache(root, &of_mods, shared)?);
         let depth = DepthAtlas::new(root)?;
         let depth_cache = Arc::new(std::sync::Mutex::new(depth.cache_stats()));
         let depth = Arc::new(std::sync::Mutex::new(depth));

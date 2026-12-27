@@ -242,9 +242,20 @@ impl Translator {
         // DebugType.Translation.println("translator: language is " + getLanguage())
         self.get_language();
         let root = self.base.to_string_lossy().into_owned();
+        // tryFillMapFromMods: per language the mods' folders in load order, the ones with nothing in that language left
+        // out here (it is asked once per table)
+        let mods = crate::zombie::modding::loaded_mods::of(&self.base);
+        let stack = self.for_language_stack();
+        let of_mods: Vec<Vec<&str>> = stack
+            .iter()
+            .map(|l| mods.translate_roots(&l.name))
+            .collect();
         for (i, name) in BY_NAME.iter().enumerate() {
-            for l in self.for_language_stack() {
-                try_fill_map_from_file(&root, name, &mut self.maps[i], &l)?;
+            for (l, of_mods) in stack.iter().zip(&of_mods) {
+                try_fill_map_from_file(&root, name, &mut self.maps[i], l)?;
+                for dir in of_mods {
+                    try_fill_map_from_file(dir, name, &mut self.maps[i], l)?;
+                }
             }
         }
         let default = self.get_default_language();
@@ -254,6 +265,10 @@ impl Translator {
             &mut self.recorded_media_en,
             &default,
         )?;
+        for dir in mods.translate_roots(&default.name) {
+            let map = &mut self.recorded_media_en;
+            try_fill_map_from_file(dir, "Recorded_Media", map, &default)?;
+        }
         Ok(())
     }
 

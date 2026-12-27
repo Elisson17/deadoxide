@@ -214,7 +214,7 @@ impl IsoMetaGrid {
         self.max_y = -10000000;
         self.map_files.clear();
         for (i, lot_dir) in lot_dirs.iter().enumerate() {
-            let path = media.join("maps").join(lot_dir);
+            let path = crate::zombie::modding::loaded_mods::map_folder(media, lot_dir);
             if crate::vfs::is_dir(&path) {
                 self.map_files.push(MapFiles::new(lot_dir, &path, i));
             }

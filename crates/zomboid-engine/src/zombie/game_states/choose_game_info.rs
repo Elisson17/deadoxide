@@ -233,10 +233,12 @@ impl Map {
     }
 }
 
-/// zombie.gameStates.ChooseGameInfo.getMapDetails without the file map, the textures, the translation and the cache:
-/// the vanilla `map.info` the meta grid reads (`lots=`, `fixed2x=`).
+/// zombie.gameStates.ChooseGameInfo.getMapDetails without the textures, the translation and the cache: the
+/// `map.info` (a loaded mod's, else the game's) the meta grid reads (`lots=`, `fixed2x=`).
 pub fn get_map_details(media: &Path, dir: &str) -> Option<Map> {
-    let bytes = crate::vfs::read(&media.join("maps").join(dir).join("map.info")).ok()?;
+    let file =
+        crate::zombie::modding::loaded_mods::media_path(media, &format!("maps/{dir}/map.info"));
+    let bytes = crate::vfs::read(&file).ok()?;
     let mut map = Map {
         title: dir.to_string(),
         ..Map::default()

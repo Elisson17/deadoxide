@@ -152,7 +152,7 @@ fn load_world_host(
         &scripts,
         Rc::new(move |n| rand.borrow_mut().next(n)),
         Rc::new(move |f| {
-            let p = root.join(f);
+            let p = zomboid_engine::zombie::modding::loaded_mods::path(&root, f);
             p.is_file().then(|| p.to_string_lossy().into_owned())
         }),
         options,

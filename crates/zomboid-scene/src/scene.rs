@@ -42,6 +42,7 @@ use zomboid_engine::zombie::iso::worldgen::world_gen_params::WorldGenParams;
 use zomboid_engine::zombie::iso::worldgen::zones::world_gen_zone::WorldGenZone;
 use zomboid_engine::zombie::iso::zones::zone::Zone;
 use zomboid_engine::zombie::iso::zones::zone_geometry_type::ZoneGeometryType;
+use zomboid_engine::zombie::modding::loaded_mods;
 use zomboid_engine::zombie::radio::media::recorded_media::RecordedMedia;
 use zomboid_engine::zombie::sandbox_options::SandboxOptions;
 use zomboid_engine::zombie::scripting::script_manager::ScriptManager;
@@ -62,8 +63,8 @@ mod object_picker;
 mod player_square;
 pub mod population;
 pub mod population_geometry;
-pub mod snow;
 pub mod puddles;
+pub mod snow;
 mod vehicle_obstruction;
 mod zombie_thump;
 pub use fbo_render_info::{
@@ -538,7 +539,8 @@ impl SaveFiles {
 fn load_worldgen_zones(root: &Path, map_name: &str) -> Result<Vec<WorldGenZone>> {
     let mut zones = Vec::new();
     for name in IsoMetaGrid::lot_directories(&root.join("media"), map_name) {
-        let path = root.join("media/maps").join(name).join("objects.lua");
+        let path =
+            loaded_mods::media_path(&root.join("media"), &format!("maps/{name}/objects.lua"));
         let bytes = match vfs::read(&path) {
             Ok(b) => b,
             Err(e) if !path.exists() => {
@@ -892,12 +894,14 @@ fn load_region_from_save_internal(
         )
         .map_err(|e| anyhow!(e))?
     };
-    zomboid_engine::zombie::tile_depth::tile_geometry_file::load(
+    // (logged, as the original does: a mod's file can be a bad one)
+    if let Err(e) = zomboid_engine::zombie::tile_depth::tile_geometry_file::load(
         root,
         &mut world.sprites,
         &world.alias,
-    )
-    .map_err(|e| anyhow!(e))?;
+    ) {
+        log::warn!("tileGeometry.txt: {e}");
+    }
     log::info!(
         "load timing: save files and IsoWorld.init {:.2}s (meta grid from the menu: {from_menu})",
         stage.elapsed().as_secs_f64()
@@ -1249,7 +1253,13 @@ fn load_region_from_save_internal(
         .filter(|n| n.ends_with(".pack"))
         .collect();
     names.sort_by_key(|n| pack_order(n));
+    // the mods' packs first: the first pack of a name wins, and the game loads them before its own
+    let mods = loaded_mods::of(root);
+    let of_mods = mods.packs.iter();
+    let of_mods = of_mods.map(|(_, p)| p.to_string_lossy().into_owned());
+    let names = of_mods.chain(names).collect::<Vec<_>>();
     let mut packs = names.into_iter().map(|n| {
+        // (a mod's is a whole path, which `join` keeps)
         let p = pack_dir.join(&n);
         // In the browser a pack is dropped from memory once read.
         vfs::take(&p)
@@ -1358,6 +1368,7 @@ fn load_region_from_save_internal(
         fixed_save: save,
         vehicle_obstruction,
         snow: Default::default(),
+        puddles: Default::default(),
         vehicles,
     };
     let mut scene = Scene {
@@ -1368,7 +1379,6 @@ fn load_region_from_save_internal(
         min_level: zmin,
         unresolved: 0,
         collision: Collision::default(),
-        puddles: Default::default(),
         meta: Vec::new(),
         floor_pass: Vec::new(),
         depth_kind: Vec::new(),
@@ -1450,6 +1460,8 @@ pub struct SceneState {
     vehicle_obstruction: vehicle_obstruction::VehicleObstruction,
     /// The snow on the ground, of the live climate
     pub snow: snow::Snow,
+    /// The wet ground and its puddles, of the session's climate
+    pub puddles: zomboid_engine::zombie::iso::iso_puddles::PuddlesNow,
     /// Saved vehicles loaded from `<save_dir>/vehicles.db` within the loaded cell bounds.
     pub vehicles: Vec<(
         i32,
@@ -1460,8 +1472,6 @@ pub struct SceneState {
 /// Bounded resident chunks, backed by the same IsoWorld/WorldGen/RNG for the entire session.
 /// Java's IsoChunkMap uses a rotating chunk grid; here the window is explicit because the
 /// renderer owns a dynamic Vec rather than IsoChunkMap's two swap buffers.
-    /// The wet ground and its puddles, of the session's climate
-    pub puddles: zomboid_engine::zombie::iso::iso_puddles::PuddlesNow,
 struct WorldStreamState {
     root: std::path::PathBuf,
     save: Option<SaveFiles>,
@@ -1577,7 +1587,8 @@ impl WorldStreamState {
         }
         if self.texture_catalog.is_none() {
             self.texture_catalog = Some(
-                TextureCatalog::open(&self.root).map_err(|e| anyhow!("texture catalog: {e}"))?,
+                TextureCatalog::open_with(&self.root, &loaded_mods::of(&self.root).pack_files())
+                    .map_err(|e| anyhow!("texture catalog: {e}"))?,
             );
         }
         let delta = self
@@ -11818,6 +11829,7 @@ mod low_fence_tests {
             fixed_save: None,
             vehicle_obstruction: Default::default(),
             snow: Default::default(),
+            puddles: Default::default(),
             vehicles: Vec::new(),
         };
         let mut collision = Collision::default();
@@ -11829,7 +11841,6 @@ mod low_fence_tests {
         }
         Scene {
             atlas: Atlas {
-            puddles: Default::default(),
                 rgba: Vec::new(),
                 width: 1,
                 height: 1,

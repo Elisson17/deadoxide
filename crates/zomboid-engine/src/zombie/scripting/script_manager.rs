@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use super::entity::components::crafting::craft_recipe::{CraftRecipe, LoadContext};
+use super::entity::components::crafting::craft_recipe::{CraftRecipe, LoadContext, VANILLA_ID};
 use super::item::{Item, Value};
 use super::model_script::ModelScript;
 use super::objects::base_script_object::ScriptObject;
@@ -103,6 +103,19 @@ pub struct ScriptModule {
     /// (tag, name) -> index in `ScriptManager::load_file_names` of the file of the last body
     /// (`ScriptManager.currentFileName` when the bucket last ran `InitLoadPP`).
     pub last_file: HashMap<(String, String), usize>,
+    /// (tag, name) -> the mod id of each of its bodies, for the scripts a mod has a body of (the others' are all the
+    /// game's own)
+    pub body_mods: HashMap<(String, String), Vec<String>>,
+}
+
+impl ScriptModule {
+    /// The mod whose file body `i` of a script came from (ScriptManager.getCurrentLoadFileMod while it was parsed).
+    pub fn body_mod(&self, key: &(String, String), i: usize) -> &str {
+        self.body_mods
+            .get(key)
+            .and_then(|m| m.get(i))
+            .map_or(VANILLA_ID, String::as_str)
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -280,22 +293,47 @@ fn token_name(tag: &str, token: &str) -> String {
 }
 
 impl ScriptManager {
-    /// zombie.scripting.ScriptManager.Load, the ported part: the vanilla script files in the original's order
-    /// (`template_*` files first, then by path), parsed into modules, then entity scripts loaded.
+    /// zombie.scripting.ScriptManager.Load, the ported part: the vanilla script files, then the loaded mods', both in the
+    /// original's order (`template_*` files first, then by path), each path once and read from the last mod that has it
+    /// (a mod's file of a vanilla path takes that one's place), parsed into modules, then entity scripts loaded.
     pub fn load(root: &Path) -> Result<Self, String> {
+        let mods = crate::zombie::modding::loaded_mods::of(root);
         let mut game_files = Vec::new();
         search_folders(root, &root.join("media").join("scripts"), &mut game_files);
         let file_name = |p: &str| p.rsplit('/').next().unwrap_or(p).to_string();
-        game_files.sort_by(|a, b| {
+        let order = |a: &str, b: &str| {
             let (t1, t2) = (
-                file_name(&a.0).starts_with("template_"),
-                file_name(&b.0).starts_with("template_"),
+                file_name(a).starts_with("template_"),
+                file_name(b).starts_with("template_"),
             );
             // java.lang.String.compareTo: UTF-16 code unit order.
             t2.cmp(&t1)
-                .then_with(|| a.0.encode_utf16().cmp(b.0.encode_utf16()))
-        });
+                .then_with(|| a.encode_utf16().cmp(b.encode_utf16()))
+        };
+        game_files.sort_by(|a, b| order(&a.0, &b.0));
         game_files.dedup_by(|a, b| a.0 == b.0);
+        if !mods.is_empty() {
+            let mut mod_files: Vec<&str> = mods
+                .files_by_mod("media/scripts/", ".txt")
+                .into_iter()
+                .flatten()
+                .filter(|f| !mods.file(f).is_some_and(|p| p.contains("tempNotWorking")))
+                .collect();
+            mod_files.sort_by(|a, b| order(a, b));
+            mod_files.dedup();
+            let known: std::collections::HashSet<String> =
+                game_files.iter().map(|f| f.0.clone()).collect();
+            for (rel, path) in &mut game_files {
+                if let Some(p) = mods.file(rel) {
+                    *path = p.into();
+                }
+            }
+            game_files.extend(
+                (mod_files.into_iter())
+                    .filter(|f| !known.contains(*f))
+                    .filter_map(|f| Some((f.to_string(), mods.file(f)?.into()))),
+            );
+        }
         let mut m = ScriptManager {
             game_root: Some(root.to_path_buf()),
             translator: Translator::start(root, "EN").map_err(|e| e.to_string())?,
@@ -315,8 +353,10 @@ impl ScriptManager {
             if text.ends_with('\n') {
                 buf.pop();
             }
+            // currentLoadFileMod
+            let file_mod = mods.file_mod(&rel).unwrap_or(VANILLA_ID);
             m.load_file_names.push(rel);
-            m.parse_script(&script_parser::strip_comments(&buf));
+            m.parse_script(&script_parser::strip_comments(&buf), file_mod);
         }
         m.load_entities();
         m.load_models();
@@ -353,7 +393,8 @@ impl ScriptManager {
     }
 
     /// zombie.scripting.ScriptManager.ParseScript / CreateFromToken: top-level `module Name { ... }` tokens.
-    fn parse_script(&mut self, total_file: &str) {
+    /// `file_mod`: `currentLoadFileMod`.
+    fn parse_script(&mut self, total_file: &str, file_mod: &str) {
         for token in script_parser::parse_tokens(total_file) {
             let token = java::trim(&token);
             if !token.starts_with("module") {
@@ -440,7 +481,16 @@ impl ScriptManager {
                     (tag.clone(), name.clone()),
                     self.load_file_names.len().saturating_sub(1),
                 );
-                module.bodies.entry((tag, name)).or_default().push(t);
+                let key = (tag, name);
+                let before = module.bodies.get(&key).map_or(0, Vec::len);
+                if file_mod != VANILLA_ID || module.body_mods.contains_key(&key) {
+                    module
+                        .body_mods
+                        .entry(key.clone())
+                        .or_insert_with(|| vec![VANILLA_ID.to_string(); before])
+                        .push(file_mod.to_string());
+                }
+                module.bodies.entry(key).or_default().push(t);
             }
         }
     }
@@ -935,14 +985,15 @@ impl ScriptManager {
             let mut kept: Vec<CraftRecipe> = Vec::new();
             for k in java::hash_map_order(&refs) {
                 let name = &names[k];
+                let key = (tag.clone(), name.clone());
                 let bodies = module
                     .bodies
-                    .get(&(tag.clone(), name.clone()))
+                    .get(&key)
                     .map(Vec::as_slice)
                     .unwrap_or_default();
                 let mut recipe = CraftRecipe::new(&module.name);
-                for body in bodies {
-                    recipe.init_load_pp(name, body);
+                for (i, body) in bodies.iter().enumerate() {
+                    recipe.init_load_pp(name, body, module.body_mod(&key, i));
                 }
                 let mut error = None;
                 for body in bodies {
@@ -992,7 +1043,7 @@ impl ScriptManager {
             let mut block = block.clone();
             block.add_value("tags", "EntityRecipe");
             let mut recipe = CraftRecipe::new(&e.module);
-            recipe.init_load_pp(&e.name, "");
+            recipe.init_load_pp(&e.name, "", VANILLA_ID);
             if let Err(error) = recipe.load_block(&e.name, &block, &ctx) {
                 errors.push((recipe.get_script_object_full_type(), error));
                 continue;
@@ -1216,8 +1267,8 @@ impl ScriptManager {
                         .and_then(|i| self.load_file_names.get(*i))
                         .map_or("", String::as_str);
                     let mut script = VehicleScript::new(&module.name);
-                    for body in bodies {
-                        script.init_load_pp(name, file, body);
+                    for (i, body) in bodies.iter().enumerate() {
+                        script.init_load_pp(name, file, body, module.body_mod(&key, i));
                     }
                     let mut error = None;
                     for body in bodies {
@@ -1445,14 +1496,16 @@ impl ScriptManager {
             let mut kept: Vec<S> = Vec::new();
             for k in java::hash_map_order(&refs) {
                 let name = &names[k];
+                let key = (tag.to_string(), name.clone());
                 let bodies = module
                     .bodies
-                    .get(&(tag.to_string(), name.clone()))
+                    .get(&key)
                     .map(Vec::as_slice)
                     .unwrap_or_default();
                 let mut script = new(&module.name);
-                for body in bodies {
-                    script.base_mut().init_load_pp(name, body);
+                for (i, body) in bodies.iter().enumerate() {
+                    let mod_id = module.body_mod(&key, i);
+                    script.base_mut().init_load_pp(name, body, mod_id);
                 }
                 let mut error = None;
                 for (index, body) in bodies.iter().enumerate() {

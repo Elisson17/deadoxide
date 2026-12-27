@@ -128,8 +128,10 @@ pub fn init(world: &InitWorld, scripts: &ScriptManager) -> Result<DictionaryData
             has_errored: false,
             mods: Vec::new(),
         });
-        data.parse_info_load_list(true, &load_list(&scripts.item_parse_order), &mut log)?;
-        data.parse_info_load_list(false, &load_list(&scripts.entity_parse_order), &mut log)?;
+        let mods = [script_mods(scripts, true), script_mods(scripts, false)];
+        let load_list = |names, i: usize| load_list(names, &mods[i]);
+        data.parse_info_load_list(true, &load_list(&scripts.item_parse_order, 0), &mut log)?;
+        data.parse_info_load_list(false, &load_list(&scripts.entity_parse_order, 1), &mut log)?;
         let (items, entities) = (scripts.item_index(), scripts.entity_index());
         let find_script = |item: bool, full_type: &str| {
             let index = if item { &items } else { &entities };
@@ -266,11 +268,50 @@ pub fn register_vanilla_items(
     data: &mut DictionaryData,
     scripts: &ScriptManager,
 ) -> Result<(), String> {
-    let entries = load_list(&scripts.item_parse_order);
+    let mods = script_mods(scripts, true);
+    let entries = load_list(&scripts.item_parse_order, &mods);
     data.parse_info_load_list(true, &entries, &mut Default::default())
 }
 
+/// The scripts a loaded mod has a body of, by full type: the mod of the last one, whether one is the game's own, and the
+/// ids that went before (`info.modOverrides`). Empty with no mod loaded.
+type ScriptMods = std::collections::HashMap<String, (String, bool, Vec<String>)>;
+
+/// zombie.world.WorldDictionary.onLoadItem / onLoadEntity for the item or entity scripts with a mod's body, run once per
+/// body found.
+fn script_mods(scripts: &ScriptManager, item: bool) -> ScriptMods {
+    let tag = if item { "item" } else { "entity" };
+    let mut out = ScriptMods::new();
+    for module in &scripts.module_list {
+        for ((_, name), ids) in module.body_mods.iter().filter(|(k, _)| k.0 == tag) {
+            let mut overrides: Vec<String> = Vec::new();
+            for two in ids.windows(2) {
+                if two[0] != two[1] && !overrides.contains(&two[0]) {
+                    overrides.push(two[0].clone());
+                }
+            }
+            if let Some(last) = ids.last() {
+                let vanilla = ids.iter().any(|id| id == "pz-vanilla");
+                let full_type = format!("{}.{name}", module.name);
+                out.insert(full_type, (last.clone(), vanilla, overrides));
+            }
+        }
+    }
+    out
+}
+
 /// WorldDictionary's load list after ScriptManager.Load, of the scripts in `names`.
-fn load_list(names: &[String]) -> Vec<LoadInfo<'_>> {
-    names.iter().map(|name| LoadInfo::vanilla(name)).collect()
+fn load_list<'a>(names: &'a [String], mods: &'a ScriptMods) -> Vec<LoadInfo<'a>> {
+    (names.iter())
+        .map(|name| match mods.get(name) {
+            None => LoadInfo::vanilla(name),
+            Some((id, vanilla, overrides)) => LoadInfo {
+                full_type: name,
+                mod_id: id,
+                obsolete: false,
+                exists_as_vanilla: *vanilla,
+                overrides,
+            },
+        })
+        .collect()
 }

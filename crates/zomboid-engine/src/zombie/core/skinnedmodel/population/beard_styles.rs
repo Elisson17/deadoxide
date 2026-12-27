@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use crate::java::equals_ignore_case;
+use crate::zombie::modding::loaded_mods;
 use crate::zombie::util::pz_xml_util::{jaxb_parse_boolean, jaxb_parse_int, parse_xml, XmlElement};
 
 /// zombie.core.skinnedmodel.population.BeardStyle, with its field initialisers (`name` "", `texture`
@@ -79,15 +80,31 @@ impl BeardStyles {
     /// `media/hairStyles/beardStyles.xml`, then `styles.add(0, new BeardStyle())` (the unnamed "no beard"). The mods'
     /// styles are not ported (no mod is loaded).
     pub fn init(game_root: &Path) -> Option<Self> {
-        let path = game_root.join("media/hairStyles/beardStyles.xml");
+        const FILE: &str = "media/hairStyles/beardStyles.xml";
+        let mut b = BeardStyles::parse(&game_root.join(FILE))?;
+        b.styles.insert(0, BeardStyle::default());
+        // the loaded mods' styles: one of a name already there takes its place
+        let mods = loaded_mods::of(game_root);
+        for of_mod in mods.each_version_or_common(FILE, |_, path| BeardStyles::parse(path)) {
+            for style in of_mod.styles {
+                let same = |s: &BeardStyle| equals_ignore_case(&s.name, &style.name);
+                match b.styles.iter().position(same) {
+                    Some(i) => b.styles[i] = style,
+                    None => b.styles.push(style),
+                }
+            }
+        }
+        Some(b)
+    }
+
+    /// zombie.core.skinnedmodel.population.BeardStyles.Parse
+    fn parse(path: &Path) -> Option<Self> {
         if !path.is_file() {
             return None;
         }
-        let mut b = parse_xml(&path)
+        parse_xml(path)
             .and_then(|root| BeardStyles::from_xml(&root))
-            .ok()?;
-        b.styles.insert(0, BeardStyle::default());
-        Some(b)
+            .ok()
     }
 
     /// zombie.core.skinnedmodel.population.BeardStyles.FindStyle (`equalsIgnoreCase(null)` is false).

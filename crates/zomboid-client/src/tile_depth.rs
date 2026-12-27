@@ -88,7 +88,8 @@ struct Sheet {
 /// No game assets are generated or modified. Original map wins over assignment;
 /// assignments are a single lookup, not recursively resolved.
 pub struct DepthAtlas {
-    directory: PathBuf,
+    /// Where the sheets are looked for, in order: the loaded mods' folders, then the game's
+    directories: Vec<PathBuf>,
     assignments: HashMap<String, String>,
     sheets: HashMap<String, Option<Sheet>>,
     sheet_order: VecDeque<String>,
@@ -259,13 +260,33 @@ impl DepthAtlas {
     pub fn new(root: &Path) -> Result<Self, String> {
         let media = root.join("media");
         let path = media.join("tileDepthTextureAssignments.txt");
-        let assignments = match std::fs::read_to_string(&path) {
+        let mut assignments = match std::fs::read_to_string(&path) {
             Ok(s) => parse_assignments(&s)?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => HashMap::new(),
             Err(e) => return Err(format!("{}: {e}", path.display())),
         };
+        // TileDepthTextureAssignmentManager.init and TileDepthTextureManager.init: a mod's own come before the game's,
+        // the first loaded mod's before the next one's
+        let mods = zomboid_engine::zombie::modding::loaded_mods::of(root);
+        let mut directories = Vec::new();
+        for m in &mods.mods {
+            let media = Path::new(&m.common_dir).join("media");
+            if media.join("tileGeometry.txt").is_file() {
+                directories.push(media.join("depthmaps"));
+            }
+        }
+        directories.push(media.join("depthmaps"));
+        for m in mods.mods.iter().rev() {
+            let path = Path::new(&m.common_dir).join("media/tileDepthTextureAssignments.txt");
+            if let Ok(s) = std::fs::read_to_string(&path) {
+                match parse_assignments(&s) {
+                    Ok(of_mod) => assignments.extend(of_mod),
+                    Err(e) => log::warn!("{}: {e}", path.display()),
+                }
+            }
+        }
         Ok(Self {
-            directory: media.join("depthmaps"),
+            directories,
             assignments,
             sheets: HashMap::new(),
             sheet_order: VecDeque::new(),
@@ -401,7 +422,13 @@ impl DepthAtlas {
             return Ok(tile.clone());
         }
         if !self.sheets.contains_key(name) {
-            let path = self.directory.join(format!("DEPTH_{name}.png"));
+            // shortcut: a mod's sheet of a tileset the game also has hides the game's whole one (the original merges
+            // them tile by tile); merge when a mod needs it
+            let file = format!("DEPTH_{name}.png");
+            let mut places = self.directories.iter().map(|d| d.join(&file));
+            let path = places
+                .find(|p| p.is_file())
+                .unwrap_or_else(|| PathBuf::from(&file));
             let sheet = match std::fs::read(&path) {
                 Ok(bytes) => {
                     let (rgba, w, h) =

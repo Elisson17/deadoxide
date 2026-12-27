@@ -1,7 +1,6 @@
 //! zombie.scripting.objects.BaseScriptObject: the state every script object shares (module, name, enabled,
 //! debugOnly, the loaded bodies and the script version), for the script types ported on top of it.
 use crate::java;
-use crate::zombie::scripting::entity::components::crafting::craft_recipe::VANILLA_ID;
 use crate::zombie::scripting::script_parser::{self, Block};
 use crate::zombie::util::hash::pz_hash;
 
@@ -34,10 +33,10 @@ impl BaseScriptObject {
 
     /// zombie.scripting.objects.BaseScriptObject.InitLoadPP, with ScriptBucket.CreateFromTokenPP's
     /// `addLoadedScriptBody(modId, token)` (vanilla files: "pz-vanilla").
-    pub fn init_load_pp(&mut self, name: &str, body: &str) {
+    pub fn init_load_pp(&mut self, name: &str, body: &str, mod_id: &str) {
         self.script_object_name = Some(name.to_string());
         self.loaded_script_bodies
-            .push((VANILLA_ID.to_string(), body.to_string()));
+            .push((mod_id.to_string(), body.to_string()));
     }
 
     /// zombie.scripting.objects.BaseScriptObject.getScriptObjectFullType: "module.name". The original throws a

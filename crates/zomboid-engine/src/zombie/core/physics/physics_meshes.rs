@@ -88,10 +88,11 @@ pub fn load_meshes(root: &Path, script: &PhysicsShapeScript) -> Result<Vec<OneMe
         None => (script.mesh_name.as_str(), None),
     };
     // FileTask_AbstractLoadModel.getExtensionType
+    let mods = crate::zombie::modding::loaded_mods::of(root);
     let (path, bytes) = ["fbx", "glb", "x"]
         .iter()
         .find_map(|ext| {
-            let path = root.join(format!("media/models_X/{file}.{ext}"));
+            let path = mods.path(root, &format!("media/models_X/{file}.{ext}"));
             let bytes = std::fs::read(&path).ok()?;
             Some((path, bytes))
         })

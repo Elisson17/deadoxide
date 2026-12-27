@@ -50,6 +50,8 @@ pub struct AudioHost {
     pub music_state: Cell<Option<&'static str>>,
     /// The Lua value of each emitter (one per emitter: Lua compares them by identity)
     emitters: RefCell<HashMap<EmitterId, Rc<EmitterObject>>>,
+    /// The mods whose sounds `system` has (`getModIDs`)
+    mods: RefCell<Vec<String>>,
 }
 
 /// The world's ambience: AmbientStreamManager, FMODAmbientWalls, ObjectAmbientEmitters, IsoMovingObject.treeSoundMgr and the
@@ -60,10 +62,10 @@ pub struct Ambience {
     pub walls: FmodAmbientWalls,
     pub objects: ObjectAmbientEmitters,
     pub trees: TreeSoundManager,
-    pub music: MusicStatus,
-    pub meta: MetaSounds,
     pub fires: FireSounds,
     pub flies: FliesSound,
+    pub music: MusicStatus,
+    pub meta: MetaSounds,
     /// What the player hears this frame: the values of the global parameters and the facts they came from
     pub frame: Option<(Vec<(&'static str, f32)>, AmbientFacts)>,
 }
@@ -96,6 +98,7 @@ impl AudioHost {
             ambience: RefCell::default(),
             music_state: Cell::new(None),
             emitters: RefCell::default(),
+            mods: RefCell::default(),
         }
     }
 
@@ -974,6 +977,7 @@ impl super::client_boot::MenuSession {
             Rc::new(move |f| files.fs.get_absolute_path(f).map(str::to_string)),
             &options,
         ));
+        *host.mods.borrow_mut() = client.fs.get_mod_ids().to_vec();
         *statics.state.audio.borrow_mut() = Some(host.clone());
         Ok(host)
     }
@@ -992,7 +996,9 @@ impl super::client_boot::MenuSession {
             a.core.absolute_path =
                 Rc::new(move |f| files.fs.get_absolute_path(f).map(str::to_string));
             // GameSounds.ScriptsLoaded again, when the scripts are others (mods)
-            if a.core.sounds.sounds.len() < shared.scripts.game_sounds.sounds.len() {
+            let mods = client.fs.get_mod_ids();
+            let others = host.mods.replace(mods.to_vec()) != mods;
+            if others || a.core.sounds.sounds.len() < shared.scripts.game_sounds.sounds.len() {
                 a.core
                     .load_scripts(&shared.scripts.game_sounds, &shared.scripts.sound_timelines);
             }
@@ -1071,14 +1077,14 @@ impl super::client_boot::MenuSession {
                 w.manager.stop_world_ambiance(&mut a);
                 w.walls.stop(&mut a);
                 w.objects.reset(&mut a);
+                w.fires.reset(&mut a);
+                w.flies.reset(&mut a);
                 h.emitters.borrow_mut().clear();
             }
             "iso.IsoWorld.update" => {
                 let now = self.lm.platform.current_time_millis.get();
                 h.system.borrow_mut().update_world_emitters(now);
             }
-                w.fires.reset(&mut a);
-                w.flies.reset(&mut a);
             "audio.LoopedRangedWeaponSounds.update" => h
                 .player
                 .borrow_mut()
