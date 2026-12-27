@@ -155,6 +155,7 @@ pub struct State {
     pub appliances: super::appliances::Appliances,
     pub traps: super::iso_trap::Traps,
     pub chargers: super::battery_charger::Chargers,
+    pub attached_lists: super::wall_corner::AttachedLists,
     pub seating: RefCell<Option<Rc<crate::zombie::seating::SeatingManager>>>,
     /// ZomboidRadio.devices, the televisions' screens and lights, and the radio the player carries
     pub radio_devices: super::radio_devices::RadioDevices,
@@ -1398,6 +1399,7 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
         .or_else(|| super::small_extra::static_method(class, name))
         .or_else(|| super::misc_extra::static_method(class, name))
         .or_else(|| super::seats::static_method(class, name))
+        .or_else(|| super::wall_corner::static_method(class, name))
         .or_else(|| super::square_extra::static_method(class, name))
     {
         return Some(f);
@@ -1705,6 +1707,9 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::trees::instance_method(class, name) {
         return Some(f);
     }
+    if let Some(f) = super::wall_corner::instance_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::building::instance_method(class, name) {
         return Some(f);
     }
@@ -1854,6 +1859,7 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         .or_else(|| super::small_extra::instance_method(class, name))
         .or_else(|| super::misc_extra::instance_method(class, name))
         .or_else(|| super::seats::instance_method(class, name))
+        .or_else(|| super::item_swap::instance_method(class, name))
         .or_else(|| super::fire::instance_method(class, name))
         .or_else(|| super::square_extra::instance_method(class, name))
         .or_else(|| super::wall_extra::instance_method(class, name))

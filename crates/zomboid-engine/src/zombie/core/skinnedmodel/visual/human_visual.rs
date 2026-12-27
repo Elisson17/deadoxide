@@ -224,7 +224,7 @@ pub struct VisualRefs<'a> {
 
 /// zombie.core.skinnedmodel.visual.HumanVisual as a live object whose owner is not a zombie (a SurvivorDesc, an
 /// AnimatedModel): the fields the lazy getters and `copyFrom` touch. Not modelled yet: blood, dirt, holes, the
-/// body visuals, the forced model.
+/// forced model.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LiveHumanVisual {
     pub skin_color: Option<ImmutableColor>,
@@ -241,8 +241,7 @@ pub struct LiveHumanVisual {
     pub body_hair: i32,
     /// `outfit`, by name (null for a visual nobody dressed)
     pub outfit: Option<String>,
-    /// `bodyVisuals`, by item type
-    pub body_visuals: Vec<String>,
+    pub body_visuals: Vec<ItemVisual>,
 }
 
 impl From<&HumanVisual> for LiveHumanVisual {
@@ -265,18 +264,13 @@ impl From<&HumanVisual> for LiveHumanVisual {
             beard_model: v.beard_model.clone(),
             body_hair: v.body_hair,
             outfit: None,
-            body_visuals: v
-                .body_visuals
-                .iter()
-                .map(|item| item.full_type.clone())
-                .collect(),
+            body_visuals: v.body_visuals.clone(),
         }
     }
 }
 
 impl From<&LiveHumanVisual> for HumanVisual {
-    /// zombie.core.skinnedmodel.visual.HumanVisual.copyFrom, into the values a save keeps (colours as bytes). The body
-    /// visuals are not carried.
+    /// zombie.core.skinnedmodel.visual.HumanVisual.copyFrom, into the values a save keeps (colours as bytes).
     fn from(v: &LiveHumanVisual) -> Self {
         let bytes = |c: &ImmutableColor| [c.r, c.g, c.b].map(|v| (v * 255.0) as i32);
         Self {
@@ -292,6 +286,7 @@ impl From<&LiveHumanVisual> for HumanVisual {
             beard_model: v.beard_model.clone(),
             body_hair: v.body_hair,
             non_attached_hair: v.non_attached_hair.clone(),
+            body_visuals: v.body_visuals.clone(),
             ..HumanVisual::default()
         }
     }

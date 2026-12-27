@@ -1304,7 +1304,9 @@ pub fn container_part(
 }
 
 /// zombie.inventory.ItemContainer.getVehicleDoorPart (a seat: getVehicleSeatDoorPart)
-fn container_door_part(part: &Rc<VehiclePartObject>) -> Option<Rc<VehiclePartObject>> {
+pub(in crate::zombie::lua) fn container_door_part(
+    part: &Rc<VehiclePartObject>,
+) -> Option<Rc<VehiclePartObject>> {
     let vehicle = part.vehicle.upgrade();
     if part.is_seat() {
         let seat = part.get_container_seat_number();

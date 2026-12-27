@@ -351,6 +351,7 @@ pub(super) fn add_object(
             "adding an object to another square than its own",
         ));
     }
+    super::wall_corner::take_attached(s, o, &mut object)?;
     // what Lua holds of it: `table`, `modData` and the containers
     if let ObjectKind::IsoThumpable(t) = &mut object.kind {
         let table = o.loose.table.borrow();
