@@ -2,6 +2,7 @@
 pub mod animals;
 mod appliances;
 mod barricades;
+pub mod battery_charger;
 pub mod building;
 pub mod container_follow;
 mod container_items;
@@ -121,6 +122,7 @@ pub mod player_extra;
 mod radio_devices;
 pub mod respawn;
 mod saved_character;
+pub mod seats;
 pub mod session_player;
 pub mod session_world;
 mod sleep;

@@ -154,6 +154,8 @@ pub struct State {
     /// The stoves and the foods that change with the clock
     pub appliances: super::appliances::Appliances,
     pub traps: super::iso_trap::Traps,
+    pub chargers: super::battery_charger::Chargers,
+    pub seating: RefCell<Option<Rc<crate::zombie::seating::SeatingManager>>>,
     /// ZomboidRadio.devices, the televisions' screens and lights, and the radio the player carries
     pub radio_devices: super::radio_devices::RadioDevices,
     /// IsoGenerator.AllGenerators
@@ -1376,6 +1378,9 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::fishing::static_method(class, name) {
         return Some(f);
     }
+    if class == super::battery_charger::CLASS {
+        return super::battery_charger::static_method(name);
+    }
     if class == super::iso_trap::CLASS {
         return super::iso_trap::static_method(name);
     }
@@ -1392,6 +1397,7 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
         .or_else(|| super::item_extra::static_method(class, name))
         .or_else(|| super::small_extra::static_method(class, name))
         .or_else(|| super::misc_extra::static_method(class, name))
+        .or_else(|| super::seats::static_method(class, name))
         .or_else(|| super::square_extra::static_method(class, name))
     {
         return Some(f);
@@ -1847,6 +1853,7 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         .or_else(|| super::player_extra::instance_method(class, name))
         .or_else(|| super::small_extra::instance_method(class, name))
         .or_else(|| super::misc_extra::instance_method(class, name))
+        .or_else(|| super::seats::instance_method(class, name))
         .or_else(|| super::fire::instance_method(class, name))
         .or_else(|| super::square_extra::instance_method(class, name))
         .or_else(|| super::wall_extra::instance_method(class, name))

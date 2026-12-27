@@ -10,3 +10,7 @@ zombie.iso.BuildingDef
 java.lang.Math
 # What hangs on a belt
 zombie.characters.AttachedItems.AttachedItems
+# A car battery on its charger
+zombie.iso.objects.IsoCarBatteryCharger
+# Where a character sits on furniture
+zombie.seating.SeatingManager

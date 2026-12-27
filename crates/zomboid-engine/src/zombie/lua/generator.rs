@@ -2,7 +2,7 @@
 //! it gives electricity to (each chunk keeps the places of the generators that reach it, IsoChunk.addGeneratorPos) and
 //! what Lua asks and changes.
 //!
-//! NOT PORTED: IsoStackedWasherDryer, IsoCarBatteryCharger and fuel pumps as consumers. The animals' share of the noise.
+//! NOT PORTED: IsoStackedWasherDryer and fuel pumps as consumers. The animals' share of the noise.
 //! `itemsPowered` is a HashMap in the original: here the first of two names that begin alike is the oldest.
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -193,7 +193,10 @@ fn script_numbers(s: &Js, o: &MapObjectObject) -> Result<(i32, i32, i32), Fail> 
 // ---- its building ----
 
 /// Whether the square at `at` is outdoors, in a room, and its building (`getRoom().building`).
-pub(super) fn square_building(s: &Rc<JavaStatics>, at: At) -> Result<(bool, bool, Option<usize>), Fail> {
+pub(super) fn square_building(
+    s: &Rc<JavaStatics>,
+    at: At,
+) -> Result<(bool, bool, Option<usize>), Fail> {
     let (exterior, room) = with_tables(s, |g, _| {
         let q = g.get_grid_square(at.0, at.1, at.2);
         Ok((
@@ -404,6 +407,10 @@ fn consumption(o: &IsoObject, street_light: bool) -> Option<f32> {
         ObjectKind::IsoClothingDryer
         | ObjectKind::IsoClothingWasher
         | ObjectKind::IsoCombinationWasherDryer => when(washer, 0.09),
+        ObjectKind::IsoCarBatteryCharger => when(
+            matches!(class, Some(ClassSave::Charger(c)) if c.activated),
+            0.05,
+        ),
         ObjectKind::IsoTelevision => when(device(|d| d.is_turned_on), 0.03),
         ObjectKind::IsoRadio => when(device(|d| d.is_turned_on && !d.is_battery_powered), 0.01),
         ObjectKind::IsoLightSwitch => (!street_light).then(|| {
@@ -516,6 +523,8 @@ fn add_powered_item(
 ) -> Result<(), Fail> {
     let name = if obj.class().name.ends_with(".IsoLightSwitch") {
         super::crafting::text(s, "IGUI_Lights", &[])?
+    } else if obj.class().name == super::battery_charger::CLASS {
+        super::crafting::text(s, "IGUI_VehiclePartCatOther", &[])?
     } else if let Some(custom) = obj.property(s, "CustomName")? {
         let custom = match obj.property(s, "GroupName")? {
             Some(group) => format!("{group} {custom}"),

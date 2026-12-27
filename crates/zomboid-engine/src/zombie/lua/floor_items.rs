@@ -291,6 +291,7 @@ pub(super) fn remove_from_square(
                 | "zombie.iso.objects.IsoThumpable"
                 | "zombie.iso.objects.IsoTree"
                 | "zombie.iso.objects.IsoTrap"
+                | "zombie.iso.objects.IsoCarBatteryCharger"
                 | "zombie.iso.objects.IsoFireplace"
                 | "zombie.iso.objects.IsoBarbecue"
                 | "zombie.iso.objects.IsoRadio"
