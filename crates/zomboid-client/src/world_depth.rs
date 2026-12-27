@@ -12,6 +12,10 @@ use std::{
     path::Path,
 };
 use zomboid_content::atlas::{Atlas, Sprite};
+use zomboid_engine::zombie::core::random::rand_abstract::RandAbstract;
+use zomboid_engine::zombie::iso::objects::object_render_effects::{
+    EffectsEnv, ObjectRenderEffectsStatics, WIND_SLOTS,
+};
 use zomboid_scene::scene::{
     FboDepthUsage, FboRenderChunk, FboSpriteIdentity, Instance, Scene, SpriteDepthKind,
     StaticRenderFlags, StaticRenderInfo, StaticRenderInfoCache, StaticRenderLayer, StreamSnapshot,
@@ -238,6 +242,9 @@ pub struct WorldDepth {
     placements_synced: bool,
     format: wgpu::TextureFormat,
     uniform: wgpu::Buffer,
+    /// ObjectRenderEffects' statics, and `wind_table` on the GPU: a plant in the wind costs nothing else per frame
+    wind: ObjectRenderEffectsStatics,
+    wind_table: wgpu::Buffer,
     sampler: wgpu::Sampler,
     world_sampler: wgpu::Sampler,
     layout: wgpu::BindGroupLayout,
@@ -294,6 +301,16 @@ fn cut_tree_rect(rect: [f32; 4], whole: &Sprite, part: &Sprite) -> [f32; 4] {
         rect[1] - y(whole) + y(part),
         part.w as f32,
         part.h as f32,
+    ]
+}
+/// Where the trimmed picture of a sprite lies in its whole one, as parts of it.
+fn frame_of(s: &Sprite) -> [f32; 4] {
+    let (w, h) = (s.orig_w.max(1) as f32, s.orig_h.max(1) as f32);
+    [
+        s.off_x as f32 / w,
+        s.off_y as f32 / h,
+        s.w as f32 / w,
+        s.h as f32 / h,
     ]
 }
 type PainterOrder = (i32, i32, i32, usize);
@@ -585,6 +602,14 @@ impl WorldDepth {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let wind_table = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("wind effects"),
+            size: std::mem::size_of::<[[f32; 8]; WIND_SLOTS]>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut wind = ObjectRenderEffectsStatics::default();
+        wind.init();
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("nearest tile depth"),
             mag_filter: wgpu::FilterMode::Nearest,
@@ -627,6 +652,16 @@ impl WorldDepth {
                     count: None,
                 },
                 tex_layout(6),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 7,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
             ],
         });
         let shader = device.create_shader_module(wgpu::include_wgsl!("world_depth.wgsl"));
@@ -726,6 +761,8 @@ impl WorldDepth {
             placements_synced: false,
             format,
             uniform,
+            wind,
+            wind_table,
             sampler,
             world_sampler,
             layout,
@@ -859,6 +896,32 @@ impl WorldDepth {
     /// The trees that hide the player, for the next `draw`; `None` draws every tree whole.
     pub fn set_tree_fade(&mut self, fade: Option<TreeFade>) {
         self.tree_fade = fade.filter(|_| self.cutaway_enabled());
+    }
+    /// zombie.iso.objects.ObjectRenderEffects.updateStatic of a frame (`env` is None while the game is paused), and
+    /// Core.getOptionDoWindSpriteEffects: every chunk is classified again when it changes.
+    /// NOT PORTED: the effects of a hit on a tree or a door and of something moving through a plant.
+    pub fn update_wind(
+        &mut self,
+        queue: &wgpu::Queue,
+        env: Option<&EffectsEnv>,
+        enabled: bool,
+        rand: &mut RandAbstract<zomboid_engine::java::Random>,
+    ) {
+        if self.static_flags.wind != enabled {
+            self.static_flags.wind = enabled;
+            self.render_info_cache.clear();
+            self.cut_dirty.extend(self.chunk_usage.keys().copied());
+            self.cut_all = true;
+        }
+        let Some(env) = env else { return };
+        self.wind.update_static(env, rand);
+        if enabled {
+            queue.write_buffer(
+                &self.wind_table,
+                0,
+                bytemuck::cast_slice(&self.wind.wind_table()),
+            );
+        }
     }
     pub fn cutaway_enabled(&self) -> bool {
         self.cut_enabled && self.fbo_enabled
@@ -1280,6 +1343,10 @@ impl WorldDepth {
                             binding: 6,
                             resource: wgpu::BindingResource::TextureView(&cut_view),
                         },
+                        wgpu::BindGroupEntry {
+                            binding: 7,
+                            resource: self.wind_table.as_entire_binding(),
+                        },
                     ],
                 });
                 self.page_binds.insert(handle.clone(), bind);
@@ -1610,6 +1677,7 @@ impl WorldDepth {
                             col,
                             halves: None,
                             tree: TreeRole::Plain,
+                            frame: [0., 0., 1., 1.],
                         });
                     }
                     if tiles.len() > index && dependencies.contains(&source.identity) {
@@ -1649,6 +1717,7 @@ impl WorldDepth {
                             col,
                             halves: None,
                             tree: role,
+                            frame: frame_of(&part.sprite),
                         });
                     }
                 }
@@ -1662,6 +1731,7 @@ impl WorldDepth {
                     col,
                     halves,
                     tree: role,
+                    frame: frame_of(sprite),
                 });
                 treetops.extend(parts.pop());
                 tiles.extend(parts);
@@ -1981,6 +2051,10 @@ impl WorldDepth {
                         binding: 6,
                         resource: wgpu::BindingResource::TextureView(&array_view(&self.cut_masks)),
                     },
+                    wgpu::BindGroupEntry {
+                        binding: 7,
+                        resource: self.wind_table.as_entire_binding(),
+                    },
                 ],
             }));
             self.bound_color = Some(color.clone());
@@ -2064,6 +2138,7 @@ impl WorldDepth {
                                     col,
                                     halves: None,
                                     tree: TreeRole::Plain,
+                                    frame: [0., 0., 1., 1.],
                                 })
                             })
                             .collect();
@@ -2078,6 +2153,7 @@ impl WorldDepth {
                         col,
                         halves,
                         tree: TreeRole::Plain,
+                        frame: [0., 0., 1., 1.],
                     }]
                 });
             fbo.sync(

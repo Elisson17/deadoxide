@@ -304,6 +304,7 @@ mod tests {
             object: 0,
             sprite_index,
             light,
+            wind: 0,
         }
     }
 

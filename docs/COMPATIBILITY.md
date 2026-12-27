@@ -5233,3 +5233,19 @@ COMPILED ONLY, NOT RUN: no test, no oracle, no window. Meant to close the first 
   `OnDeadBodySpawn`; the zombies within 2 squares that go to eat the body; the floor blood of a death by a weapon.
 - TO TEST: die standing (hunger, zombies, a fall from a floor), the body lies as the last frame of the fall and in the same place; die in a car; the hair,
   beard and blood of the body; one cry only; the loot of the body; the spawn screen after it; the camera's end against the original's.
+
+## Plants in the wind (2026-12-26, 42.23, Windows)
+
+COMPILED ONLY, NOT RUN: no test, no oracle, no window. The shader was parsed and validated by naga 30.0.1 outside the game, nothing more.
+
+- Only with the game's option "wind sprite effects" on (`doWindSpriteEffects`, off by default, as in the original). Off, nothing changes in the picture.
+- `ObjectRenderEffects.updateStatic` runs once per frame of the unpaused world, with the wind of the live climate; its 90 shared effects go to the GPU as
+  one table of 2880 bytes. The vertex shader moves the corners (`Texture.render(ObjectRenderEffects, ..)`, `FBORenderTrees.renderTexture`), so no chunk is
+  built again for the wind. A plant that moves is drawn every frame instead of into its chunk's texture, as in the original
+  (`isObjectRenderLayer_Translucent`); that costs draws where there is much grass, NOT MEASURED.
+- A plant against a building's wall stands still (`checkMoveWithWind`).
+- DIFFERENT: which of the 15 effects of its type a plant follows comes from its place; the original hands them out in loading order.
+- NOT PORTED: the shudder of a tree or a door when hit, a bush that rustles when something passes (`setRenderEffect`), the outline of a moving plant,
+  the old renderer without chunk textures.
+- TO TEST: the option on and off during the game (every chunk is classified again); trees, bushes and grass with little and much wind; giant trees cut near
+  the player; trees at the border of the screen do not vanish; frame time with the option on in a forest at the farthest zoom, against the original.

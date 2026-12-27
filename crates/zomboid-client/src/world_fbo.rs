@@ -13,6 +13,8 @@ const CACHE_BYTES: u64 = 256 * 1024 * 1024;
 /// again each frame.
 const VISIBLE_BYTES: u64 = 1536 * 1024 * 1024;
 const SCRATCH_BYTES: u64 = 32 * 1024 * 1024;
+/// `StaticRenderInfo.wind` in the bits of the mode from here on (world_fbo.wgsl `wind_offset`)
+const WIND_SHIFT: u32 = 16;
 const MAX_NEW_RASTERS: usize = 8;
 type GroupKey = (i32, i32, i32); // wx,wy,even level
                                  // Items: (0,wx,wy,z,0); translucent: (1,z,phase,wx,wy).
@@ -68,6 +70,8 @@ pub(super) struct FboInput {
     /// a corner wall is drawn as its north and its west half, with these colours instead of `col`
     pub halves: Option<([u32; 4], [u32; 4])>,
     pub tree: TreeRole,
+    /// where the trimmed picture lies in its whole one (x, y, width, height, as parts of it): a tree in the wind
+    pub frame: [f32; 4],
 }
 impl FboTile {
     fn new(tile: Tile, alpha: f32, parent: ParentDepth, depth_delta: f32) -> Self {
@@ -113,6 +117,12 @@ impl FboTile {
         self.tile.mode & 96 != 0
     }
     fn add_bounds(&self, bounds: &mut Bounds) {
+        if self.tile.mode >> WIND_SHIFT != 0 {
+            // ObjectRenderEffects moves a corner by less than one tile's picture
+            let [x, y, w, h] = self.tile.rect;
+            bounds.add([x - 128., y - 32., w + 256., h + 64.]);
+            return;
+        }
         if self.tile.mode & 32 == 0 {
             bounds.add(self.tile.rect);
             return;
@@ -186,6 +196,7 @@ fn source_batches(
                  col,
                  halves,
                  tree,
+                 frame,
              }| {
                 if info.depth_flags & 4 != 0 {
                     tile.mode |= 4;
@@ -213,6 +224,10 @@ fn source_batches(
                 if item.tile.is_tree() {
                     let [a, b, c] = TreeDraw::default().instance(tree);
                     item.tile.seam_x = [a, b, c, f32::from(tree as u8)];
+                }
+                if info.wind != 0 {
+                    item.tile.tile.mode |= u32::from(info.wind) << WIND_SHIFT;
+                    item.tile.seam_y = frame;
                 }
                 if let Some(c) = cut {
                     item.tile.tile.mode |= if c.attached { 128 | 256 } else { 128 };
@@ -1841,6 +1856,7 @@ mod tests {
                 object: 0,
                 sprite_index: 0,
                 light: Default::default(),
+                wind: 0,
             },
             page: None,
             parent: None,
@@ -1849,6 +1865,7 @@ mod tests {
             col: [0xFFFF_FFFF; 4],
             halves: None,
             tree: TreeRole::Plain,
+            frame: [0., 0., 1., 1.],
         }
     }
     #[test]

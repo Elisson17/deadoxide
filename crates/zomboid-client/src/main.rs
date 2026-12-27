@@ -3582,6 +3582,23 @@ impl LiveSky {
                     }
                 }
             }
+            if let Some(d) = gfx.world_depth.as_mut() {
+                use zomboid_engine::zombie::iso::objects::object_render_effects::EffectsEnv;
+                use zomboid_engine::zombie::iso::weather::climate_manager::FLOAT_WIND_ANGLE_INTENSITY;
+                let enabled = view_options::get().is_some_and(|o| o.wind_sprites);
+                let env = multiplier.map(|multiplier| EffectsEnv {
+                    multiplier,
+                    wind_tick_final: cl.manager.wind_tick_final,
+                    wind_angle_intensity: cl
+                        .manager
+                        .get_climate_float(FLOAT_WIND_ANGLE_INTENSITY)
+                        .get_final_value(),
+                    do_wind_sprite_effects: enabled,
+                    // read by the effects of doors only, which nothing starts yet
+                    do_door_sprite_effects: true,
+                });
+                d.update_wind(&gfx.queue, env.as_ref(), enabled, &mut self.rng);
+            }
             if let Some(weather) = gfx.weather.as_mut() {
                 // the ported fog replaces the grey over everything
                 cam.fog = 0.0;

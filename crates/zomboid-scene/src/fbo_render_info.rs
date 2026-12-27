@@ -6,6 +6,9 @@ use std::sync::Arc;
 use zomboid_engine::zombie::core::skinnedmodel::model::item_model_renderer::weapon_has_model;
 use zomboid_engine::zombie::iso::chunk_save::ClassSave;
 use zomboid_engine::zombie::iso::iso_object::IsoObject;
+use zomboid_engine::zombie::iso::objects::object_render_effects::{
+    WindEffect, EFFECTS_COUNT, TYPE_COUNT,
+};
 use zomboid_engine::zombie::iso::sprite::iso_sprite::IsoSprite;
 use zomboid_engine::zombie::scripting::script_parser::{parse, Block};
 
@@ -64,6 +67,8 @@ pub struct StaticRenderInfo {
     pub object: u32,
     pub sprite_index: u8,
     pub light: SpriteLight,
+    /// `IsoObject.windRenderEffects`: 1 + the effect's place in the table of the wind effects, 0 without one
+    pub wind: u8,
 }
 
 /// Whether the main sprite of an object is a west and a north wall (or door frame).
@@ -108,6 +113,8 @@ pub(super) fn sprite_light(sprite: &IsoSprite, main: bool, on_wall: (bool, bool)
 pub struct StaticRenderFlags {
     flags: HashMap<String, u8>,
     roofs: HashMap<String, RoofJoin>,
+    /// Core.getOptionDoWindSpriteEffects; the caches are cleared by whoever changes it
+    pub wind: bool,
 }
 #[derive(Default)]
 struct RoofJoin {
@@ -189,6 +196,7 @@ impl StaticRenderFlags {
             }
         }
         Ok(Self {
+            wind: false,
             flags,
             roofs: HashMap::new(),
         })
@@ -429,6 +437,54 @@ fn classify(
     (layer, alpha)
 }
 
+/// zombie.iso.IsoObject.checkMoveWithWind and what FBORenderCell.isObjectRenderLayer_MinusFloor / _Translucent make of its
+/// effect: a plant that moves is drawn every frame, not into its chunk's texture. The original hands the 15 effects of a type
+/// out in the order the objects enter the world (`getNextWindEffect`); here the place of the object picks one, so that it
+/// keeps it when its chunk is classified again.
+fn wind_effect(
+    state: &SceneState,
+    (x, y, z): (i32, i32, i32),
+    index: usize,
+    object: &IsoObject,
+    layer: StaticRenderLayer,
+    flags: &StaticRenderFlags,
+) -> (StaticRenderLayer, u8) {
+    let sprite = object.sprite.map(|s| state.world.sprites.sprite(s));
+    let Some(sprite) = sprite.filter(|s| flags.wind && s.move_with_wind) else {
+        return (layer, 0);
+    };
+    if !matches!(
+        layer,
+        StaticRenderLayer::MinusFloor | StaticRenderLayer::Translucent
+    ) || !(1..=TYPE_COUNT as i32).contains(&sprite.wind_type)
+    {
+        return (layer, 0);
+    }
+    // a plant against the wall of a building stands still
+    let sheltered = |dx: i32, dy: i32, side: (i32, i32), north: bool| {
+        state.get_grid_square(x + dx, y + dy, z).is_some()
+            && state
+                .get_grid_square(x + side.0, y + side.1, z)
+                .is_some_and(|q| {
+                    !q.has(IsoFlagType::exterior)
+                        && q.get_wall(&state.world.sprites, north).is_some()
+                })
+    };
+    if sheltered(-1, 0, (-1, 1), true) || sheltered(0, -1, (1, -1), false) {
+        return (layer, 0);
+    }
+    let tree = matches!(object.kind, ObjectKind::IsoTree(_)) || sprite.is_bush;
+    let at = x.wrapping_mul(7).wrapping_add(y.wrapping_mul(13));
+    let effect = WindEffect {
+        tree,
+        id: sprite.wind_type as usize - 1,
+        index: at
+            .wrapping_add(index as i32)
+            .rem_euclid(EFFECTS_COUNT as i32) as usize,
+    };
+    (StaticRenderLayer::Translucent, 1 + effect.slot() as u8)
+}
+
 impl Scene {
     pub fn fbo_object_info(
         &self,
@@ -442,6 +498,7 @@ impl Scene {
             .objects
             .get(index)?;
         let (layer, alpha) = classify(&state.world, object, flags);
+        let (layer, wind) = wind_effect(state, square, index, object, layer, flags);
         let depth_flags = object
             .sprite
             .and_then(|s| state.world.sprites.sprite(s).name.as_deref())
@@ -460,6 +517,7 @@ impl Scene {
             light: object.sprite.map_or(SpriteLight::Square, |s| {
                 sprite_light(state.world.sprites.sprite(s), true, (false, false))
             }),
+            wind,
         })
     }
 
@@ -813,6 +871,7 @@ impl Scene {
         let mut joins = Vec::new();
         for (object_index, object) in square.objects.iter().enumerate() {
             let (layer, alpha) = classify(&state.world, object, flags);
+            let (layer, wind) = wind_effect(state, (x, y, z), object_index, object, layer, flags);
             let overlay = overlay_sprite(object);
             let attached_start =
                 usize::from(object.sprite.is_some()) + usize::from(overlay.is_some());
@@ -899,6 +958,7 @@ impl Scene {
                         object: object_index as u32,
                         sprite_index: sprite_index as u8,
                         light,
+                        wind,
                     });
                 }
             }
@@ -1088,6 +1148,7 @@ mod tests {
             object: 0,
             sprite_index: 0,
             light: SpriteLight::Square,
+            wind: 0,
         };
         let anchor = SquareInfo {
             sprites: vec![sprite.clone()],
@@ -1184,6 +1245,7 @@ mod tests {
             state.chunks.push(chunk);
         }
         let flags = StaticRenderFlags {
+            wind: false,
             flags: HashMap::new(),
             roofs: HashMap::from([
                 (
@@ -1310,6 +1372,7 @@ mod tests {
           }
         }"#).unwrap();
         let f = StaticRenderFlags {
+            wind: false,
             flags: HashMap::new(),
             roofs,
         };

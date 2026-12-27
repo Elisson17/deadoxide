@@ -20,6 +20,7 @@ struct Chunk {
 @group(0) @binding(4) var parent_maps: texture_2d_array<f32>;
 @group(0) @binding(5) var world_samp: sampler;
 @group(0) @binding(6) var cut_masks: texture_2d_array<f32>; // wallcutaways.png, windowframe_cutaways(_2,_3).png
+@group(0) @binding(7) var<uniform> wind: array<vec4<f32>,180>; // ObjectRenderEffects x1 y1 x2 y2, x3 y3 x4 y4 of each effect
 @group(1) @binding(0) var<uniform> chunk: Chunk;
 
 fn chunk_start(origin: vec2<f32>, at: vec2<f32>, z: f32) -> f32 {
@@ -62,6 +63,16 @@ fn anchor(square:vec3<f32>,mode:u32)->vec3<f32>{
     if (mode & 3u)==2u {return square+vec3<f32>(0.99,0.99,0.0);}
     if (mode & 3u)==3u {return square+vec3<f32>(0.25,0.25,0.0);}
     return square;
+}
+// Texture.render(ObjectRenderEffects, ..): each corner moves by its part of the drawn size. FBORenderTrees.renderTexture: the
+// corners of the whole picture move by parts of 128x256, and the trimmed one's follow inside their triangle (ABC or ACD).
+fn wind_offset(slot:u32,corner:vec2<f32>,size:vec2<f32>,frame:vec4<f32>,tree:bool)->vec2<f32>{
+    let top=wind[slot*2u];
+    let bottom=wind[slot*2u+1u];
+    let p=select(corner,frame.xy+corner*frame.zw,tree);
+    let abc=top.xy*(1.0-p.x)+top.zw*(p.x-p.y)+bottom.xy*p.y;
+    let acd=top.xy*(1.0-p.y)+bottom.xy*p.x+bottom.zw*(p.y-p.x);
+    return select(acd,abc,p.x>=p.y)*select(size,vec2<f32>(128.0,256.0),tree);
 }
 fn make_vertex(strip:u32,rect:vec4<f32>,uv:vec4<f32>,layer:f32,mode:u32,alpha:f32,
     parent_uv:vec4<f32>,parent_layer:u32,parent_origin:vec2<u32>,
@@ -114,6 +125,10 @@ fn make_vertex(strip:u32,rect:vec4<f32>,uv:vec4<f32>,layer:f32,mode:u32,alpha:f3
     // a tree: fadeAlpha when it is drawn through the stencil, and FBORenderTrees.renderTree's `tree.a` when it is
     // `transparent`; 0 when it is not
     if (mode&3u)==2u{out.mask_px=seam_x.xy;}
+    let blown=mode>>16u;
+    if blown!=0u{
+        out.pos=vec4<f32>(out.pos.xy+wind_offset(blown-1u,corner,rect.zw,seam_y,(mode&3u)==2u),out.pos.zw);
+    }
     out.world=out.pos.xy;
     return out;
 }

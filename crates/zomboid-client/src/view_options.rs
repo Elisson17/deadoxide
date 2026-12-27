@@ -25,6 +25,8 @@ pub struct ViewOptions {
     /// `PerformanceSettings.getLockFPS`, `isFramerateUncapped`
     pub lock_fps: i32,
     pub uncapped: bool,
+    /// Core.getOptionDoWindSpriteEffects
+    pub wind_sprites: bool,
     pub weather: crate::weather_renderer::WeatherOptions,
 }
 
@@ -133,6 +135,7 @@ mod tests {
             vsync,
             lock_fps,
             uncapped,
+            wind_sprites: false,
             weather: Default::default(),
         }
     }

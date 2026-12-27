@@ -26,6 +26,24 @@ pub struct WindEffect {
     pub index: usize,
 }
 
+/// The wind effects of both tables together: how many slots `WindEffect::slot` numbers.
+pub const WIND_SLOTS: usize = 2 * TYPE_COUNT * EFFECTS_COUNT;
+
+impl WindEffect {
+    /// The place of the effect among all of them (the plants', then the trees').
+    pub fn slot(self) -> usize {
+        (usize::from(self.tree) * TYPE_COUNT + self.id) * EFFECTS_COUNT + self.index
+    }
+    fn of_slot(slot: usize) -> Self {
+        let row = slot / EFFECTS_COUNT;
+        WindEffect {
+            tree: row >= TYPE_COUNT,
+            id: row % TYPE_COUNT,
+            index: slot % EFFECTS_COUNT,
+        }
+    }
+}
+
 /// What `getNew` reads of the object an effect belongs to.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct EffectParent {
@@ -396,6 +414,14 @@ impl ObjectRenderEffectsStatics {
             &self.wind_effects
         };
         table.get(w.id).map_or([0.0; 8], |t| t[w.index].offsets)
+    }
+
+    /// The offsets of every wind effect, by `WindEffect::slot`, as the renderer takes them.
+    pub fn wind_table(&self) -> [[f32; 8]; WIND_SLOTS] {
+        std::array::from_fn(|slot| {
+            self.wind_offsets(WindEffect::of_slot(slot))
+                .map(|v| v as f32)
+        })
     }
 
     /// DYNAMIC_EFFECTS: the handle and the offsets of each effect that is not over.
