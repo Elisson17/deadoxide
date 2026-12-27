@@ -4910,10 +4910,8 @@ driven car's way; 3 s of throttle give the 35 to 39 km/h that `CarController`'s 
   that state, and is written to `vehicles.db` when it goes quiet and on save. `vehicle_drive` unloads the flashing police car
   and reloads it. Not ported: the sounds heard from it, its wheel on the world map, and the rows marked `inMeta` when a game
   is loaded (they wait until their chunk is loaded).
-- Not ported, and what each needs: animals in trailers (the animal system); sky reflections; trees and bushes shaking:
-  `ObjectRenderEffects` is ported (`worldstart` oracle), but nothing calls its `update_static` in a session, `IsoObject`
-  keeps no effect of its own and the client draws every sprite as a fixed rectangle, so the wind's sway, the rustle and the
-  shudder of a tree a car hits need the renderer to move a sprite's corners first.
+- Not ported, and what each needs: animals in trailers (the animal system); sky reflections; the shudder of a tree a car
+  touches (`BaseVehicle.damageObjects`; the drawing exists: "Hit trees and doors shake (2026-12-27)").
 - Part animations: in 42.23's scripts only `vehicle_car_modern_martin` and `vehicle_car_sports_ez` give their doors, hood and
   trunk a clip (`anim = ..._closing`); the other vehicles' `anim` blocks of doors only name a sound and the character's clip.
   `playPartAnim` keeps the clip, and the renderer does not skin vehicle models, so those two vehicles' parts do not move.
