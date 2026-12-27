@@ -3516,6 +3516,7 @@ impl LiveSky {
         gfx: &mut Gfx,
         cam: &mut Camera,
         clock: Option<&zomboid_scene::sim::GameClock>,
+        scene: &Scene,
     ) {
         if let (Some(cl), Some(clk)) = (self.climate.as_mut(), clock) {
             let _ = desktop_climate::tick_desktop_climate(cl, clk, &mut self.rng);
@@ -3594,10 +3595,9 @@ impl LiveSky {
                         .get_climate_float(FLOAT_WIND_ANGLE_INTENSITY)
                         .get_final_value(),
                     do_wind_sprite_effects: enabled,
-                    // read by the effects of doors only, which nothing starts yet
-                    do_door_sprite_effects: true,
+                    do_door_sprite_effects: view_options::get().is_none_or(|o| o.door_sprites),
                 });
-                d.update_wind(&gfx.queue, env.as_ref(), enabled, &mut self.rng);
+                d.update_wind(&gfx.queue, scene, env.as_ref(), enabled, &mut self.rng);
             }
             if let Some(weather) = gfx.weather.as_mut() {
                 // the ported fog replaces the grey over everything
@@ -4182,7 +4182,12 @@ impl App {
                 // as the chunk textures need, or the first frames in game make them.
                 if parts.sky.is_none() {
                     let mut sky = self.live_sky();
-                    sky.light(&mut parts.gfx, &mut self.cam, self.world.clock.as_ref());
+                    sky.light(
+                        &mut parts.gfx,
+                        &mut self.cam,
+                        self.world.clock.as_ref(),
+                        &self.scene,
+                    );
                     parts.sky = Some(sky);
                     // LightingThread (PerformanceSettings.lightingThread, on in the original): the window's lighting passes run on
                     // their own thread at lightingFps; `--no-lighting-thread` keeps them inline (the mode of `--shot`)
@@ -6258,8 +6263,19 @@ impl ApplicationHandler for App {
                         if let Some(on) = self.real_player.as_ref().and_then(|p| p.power_grid()) {
                             l.sky.power_grid = on;
                         }
-                        l.sky
-                            .light(&mut l.gfx, &mut self.cam, self.world.clock.as_ref());
+                        if let Some(d) = l.gfx.world_depth.as_mut() {
+                            use zomboid_engine::zombie::iso::objects::object_render_effects::RenderEffectType;
+                            for t in self.real_player.iter_mut().flat_map(|p| p.take_shaken()) {
+                                let hit = (t.x, t.y, t.z, t.index);
+                                d.set_render_effect(hit, RenderEffectType::HitDoor);
+                            }
+                        }
+                        l.sky.light(
+                            &mut l.gfx,
+                            &mut self.cam,
+                            self.world.clock.as_ref(),
+                            &self.scene,
+                        );
                         if let Some(hud) = &mut l.live_hud {
                             if let Some(p) = self.real_player.as_ref() {
                                 hud.poll_player_audio(p);
@@ -6363,6 +6379,12 @@ impl ApplicationHandler for App {
                         for r in session_ui::take_world_requests() {
                             if let WorldRequest::Zoom(del) = r {
                                 self.zoom.do_zoom_scroll(del);
+                                continue;
+                            }
+                            if let WorldRequest::RenderEffect { at, index, kind } = r {
+                                if let Some(d) = l.gfx.world_depth.as_mut() {
+                                    d.set_render_effect((at.0, at.1, at.2, index), kind);
+                                }
                                 continue;
                             }
                             if matches!(

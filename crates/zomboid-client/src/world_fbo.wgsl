@@ -20,7 +20,7 @@ struct Chunk {
 @group(0) @binding(4) var parent_maps: texture_2d_array<f32>;
 @group(0) @binding(5) var world_samp: sampler;
 @group(0) @binding(6) var cut_masks: texture_2d_array<f32>; // wallcutaways.png, windowframe_cutaways(_2,_3).png
-@group(0) @binding(7) var<uniform> wind: array<vec4<f32>,180>; // ObjectRenderEffects x1 y1 x2 y2, x3 y3 x4 y4 of each effect
+@group(0) @binding(7) var<uniform> wind: array<vec4<f32>,510>; // ObjectRenderEffects x1 y1 x2 y2, x3 y3 x4 y4 of each effect
 @group(1) @binding(0) var<uniform> chunk: Chunk;
 
 fn chunk_start(origin: vec2<f32>, at: vec2<f32>, z: f32) -> f32 {

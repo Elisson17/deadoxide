@@ -8,7 +8,7 @@ use super::DesktopPlayer;
 use std::{collections::HashMap, path::Path, rc::Rc};
 use zomboid_engine::zombie::characters::iso_zombie_kill::Corpse;
 use zomboid_engine::zombie::characters::iso_zombie_ragdoll::RagdollContact;
-use zomboid_engine::zombie::characters::iso_zombie_thump::LiveThumpBatch;
+use zomboid_engine::zombie::characters::iso_zombie_thump::{LiveThumpBatch, ThumpTarget};
 use zomboid_engine::zombie::core::physics::ragdoll_builder::RagdollPhysics;
 use zomboid_engine::zombie::core::random::pz_seed_generator::seed;
 use zomboid_engine::zombie::core::skinnedmodel::population::zombie_outfits::DressedZombie;
@@ -156,6 +156,8 @@ pub(super) struct DesktopCombat {
     thump_batch: Option<LiveThumpBatch>,
     thump_inflight: Option<LiveThumpBatch>,
     thump_waiting: bool,
+    /// The doors and barricades zombies hit since the last frame, for the renderer
+    shaken: Vec<ThumpTarget>,
     /// Zombies that became corpses this tick, for the scene that owns the chunks
     pub(super) corpses: Vec<zomboid_scene::scene::corpses::CorpseDrop>,
     /// The zombies and corpses of the vehicle stories that are not made yet
@@ -1280,6 +1282,11 @@ impl DesktopPlayer {
 
     pub(crate) fn take_corpses(&mut self) -> Vec<zomboid_scene::scene::corpses::CorpseDrop> {
         std::mem::take(&mut self.combat.corpses)
+    }
+
+    /// The doors and barricades hit since the last frame, whose sprites shake
+    pub(crate) fn take_shaken(&mut self) -> Vec<ThumpTarget> {
+        std::mem::take(&mut self.combat.shaken)
     }
 
     /// An engine-authoritative thump batch must be applied on the actual
@@ -3219,6 +3226,7 @@ impl DesktopPlayer {
                 thump
                     .borrow_mut()
                     .take_live_mutations(st, &st.world.sprites, &st.world.alias)?;
+            self.combat.shaken.append(&mut thump.borrow_mut().shaken);
             let now = Self::inventory_clock(clock);
             batch.clock = (now.nights_survived, now.time_of_day);
             if !batch.is_empty() {

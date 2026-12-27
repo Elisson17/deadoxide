@@ -354,6 +354,7 @@ impl App {
             lock_fps,
             uncapped,
             wind_sprites: self.session.core_option_bool("optionDoWindSpriteEffects"),
+            door_sprites: self.session.core_option_bool("optionDoDoorSpriteEffects"),
             weather: crate::weather_renderer::WeatherOptions {
                 fog_quality: self.session.core_option_int("optionFogQuality"),
                 render_precipitation: self.session.core_option_int("optionRenderPrecipitation"),

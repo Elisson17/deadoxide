@@ -27,6 +27,8 @@ pub struct ViewOptions {
     pub uncapped: bool,
     /// Core.getOptionDoWindSpriteEffects
     pub wind_sprites: bool,
+    /// Core.getOptionDoDoorSpriteEffects
+    pub door_sprites: bool,
     pub weather: crate::weather_renderer::WeatherOptions,
 }
 
@@ -136,6 +138,7 @@ mod tests {
             lock_fps,
             uncapped,
             wind_sprites: false,
+            door_sprites: true,
             weather: Default::default(),
         }
     }

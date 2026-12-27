@@ -115,6 +115,9 @@ pub struct StaticRenderFlags {
     roofs: HashMap<String, RoofJoin>,
     /// Core.getOptionDoWindSpriteEffects; the caches are cleared by whoever changes it
     pub wind: bool,
+    /// IsoObject.objectRenderEffects by square and index: `StaticRenderInfo::wind` of a hit tree or door. Whoever changes
+    /// it calls `StaticRenderInfoCache::forget` for the chunk.
+    pub effects: HashMap<(i32, i32, i32, usize), u8>,
 }
 #[derive(Default)]
 struct RoofJoin {
@@ -197,6 +200,7 @@ impl StaticRenderFlags {
         }
         Ok(Self {
             wind: false,
+            effects: HashMap::new(),
             flags,
             roofs: HashMap::new(),
         })
@@ -449,6 +453,15 @@ fn wind_effect(
     layer: StaticRenderLayer,
     flags: &StaticRenderFlags,
 ) -> (StaticRenderLayer, u8) {
+    // getObjectRenderEffectsToApply: the object's own effect comes before the wind's
+    if let Some(slot) = flags.effects.get(&(x, y, z, index)) {
+        if matches!(
+            layer,
+            StaticRenderLayer::MinusFloor | StaticRenderLayer::Translucent
+        ) {
+            return (StaticRenderLayer::Translucent, *slot);
+        }
+    }
     let sprite = object.sprite.map(|s| state.world.sprites.sprite(s));
     let Some(sprite) = sprite.filter(|s| flags.wind && s.move_with_wind) else {
         return (layer, 0);
@@ -1079,6 +1092,10 @@ impl StaticRenderInfoCache {
     pub fn clear(&mut self) {
         *self = Self::default();
     }
+    /// The chunk is classified again at the next look.
+    pub fn forget(&mut self, chunk: (i32, i32)) {
+        self.chunks.remove(&chunk);
+    }
 }
 fn append_square(
     (x, y, z): (i32, i32, i32),
@@ -1246,6 +1263,7 @@ mod tests {
         }
         let flags = StaticRenderFlags {
             wind: false,
+            effects: HashMap::new(),
             flags: HashMap::new(),
             roofs: HashMap::from([
                 (
@@ -1373,6 +1391,7 @@ mod tests {
         }"#).unwrap();
         let f = StaticRenderFlags {
             wind: false,
+            effects: HashMap::new(),
             flags: HashMap::new(),
             roofs,
         };

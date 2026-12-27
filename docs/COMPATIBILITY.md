@@ -5242,7 +5242,7 @@ COMPILED ONLY, NOT RUN: no test, no oracle, no window. Leather and herb racks.
 - `lua/crafting/drying.rs`: `CraftLogic` and `DryingCraftLogic` on every tick (start, stop, several crafts at once, how fast each dries by sun, rain, snow
   and roof, the end, the items left in the slots), with `resources.rs` for the slots and `data/automation.rs` for the recipe that takes from and gives to them.
 - `craft_logic_ui.rs`: `CraftLogicUILogic`, everything the rack's window asks. `sprite_overlay.rs`: the skins and herbs seen on the rack.
-- Every method of these classes that the game's own Lua calls exists; the rest of their public methods (`sendStartRequest`, fluid and energy slots) fail
+- Every method name of these classes found in the Lua of the entity windows has its code (a search of names, not a run); the rest of their public methods (`sendStartRequest`, fluid and energy slots) fail
   with one line in the log.
 - DIFFERENT: a rack whose chunk has left the loaded area stops until the chunk is back (the original keeps it drying, `MetaEntity`); the seconds of a craft
   under way are saved once in 100 ticks.
@@ -5258,11 +5258,21 @@ COMPILED ONLY, NOT RUN: no test, no oracle, no window. Meant to close the first 
   living model plays its fall first. A player in a vehicle, or whose simulation stopped, is a corpse at once. The events of `OnDeath` and `DeathAlone`
   (`playDeadSound`, not for a drag down nor a deadly fall) stay at the moment of death.
 - The corpse takes `angle`, `fallOnFront` and `killedByFall` of the simulated player, and the blood, dirt and holes of its `HumanVisual`.
-- A person's corpse is drawn with its hair and beard, with the hair its hat leaves (`PopTemplateManager.addHairStyle`). A zombie's hair is still NOT PORTED.
+- A person's corpse is drawn with its hair and beard, with the hair its hat leaves (`PopTemplateManager.addHairStyle`). A zombie's: "The hair of zombies (2026-12-27)".
 - NOT PORTED: leaving the vehicle at death (`getVehicle().exit`); the zombie voice prefix of the dead descriptor; `OnContainerUpdate` and
   `OnDeadBodySpawn`; the zombies within 2 squares that go to eat the body; the floor blood of a death by a weapon.
 - TO TEST: die standing (hunger, zombies, a fall from a floor), the body lies as the last frame of the fall and in the same place; die in a car; the hair,
   beard and blood of the body; one cry only; the loot of the body; the spawn screen after it; the camera's end against the original's.
+
+## The hair of zombies (2026-12-27, 42.23, Windows)
+
+COMPILED ONLY, NOT RUN: no test, no oracle, no game.
+
+- Zombies, alive or dead, are drawn with the hair and beard their outfit already drew (`PopTemplateManager.populateCharacterModelSlot`, `addHeadHair`): the
+  style their hat leaves, no beard under a mask that hides it, none under a garment over the head, none on a skeleton. Before, every zombie was bald.
+- Hair models and textures come from the caches of the garments, so a crowd does not read them again for each zombie.
+- TO TEST: hair, beard and colour of living zombies and of the same zombies dead; hats, masks and hoods; a corpse of a save of the original;
+  the time to prepare a zombie and the frame time of a crowd (up to two more models each), NOT MEASURED.
 
 ## Plants in the wind (2026-12-26, 42.23, Windows)
 
@@ -5275,10 +5285,24 @@ COMPILED ONLY, NOT RUN: no test, no oracle, no window. The shader was parsed and
   (`isObjectRenderLayer_Translucent`); that costs draws where there is much grass, NOT MEASURED.
 - A plant against a building's wall stands still (`checkMoveWithWind`).
 - DIFFERENT: which of the 15 effects of its type a plant follows comes from its place; the original hands them out in loading order.
-- NOT PORTED: the shudder of a tree or a door when hit, a bush that rustles when something passes (`setRenderEffect`), the outline of a moving plant,
+- NOT PORTED: a bush that rustles when something passes (`setRenderEffect`), the outline of a moving plant,
   the old renderer without chunk textures.
 - TO TEST: the option on and off during the game (every chunk is classified again); trees, bushes and grass with little and much wind; giant trees cut near
   the player; trees at the border of the screen do not vanish; frame time with the option on in a forest at the farthest zoom, against the original.
+
+## Hit trees and doors shake (2026-12-27, 42.23, Windows)
+
+COMPILED ONLY, NOT RUN: no test, no oracle, no game. The shader was parsed and validated by naga outside the game.
+
+- `IsoObject.setRenderEffect(type, true)`: a tree the axe hits (`Hit_Tree_Shudder`, `IsoTree.WeaponHitEffects`), a door or a barricade a zombie thumps
+  (`Hit_Door`, with the game's option for it on). The class `ObjectRenderEffects` was ported before; now its effects of single objects are drawn.
+- The hit object leaves its chunk's picture while it shakes, as in the original: its chunk is built again when the effect starts and when it ends. The
+  corners move through the table of the wind, now 8160 bytes, written only with the wind option on or while something shakes.
+- DIFFERENT: at most 165 objects shake at once. The renderer draws its own random numbers, not those of the simulation.
+- NOT PORTED: the shudder of a tree a car touches (`BaseVehicle.damageObjects`), of a window, of a door the player hits, the other parts of a double or
+  garage door.
+- TO TEST: chop a tree with the wind option on and off, and look at it after the last blow; a zombie at a door and at a barricade; a door or tree that is
+  destroyed while it shakes; the option off; frame time with several zombies at the doors of a house.
 
 ## Experience and levels (2026-12-26, 42.23, Windows)
 

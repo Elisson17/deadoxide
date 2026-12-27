@@ -14,7 +14,8 @@ use std::{
 use zomboid_content::atlas::{Atlas, Sprite};
 use zomboid_engine::zombie::core::random::rand_abstract::RandAbstract;
 use zomboid_engine::zombie::iso::objects::object_render_effects::{
-    EffectsEnv, ObjectRenderEffectsStatics, WIND_SLOTS,
+    EffectParent, EffectsEnv, ObjectRenderEffectsStatics, RenderEffectType, WindEffect,
+    EFFECT_SLOTS, WIND_SLOTS,
 };
 use zomboid_scene::scene::{
     FboDepthUsage, FboRenderChunk, FboSpriteIdentity, Instance, Scene, SpriteDepthKind,
@@ -245,6 +246,11 @@ pub struct WorldDepth {
     /// ObjectRenderEffects' statics, and `wind_table` on the GPU: a plant in the wind costs nothing else per frame
     wind: ObjectRenderEffectsStatics,
     wind_table: wgpu::Buffer,
+    /// The hit objects whose effect is not over, and the ones asked for since the last frame
+    shaken: Vec<ShakenObject>,
+    shake_asked: Vec<(ObjectKey, RenderEffectType)>,
+    /// The next slot after the wind's: taken in turn, so that a chunk that waits for its rebuild finds its old one at rest
+    next_shake: usize,
     sampler: wgpu::Sampler,
     world_sampler: wgpu::Sampler,
     layout: wgpu::BindGroupLayout,
@@ -266,6 +272,25 @@ struct PlacementSync {
     reused: usize,
 }
 type ChunkKey = (i32, i32);
+/// A square and the index in its object list
+type ObjectKey = (i32, i32, i32, usize);
+
+/// An object with IsoObject.objectRenderEffects
+struct ShakenObject {
+    object: ObjectKey,
+    /// ObjectRenderEffectsStatics' handle, and its place in the GPU's table
+    handle: u32,
+    slot: usize,
+}
+/// The effect slot after `slot`, around to the first behind the wind's
+fn after(slot: usize) -> usize {
+    if slot + 1 < EFFECT_SLOTS {
+        slot + 1
+    } else {
+        WIND_SLOTS
+    }
+}
+
 /// The chunks a frame rebuilds for a changed light or cutaway: the light of a whole window can change at once.
 const CUT_PER_FRAME: usize = 32;
 struct PageSpriteBinding {
@@ -604,7 +629,7 @@ impl WorldDepth {
         });
         let wind_table = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("wind effects"),
-            size: std::mem::size_of::<[[f32; 8]; WIND_SLOTS]>() as u64,
+            size: std::mem::size_of::<[[f32; 8]; EFFECT_SLOTS]>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -763,6 +788,9 @@ impl WorldDepth {
             uniform,
             wind,
             wind_table,
+            shaken: Vec::new(),
+            shake_asked: Vec::new(),
+            next_shake: WIND_SLOTS,
             sampler,
             world_sampler,
             layout,
@@ -899,10 +927,11 @@ impl WorldDepth {
     }
     /// zombie.iso.objects.ObjectRenderEffects.updateStatic of a frame (`env` is None while the game is paused), and
     /// Core.getOptionDoWindSpriteEffects: every chunk is classified again when it changes.
-    /// NOT PORTED: the effects of a hit on a tree or a door and of something moving through a plant.
+    /// NOT PORTED: the effect of something moving through a plant.
     pub fn update_wind(
         &mut self,
         queue: &wgpu::Queue,
+        scene: &Scene,
         env: Option<&EffectsEnv>,
         enabled: bool,
         rand: &mut RandAbstract<zomboid_engine::java::Random>,
@@ -914,14 +943,95 @@ impl WorldDepth {
             self.cut_all = true;
         }
         let Some(env) = env else { return };
-        self.wind.update_static(env, rand);
-        if enabled {
-            queue.write_buffer(
-                &self.wind_table,
-                0,
-                bytemuck::cast_slice(&self.wind.wind_table()),
-            );
+        for (object, kind) in std::mem::take(&mut self.shake_asked) {
+            self.start_effect(scene, object, kind, env, rand);
         }
+        let ended = self.wind.update_static(env, rand);
+        let over: Vec<ShakenObject> = self
+            .shaken
+            .extract_if(.., |s| ended.contains(&s.handle))
+            .collect();
+        for s in &over {
+            self.static_flags.effects.remove(&s.object);
+            self.reclassify(s.object);
+        }
+        if enabled || !self.shaken.is_empty() || !over.is_empty() {
+            let mut table = self.wind.wind_table();
+            for (handle, offsets) in self.wind.dynamic() {
+                if let Some(s) = self.shaken.iter().find(|s| s.handle == handle) {
+                    table[s.slot] = offsets.map(|v| v as f32);
+                }
+            }
+            queue.write_buffer(&self.wind_table, 0, bytemuck::cast_slice(&table));
+        }
+    }
+    /// IsoObject.setRenderEffect(kind, true), at the next frame that is not paused.
+    /// shortcut: a double or garage door shakes only in the part that was hit (getRenderEffectMaster); shake them all
+    /// when zombies can thump those doors.
+    pub fn set_render_effect(&mut self, object: ObjectKey, kind: RenderEffectType) {
+        self.shake_asked.push((object, kind));
+    }
+    fn start_effect(
+        &mut self,
+        scene: &Scene,
+        object: ObjectKey,
+        kind: RenderEffectType,
+        env: &EffectsEnv,
+        rand: &mut RandAbstract<zomboid_engine::java::Random>,
+    ) {
+        let (x, y, z, index) = object;
+        let known = self.shaken.iter().position(|s| s.object == object);
+        let taken = |slot: usize| self.shaken.iter().any(|s| s.slot == slot);
+        // every slot in use: this object stays still
+        let slot = match known {
+            Some(i) => self.shaken[i].slot,
+            None if self.shaken.len() >= EFFECT_SLOTS - WIND_SLOTS => return,
+            None => {
+                let mut slot = self.next_shake;
+                while taken(slot) {
+                    slot = after(slot);
+                }
+                slot
+            }
+        };
+        self.static_flags.effects.remove(&object);
+        let Some(info) = scene.fbo_object_info((x, y, z), index, &self.static_flags) else {
+            return;
+        };
+        let wind = usize::from(info.wind).checked_sub(1);
+        let parent = EffectParent {
+            wind: wind.map(WindEffect::of_slot),
+            // read by the rustle only
+            tree_size: None,
+            current: known.map(|i| self.shaken[i].handle),
+        };
+        let started = self.wind.get_new(Some(parent), kind, true, env, rand);
+        let Some(handle) = started else {
+            if let Some(i) = known {
+                self.shaken.remove(i);
+                self.reclassify(object);
+            }
+            return;
+        };
+        self.static_flags.effects.insert(object, slot as u8 + 1);
+        match known {
+            Some(i) => self.shaken[i].handle = handle,
+            None => {
+                self.next_shake = after(slot);
+                self.shaken.push(ShakenObject {
+                    object,
+                    handle,
+                    slot,
+                });
+                self.reclassify(object);
+            }
+        }
+    }
+    /// IsoObject.invalidateRenderChunkLevel of an object whose effect began or ended.
+    fn reclassify(&mut self, (x, y, _, _): ObjectKey) {
+        let chunk = (x.div_euclid(8), y.div_euclid(8));
+        self.render_info_cache.forget(chunk);
+        self.cut_dirty.insert(chunk);
     }
     pub fn cutaway_enabled(&self) -> bool {
         self.cut_enabled && self.fbo_enabled

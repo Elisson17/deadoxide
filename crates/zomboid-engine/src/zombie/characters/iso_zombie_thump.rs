@@ -374,6 +374,8 @@ pub struct ThumpWorld {
     /// the destroyed doors that left their square, as they were
     removed: Vec<(ThumpTarget, IsoObject)>,
     pub edits: Vec<SquareEdit>,
+    /// `setRenderEffect(Hit_Door, true)` of a live world, for the scene that draws
+    pub shaken: Vec<ThumpTarget>,
     /// Live owner must publish native changes before another simulation tick.
     live_scene_bridge: bool,
 }
@@ -911,6 +913,13 @@ impl ThumpWorld {
     /// A door that was destroyed and left its square (`getObjectIndex() == -1`).
     pub fn removed_object(&self, t: ThumpTarget) -> Option<&IsoObject> {
         self.removed.iter().find(|o| o.0 == t).map(|o| &o.1)
+    }
+
+    /// The headless world draws nothing.
+    fn shake(&mut self, t: ThumpTarget) {
+        if self.live_scene_bridge {
+            self.shaken.push(t);
+        }
     }
 
     fn find(&self, t: ThumpTarget) -> Option<ThumpedObject> {
@@ -1742,6 +1751,7 @@ impl IsoZombie {
         } else {
             // `setRenderEffect(Hit_Door, true)`
             let _ = world.rand.next_float(15.0, 30.0);
+            rd.world.thump.borrow_mut().shake(t);
         }
         // WorldSoundManager.addSound
         Ok(())
@@ -1852,6 +1862,7 @@ impl IsoZombie {
         }
         // WorldSoundManager.addSound; `setRenderEffect(Hit_Door, true)` -> a new effect: `Rand.Next(15.0F, 30.0F)`
         let _ = world.rand.next_float(15.0, 30.0);
+        rd.world.thump.borrow_mut().shake(t);
         if state.health <= 0 {
             let door = object(rd, t)
                 .ok_or("IsoDoor.Thump: the door is gone")?

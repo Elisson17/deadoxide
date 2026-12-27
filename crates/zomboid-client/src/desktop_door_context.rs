@@ -227,7 +227,9 @@ impl DesktopPlayer {
                 let base = &mut self.controller.player.base;
                 base.set_forward_direction(*x, *y).map(|()| false)
             }
-            WorldRequest::Zoom(_) => Err("the window's own".into()),
+            WorldRequest::Zoom(_) | WorldRequest::RenderEffect { .. } => {
+                Err("the window's own".into())
+            }
             WorldRequest::BlockMovement(v) => {
                 self.controller.player.block_movement = *v;
                 Ok(false)

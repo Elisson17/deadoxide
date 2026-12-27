@@ -28,13 +28,16 @@ pub struct WindEffect {
 
 /// The wind effects of both tables together: how many slots `WindEffect::slot` numbers.
 pub const WIND_SLOTS: usize = 2 * TYPE_COUNT * EFFECTS_COUNT;
+/// What the renderer's table holds: the wind effects, then the ones of single objects (hit trees and doors). A sprite
+/// names its slot + 1 in a byte.
+pub const EFFECT_SLOTS: usize = 255;
 
 impl WindEffect {
     /// The place of the effect among all of them (the plants', then the trees').
     pub fn slot(self) -> usize {
         (usize::from(self.tree) * TYPE_COUNT + self.id) * EFFECTS_COUNT + self.index
     }
-    fn of_slot(slot: usize) -> Self {
+    pub fn of_slot(slot: usize) -> Self {
         let row = slot / EFFECTS_COUNT;
         WindEffect {
             tree: row >= TYPE_COUNT,
@@ -416,9 +419,12 @@ impl ObjectRenderEffectsStatics {
         table.get(w.id).map_or([0.0; 8], |t| t[w.index].offsets)
     }
 
-    /// The offsets of every wind effect, by `WindEffect::slot`, as the renderer takes them.
-    pub fn wind_table(&self) -> [[f32; 8]; WIND_SLOTS] {
+    /// The offsets of every wind effect, by `WindEffect::slot`, as the renderer takes them; the other slots are at rest.
+    pub fn wind_table(&self) -> [[f32; 8]; EFFECT_SLOTS] {
         std::array::from_fn(|slot| {
+            if slot >= WIND_SLOTS {
+                return [0.0; 8];
+            }
             self.wind_offsets(WindEffect::of_slot(slot))
                 .map(|v| v as f32)
         })

@@ -2,8 +2,8 @@
 //! the character (IsoGameCharacter.addCombatMuscleStrain).
 //!
 //! The fall itself (`toppleTree`, `dropWood`, the stump) is in `vehicles/object_hits.rs`, which a vehicle shares.
-//! NOT PORTED: a swing of the weapon outside the action (CombatManager.processTreeHit), the outline of the trees around
-//! the cursor (checkChopTreeIndicators) and the shudder of the tree (`setRenderEffect`).
+//! NOT PORTED: a swing of the weapon outside the action (CombatManager.processTreeHit) and the outline of the trees
+//! around the cursor (checkChopTreeIndicators).
 use std::rc::Rc;
 
 use super::crafting::item_ops as ops;
@@ -22,6 +22,7 @@ use crate::zombie::inventory::item_picker_roll::{
     script_bool, script_complex, script_float, script_str,
 };
 use crate::zombie::iso::iso_object::{IsoTree, ObjectKind};
+use crate::zombie::iso::objects::object_render_effects::RenderEffectType;
 use crate::zombie::scripting::objects::moodle_type::MoodleType;
 
 type Held = Rc<dyn Userdata>;
@@ -76,9 +77,17 @@ fn weapon_hit_effects(
         script_str(i, "zombieHitSound").map(str::to_owned)
     })?;
     super::timed_action::play_sound(cx.s, p, sound.unwrap_or_default())?;
-    let at = map_object(u)?.at;
+    let o = map_object(u)?;
+    let at = o.at;
     cx.world().add_world_sound([at.0, at.1, at.2], 20, 20);
-    super::fishing::world_sound(cx.s, cx.t, at, (20, 20), Object::Nil)
+    super::fishing::world_sound(cx.s, cx.t, at, (20, 20), Object::Nil)?;
+    let shudder = super::exposed_doors::WorldRequest::RenderEffect {
+        at,
+        index: o.index.get(),
+        kind: RenderEffectType::HitTreeShudder,
+    };
+    cx.s.state.world_requests.borrow_mut().push(shudder);
+    Ok(())
 }
 
 /// zombie.iso.objects.IsoTree.WeaponHit, of the player

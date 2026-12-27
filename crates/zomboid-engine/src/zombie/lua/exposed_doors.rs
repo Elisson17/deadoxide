@@ -74,6 +74,12 @@ pub enum WorldRequest {
         index: usize,
         class: Box<crate::zombie::iso::chunk_save::ClassSave>,
     },
+    /// IsoObject.setRenderEffect(kind, true) of the object at `objects[index]`: only for the scene that draws
+    RenderEffect {
+        at: At,
+        index: usize,
+        kind: crate::zombie::iso::objects::object_render_effects::RenderEffectType,
+    },
     /// IsoGenerator.setSurroundingElectricity: the generator at `at` gives electricity to the chunks around it, or
     /// no longer does.
     GeneratorPower {
