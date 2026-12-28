@@ -262,7 +262,17 @@ impl Clock {
         }
         let top = dy as i32;
         if top + hei >= 0 && top <= 4096 {
-            sr.renderi(tex.as_ref(), dx as i32, dy as i32, wid, hei, col.r, col.g, col.b, col.a);
+            sr.renderi(
+                tex.as_ref(),
+                dx as i32,
+                dy as i32,
+                wid,
+                hei,
+                col.r,
+                col.g,
+                col.b,
+                col.a,
+            );
         }
     }
 
@@ -286,7 +296,14 @@ impl Clock {
             if ghost_display {
                 self.draw_col(tx, sr, &t.digits_large[8], ux, uy, color);
             } else {
-                self.draw_col(tx, sr, &t.digits_large[time_digits[i] as usize], ux, uy, color);
+                self.draw_col(
+                    tx,
+                    sr,
+                    &t.digits_large[time_digits[i] as usize],
+                    ux,
+                    uy,
+                    color,
+                );
             }
             ux += dl_w;
             if i == 1 {
@@ -349,7 +366,14 @@ impl Clock {
                     if ghost_display {
                         self.draw_col(tx, sr, &t.digits_small[8], ux, uy, color);
                     } else {
-                        self.draw_col(tx, sr, &t.digits_small[temp_digits[i] as usize], ux, uy, color);
+                        self.draw_col(
+                            tx,
+                            sr,
+                            &t.digits_small[temp_digits[i] as usize],
+                            ux,
+                            uy,
+                            color,
+                        );
                     }
                     ux += ds_w;
                     if i == 3 {
@@ -377,7 +401,14 @@ impl Clock {
                 if ghost_display {
                     self.draw_col(tx, sr, &t.digits_small[8], ux, uy, color);
                 } else {
-                    self.draw_col(tx, sr, &t.digits_small[date_digits[i] as usize], ux, uy, color);
+                    self.draw_col(
+                        tx,
+                        sr,
+                        &t.digits_small[date_digits[i] as usize],
+                        ux,
+                        uy,
+                        color,
+                    );
                 }
                 ux += ds_w;
                 if i == 1 {
@@ -392,7 +423,10 @@ impl Clock {
     }
 
     fn assign_textures(&mut self, tx: &mut ClockTextures<'_>, large_textures: bool) {
-        let has_digits = self.tex.as_ref().is_some_and(|t| !t.digits_large.is_empty());
+        let has_digits = self
+            .tex
+            .as_ref()
+            .is_some_and(|t| !t.digits_large.is_empty());
         if has_digits && self.large_textures == large_textures {
             return;
         }
@@ -554,7 +588,9 @@ pub fn temp_digits(env: &ClockEnv) -> [i32; 6] {
     let temp_tens = (temperature % 100.0) as i32 / 10;
     let temp_unit = temperature as i32 % 10;
     let temp_deci = (temperature * 10.0) as i32 % 10;
-    [negative, temp_hund, temp_tens, temp_unit, temp_deci, fahrenheit]
+    [
+        negative, temp_hund, temp_tens, temp_unit, temp_deci, fahrenheit,
+    ]
 }
 
 #[cfg(test)]

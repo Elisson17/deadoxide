@@ -130,7 +130,9 @@ pub fn sky_light_level(s: &PlayerRenderSettings) -> i32 {
     r = clamp01(r * s.ambient);
     g = clamp01(g * s.ambient);
     b = clamp01(b * s.ambient);
-    ((b.min(1.0) * 255.0) as i32) | (((g.min(1.0) * 255.0) as i32) << 8) | (((r.min(1.0) * 255.0) as i32) << 16)
+    ((b.min(1.0) * 255.0) as i32)
+        | (((g.min(1.0) * 255.0) as i32) << 8)
+        | (((r.min(1.0) * 255.0) as i32) << 16)
 }
 
 #[cfg(test)]

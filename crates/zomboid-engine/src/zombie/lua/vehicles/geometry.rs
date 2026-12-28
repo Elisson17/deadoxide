@@ -204,7 +204,13 @@ impl VehicleObject {
         // radiusReductionInGarage: the room under the vehicle is a "garagestorage"
         let (x, y, z) = self.square_at();
         let garage = cx.square(x, y, z).is_some_and(|s| s.garage);
-        let p = polys_of(&self.jni_transform.get(), &script, offset, garage, self.xyz().2);
+        let p = polys_of(
+            &self.jni_transform.get(),
+            &script,
+            offset,
+            garage,
+            self.xyz().2,
+        );
         self.poly.set(Some(p));
         Some(p)
     }

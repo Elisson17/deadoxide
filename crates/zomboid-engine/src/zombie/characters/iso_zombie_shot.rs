@@ -105,10 +105,7 @@ impl IsoZombie {
         weapon: &HitWeapon,
         shot: Shot,
     ) -> Result<(u8, bool), String> {
-        let spw = world
-            .sp
-            .clone()
-            .ok_or("a shot: no single-player world")?;
+        let spw = world.sp.clone().ok_or("a shot: no single-player world")?;
         let rd = SpRead::new(squares, &spw);
         let m = &self.character.moving;
         let mut to = Vector2::new(m.x - spw.player.x, m.y - spw.player.y);

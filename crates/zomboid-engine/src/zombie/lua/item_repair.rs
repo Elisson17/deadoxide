@@ -347,7 +347,9 @@ fn fixing_method(name: &str) -> Option<Imp> {
 fn count_type(c: &Value, full_type: &str) -> Result<i32, Fail> {
     let mut count = 0;
     for u in values_of(c)? {
-        if read_item(&u, |i| Ok(super::container_search::compare_type(full_type, i)))? {
+        if read_item(&u, |i| {
+            Ok(super::container_search::compare_type(full_type, i))
+        })? {
             count += 1;
         }
         if is_bag(&u)? {
@@ -387,8 +389,11 @@ pub(super) fn static_method(class: &str, name: &str) -> Option<Imp> {
         "getCondRepaired" => |s, _, cf, n| {
             want_args(n, false, 4)?;
             let repaired = read_item(&item_arg(cf, 0)?, |i| Ok(i.have_been_repaired))?;
-            let (p, (_, f), (fixer, _, at)) =
-                (character(cf, 1)?, fixing_arg(s, cf, 2)?, fixer_arg(s, cf, 3)?);
+            let (p, (_, f), (fixer, _, at)) = (
+                character(cf, 1)?,
+                fixing_arg(s, cf, 2)?,
+                fixer_arg(s, cf, 3)?,
+            );
             let v = cond_repaired(repaired, &f, &fixer, at, level(&p));
             ret(cf, Object::Number(v))
         },

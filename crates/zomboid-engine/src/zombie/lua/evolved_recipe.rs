@@ -478,7 +478,9 @@ fn make_result(
         ops::set_condition_from(s, t, &item, old)?;
         let key = LuaValue::String(format!("condition:{}", short_type(&o)));
         let value = f64::from(o.condition) / f64::from(o.condition_max);
-        ops::write(&item, |i| ops::set_mod_data(i, key, LuaValue::Number(value)))?;
+        ops::write(&item, |i| {
+            ops::set_mod_data(i, key, LuaValue::Number(value))
+        })?;
     }
     ops::set_condition(s, t, &item, o.condition, false)?;
     let c: Value = p.inventory.clone();
@@ -528,7 +530,9 @@ fn add_ingredient(
         } else {
             // `(Food)baseItem`
             if !base_is_food {
-                return Err(not_ported("ClassCastException: a Food into a dish that is not one"));
+                return Err(not_ported(
+                    "ClassCastException: a Food into a dish that is not one",
+                ));
             }
             let used_hunger = use_ as f32 / 100.0f32;
             let tea = |s: &Js, u: &Value| {
@@ -808,7 +812,10 @@ pub(super) fn instance_method(class: &str, name: &str) -> Option<Imp> {
             want_args(n, true, 3)?;
             let (p, base) = (character(cf, 1)?, item_arg(cf, 2)?);
             let v = this(s, cf, |r| items_can_be_use(s, r, &p, &base, &cf.get(3)))?;
-            ret(cf, list_result(v.into_iter().map(Object::Userdata).collect()))
+            ret(
+                cf,
+                list_result(v.into_iter().map(Object::Userdata).collect()),
+            )
         },
         "isItemUsableInRecipe" => |s, _, cf, n| {
             want_args(n, true, 3)?;
@@ -914,8 +921,8 @@ pub(super) fn static_method(class: &str, name: &str) -> Option<Imp> {
             if f.is_some_and(rotten) && cooking(&p) < 7 {
                 return recipe_list(cf, std::iter::empty());
             }
-            let water_pot = short_type(&i) == "WaterPot"
-                && f64::from(current_uses_float(s, &base)?) < 0.75;
+            let water_pot =
+                short_type(&i) == "WaterPot" && f64::from(current_uses_float(s, &base)?) < 0.75;
             let found = with_recipes(s, |all| {
                 let mut found = Vec::new();
                 for (at, r) in all.iter().enumerate() {

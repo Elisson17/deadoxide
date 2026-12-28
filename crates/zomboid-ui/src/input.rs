@@ -4,9 +4,9 @@ use crate::hud::{
     charcreate_random_rect, craft_action_button_rect, craft_button_rect, health_button_rect,
     inventory_button_rect, inventory_item_rect, load_back_rect, load_play_rect, loot_item_rect,
     map_button_rect, newgame_back_rect, newgame_next_rect, newgame_playstyle_rect,
-    options_back_rect, options_tab_rect, sandbox_category_rect,
-    title_continue_rect, title_load_rect, title_options_rect, title_solo_rect, watch_speed_rect,
-    worldmap_close_rect, INV_MAX_ROWS, PANEL_X,
+    options_back_rect, options_tab_rect, sandbox_category_rect, title_continue_rect,
+    title_load_rect, title_options_rect, title_solo_rect, watch_speed_rect, worldmap_close_rect,
+    INV_MAX_ROWS, PANEL_X,
 };
 use crate::UiState;
 use zomboid_game::{GameCommand, GameSnapshot};

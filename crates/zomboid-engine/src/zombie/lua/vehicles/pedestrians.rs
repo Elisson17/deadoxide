@@ -126,7 +126,13 @@ pub struct CarBody {
 impl CarBody {
     /// The vehicle outdoors, as a character on foot meets it
     pub fn colliding(&self) -> CollidingVehicle {
-        let p = polys_of(&self.transform, &self.script, self.offset, false, self.at[2]);
+        let p = polys_of(
+            &self.transform,
+            &self.script,
+            self.offset,
+            false,
+            self.at[2],
+        );
         let [x, y, z] = self.at.map(pz_math::fastfloor);
         CollidingVehicle {
             chunk: (x.div_euclid(8), y.div_euclid(8)),
@@ -429,7 +435,14 @@ impl VehicleObject {
         let first = !self.contacts.borrow().is_persistent(p.id);
         let driver = self.get_driver().is_some();
         let (x, y, z) = self.xyz();
-        let hit = hit_of([x, y, z], self.jni_linear_velocity.get(), p.at, at, first, driver);
+        let hit = hit_of(
+            [x, y, z],
+            self.jni_linear_velocity.get(),
+            p.at,
+            at,
+            first,
+            driver,
+        );
         if hit.speed.is_none() {
             return hit;
         }

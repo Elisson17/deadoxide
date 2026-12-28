@@ -169,7 +169,11 @@ impl LightingState {
 
     /// 0x18000d440: the square at world (x, y, z) when inside the window.
     fn get(&self, x: i32, y: i32, z: i32) -> Option<&VisSquare> {
-        if x < self.xmin || y < self.ymin || x >= self.xmin + self.width || y >= self.ymin + self.width {
+        if x < self.xmin
+            || y < self.ymin
+            || x >= self.xmin + self.width
+            || y >= self.ymin + self.width
+        {
             return None;
         }
         self.squares.get(&(x, y, z))
@@ -203,7 +207,11 @@ impl LightingState {
         match o.kind {
             OBJ_CURTAIN => {
                 // the sides of the square the curtain hangs on: W/N from the owner square, E/S from the neighbour
-                let c = if at_owner { w & 4 != 0 || w & 8 != 0 } else { w & 0x10 != 0 || w & 0x20 != 0 };
+                let c = if at_owner {
+                    w & 4 != 0 || w & 8 != 0
+                } else {
+                    w & 0x10 != 0 || w & 0x20 != 0
+                };
                 if c {
                     let cross = if north { b.y < a.y } else { b.x < a.x };
                     if !cross || open {
@@ -319,7 +327,10 @@ impl LightingState {
             } else if dz == -1 {
                 if dx == 0 && dy == 0 {
                     try_diag = false;
-                } else if self.get(sq.x + dx, sq.y + dy, sq.z - 1).is_some_and(|n| n.elevated) {
+                } else if self
+                    .get(sq.x + dx, sq.y + dy, sq.z - 1)
+                    .is_some_and(|n| n.elevated)
+                {
                     dz = 0;
                     continue;
                 }
@@ -347,7 +358,11 @@ impl LightingState {
                             0 => {}
                             2 => match o.kind {
                                 OBJ_DOOR => {
-                                    ret = if o.flags & 1 != 0 { CLEAR_THROUGH_OPEN_DOOR } else { CLEAR_THROUGH_CLOSED_DOOR }
+                                    ret = if o.flags & 1 != 0 {
+                                        CLEAR_THROUGH_OPEN_DOOR
+                                    } else {
+                                        CLEAR_THROUGH_CLOSED_DOOR
+                                    }
                                 }
                                 OBJ_THUMPABLE => {
                                     if o.flags & 4 != 0 {
@@ -433,13 +448,23 @@ impl LightingState {
                 let a: Option<Key> = $a;
                 if let (Some(ak), Some(bk)) = (a, b) {
                     if propagate != 4
-                        && self.test_vision_adjacent(ak, bk.0 - ak.0, bk.1 - ak.1, bk.2 - ak.2, true, ignore_doors)
-                            == BLOCKED
+                        && self.test_vision_adjacent(
+                            ak,
+                            bk.0 - ak.0,
+                            bk.1 - ak.1,
+                            bk.2 - ak.2,
+                            true,
+                            ignore_doors,
+                        ) == BLOCKED
                     {
                         propagate = 4;
                     }
                 }
-                let i = ci($px - sx + SIZE_X / 2, $py - sy + SIZE_Y / 2, $pz - sz + SIZE_Z / 2);
+                let i = ci(
+                    $px - sx + SIZE_X / 2,
+                    $py - sy + SIZE_Y / 2,
+                    $pz - sz + SIZE_Z / 2,
+                );
                 if self.cache[i] == 0 {
                     self.cache[i] = propagate;
                 }
@@ -593,7 +618,9 @@ impl LightingState {
         }
         self.visible_rooms.clear();
         // the player's square (0x18000cff2: truncated position)
-        let psq = self.get(p.x as i32, p.y as i32, p.z as i32).map(|s| s.key());
+        let psq = self
+            .get(p.x as i32, p.y as i32, p.z as i32)
+            .map(|s| s.key());
         let w = self.width;
         let h = self.width;
         let (zmin, zmax) = (self.zmin.min(LEVEL_OFFSET), self.zmax.max(LEVEL_OFFSET));
@@ -615,14 +642,28 @@ impl LightingState {
 /// zombie.iso.LightingJNI.ForcedVis: per forward direction (ordinal of `IsoDirections`), the offsets (dx, dy) from the
 /// player's square that count as `canSee` when they are `couldSee` (the squares right in front of the player).
 pub const FORCED_VIS: [[i32; 20]; 8] = [
-    [-1, 0, -1, -1, 0, -1, 1, -1, 1, 0, -2, -2, -1, -2, 0, -2, 1, -2, 2, -2],
-    [-1, 1, -1, 0, -1, -1, 0, -1, 1, -1, -2, 0, -2, -1, -2, -2, -1, -2, 0, -2],
-    [0, 1, -1, 1, -1, 0, -1, -1, 0, -1, -2, 2, -2, 1, -2, 0, -2, -1, -2, -2],
-    [1, 1, 0, 1, -1, 1, -1, 0, -1, -1, 0, 2, -1, 2, -2, 2, -2, 1, -2, 0],
-    [1, 0, 1, 1, 0, 1, -1, 1, -1, 0, 2, 2, 1, 2, 0, 2, -1, 2, -2, 2],
+    [
+        -1, 0, -1, -1, 0, -1, 1, -1, 1, 0, -2, -2, -1, -2, 0, -2, 1, -2, 2, -2,
+    ],
+    [
+        -1, 1, -1, 0, -1, -1, 0, -1, 1, -1, -2, 0, -2, -1, -2, -2, -1, -2, 0, -2,
+    ],
+    [
+        0, 1, -1, 1, -1, 0, -1, -1, 0, -1, -2, 2, -2, 1, -2, 0, -2, -1, -2, -2,
+    ],
+    [
+        1, 1, 0, 1, -1, 1, -1, 0, -1, -1, 0, 2, -1, 2, -2, 2, -2, 1, -2, 0,
+    ],
+    [
+        1, 0, 1, 1, 0, 1, -1, 1, -1, 0, 2, 2, 1, 2, 0, 2, -1, 2, -2, 2,
+    ],
     [-1, 1, 0, 1, 1, 1, 1, 0, 1, -1, 2, 0, 2, 1, 2, 2, 1, 2, 0, 2],
-    [0, 1, 1, 1, 1, 0, 1, -1, 0, -1, 2, -2, 2, -1, 2, 0, 2, 1, 2, 2],
-    [-1, -1, 0, -1, 1, -1, 1, 0, 1, 1, 0, -2, 1, -2, 2, -2, 2, -1, 2, 0],
+    [
+        0, 1, 1, 1, 1, 0, 1, -1, 0, -1, 2, -2, 2, -1, 2, 0, 2, 1, 2, 2,
+    ],
+    [
+        -1, -1, 0, -1, 1, -1, 1, 0, 1, 1, 0, -2, 1, -2, 2, -2, 2, -1, 2, 0,
+    ],
 ];
 
 /// The published flag byte of a square at world (x, y, level + 32), `None` outside the window: a [`LightingState`] or a
@@ -670,9 +711,13 @@ pub struct LightingVisibility<'a> {
     pub forward_direction: usize,
 }
 
-impl crate::zombie::iso::fbo_render_chunk::fbo_render_cutaways::Visibility for LightingVisibility<'_> {
+impl crate::zombie::iso::fbo_render_chunk::fbo_render_cutaways::Visibility
+    for LightingVisibility<'_>
+{
     fn is_could_see(&self, _player: usize, x: i32, y: i32, z: i32) -> bool {
-        self.state.vis_flags(x, y, z + LEVEL_OFFSET).is_some_and(|f| f & 4 != 0)
+        self.state
+            .vis_flags(x, y, z + LEVEL_OFFSET)
+            .is_some_and(|f| f & 4 != 0)
     }
     fn is_can_see(&self, _player: usize, x: i32, y: i32, z: i32) -> bool {
         let Some(f) = self.state.vis_flags(x, y, z + LEVEL_OFFSET) else {
@@ -705,7 +750,13 @@ mod tests {
         let mut st = LightingState::new(0, 0, 2);
         for y in 0..16 {
             for x in 0..16 {
-                st.set_square(VisSquare { x, y, z: LEVEL_OFFSET, room_id: -1, ..VisSquare::default() });
+                st.set_square(VisSquare {
+                    x,
+                    y,
+                    z: LEVEL_OFFSET,
+                    room_id: -1,
+                    ..VisSquare::default()
+                });
             }
         }
         st
@@ -734,13 +785,21 @@ mod tests {
         look(&mut st, 1.0);
         let east = st.vis_flags(14, 8, LEVEL_OFFSET).unwrap();
         let west = st.vis_flags(2, 8, LEVEL_OFFSET).unwrap();
-        assert_eq!(east & 7, 7, "east of a player looking east: seen, canSee, couldSee");
+        assert_eq!(
+            east & 7,
+            7,
+            "east of a player looking east: seen, canSee, couldSee"
+        );
         assert_eq!(west & 1, 0, "behind the player: not seen");
         assert_eq!(west & 4, 4, "behind the player, clear line: couldSee");
         look(&mut st, -1.0);
         let east = st.vis_flags(14, 8, LEVEL_OFFSET).unwrap();
         let west = st.vis_flags(2, 8, LEVEL_OFFSET).unwrap();
-        assert_eq!(east & 1, 1, "the east stays seen after the player turned west");
+        assert_eq!(
+            east & 1,
+            1,
+            "the east stays seen after the player turned west"
+        );
         assert_eq!(east & 2, 0, "but it can no longer be seen");
         assert_eq!(west & 7, 7, "the west is seen now");
         assert_eq!(st.squares[&(14, 8, LEVEL_OFFSET)].target, 1.0);

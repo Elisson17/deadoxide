@@ -26,7 +26,10 @@ pub fn polygon_depth(centre: [f32; 2], x: f32, y: f32, z: f32) -> f32 {
     let origin = [(centre[0] / 8.0).floor(), (centre[1] / 8.0).floor()];
     let chunk = [(x / 8.0).floor(), (y / 8.0).floor()];
     let min_level = (z / 2.0).floor() * 2.0;
-    let idx = [(origin[0] + 10.0 - chunk[0]) * 8.0, (origin[1] + 10.0 - chunk[1]) * 8.0];
+    let idx = [
+        (origin[0] + 10.0 - chunk[0]) * 8.0,
+        (origin[1] + 10.0 - chunk[1]) * 8.0,
+    ];
     let start = (idx[0] + idx[1]) / 8.0 / 40.0 * 0.46187335 - min_level * 0.0028867084;
     let local = [8.0 - (x - chunk[0] * 8.0), 8.0 - (y - chunk[1] * 8.0)];
     start + ((local[0] + local[1]) / 16.0 * 0.023093667 + (2.0 - (z - min_level)) * 0.0028867084)
@@ -115,7 +118,10 @@ impl VisionShadowRenderer {
         let poly_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("vision shadow polygons"),
             layout: &poly_layout,
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() }],
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniform.as_entire_binding(),
+            }],
         });
         let layout_of = |l: &wgpu::BindGroupLayout| {
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -147,7 +153,10 @@ impl VisionShadowRenderer {
                 targets: &[],
             }),
             // glDisable(GL_CULL_FACE)
-            primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
+            primitive: wgpu::PrimitiveState {
+                cull_mode: None,
+                ..Default::default()
+            },
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: wgpu::TextureFormat::Depth32Float,
                 depth_write_enabled: Some(true),
@@ -192,7 +201,16 @@ impl VisionShadowRenderer {
             multiview_mask: None,
             cache: None,
         });
-        Self { uniform, poly_layout, blit_layout, poly_bind, poly, blit, vertices: None, target: None }
+        Self {
+            uniform,
+            poly_layout,
+            blit_layout,
+            poly_bind,
+            poly,
+            blit,
+            vertices: None,
+            target: None,
+        }
     }
 
     /// Draw the shadow over `color`, tested against the world's `world_depth` (`Depth32Float`). `centre` is the camera
@@ -225,24 +243,35 @@ impl VisionShadowRenderer {
         if self.target.as_ref().is_none_or(|t| t.size != size) {
             let tex = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("vision shadow depth"),
-                size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
+                size: wgpu::Extent3d {
+                    width: size.0,
+                    height: size.1,
+                    depth_or_array_layers: 1,
+                },
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
                 format: wgpu::TextureFormat::Depth32Float,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             });
-            self.target = Some(Target { size, view: tex.create_view(&Default::default()), _texture: tex });
+            self.target = Some(Target {
+                size,
+                view: tex.create_view(&Default::default()),
+                _texture: tex,
+            });
         }
         let Some(target) = self.target.as_ref() else {
             return;
         };
-        self.vertices = Some(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("vision shadow vertices"),
-            contents: bytemuck::cast_slice(&verts),
-            usage: wgpu::BufferUsages::VERTEX,
-        }));
+        self.vertices = Some(
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("vision shadow vertices"),
+                contents: bytemuck::cast_slice(&verts),
+                usage: wgpu::BufferUsages::VERTEX,
+            }),
+        );
         let Some(vertices) = self.vertices.as_ref() else {
             return;
         };
@@ -252,7 +281,10 @@ impl VisionShadowRenderer {
                 color_attachments: &[],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &target.view,
-                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
                     stencil_ops: None,
                 }),
                 timestamp_writes: None,
@@ -268,8 +300,14 @@ impl VisionShadowRenderer {
             label: Some("vision shadow blit"),
             layout: &self.blit_layout,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: self.uniform.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&target.view) },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&target.view),
+                },
             ],
         });
         let _ = &self.poly_layout;
@@ -279,11 +317,17 @@ impl VisionShadowRenderer {
                 view: color,
                 depth_slice: None,
                 resolve_target: None,
-                ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: world_depth,
-                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                }),
                 stencil_ops: None,
             }),
             timestamp_writes: None,
@@ -320,7 +364,10 @@ mod tests {
 
     #[test]
     fn projection_keeps_three_floats_a_vertex_and_the_level_in_y() {
-        let shadow = VisionShadow { verts: std::sync::Arc::new(vec![10.0, 12.0, 0.0, 11.0, 12.0, 1.0]), level: 1 };
+        let shadow = VisionShadow {
+            verts: std::sync::Arc::new(vec![10.0, 12.0, 0.0, 11.0, 12.0, 1.0]),
+            level: 1,
+        };
         let v = project(&shadow, [10.0, 12.0]);
         assert_eq!(v.len(), 6);
         // iso(): x = (gx - gy) * 64, y = (gx + gy) * 32 - level * 192

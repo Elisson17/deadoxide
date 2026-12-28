@@ -621,7 +621,11 @@ mod tests {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
             "../../target/oracle/door-metal-probe/pz-oracle-door-metal/Saves/Multiplayer/oracle",
         );
-        let save = super::super::SaveFiles::open(&root, &dir, crate::scene::Arc::new(crate::scene::ScriptManager::load(&root).unwrap()))?;
+        let save = super::super::SaveFiles::open(
+            &root,
+            &dir,
+            crate::scene::Arc::new(crate::scene::ScriptManager::load(&root).unwrap()),
+        )?;
         let mut scene = super::super::load_streaming(&root, Some(&dir), 8283.5, 11667.5, 2, false)?;
         let ord = (8283, 11667, 0);
         let built = (8285, 11669, 0);
@@ -784,7 +788,11 @@ mod tests {
         use zomboid_engine::zombie::sandbox_options::SandboxOptions;
         let root = std::path::PathBuf::from(std::env::var("DEADOXIDE_GAME_ROOT")?);
         let dir=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(if bars {"../../target/oracle/bars-player-probe/pz-oracle-bars-player/Saves/Multiplayer/oracle"} else {"../../target/oracle/metal-barricade-probe/pz-oracle-metal-barricade/Saves/Multiplayer/oracle"});
-        let save = super::super::SaveFiles::open(&root, &dir, crate::scene::Arc::new(crate::scene::ScriptManager::load(&root).unwrap()))?;
+        let save = super::super::SaveFiles::open(
+            &root,
+            &dir,
+            crate::scene::Arc::new(crate::scene::ScriptManager::load(&root).unwrap()),
+        )?;
         let mut scene = super::super::load_streaming(&root, None, 8283.5, 11667.5, 4, false)?;
         let factory = InventoryItemFactory::new(
             &save.dictionary,

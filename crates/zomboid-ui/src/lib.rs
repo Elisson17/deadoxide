@@ -353,7 +353,10 @@ mod tests {
 
         // The clock is zombie.ui.Clock (drawn by the client, oracle `clock`): this list carries no clock text, only the
         // speed strip (PLACEHOLDER for SpeedControls)
-        assert!(!dl.texts.iter().any(|t| t == "09:30" || t == "09/07" || t == "22.4°C"));
+        assert!(!dl
+            .texts
+            .iter()
+            .any(|t| t == "09:30" || t == "09/07" || t == "22.4°C"));
         assert!(dl.texts.iter().any(|t| t == ">>"));
 
         // Moodle badges & tags

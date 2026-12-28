@@ -87,7 +87,12 @@ impl ChunkLevelData {
                 if has_north_wall(square) {
                     if wall.is_none() {
                         let s = square.expect("a wall square exists");
-                        wall = Some(VisibilityWall { x1: s.x, y1: s.y, x2: 0, y2: 0 });
+                        wall = Some(VisibilityWall {
+                            x1: s.x,
+                            y1: s.y,
+                            x2: 0,
+                            y2: 0,
+                        });
                     }
                 } else if let Some(mut w) = wall.take() {
                     w.x2 = wx * 8 + x;
@@ -117,7 +122,12 @@ impl ChunkLevelData {
                 if has_west_wall(square) {
                     if wall.is_none() {
                         let s = square.expect("a wall square exists");
-                        wall = Some(VisibilityWall { x1: s.x, y1: s.y, x2: 0, y2: 0 });
+                        wall = Some(VisibilityWall {
+                            x1: s.x,
+                            y1: s.y,
+                            x2: 0,
+                            y2: 0,
+                        });
                     }
                 } else if let Some(mut w) = wall.take() {
                     w.x2 = wx * 8 + x;
@@ -324,8 +334,20 @@ impl Drawer<'_> {
     /// `Drawer.addFullScreenShadow`
     fn add_full_screen_shadow(&mut self) {
         let b = self.inp.bounds;
-        let (x_min, y_min, x_max, y_max) = (b.x_min as f32, b.y_min as f32, b.x_max as f32, b.y_max as f32);
-        for (x, y) in [(x_min, y_min), (x_max, y_min), (x_max, y_max), (x_min, y_min), (x_max, y_max), (x_min, y_max)] {
+        let (x_min, y_min, x_max, y_max) = (
+            b.x_min as f32,
+            b.y_min as f32,
+            b.x_max as f32,
+            b.y_max as f32,
+        );
+        for (x, y) in [
+            (x_min, y_min),
+            (x_max, y_min),
+            (x_max, y_max),
+            (x_min, y_min),
+            (x_max, y_max),
+            (x_min, y_max),
+        ] {
             self.add(x, y, 0.0);
         }
     }
@@ -335,7 +357,12 @@ impl Drawer<'_> {
         let inp = self.inp;
         let (px, py) = (inp.px, inp.py);
         let b = inp.bounds;
-        let (x_min, y_min, x_max, y_max) = (b.x_min as f32, b.y_min as f32, b.x_max as f32, b.y_max as f32);
+        let (x_min, y_min, x_max, y_max) = (
+            b.x_min as f32,
+            b.y_min as f32,
+            b.x_max as f32,
+            b.y_max as f32,
+        );
         let offset = fdlibm::acos(f64::from(-inp.vision_cone)) as f32;
         let dir_l = inp.look_angle_radians - offset;
         let dir_r = inp.look_angle_radians + offset;
@@ -347,18 +374,48 @@ impl Drawer<'_> {
         let mut py_l = py + angle_yl * 1500.0;
         let mut px_r = px + angle_xr * 1500.0;
         let mut py_r = py + angle_yr * 1500.0;
-        intersect_line_segment_with_aabb_edge(px, py, px_r, py_r, x_min, y_min, x_max, y_max, &mut self.edge);
+        intersect_line_segment_with_aabb_edge(
+            px,
+            py,
+            px_r,
+            py_r,
+            x_min,
+            y_min,
+            x_max,
+            y_max,
+            &mut self.edge,
+        );
         px_r = self.edge.x;
         py_r = self.edge.y;
-        intersect_line_segment_with_aabb_edge(px, py, px_l, py_l, x_min, y_min, x_max, y_max, &mut self.edge);
+        intersect_line_segment_with_aabb_edge(
+            px,
+            py,
+            px_l,
+            py_l,
+            x_min,
+            y_min,
+            x_max,
+            y_max,
+            &mut self.edge,
+        );
         px_l = self.edge.x;
         py_l = self.edge.y;
         let angle_l = Vector2::direction_of(px_l - px, py_l - py);
         let angle_r = Vector2::direction_of(px_r - px, py_r - py);
         // the four corners with their angle from the player: top-left, top-right, bottom-right, bottom-left of the window
-        let corners = [(x_min, y_min), (x_max, y_min), (x_max, y_max), (x_min, y_max)];
-        let angles: [(f32, f32, f32); 4] =
-            std::array::from_fn(|i| (corners[i].0, corners[i].1, Vector2::direction_of(corners[i].0 - px, corners[i].1 - py)));
+        let corners = [
+            (x_min, y_min),
+            (x_max, y_min),
+            (x_max, y_max),
+            (x_min, y_max),
+        ];
+        let angles: [(f32, f32, f32); 4] = std::array::from_fn(|i| {
+            (
+                corners[i].0,
+                corners[i].1,
+                Vector2::direction_of(corners[i].0 - px, corners[i].1 - py),
+            )
+        });
         self.add(px, py, 0.0);
         let len_r = Self::get_len(px, py, px_r, py_r) * SHADOW_BLUR_RAMP;
         self.add(px_r, py_r, len_r);
@@ -434,7 +491,11 @@ impl Drawer<'_> {
 /// `Drawer.calculateVisibilityPolygonNew`: `shadowVerts` for the player (x, y, blur width per vertex, three vertices per
 /// triangle). Inside a tree that blocks sight the whole window is shadow.
 pub fn calculate_visibility_polygon_new(inp: &ShadowInput<'_>) -> Vec<f32> {
-    let mut d = Drawer { inp, verts: Vec::new(), edge: Vector2::default() };
+    let mut d = Drawer {
+        inp,
+        verts: Vec::new(),
+        edge: Vector2::default(),
+    };
     if inp.inside_tree {
         d.add_full_screen_shadow();
         return d.verts;
@@ -448,8 +509,20 @@ pub fn calculate_visibility_polygon_new(inp: &ShadowInput<'_>) -> Vec<f32> {
             } else {
                 wall.x1 == b.x_min || wall.x1 == b.x_max
             };
-            if !on_border && d.is_in_view_cone(wall.x1 as f32, wall.y1 as f32, wall.x2 as f32, wall.y2 as f32) {
-                d.add_line_shadow(wall.x1 as f32, wall.y1 as f32, wall.x2 as f32, wall.y2 as f32);
+            if !on_border
+                && d.is_in_view_cone(
+                    wall.x1 as f32,
+                    wall.y1 as f32,
+                    wall.x2 as f32,
+                    wall.y2 as f32,
+                )
+            {
+                d.add_line_shadow(
+                    wall.x1 as f32,
+                    wall.y1 as f32,
+                    wall.x2 as f32,
+                    wall.y2 as f32,
+                );
             }
         }
         for &(sx, sy) in &chunk.solid_squares {
@@ -465,7 +538,12 @@ pub fn calculate_visibility_polygon_new(inp: &ShadowInput<'_>) -> Vec<f32> {
 mod tests {
     use super::*;
 
-    fn input<'a>(px: f32, py: f32, angle: f32, chunks: &'a [&'a ChunkLevelData]) -> ShadowInput<'a> {
+    fn input<'a>(
+        px: f32,
+        py: f32,
+        angle: f32,
+        chunks: &'a [&'a ChunkLevelData],
+    ) -> ShadowInput<'a> {
         let mut look = Vector2::default();
         look.set_length_and_direction(angle, 1.0);
         ShadowInput {
@@ -474,19 +552,29 @@ mod tests {
             vision_cone: (144.0f32 - 180.0) / 180.0,
             look_angle_radians: angle,
             look,
-            bounds: MapBounds { x_min: 0, y_min: 0, x_max: 160, y_max: 160 },
+            bounds: MapBounds {
+                x_min: 0,
+                y_min: 0,
+                x_max: 160,
+                y_max: 160,
+            },
             inside_tree: false,
             chunks,
         }
     }
 
     fn facts(x: i32, y: i32) -> SquareFacts {
-        SquareFacts { x, y, ..SquareFacts::default() }
+        SquareFacts {
+            x,
+            y,
+            ..SquareFacts::default()
+        }
     }
 
     #[test]
     fn a_run_of_north_walls_becomes_one_wall_to_the_end_of_the_run() {
-        let mut sq: [Option<SquareFacts>; 64] = std::array::from_fn(|i| Some(facts(16 + (i % 8) as i32, 24 + (i / 8) as i32)));
+        let mut sq: [Option<SquareFacts>; 64] =
+            std::array::from_fn(|i| Some(facts(16 + (i % 8) as i32, 24 + (i / 8) as i32)));
         for x in 2..6 {
             if let Some(s) = sq[x + 3 * 8].as_mut() {
                 s.vision_blocked_north = true;
@@ -494,27 +582,45 @@ mod tests {
         }
         let d = ChunkLevelData::recreate(2, 3, &sq);
         // squares 18..21 of row 27: one wall from tile corner (18, 27) to (22, 27)
-        assert_eq!(d.walls, vec![VisibilityWall { x1: 18, y1: 27, x2: 22, y2: 27 }]);
+        assert_eq!(
+            d.walls,
+            vec![VisibilityWall {
+                x1: 18,
+                y1: 27,
+                x2: 22,
+                y2: 27
+            }]
+        );
         assert!(d.walls[0].is_horizontal());
         assert!(d.solid_squares.is_empty());
     }
 
     #[test]
     fn a_west_wall_runs_down_the_column_and_closes_at_the_chunk_edge() {
-        let mut sq: [Option<SquareFacts>; 64] = std::array::from_fn(|i| Some(facts((i % 8) as i32, (i / 8) as i32)));
+        let mut sq: [Option<SquareFacts>; 64] =
+            std::array::from_fn(|i| Some(facts((i % 8) as i32, (i / 8) as i32)));
         for y in 5..8 {
             if let Some(s) = sq[1 + y * 8].as_mut() {
                 s.vision_blocked_west = true;
             }
         }
         let d = ChunkLevelData::recreate(0, 0, &sq);
-        assert_eq!(d.walls, vec![VisibilityWall { x1: 1, y1: 5, x2: 1, y2: 8 }]);
+        assert_eq!(
+            d.walls,
+            vec![VisibilityWall {
+                x1: 1,
+                y1: 5,
+                x2: 1,
+                y2: 8
+            }]
+        );
         assert!(!d.walls[0].is_horizontal());
     }
 
     #[test]
     fn solid_squares_and_blocking_trees_cast_shadow_but_trees_never_have_walls() {
-        let mut sq: [Option<SquareFacts>; 64] = std::array::from_fn(|i| Some(facts((i % 8) as i32, (i / 8) as i32)));
+        let mut sq: [Option<SquareFacts>; 64] =
+            std::array::from_fn(|i| Some(facts((i % 8) as i32, (i / 8) as i32)));
         sq[0].as_mut().expect("square").solid = true;
         let tree = sq[9].as_mut().expect("square");
         tree.has_tree = true;
@@ -538,8 +644,14 @@ mod tests {
         // bottom border (y = 160) of the window at x = 80.5 + (160 - 80.5) / tan(78.46 degrees)
         let (x, y, b) = (v[3], v[4], v[5]);
         assert_eq!(y, 160.0);
-        assert!((x - (80.5 + 79.5 / (78.4630f32.to_radians()).tan())).abs() < 0.01, "{x}");
-        assert!((b - (((x - 80.5).powi(2) + (y - 80.5).powi(2)).sqrt() * SHADOW_BLUR_RAMP)).abs() < 1e-4);
+        assert!(
+            (x - (80.5 + 79.5 / (78.4630f32.to_radians()).tan())).abs() < 0.01,
+            "{x}"
+        );
+        assert!(
+            (b - (((x - 80.5).powi(2) + (y - 80.5).powi(2)).sqrt() * SHADOW_BLUR_RAMP)).abs()
+                < 1e-4
+        );
         // the last vertex is the left edge on the top border
         let n = v.len();
         assert_eq!(v[n - 2], 0.0);
@@ -548,17 +660,41 @@ mod tests {
     #[test]
     fn a_wall_inside_the_cone_casts_two_triangles_seventy_tiles_away_and_one_behind_does_not() {
         // a north wall of three squares 5 tiles east of the player, in front of one looking east; and one behind
-        let ahead = ChunkLevelData { walls: vec![VisibilityWall { x1: 85, y1: 79, x2: 88, y2: 79 }], solid_squares: vec![] };
-        let behind = ChunkLevelData { walls: vec![VisibilityWall { x1: 70, y1: 79, x2: 73, y2: 79 }], solid_squares: vec![] };
+        let ahead = ChunkLevelData {
+            walls: vec![VisibilityWall {
+                x1: 85,
+                y1: 79,
+                x2: 88,
+                y2: 79,
+            }],
+            solid_squares: vec![],
+        };
+        let behind = ChunkLevelData {
+            walls: vec![VisibilityWall {
+                x1: 70,
+                y1: 79,
+                x2: 73,
+                y2: 79,
+            }],
+            solid_squares: vec![],
+        };
         let base = calculate_visibility_polygon_new(&input(80.5, 80.5, 0.0, &[])).len();
         let with_ahead = calculate_visibility_polygon_new(&input(80.5, 80.5, 0.0, &[&ahead]));
-        assert_eq!(with_ahead.len(), base + 18, "two triangles of three vertices of three floats");
+        assert_eq!(
+            with_ahead.len(),
+            base + 18,
+            "two triangles of three vertices of three floats"
+        );
         let w = &with_ahead[base..];
         assert_eq!(&w[0..3], &[85.0, 79.0, 0.0]);
         assert_eq!(&w[3..6], &[88.0, 79.0, 0.0]);
         assert!((w[8] - 70.0 * SHADOW_BLUR_RAMP).abs() < 1e-6);
         let with_behind = calculate_visibility_polygon_new(&input(80.5, 80.5, 0.0, &[&behind]));
-        assert_eq!(with_behind.len(), base, "behind the player is already in the view shadow");
+        assert_eq!(
+            with_behind.len(),
+            base,
+            "behind the player is already in the view shadow"
+        );
     }
 
     #[test]

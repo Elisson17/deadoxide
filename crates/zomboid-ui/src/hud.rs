@@ -491,12 +491,7 @@ pub fn speed_indicator(paused: bool, speed: u8) -> &'static str {
     }
 }
 
-fn draw_speed_strip(
-    dl: &mut HudDrawList,
-    vw: f32,
-    snap: &GameSnapshot,
-    assets: Option<&UiAssets>,
-) {
+fn draw_speed_strip(dl: &mut HudDrawList, vw: f32, snap: &GameSnapshot, assets: Option<&UiAssets>) {
     let w = WATCH_W;
     let x = vw - w - WATCH_MARGIN;
 

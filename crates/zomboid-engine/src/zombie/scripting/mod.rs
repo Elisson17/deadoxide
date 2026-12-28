@@ -1,8 +1,8 @@
 pub mod catalog;
 pub mod entity;
 pub mod item;
-pub mod logic;
 pub mod item_params_table;
+pub mod logic;
 pub mod model_script;
 pub mod objects;
 pub mod script_manager;

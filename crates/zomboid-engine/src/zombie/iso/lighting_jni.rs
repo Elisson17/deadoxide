@@ -15,22 +15,39 @@ use crate::zombie::core::tile_property_alias_map::TilePropertyAliasMap;
 
 /// zombie.iso.objects.IsoBarricade.GetBarricadeOnSquare
 fn barricade_on_square(sq: Option<&IsoGridSquare>, dir: IsoDirections) -> Option<&IsoBarricade> {
-    sq?.objects.iter().filter(|o| o.special).find_map(|o| match &o.kind {
-        ObjectKind::IsoBarricade(b) if b.direction == dir => Some(b),
-        _ => None,
-    })
+    sq?.objects
+        .iter()
+        .filter(|o| o.special)
+        .find_map(|o| match &o.kind {
+            ObjectKind::IsoBarricade(b) if b.direction == dir => Some(b),
+            _ => None,
+        })
 }
 
 /// `getBarricadeOnSameSquare` / `getBarricadeOnOppositeSquare` of doors, thumpables and windows: do either block
 /// vision (`isBlockVision`)? Returns (same square, opposite square).
 fn barricades_block_vision<G: GetSquare>(g: &G, sq: &IsoGridSquare, north: bool) -> (bool, bool) {
-    let same = barricade_on_square(Some(sq), if north { IsoDirections::N } else { IsoDirections::W });
+    let same = barricade_on_square(
+        Some(sq),
+        if north {
+            IsoDirections::N
+        } else {
+            IsoDirections::W
+        },
+    );
     let opposite = if north {
         g.get_grid_square(sq.x, sq.y - 1, sq.z)
     } else {
         g.get_grid_square(sq.x - 1, sq.y, sq.z)
     };
-    let opp = barricade_on_square(opposite, if north { IsoDirections::S } else { IsoDirections::E });
+    let opp = barricade_on_square(
+        opposite,
+        if north {
+            IsoDirections::S
+        } else {
+            IsoDirections::E
+        },
+    );
     (
         same.is_some_and(IsoBarricade::blocks_vision),
         opp.is_some_and(IsoBarricade::blocks_vision),
@@ -39,7 +56,11 @@ fn barricades_block_vision<G: GetSquare>(g: &G, sq: &IsoGridSquare, north: bool)
 
 /// zombie.iso.objects.IsoDoor.getGarageDoorIndex != -1 for an open door: the garage door tile index 4..6 (1..3 when
 /// closed is not asked here).
-fn open_garage_door(sm: &IsoSpriteManager, alias: &TilePropertyAliasMap, o: &super::iso_object::IsoObject) -> bool {
+fn open_garage_door(
+    sm: &IsoSpriteManager,
+    alias: &TilePropertyAliasMap,
+    o: &super::iso_object::IsoObject,
+) -> bool {
     let Some(sprite) = o.sprite else { return false };
     let Some(v) = sm.sprite(sprite).properties.get(alias, pt::GARAGE_DOOR) else {
         return false;
@@ -135,7 +156,11 @@ pub fn feed_square<G: GetSquare>(
         vision_matrix: sq.vision_matrix as u32,
         seen_fed,
         elevated: sq.has_elevated_floor(),
-        room_id: if sq.room.is_some() || sq.room_id != -1 { sq.room_id } else { -1 },
+        room_id: if sq.room.is_some() || sq.room_id != -1 {
+            sq.room_id
+        } else {
+            -1
+        },
         objects,
         flags: 0,
         target: 0.0,
@@ -247,7 +272,8 @@ pub fn calculate_vision_cone(f: &PlayerVisionFacts, lerp: &mut VisionLerp) -> f3
             }
             let luma_inverted = get_luma_inverted(f);
             if !pz_math::equal(lerp.luma_inverted_lerp, luma_inverted, 0.1) {
-                lerp.luma_inverted_lerp = pz_math::lerp(lerp.luma_inverted_lerp, luma_inverted, 0.1);
+                lerp.luma_inverted_lerp =
+                    pz_math::lerp(lerp.luma_inverted_lerp, luma_inverted, 0.1);
             }
             if f.in_a_room {
                 cone -= 126.0 * lerp.luma_inverted_lerp;
@@ -296,10 +322,26 @@ pub fn get_effective_fatigue(stats: &Stats) -> f32 {
 }
 
 /// zombie.characters.IsoGameCharacter.getDetectionRange
-pub fn get_detection_range(stats: &Stats, traits: &CharacterTraits, worn_hearing_multiplier: f32) -> f32 {
-    let mut range = if has_trait(traits, "Deaf") { 2.0f32 } else { 3.5 };
-    range += if has_trait(traits, "KeenHearing") { 3.0 } else { 0.0 };
-    range -= if has_trait(traits, "HardOfHearing") { 1.0 } else { 0.0 };
+pub fn get_detection_range(
+    stats: &Stats,
+    traits: &CharacterTraits,
+    worn_hearing_multiplier: f32,
+) -> f32 {
+    let mut range = if has_trait(traits, "Deaf") {
+        2.0f32
+    } else {
+        3.5
+    };
+    range += if has_trait(traits, "KeenHearing") {
+        3.0
+    } else {
+        0.0
+    };
+    range -= if has_trait(traits, "HardOfHearing") {
+        1.0
+    } else {
+        0.0
+    };
     let adjustable = range.max(2.0) - 2.0;
     range = 2.0 + adjustable * worn_hearing_multiplier;
     range -= stats.get(CharacterStat::Fatigue);
@@ -403,11 +445,20 @@ pub fn feed_colour_inputs<G: GetSquare>(
     for o in sq.objects.iter().filter(|o| o.special) {
         match &o.kind {
             ObjectKind::IsoCurtain(c) => {
-                let prop = |name: &str| o.sprite.and_then(|s| sm.sprite(s).properties.get(alias, name));
-                let chan = |name: &str| {
-                    prop(name).map_or(0.0, |v| crate::java::parse_int(v).unwrap_or(0).clamp(0, 255) as f32 / 255.0)
+                let prop = |name: &str| {
+                    o.sprite
+                        .and_then(|s| sm.sprite(s).properties.get(alias, name))
                 };
-                let (r, gg, b) = (chan("LightFilterR"), chan("LightFilterG"), chan("LightFilterB"));
+                let chan = |name: &str| {
+                    prop(name).map_or(0.0, |v| {
+                        crate::java::parse_int(v).unwrap_or(0).clamp(0, 255) as f32 / 255.0
+                    })
+                };
+                let (r, gg, b) = (
+                    chan("LightFilterR"),
+                    chan("LightFilterG"),
+                    chan("LightFilterB"),
+                );
                 let mut inten = 0.33f32;
                 if let Some(v) = prop("LightFilterIntensity") {
                     inten = crate::java::parse_int(v).unwrap_or(0).max(0) as f32 / 100.0;
@@ -448,7 +499,11 @@ pub fn feed_colour_inputs<G: GetSquare>(
     }
     let mut transmission = [[0.0f32; 5]; 4];
     for i in 0..4 {
-        let inten = if intensity[i] == f32::MAX { 0.0 } else { intensity[i] };
+        let inten = if intensity[i] == f32::MAX {
+            0.0
+        } else {
+            intensity[i]
+        };
         transmission[i] = [tint[i][0], tint[i][1], tint[i][2], inten, 0.0];
     }
     ColourInputs {
@@ -463,14 +518,33 @@ pub fn feed_colour_inputs<G: GetSquare>(
 
 /// the barricade branch of the thumpable and window cases of `updateChunk`: same-square barricade limits W/N, the one
 /// on the opposite square limits E/S.
-fn barricade_intensity<G: GetSquare>(g: &G, sq: &IsoGridSquare, north: bool, intensity: &mut [f32; 4]) {
-    let same = barricade_on_square(Some(sq), if north { IsoDirections::N } else { IsoDirections::W });
+fn barricade_intensity<G: GetSquare>(
+    g: &G,
+    sq: &IsoGridSquare,
+    north: bool,
+    intensity: &mut [f32; 4],
+) {
+    let same = barricade_on_square(
+        Some(sq),
+        if north {
+            IsoDirections::N
+        } else {
+            IsoDirections::W
+        },
+    );
     let opposite = if north {
         g.get_grid_square(sq.x, sq.y - 1, sq.z)
     } else {
         g.get_grid_square(sq.x - 1, sq.y, sq.z)
     };
-    let opp = barricade_on_square(opposite, if north { IsoDirections::S } else { IsoDirections::E });
+    let opp = barricade_on_square(
+        opposite,
+        if north {
+            IsoDirections::S
+        } else {
+            IsoDirections::E
+        },
+    );
     if let Some(b) = same {
         let i = if north { 1 } else { 0 };
         intensity[i] = intensity[i].min(barricade_light_transmission(b));

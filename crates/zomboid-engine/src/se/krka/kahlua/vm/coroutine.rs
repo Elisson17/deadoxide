@@ -677,7 +677,9 @@ mod tests {
             }
             co.stack_copy(start, dest, 4);
             for i in 0..4 {
-                assert!(co.stack_get(dest + i).same(&Object::Number(f64::from(start + i))));
+                assert!(co
+                    .stack_get(dest + i)
+                    .same(&Object::Number(f64::from(start + i))));
             }
         }
     }

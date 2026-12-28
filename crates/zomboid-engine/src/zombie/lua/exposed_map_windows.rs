@@ -5,11 +5,11 @@ use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 
+use super::exposed_map_symbols::with_symbol_context;
 use super::exposed_methods::{
     bool_arg, float_arg, hash, int_arg, npe, ret, ret_bool, ret_int, ret_str, string_arg_nn, this,
     translator_get_text, type_error, ud, want_args, with_this,
 };
-use super::exposed_map_symbols::with_symbol_context;
 use super::exposed_ui::{draw_texture_scaled_col, gl_quad, with_tm};
 use super::exposer::{class_named, Fail, Imp, JavaStatics, Ret};
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
@@ -378,8 +378,7 @@ pub(super) fn draw_content(
     // WorldMapRenderer.Drawer.init: symbolsRenderData.renderMain, then streetRenderData.init
     with_symbol_context(s, &m.style, |cx| m.symbols.borrow_mut().init(map, cx))?;
     let mut streets = StreetRenderData::default();
-    let translate =
-        |key: &str| translator_get_text(s, key, &[]).unwrap_or_else(|_| key.to_owned());
+    let translate = |key: &str| translator_get_text(s, key, &[]).unwrap_or_else(|_| key.to_owned());
     with_tm(s, |tm| {
         let env = StreetEnv {
             ui: map,
@@ -387,7 +386,11 @@ pub(super) fn draw_content(
             text_manager: tm,
             translate: &translate,
         };
-        streets.init(&env, &mut m.streets.borrow_mut(), &s.state.map_files.borrow());
+        streets.init(
+            &env,
+            &mut m.streets.borrow_mut(),
+            &s.state.map_files.borrow(),
+        );
     })?;
     // the VBORenderer's runs of one of the two symbol passes
     let symbols = |drawer: &mut Drawer, vbo: &mut VBORenderer, user: bool| {
@@ -444,8 +447,7 @@ pub(super) fn draw_street_label(
     if !map.renderer.get_boolean("LargeStreetLabel") {
         return Ok(());
     }
-    let translate =
-        |key: &str| translator_get_text(s, key, &[]).unwrap_or_else(|_| key.to_owned());
+    let translate = |key: &str| translator_get_text(s, key, &[]).unwrap_or_else(|_| key.to_owned());
     let e = &m.element;
     let (xs, ys) = {
         let e = e.0.borrow();
