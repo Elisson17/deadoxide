@@ -5,9 +5,9 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 /// The catalog, progress and patch notes, as they are on the main branch.
-pub const SITE: &str = "https://raw.githubusercontent.com/Elisson17/deadoxide/main/site/";
+pub const SITE: &str = "https://raw.githubusercontent.com/deadoxide-rust/deadoxide/main/site/";
 /// The newest release that is not a draft or a pre-release (GitHub's API).
-pub const LATEST: &str = "https://api.github.com/repos/Elisson17/deadoxide/releases/latest";
+pub const LATEST: &str = "https://api.github.com/repos/deadoxide-rust/deadoxide/releases/latest";
 /// The release archive of this platform (`.github/workflows/launcher.yml`), next to its `.sha256`.
 const PACKAGE: &str = if cfg!(windows) {
     "deadoxide-windows-x64.zip"

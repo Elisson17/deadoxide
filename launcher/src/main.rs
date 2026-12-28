@@ -507,7 +507,7 @@ impl Render for Launcher {
             .child(
                 div()
                     .text_color(rgb(MUTED))
-                    .child("Source: github.com/Elisson17/deadoxide"),
+                    .child("Source: github.com/deadoxide-rust/deadoxide"),
             )
             .child(
                 div()
