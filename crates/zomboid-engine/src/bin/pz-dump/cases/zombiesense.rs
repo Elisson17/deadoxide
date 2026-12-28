@@ -700,17 +700,21 @@ pub fn zombiesense(root: &Path) -> Result<String, String> {
                 zs[0].sp.target = false;
                 zs[4].sp.target = false;
             }
-            zgm.preupdate(world.thirty_fps_multiplier(), &cfg, &mut zs, &grid, |_| {
-                false
-            });
+            zgm.preupdate(
+                world.thirty_fps_multiplier(),
+                &cfg,
+                zs.as_mut_slice(),
+                &grid,
+                |_| false,
+            );
             for i in 0..zs.len() {
                 zgm.update(
                     i,
-                    &mut zs,
+                    zs.as_mut_slice(),
                     &cfg,
                     world_age,
                     5.0,
-                    &mut world,
+                    &mut world.rand,
                     &rd,
                     false,
                     is_valid_chunk,

@@ -376,8 +376,20 @@ pub struct ThumpWorld {
     pub edits: Vec<SquareEdit>,
     /// `setRenderEffect(Hit_Door, true)` of a live world, for the scene that draws
     pub shaken: Vec<ThumpTarget>,
+    /// `WorldSoundManager.addSound` of a live world, for who hears it
+    pub sounds: Vec<ThumpSound>,
     /// Live owner must publish native changes before another simulation tick.
     live_scene_bridge: bool,
+}
+
+/// `WorldSoundManager.instance.addSound(thumper, x, y, z, radius, 20, true, 4.0F, 15.0F)` of a thump (radius 20) or,
+/// without a source, of a window that breaks (10)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ThumpSound {
+    /// `zombie_object_id` of the thumper
+    pub source: Option<i32>,
+    pub at: [i32; 3],
+    pub radius: i32,
 }
 
 pub type SharedThumpWorld = Rc<RefCell<ThumpWorld>>;
@@ -919,6 +931,16 @@ impl ThumpWorld {
     fn shake(&mut self, t: ThumpTarget) {
         if self.live_scene_bridge {
             self.shaken.push(t);
+        }
+    }
+
+    fn sound(&mut self, source: Option<i32>, t: ThumpTarget, radius: i32) {
+        if self.live_scene_bridge {
+            self.sounds.push(ThumpSound {
+                source,
+                at: [t.x, t.y, t.z],
+                radius,
+            });
         }
     }
 
@@ -1753,7 +1775,8 @@ impl IsoZombie {
             let _ = world.rand.next_float(15.0, 30.0);
             rd.world.thump.borrow_mut().shake(t);
         }
-        // WorldSoundManager.addSound
+        let source = Some(rd.world.zombie_object_id);
+        rd.world.thump.borrow_mut().sound(source, t, 20);
         Ok(())
     }
 
@@ -1821,6 +1844,8 @@ impl IsoZombie {
                 self.validate_smash_attachments(rd, t)?;
             }
             rd.world.thump.borrow_mut().put(t, state);
+            let source = Some(rd.world.zombie_object_id);
+            rd.world.thump.borrow_mut().sound(source, t, 20);
             if !state.destroyed && state.health == 0 {
                 if rd.world.trigger_house_alarm {
                     return Err("IsoWindow.handleAlarm: the house alarm is not ported".into());
@@ -1831,9 +1856,9 @@ impl IsoZombie {
                     }
                     return Err(e);
                 }
+                rd.world.thump.borrow_mut().sound(None, t, 10);
                 self.window_add_broken_glass(world, rd, t)?;
             }
-            // WorldSoundManager.addSound: no draw, and no zombie answers a zombie's thump here
             if !thumped_state(rd, t)?.destroyed && state.health <= 0 {
                 return Err("IsoWindow.Thump: a window at no health that is not smashed".into());
             }
@@ -1860,7 +1885,9 @@ impl IsoZombie {
             }
             rd.world.thump.borrow_mut().put(t, state);
         }
-        // WorldSoundManager.addSound; `setRenderEffect(Hit_Door, true)` -> a new effect: `Rand.Next(15.0F, 30.0F)`
+        let source = Some(rd.world.zombie_object_id);
+        rd.world.thump.borrow_mut().sound(source, t, 20);
+        // `setRenderEffect(Hit_Door, true)` -> a new effect: `Rand.Next(15.0F, 30.0F)`
         let _ = world.rand.next_float(15.0, 30.0);
         rd.world.thump.borrow_mut().shake(t);
         if state.health <= 0 {

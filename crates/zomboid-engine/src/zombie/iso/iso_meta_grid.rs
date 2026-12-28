@@ -967,6 +967,26 @@ impl IsoMetaGrid {
         zones
     }
 
+    /// The type of `IsoGridSquare.getZone()` (IsoMetaChunk.getZoneAt: the last zone, a preferred one first)
+    pub fn zone_type_at(&self, x: i32, y: i32, z: i32) -> Option<&str> {
+        let chunk = self.get_chunk_data_from_tile(x, y)?;
+        let mut own = None;
+        for zone in chunk
+            .zones()
+            .iter()
+            .rev()
+            .map(|r| &self.zones[r.0 as usize])
+        {
+            if (own.is_none() || zone.is_preferred_zone_for_square) && zone.contains_now(x, y, z) {
+                own = Some(zone);
+                if zone.is_preferred_zone_for_square {
+                    break;
+                }
+            }
+        }
+        own?.type_.as_deref()
+    }
+
     /// zombie.iso.IsoMetaGrid.getRoomAt
     pub fn get_room_at(&self, x: i32, y: i32, z: i32) -> Option<RoomRef> {
         self.get_chunk_data_from_tile(x, y)?

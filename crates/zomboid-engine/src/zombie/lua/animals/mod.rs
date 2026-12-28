@@ -15,6 +15,7 @@ pub mod host;
 pub mod hutch;
 pub mod inventory;
 pub mod objects;
+pub mod paths;
 pub mod player;
 pub mod ranch;
 pub mod story;

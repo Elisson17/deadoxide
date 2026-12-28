@@ -11,6 +11,7 @@
 
 use crate::new_chunk_loot::vehicles::{FilledContainers, VehicleLoot};
 use crate::new_chunk_loot::NewChunkLoot;
+use crate::scene::erosion::ErosionStart;
 use crate::scene::metal_barricade::{DoorMetalTarget, MetalBarricadeMutation};
 use crate::scene::{
     load_streaming_with_menu, DoorTarget, FloorGlassTarget, MenuWorld, Scene, StreamReport,
@@ -825,6 +826,7 @@ fn handle_command(
         // `run_worker` keeps the clock of the loot
         Command::Clock { clock } => {
             scene.set_world_age(clock.get_world_age_hours() as f32);
+            scene.set_erosion_clock(*clock);
             true
         }
         // the scene that is drawn takes the blood by itself
@@ -1068,6 +1070,10 @@ fn run_worker(
     // The original WorldStreamer keeps a persistent loader and RNG. Do not move the
     // Rc-backed WorldGenRuntime through a channel or reinitialize it per job.
     let started = std::time::Instant::now();
+    let erosion = new_world.as_ref().map(|w| ErosionStart {
+        sandbox: w.sandbox.clone(),
+        clock: w.clock.clone(),
+    });
     let mut scene = match load_streaming_with_menu(
         &root,
         save.as_deref(),
@@ -1078,6 +1084,7 @@ fn run_worker(
         shared,
         metadata,
         menu,
+        erosion,
     ) {
         Ok(scene) => scene,
         Err(e) => {
@@ -1193,7 +1200,8 @@ fn run_worker(
                 }
                 if let Some(f) = filler.as_mut().filter(|_| persist_worldgen) {
                     f.fill(&mut scene, (x, y));
-                    if report.unloaded > 0 {
+                    // what the erosion changed is written at once: the session reads the chunks from their files
+                    if report.unloaded > 0 || report.eroded > 0 {
                         f.save(&mut scene);
                     }
                 }

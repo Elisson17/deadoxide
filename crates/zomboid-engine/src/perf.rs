@@ -37,6 +37,8 @@ struct Open {
 struct State {
     done: Vec<Timing>,
     open: Vec<Open>,
+    /// what still waits, by name
+    waiting: Vec<(&'static str, usize)>,
 }
 
 static ON: AtomicBool = AtomicBool::new(false);
@@ -45,6 +47,7 @@ static MAIN: OnceLock<ThreadId> = OnceLock::new();
 static STATE: Mutex<State> = Mutex::new(State {
     done: Vec::new(),
     open: Vec::new(),
+    waiting: Vec::new(),
 });
 
 thread_local! {
@@ -99,6 +102,23 @@ pub fn note(name: impl Into<Name>, ms: f64) {
     if ON.load(Ordering::Relaxed) {
         add(&mut state().done, name.into(), worker(), ms);
     }
+}
+
+/// How many things wait now to be loaded or drawn; it stands until the next call with the name.
+pub fn waiting(name: &'static str, count: usize) {
+    if ON.load(Ordering::Relaxed) {
+        let waiting = &mut state().waiting;
+        match waiting.iter_mut().find(|(n, _)| *n == name) {
+            Some(w) => w.1 = count,
+            None => waiting.push((name, count)),
+        }
+    }
+}
+
+/// What waits now, without what waits for nothing.
+pub fn all_waiting() -> Vec<(&'static str, usize)> {
+    let s = state();
+    s.waiting.iter().filter(|(_, n)| *n > 0).copied().collect()
 }
 
 /// Times until it is dropped.
@@ -213,6 +233,10 @@ mod tests {
             .iter()
             .any(|(n, worker, _)| n == "outer" && !worker));
         drop(outer);
+        waiting("things", 2);
+        assert_eq!(all_waiting(), [("things", 2)]);
+        waiting("things", 0);
+        assert!(all_waiting().is_empty());
         let done = take();
         let count = |name: &str, worker| {
             let mut found = done.iter().filter(|t| t.name == name && t.worker == worker);

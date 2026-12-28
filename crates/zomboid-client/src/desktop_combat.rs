@@ -10,14 +10,18 @@ mod waking;
 
 use super::DesktopPlayer;
 use std::{collections::HashMap, path::Path, rc::Rc};
+use zomboid_engine::zombie::ai::zombie_group_manager::{ZombieGroupConfig, ZombieGroupManager};
 use zomboid_engine::zombie::characters::held_items::CombatEvent;
 use zomboid_engine::zombie::characters::iso_zombie_kill::Corpse;
 use zomboid_engine::zombie::characters::iso_zombie_ragdoll::RagdollContact;
+use zomboid_engine::zombie::characters::iso_zombie_sp::SpRead;
 use zomboid_engine::zombie::characters::iso_zombie_thump::{LiveThumpBatch, ThumpTarget};
+use zomboid_engine::zombie::characters::player_wall_climb::nearby_zombie_climb_penalty;
 use zomboid_engine::zombie::core::physics::ragdoll_builder::RagdollPhysics;
 use zomboid_engine::zombie::core::random::pz_seed_generator::seed;
 use zomboid_engine::zombie::core::skinnedmodel::population::zombie_outfits::DressedZombie;
 use zomboid_engine::zombie::inventory::inventory_item::InventoryItem;
+use zomboid_engine::zombie::iso::helicopter::is_forest_zone;
 use zomboid_engine::zombie::iso::objects::iso_dead_body::IsoDeadBody;
 use zomboid_engine::zombie::lua::vehicles::fences_bent::FenceFall;
 use zomboid_engine::zombie::lua::vehicles::story_host::StoryPeople;
@@ -135,6 +139,8 @@ pub(super) fn damage_asset(root: &Path, name: &str) -> Result<DamageAsset, Strin
     })
 }
 
+const THUMP_SOURCES: u64 = 1 << 48;
+
 #[derive(Default)]
 pub(super) struct DesktopCombat {
     population: Option<population::DesktopPopulation>,
@@ -160,6 +166,8 @@ pub(super) struct DesktopCombat {
         zomboid_engine::zombie::characters::iso_zombie::iso_zombie_sound::HearingState,
     >,
     hearing_math: Option<Random>,
+    groups: ZombieGroupManager,
+    group_config: ZombieGroupConfig,
     outfits: Option<
         zomboid_engine::zombie::core::skinnedmodel::population::zombie_outfits::ZombieOutfits,
     >,
@@ -504,6 +512,17 @@ impl DesktopPlayer {
         let sandbox_bool = |name: &str| match sandbox.get(name) {
             Some(Value::Boolean(value)) => Ok(*value),
             _ => Err(format!("missing original sandbox boolean {name}")),
+        };
+        let rally = |name: &str| {
+            let name = format!("ZombieConfig.Rally{name}");
+            sandbox.get_int(&name).ok_or(format!("missing {name}"))
+        };
+        self.combat.group_config = ZombieGroupConfig {
+            rally_group_size: rally("GroupSize")?,
+            rally_group_size_variance: rally("GroupSizeVariance")?,
+            rally_travel_distance: rally("TravelDistance")?,
+            rally_group_separation: rally("GroupSeparation")?,
+            rally_group_radius: rally("GroupRadius")?,
         };
         self.combat.world = Some(ZombieWorld {
             // The live player controller owns body damage; do not create a
@@ -1510,6 +1529,18 @@ impl DesktopPlayer {
             }
         }
         found
+    }
+
+    /// zombie.characters.IsoGameCharacter.nearbyZombieClimbPenalty of the player's square
+    pub(super) fn climb_penalty(&self) -> f32 {
+        let square = self.collision.square();
+        let here = self.combat.actors.iter().flatten().filter(|a| {
+            let m = &a.character.moving;
+            Some((m.x.floor() as i32, m.y.floor() as i32, m.z.floor() as i32)) == square
+        });
+        nearby_zombie_climb_penalty(
+            here.map(|a| a.sp.target && a.current_state == Some(ZombieState::Attack)),
+        )
     }
 
     fn surrounding_attackers(&self, include_crawlers: bool) -> i32 {
@@ -2883,6 +2914,50 @@ impl DesktopPlayer {
             }
         }
         self.combat.sim_profile.path_service_ms = elapsed(path_start);
+        if self.combat.live {
+            let sp = world.sp.as_ref().ok_or("missing native live world")?;
+            let rd = SpRead::new(st, sp);
+            let grid = &st.world.meta_grid;
+            let forest = |z: &IsoZombie| {
+                let (x, y, z) = z.sp.current.unwrap_or((i32::MIN, 0, 0));
+                is_forest_zone(grid.zone_type_at(x, y, z))
+            };
+            let (groups, config) = (&mut self.combat.groups, &self.combat.group_config);
+            let world_age = Self::inventory_clock(clock).get_world_age_hours() as f32;
+            let actors = self.combat.actors.as_mut_slice();
+            groups.preupdate(time.multiplier / 1.6, config, actors, st, forest);
+            for (id, marker) in zombies.iter().enumerate() {
+                // IsoZombie.updateInternal: a zombie that has neither seen nor heard anything for long
+                let Some(a) = actors.get(id).and_then(Option::as_ref).filter(|a| {
+                    a.time_since_seen_flesh > 2000.0
+                        && a.time_since_respond_to_sound > 2000.0
+                        && !a.sp.population_virtualization_pending
+                        && a.sp.dragged.is_none()
+                }) else {
+                    continue;
+                };
+                if marker.population_inactive || self.combat.suspended.contains(&id) {
+                    continue;
+                }
+                let in_forest = forest(a);
+                let survived = self.combat.hours_survived;
+                let done = groups.update(
+                    id,
+                    actors,
+                    config,
+                    world_age,
+                    survived,
+                    &mut world.rand,
+                    &rd,
+                    in_forest,
+                    |x, y| grid.is_valid_chunk(x, y),
+                );
+                if let Err(e) = done.and_then(|()| rd.check()) {
+                    log::warn!("native zombie {id} group: {e}");
+                    self.combat.suspended.insert(id);
+                }
+            }
+        }
         let los_cache = std::cell::RefCell::new(std::collections::HashMap::new());
         let mut shelter_cache = std::collections::HashMap::new();
         let los_queries = std::cell::Cell::new(0u64);
@@ -3277,6 +3352,19 @@ impl DesktopPlayer {
                 .thump
                 .clone();
             self.combat.shaken.append(&mut thump.borrow_mut().shaken);
+            let hearing = self.combat.world.as_ref().map_or(2, |w| w.lore.hearing);
+            for sound in std::mem::take(&mut thump.borrow_mut().sounds) {
+                // the numbers of the zombies as sources, after those of the player and the ambience
+                let source = sound
+                    .source
+                    .map_or(THUMP_SOURCES, |id| THUMP_SOURCES + id as u64);
+                self.combat.sounds.add_stressing_sound(
+                    (source, sound.at),
+                    (sound.radius, 20),
+                    (4.0, 15.0),
+                    hearing,
+                );
+            }
             let now = Self::inventory_clock(clock);
             if !thump_waiting {
                 let mut batch = thump.borrow_mut().take_live_mutations(

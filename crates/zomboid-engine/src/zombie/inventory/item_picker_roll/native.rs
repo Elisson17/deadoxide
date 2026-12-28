@@ -81,10 +81,7 @@ fn live_item(w: &mut World<'_>, i: &LootItem, skipped: &mut Skipped) -> Result<I
         }
     }
     match &mut it.kind {
-        Kind::Key { key_id, .. } => {
-            *key_id = i.key_id;
-            it.key_id = i.key_id;
-        }
+        Kind::Key { key_id, .. } => *key_id = i.key_id,
         Kind::AlarmClock(a) | Kind::AlarmClockClothing(_, a) => {
             if let Some(s) = &i.alarm {
                 a.alarm_hour = s.hour;

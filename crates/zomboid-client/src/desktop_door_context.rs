@@ -386,6 +386,7 @@ impl DesktopPlayer {
         }
     }
     fn start_script_move(&mut self, scene: &Scene, order: PlayerMove) -> Result<(), String> {
+        let penalty = self.climb_penalty();
         let c = &mut self.controller;
         let start = c.player.current_square.ok_or("no square to move from")?;
         match order {
@@ -397,12 +398,6 @@ impl DesktopPlayer {
             PlayerMove::Wall(dir) => {
                 let span = scene.tall_wall_in_direction(start, dir)?;
                 let (start, end) = span.ok_or("no wall to climb there")?;
-                let actors = self.combat.actors.iter().flatten();
-                let near = actors.filter(|z| {
-                    let m = &z.character.moving;
-                    [m.x, m.y, m.z].map(|v| v.floor() as i32) == [start.0, start.1, start.2]
-                });
-                let penalty = near.count() as f32 * 7.0;
                 c.request_tall_wall_climb(start, end, penalty, &mut self.rng)
             }
             PlayerMove::RopeUp => {

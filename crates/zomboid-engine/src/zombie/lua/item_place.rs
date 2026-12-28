@@ -494,6 +494,7 @@ pub(super) fn add_item(
         detach(item)?;
         attach(item, &loaded(c).ok_or_else(npe)?)?;
         write_container(c, |c| c.draw_clean = false)?;
+        super::appliances::process_drainables(s, item)?;
     }
     Ok(Object::Userdata(item.clone()))
 }

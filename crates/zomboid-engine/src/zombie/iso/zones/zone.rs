@@ -274,6 +274,12 @@ impl Zone {
 
     /// zombie.iso.zones.Zone.contains: the square's centre, for polygons and wide polylines by winding number.
     pub fn contains(&mut self, x: i32, y: i32, z: i32) -> bool {
+        self.check_polyline_outline();
+        self.contains_now(x, y, z)
+    }
+
+    /// `contains` of a zone that others read at the same time: an outline that is not made yet is made and let go
+    pub fn contains_now(&self, x: i32, y: i32, z: i32) -> bool {
         if z != self.z
             || x < self.x
             || x >= self.x + self.w
@@ -284,8 +290,13 @@ impl Zone {
             false
         } else if self.is_polyline() {
             if self.polyline_width > 0 {
-                self.check_polyline_outline();
-                self.is_point_in_polyline_winding_number(x as f32 + 0.5, y as f32 + 0.5)
+                let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                if self.polyline_outline_points.is_none() {
+                    let mut own = self.clone();
+                    own.check_polyline_outline();
+                    return own.is_point_in_polyline_winding_number(px, py);
+                }
+                self.is_point_in_polyline_winding_number(px, py)
             } else {
                 false
             }

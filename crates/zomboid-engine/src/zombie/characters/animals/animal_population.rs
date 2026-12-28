@@ -283,6 +283,8 @@ pub struct AnimalPopulation {
     chunks_with_tracks: BTreeSet<(i32, i32)>,
     /// The save's folder; `None` while nothing is saved (`Core.isNoSave`)
     pub save_dir: Option<PathBuf>,
+    /// `IsoMetaGrid.cellsToSave`, those whose paths were generated
+    metacells_to_save: BTreeSet<(i32, i32)>,
     /// What `AnimalManagerMain.fromWorker` has to put in the world, in order
     pub to_main: Vec<VirtualRef>,
     /// What the original logs (`ExceptionLogger`)
@@ -300,6 +302,7 @@ impl AnimalPopulation {
             width: zones.max_x - zones.min_x + 1,
             height: zones.max_y - zones.min_y + 1,
             save_dir,
+            metacells_to_save: BTreeSet::new(),
             zones,
             ..AnimalPopulation::default()
         };
@@ -426,12 +429,17 @@ impl AnimalPopulation {
 
     /// zombie.iso.IsoMetaCell.checkAnimalZonesGenerated and what ZoneGenerator.genAnimalsPath does with its zones
     fn check_animal_zones_generated(&mut self, (x, y): (i32, i32), cx: &PopulationCx) {
-        if !self.zones.generated.insert((x, y)) || !self.zones.in_cell(x, y).is_empty() {
-            return;
-        }
         let Some(paths) = cx.paths else {
             return;
         };
+        if !self.zones.generated.insert((x, y)) {
+            return;
+        }
+        // genAnimalsPath's addCellToSave
+        self.metacells_to_save.insert((x, y));
+        if !self.zones.in_cell(x, y).is_empty() {
+            return;
+        }
         match paths.gen_animals_path(x, y) {
             Ok(zones) => {
                 for zone in zones {
@@ -1219,6 +1227,26 @@ impl AnimalPopulation {
             saved_to.push(Some(cell));
         }
         saved_to
+    }
+
+    /// zombie.iso.IsoMetaGrid.saveCells("metagrid", "metacell_%d_%d.bin", IsoMetaCell::save)
+    pub fn save_metacells(&mut self) {
+        let Some(dir) = self.save_dir.as_ref().map(|d| d.join("metagrid")) else {
+            return;
+        };
+        let mut left = std::mem::take(&mut self.metacells_to_save);
+        if left.is_empty() {
+            return;
+        }
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            self.log.push(format!("metagrid: {e}"));
+        }
+        left.retain(|(x, y)| {
+            let done = std::fs::write(dir.join(format!("metacell_{x}_{y}.bin")), [1]);
+            let done = done.map_err(|e| self.log.push(format!("metacell_{x}_{y}.bin: {e}")));
+            done.is_err()
+        });
+        self.metacells_to_save = left;
     }
 
     /// zombie.characters.animals.AnimalManagerWorker.save: the cells that changed

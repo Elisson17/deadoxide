@@ -268,8 +268,17 @@ impl Hitches {
         self
     }
 
-    pub fn toggle_panel(&mut self) {
+    /// Shows or hides the panel; `true` when it shows.
+    pub fn toggle_panel(&mut self) -> bool {
         self.panel = !self.panel;
+        self.panel
+    }
+
+    /// Something else for hitches.txt.
+    pub fn tell(&self, what: String) {
+        if let Some(out) = &self.out {
+            let _ = out.send(Out::Line(what));
+        }
     }
 
     /// The system may stop drawing a window that is not in use: no freeze then.
@@ -401,6 +410,14 @@ impl Hitches {
                 list(mean, 0.5),
                 spans(&s.times, 0.5, |t| !t.worker && !is_gpu(t)),
             )));
+        }
+        let waiting = perf::all_waiting();
+        if !waiting.is_empty() {
+            let told: Vec<_> = waiting
+                .iter()
+                .map(|(what, n)| format!("{what} {n}"))
+                .collect();
+            out.push(Out::Line(at(format!("WAITING {}", told.join(", ")))));
         }
         let gpu: f64 = s.times.iter().filter(|t| is_gpu(t)).map(|t| t.ms).sum();
         let mut row = format!(

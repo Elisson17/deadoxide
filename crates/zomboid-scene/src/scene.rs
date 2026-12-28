@@ -54,6 +54,7 @@ mod construction_zones;
 mod context_path;
 pub mod corpses;
 mod double_door;
+pub mod erosion;
 #[path = "fbo_render_info.rs"]
 mod fbo_render_info;
 mod garage;
@@ -665,6 +666,7 @@ pub fn load_streaming_with_metadata(
         shared,
         metadata,
         None,
+        None,
     )
 }
 
@@ -688,6 +690,7 @@ pub fn load_streaming_with_menu(
     shared: Option<SharedDecodedPages>,
     metadata: Option<zomboid_engine::zombie::iso::iso_world::SharedWorldMetadata>,
     menu: Option<MenuWorld>,
+    erosion: Option<erosion::ErosionStart>,
 ) -> Result<Scene> {
     if cfg!(target_arch = "wasm32") {
         return Err(anyhow!(
@@ -712,6 +715,7 @@ pub fn load_streaming_with_menu(
         metadata,
         false,
         menu,
+        erosion,
     )
 }
 
@@ -751,6 +755,7 @@ pub fn load_streaming_mirror(
         metadata,
         true,
         menu,
+        None,
     )
 }
 
@@ -797,7 +802,7 @@ pub fn load_region_from_save(
     y1: i32,
 ) -> Result<Scene> {
     load_region_from_save_internal(
-        root, save, x0, y0, x1, y1, false, None, None, None, false, None,
+        root, save, x0, y0, x1, y1, false, None, None, None, false, None, None,
     )
 }
 
@@ -827,6 +832,7 @@ pub fn load_region_from_save_persist(
         None,
         false,
         None,
+        None,
     )
 }
 
@@ -844,6 +850,7 @@ fn load_region_from_save_internal(
     metadata: Option<zomboid_engine::zombie::iso::iso_world::SharedWorldMetadata>,
     mirror: bool,
     menu: Option<MenuWorld>,
+    erosion: Option<erosion::ErosionStart>,
 ) -> Result<Scene> {
     let stage = std::time::Instant::now();
     // ScriptManager.instance: one for the save's readers and the world
@@ -1178,6 +1185,27 @@ fn load_region_from_save_internal(
     let missing = ctx.missing_tiles.len() as u64;
     drop(ctx);
     let mut worldgen_dirty = HashSet::new();
+    // IsoChunk.doLoadGridsquare, before IsoChunk.update's blending
+    let mut erosion = match (erosion, &save) {
+        (Some(start), Some(sv)) if persist_worldgen => Some(erosion::Erosion::boot(
+            root, &sv.dir, &params, start, &mut world,
+        )?),
+        _ => None,
+    };
+    // the chunks of the save that the erosion changed: written below, because the Lua session reads the files
+    let mut eroded = HashSet::new();
+    if let Some(e) = erosion.as_mut() {
+        let done = e.load_chunks(
+            &mut chunks,
+            &mut Vec::new(),
+            &kept_files,
+            &mut world.sprites,
+            &world.alias,
+        );
+        eroded.extend(done.into_iter().filter(|k| !generated_chunks.contains(k)));
+        worldgen_dirty.extend(eroded.iter().copied());
+        log::info!("load timing: erosion {:.2}s", stage.elapsed().as_secs_f64());
+    }
     // IsoChunk.update: after all neighbours in this region have been loaded, run
     // blending handshakes followed by floor attachments on actual scene chunks.
     if let Some(runtime) = worldgen.as_mut() {
@@ -1208,11 +1236,12 @@ fn load_region_from_save_internal(
         let sv = save
             .as_ref()
             .ok_or_else(|| anyhow!("missing save metadata"))?;
-        // Preflight every native serialization before touching any file. Only the new chunks: those of the
-        // save are written by `Scene::save_changed_chunks` once they change.
+        // Preflight every native serialization before touching any file. Only the new chunks and the eroded ones: the
+        // others of the save are written by `Scene::save_changed_chunks` once they change.
         let mut ready = Vec::with_capacity(generated_chunks.len());
         for chunk in &chunks {
-            if generated_chunks.contains(&(chunk.wx, chunk.wy)) {
+            let at = (chunk.wx, chunk.wy);
+            if generated_chunks.contains(&at) || eroded.contains(&at) {
                 let data = chunk
                     .save_to_buffer(&world.sprites, Some(&sv.dictionary))
                     .map_err(|e| anyhow!("saving WorldGen chunk {},{}: {e}", chunk.wx, chunk.wy))?;
@@ -1220,8 +1249,12 @@ fn load_region_from_save_internal(
             }
         }
         for ((wx, wy), data) in ready {
-            IsoChunk::save_bytes_to_disk(&sv.dir, wx, wy, &data)
-                .map_err(|e| anyhow!("writing WorldGen chunk {wx},{wy}: {e}"))?;
+            let done = if eroded.contains(&(wx, wy)) {
+                IsoChunk::rewrite_chunk(&sv.dir, wx, wy, &data)
+            } else {
+                IsoChunk::save_bytes_to_disk(&sv.dir, wx, wy, &data)
+            };
+            done.map_err(|e| anyhow!("writing WorldGen chunk {wx},{wy}: {e}"))?;
         }
         log::info!("persisted {} new WorldGen chunks", generated_chunks.len());
     }
@@ -1352,6 +1385,7 @@ fn load_region_from_save_internal(
         dirty: worldgen_dirty,
         pending_save: HashSet::new(),
         own_chunks: generated_chunks,
+        erosion,
         waiting_changes: HashMap::new(),
         kept_files,
     });
@@ -1535,6 +1569,8 @@ struct WorldStreamState {
     pending_save: HashSet<(i32, i32)>,
     // `--persist-worldgen`: the chunks this session made.
     own_chunks: HashSet<(i32, i32)>,
+    /// `--persist-worldgen`: the erosion of the chunks that come in
+    erosion: Option<erosion::Erosion>,
     /// Changes of objects in chunks that are not here yet, by square and object: the session's Lua holds more chunks
     /// around the player than this window (the plants of a farm). Made when the chunk comes in.
     waiting_changes:
@@ -1681,6 +1717,8 @@ pub struct StreamReport {
     pub loaded: usize,
     pub unloaded: usize,
     pub restored_from_disk: usize,
+    /// Chunks of the save the erosion was run on
+    pub eroded: usize,
     pub teleported: bool,
     /// A different texture atlas was required; GPU bind groups must be replaced.
     pub atlas_changed: bool,
@@ -3222,6 +3260,21 @@ impl Scene {
                 ));
             }
             let load_ms = started.elapsed().as_secs_f64() * 1000.0;
+            let mut eroded = 0;
+            if let Some(e) = stream.erosion.as_mut() {
+                e.follow_session();
+                let done = e.load_chunks(
+                    &mut additions,
+                    &mut state.chunks,
+                    &stream.kept_files,
+                    &mut state.world.sprites,
+                    &state.world.alias,
+                );
+                for key in done.into_iter().filter(|k| !generated.contains(k)) {
+                    stream.dirty.insert(key);
+                    eroded += 1;
+                }
+            }
             let count = additions.len();
             let newly_loaded: HashSet<_> =
                 additions.iter().map(|chunk| (chunk.wx, chunk.wy)).collect();
@@ -3433,6 +3486,7 @@ impl Scene {
                 loaded: count,
                 unloaded: removed,
                 restored_from_disk: restored,
+                eroded,
                 teleported: diff.teleport,
                 atlas_changed,
             }))
@@ -5439,12 +5493,11 @@ fn sheet_rope_endpoint(
     None
 }
 
-/// zombie.characters.IsoPlayer.canClimbOverWall and ClimbOverWallState.getFence:
-/// ordinary outdoor, single-object cardinal wall on flat resident floors.
+/// zombie.characters.IsoPlayer.canClimbOverWall with isSafeToClimbOver and IsoWindow.canClimbThroughHelper: the wall, tall
+/// fence or anything else with the wall flags on the edge from `start` towards `dir`. The caller has asked isSprinting.
 fn tall_wall_geometry(
     grid: &impl GetSquare,
     alias: &zomboid_engine::zombie::core::tile_property_alias_map::TilePropertyAliasMap,
-    sprites: &zomboid_engine::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager,
     start: (i32, i32, i32),
     dir: IsoDirections,
 ) -> std::result::Result<Option<TraversalSpan>, String> {
@@ -5465,30 +5518,28 @@ fn tall_wall_geometry(
     let Some(b) = grid.get_grid_square(end.0, end.1, end.2) else {
         return Ok(None);
     };
-    let owner = if matches!(dir, D::N | D::W) { a } else { b };
-    let north = matches!(dir, D::N | D::S);
-    let (collide, hop, other_collide, other_hop) = if north {
-        (F::collideN, F::HoppableN, F::collideW, F::HoppableW)
-    } else {
-        (F::collideW, F::HoppableW, F::collideN, F::HoppableN)
-    };
-    // Original canClimbOverWall checks the union on the edge owner, then
-    // getClimbableWallN/W identifies the actual wall object during the state.
-    if !owner.has_type(T::wall) || !owner.has(collide) || owner.has(hop) || owner.has(F::CantClimb)
-    {
+    let stairs_below = (b.z.checked_sub(1))
+        .and_then(|z| grid.get_grid_square(b.x, b.y, z))
+        .is_some_and(|sq| sq.has_stairs());
+    if b.has(F::water) || !b.treat_as_solid_floor(alias) && !stairs_below {
         return Ok(None);
     }
-    let reject = |why: &str| {
-        Err(format!(
-            "unsupported tall wall {start:?} {}: {why}",
-            dir.name()
-        ))
+    if b.has(F::solid) || b.has(F::solidtrans) {
+        return Ok(None);
+    }
+    let owner = if matches!(dir, D::N | D::W) { a } else { b };
+    let north = matches!(dir, D::N | D::S);
+    let (collide, hop) = if north {
+        (F::collideN, F::HoppableN)
+    } else {
+        (F::collideW, F::HoppableW)
     };
-    if b.has(F::water) || !b.treat_as_solid_floor(alias) || b.has(F::solid) || b.has(F::solidtrans)
+    if owner.has(F::CantClimb) || !owner.has_type(T::wall) || !owner.has(collide) || owner.has(hop)
     {
         return Ok(None);
     }
     for sq in [a, b] {
+        // getBuilding: the square's room
         if sq.have_roof || sq.room.is_some() || sq.room_id != -1 {
             return Ok(None);
         }
@@ -5507,130 +5558,19 @@ fn tall_wall_geometry(
             }
         }
     }
-    let mut candidates = owner.objects.iter().filter(|o| {
-        o.sprite.is_some_and(|s| {
-            let sprite = sprites.sprite(s);
-            sprite.tile_type == T::wall
-                && sprite.properties.has(collide)
-                && !sprite.properties.has(F::CantClimb)
-                && !sprite.properties.has(hop)
-        })
-    });
-    let Some(wall) = candidates.next() else {
-        return reject("wall flags without actual climbable wall object");
-    };
-    if candidates.next().is_some()
-        || !matches!(wall.kind, ObjectKind::IsoObject)
-        || wall.special
-        || wall.reroute_collide
-        || wall.save.is_some()
-    {
-        return reject("multiple or unsupported wall objects");
-    }
-    let wall_props = &sprites
-        .sprite(wall.sprite.ok_or("missing wall sprite")?)
-        .properties;
-    if wall_props.has(other_collide)
-        || wall_props.has(other_hop)
-        || wall_props.has(F::WallSE)
-        || wall_props.has(F::WallNW)
-    {
-        return reject("corner or multiple-direction wall");
-    }
-    for sq in [a, b] {
-        // Deliberately narrower than isSafeToClimbOver: no stair/slope,
-        // rope or fall branches, and no collision exception for a solid tile.
-        if !sq.has(F::solidfloor)
-            || sq.get_floor(sprites).is_none()
-            || sq.has_stairs()
-            || sq.get_sloped_surface_direction(alias).is_some()
-            || sheet_rope_flags(sq).0
-            || [
-                F::solid,
-                F::solidtrans,
-                F::water,
-                F::bed,
-                F::FloorHeightOneThird,
-                F::FloorHeightTwoThirds,
-                F::windowN,
-                F::windowW,
-                F::WindowN,
-                F::WindowW,
-                F::doorN,
-                F::doorW,
-                F::DoorWallN,
-                F::DoorWallW,
-                F::HoppableN,
-                F::HoppableW,
-                F::WallSE,
-            ]
-            .into_iter()
-            .any(|f| sq.has(f))
-        {
-            return reject("non-clear ordinary flat floor or competing action");
-        }
-        for o in &sq.objects {
-            if std::ptr::eq(o, wall) {
-                continue;
-            }
-            if matches!(
-                o.kind,
-                ObjectKind::IsoDoor(_)
-                    | ObjectKind::IsoWindow(_)
-                    | ObjectKind::IsoWindowFrame { .. }
-                    | ObjectKind::IsoCurtain(_)
-            ) || o
-                .save
-                .as_ref()
-                .is_some_and(|s| s.sheet_rope_health.is_some() || s.moved_thumpable)
-            {
-                return reject("competing door, window or rope object");
-            }
-            if let Some(s) = o.sprite {
-                let p = &sprites.sprite(s).properties;
-                // Additional edge collision on the owner cannot be bypassed
-                // along with the admitted wall, even if it has no wall type.
-                if std::ptr::eq(sq, owner) && p.has(collide) {
-                    return reject("separate object on traversal edge");
-                }
-                if [
-                    F::solid,
-                    F::solidtrans,
-                    F::water,
-                    F::windowN,
-                    F::windowW,
-                    F::doorN,
-                    F::doorW,
-                ]
-                .into_iter()
-                .any(|f| p.has(f))
-                {
-                    return reject("conflicting object properties");
-                }
-            }
-        }
-        if !zomboid_engine::zombie::pathfind::line_clear_collide_main::can_stand_at_old(
+    // canClimbThroughHelper: IsoPlayer passes CURRENT as sq even for S/E, so it looks at the destination, +0.7 on the axis.
+    // Its canClimbDownSheetRope is false over a floor, and without one there are stairs below here.
+    let (dx, dy) = if north { (0.5, 0.7) } else { (0.7, 0.5) };
+    if !stairs_below
+        && !zomboid_engine::zombie::pathfind::line_clear_collide_main::can_stand_at_old(
             grid,
             alias,
-            sq.x as f32 + 0.5,
-            sq.y as f32 + 0.5,
-            sq.z as f32,
+            b.x as f32 + dx,
+            b.y as f32 + dy,
+            b.z as f32,
             19,
-        )? {
-            return reject("cannot stand at square centre");
-        }
-    }
-    // IsoPlayer passes CURRENT as sq to canClimbThroughHelper, even for S/E.
-    // Therefore the helper picks the opposite (destination) and +0.7 on the axis.
-    let (dx, dy) = if north { (0.5, 0.7) } else { (0.7, 0.5) };
-    if !zomboid_engine::zombie::pathfind::line_clear_collide_main::can_stand_at_old(
-        grid,
-        alias,
-        b.x as f32 + dx,
-        b.y as f32 + dy,
-        b.z as f32,
-        19,
-    )? {
+        )?
+    {
         return Ok(None);
     }
     Ok(Some((start, end)))
@@ -7997,7 +7937,7 @@ impl Scene {
         dir: IsoDirections,
     ) -> std::result::Result<Option<TraversalSpan>, String> {
         let st = self.state.as_ref().ok_or("player world unavailable")?;
-        tall_wall_geometry(st, &st.world.alias, &st.world.sprites, start, dir)
+        tall_wall_geometry(st, &st.world.alias, start, dir)
     }
 
     /// IsoPlayer.doContextClimbOverWall: choose the first front action in
@@ -8029,11 +7969,15 @@ impl Scene {
         else {
             return Ok(None);
         };
-        let mut chosen = None;
+        // the ropes, windows and doors in reach were asked before; of a low fence and a wall (both of priority 100) the first
+        // counts
         for d in order.front.iter().copied() {
             let Some(next) = adjacent(d) else {
                 continue;
             };
+            if current.has(F::bed) || next.has(F::bed) {
+                return Err("not ported: resting on furniture next to a tall wall".into());
+            }
             let owner = if matches!(d, D::N | D::W) {
                 current
             } else {
@@ -8044,60 +7988,13 @@ impl Scene {
             } else {
                 F::HoppableW
             }) {
-                // A low fence in an earlier direction is the first action.
-                if chosen.is_none() {
-                    return Ok(None);
-                }
-                return Err("competing low and tall contextual fences".into());
+                return Ok(None);
             }
-            let candidate = self.tall_wall_in_direction(start, d)?;
-            if chosen.is_none() {
-                chosen = candidate;
+            if let Some(span) = self.tall_wall_in_direction(start, d)? {
+                return Ok(Some(span));
             }
         }
-        if chosen.is_none() {
-            return Ok(None);
-        }
-        let competing = |sq: &IsoGridSquare| {
-            sheet_rope_flags(sq).0
-                || [
-                    F::bed,
-                    F::doorN,
-                    F::doorW,
-                    F::DoorWallN,
-                    F::DoorWallW,
-                    F::windowN,
-                    F::windowW,
-                    F::WindowN,
-                    F::WindowW,
-                ]
-                .into_iter()
-                .any(|f| sq.has(f))
-                || sq.objects.iter().any(|o| {
-                    matches!(
-                        o.kind,
-                        ObjectKind::IsoDoor(_)
-                            | ObjectKind::IsoWindow(_)
-                            | ObjectKind::IsoWindowFrame { .. }
-                            | ObjectKind::IsoCurtain(_)
-                    ) || o
-                        .save
-                        .as_ref()
-                        .is_some_and(|s| s.sheet_rope_health.is_some() || s.moved_thumpable)
-                })
-        };
-        if competing(current)
-            || order
-                .front
-                .iter()
-                .chain(&order.behind)
-                .copied()
-                .filter_map(adjacent)
-                .any(competing)
-        {
-            return Err("unsupported competing contextual action near tall wall".into());
-        }
-        Ok(chosen)
+        Ok(None)
     }
 
     /// Deterministic installed-map fixture search, using the same admission as live context.
@@ -10668,6 +10565,7 @@ mod world_stream_unit_tests {
             dirty: HashSet::new(),
             pending_save: HashSet::new(),
             own_chunks: HashSet::new(),
+            erosion: None,
             waiting_changes: HashMap::new(),
             kept_files: HashSet::new(),
         };
@@ -12135,6 +12033,17 @@ mod low_fence_tests {
                 Some((other, center))
             );
             assert_eq!(scene.tall_wall_in_direction(center, D::NW).unwrap(), None);
+            // one loaded from a save, with a second wall object on the same edge
+            let mut saved = tall_fixture(north);
+            let sq = saved.state.as_mut().and_then(|st| st.square_mut(2, 2, 0));
+            let objects = &mut sq.expect("fixture square").objects;
+            let mut again = objects[1].clone();
+            again.save = Some(Default::default());
+            objects.push(again);
+            assert_eq!(
+                saved.tall_wall_in_direction(center, dir).unwrap(),
+                Some((center, other))
+            );
             assert_eq!(
                 scene
                     .player_tall_wall_context(
@@ -12818,6 +12727,7 @@ mod low_fence_tests {
             dirty: HashSet::new(),
             pending_save: HashSet::new(),
             own_chunks: HashSet::new(),
+            erosion: None,
             waiting_changes: HashMap::new(),
             kept_files: HashSet::new(),
         });

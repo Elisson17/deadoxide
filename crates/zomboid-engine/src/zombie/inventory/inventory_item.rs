@@ -340,6 +340,17 @@ impl InventoryItem {
         factory: &dyn ItemFactory,
         not_written_inside: &mut Vec<String>,
     ) -> Result<Vec<u8>, String> {
+        // Key.save writes getKeyId(): the id set since the item was made or loaded
+        if let ItemKind::Key(k) = &self.kind {
+            if k.key_id.unwrap_or(-1) != self.key_id {
+                let mut own = self.clone();
+                own.kind = ItemKind::Key(KeySave {
+                    key_id: Some(self.key_id),
+                    number_of_key: k.number_of_key,
+                });
+                return own.save_changed_into(factory, not_written_inside);
+            }
+        }
         let mut w = ByteBufferWriter::new();
         if self.save_item_with_size(&mut w).is_ok() {
             return Ok(w.bytes().to_vec());
@@ -445,7 +456,8 @@ impl InventoryItem {
             bits.add_flags(128);
             output.put_float(weight);
         }
-        if self.key_id != -1 {
+        // a Key has its own `keyId`: this field of InventoryItem stays -1 there
+        if self.key_id != -1 && !matches!(self.kind, ItemKind::Key(_)) {
             bits.add_flags(256);
             output.put_int(self.key_id);
         }

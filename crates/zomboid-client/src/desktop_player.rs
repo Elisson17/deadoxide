@@ -1958,15 +1958,7 @@ impl DesktopPlayer {
                         && sq.2 >= target.bottom.2
                         && sq.2 <= target.top.2
                 });
-                rates.rope_zombie_penalty = zombies
-                    .iter()
-                    .filter(|z| {
-                        !z.population_inactive
-                            && Some((z.x.floor() as i32, z.y.floor() as i32, z.z))
-                                == self.collision.square()
-                    })
-                    .count() as f32
-                    * 7.0;
+                rates.rope_zombie_penalty = self.climb_penalty();
             } else {
                 self.rope_target = None;
             }
@@ -3540,7 +3532,7 @@ impl DesktopPlayer {
         down: bool,
         allow: bool,
     ) -> Result<bool, String> {
-        self.update_context_key_with_zombies(scene, down, allow, &[])
+        self.update_context_key_target(scene, down, allow)
             .map(|t| t.is_some())
     }
 
@@ -3554,14 +3546,14 @@ impl DesktopPlayer {
         }
     }
 
-    pub fn update_context_key_with_zombies(
+    pub fn update_context_key_target(
         &mut self,
         scene: &Scene,
         down: bool,
         allow: bool,
-        zombies: &[Zombie],
     ) -> Result<Option<DoorTarget>, String> {
         let mut door_target = None;
+        let climb_penalty = self.climb_penalty();
         let nothing = &mut self.context_nothing;
         let mut result = Ok(());
         let p = self.collision.position();
@@ -3587,6 +3579,7 @@ impl DesktopPlayer {
         self.context_key
             .update(down, 1.0 / TICK_HZ, true, true, |seconds| {
                 match scene.player_rope_context(p, facing, seconds) {
+                    Ok(Some(_)) if controller.window_order_ignored() => return true,
                     Ok(Some((target, _entry, up))) => {
                         let exit = match target.exit {
                             RopeTransition::Fence(_) => RopeExit::Fence,
@@ -3701,20 +3694,10 @@ impl DesktopPlayer {
                 }
                 match scene.player_tall_wall_context(p, facing) {
                     Ok(Some((start, end))) => {
-                        // Harness zombies have no AttackState, so only the
-                        // original ordinary same-square penalty is admitted.
-                        let penalty = zombies
-                            .iter()
-                            .filter(|z| {
-                                !z.population_inactive
-                                    && (z.x.floor() as i32, z.y.floor() as i32, z.z) == start
-                            })
-                            .count() as f32
-                            * 7.0;
                         return match controller.request_tall_wall_climb(
                             start,
                             end,
-                            penalty,
+                            climb_penalty,
                             &mut self.rng,
                         ) {
                             Ok(()) => true,

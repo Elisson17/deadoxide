@@ -965,6 +965,9 @@ impl GroundItems {
                 let _ = self.jobs.send(job);
             }
         }
+        let loading = (self.meshes.values().filter(|s| matches!(s, Slot::Loading))).count()
+            + (self.images.values().filter(|s| matches!(s, Slot::Loading))).count();
+        zomboid_engine::perf::waiting("item models and pictures", loading);
         Ok(())
     }
 }

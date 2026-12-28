@@ -580,8 +580,13 @@ fn continue_reads_a_save_the_game_wrote() {
                         );
                         let kind = format!("{:?}", item.item_type);
                         *kinds.entry(kind).or_insert(0) += 1;
+                        use zomboid_engine::zombie::inventory::inventory_item::ItemKind;
                         let mut turned = item.clone();
                         (turned.favorite, turned.world_z_rotation) = (true, 90.0);
+                        if matches!(item.kind, ItemKind::Key(_)) {
+                            // Key.setKeyId, as BaseVehicle.createVehicleKey does
+                            turned.key_id = 7341;
+                        }
                         match turned.save_changed(&factory) {
                             Ok(raw) => {
                                 let mut b = zomboid_engine::java_nio::ByteBuffer::wrap(&raw);
@@ -593,6 +598,9 @@ fn continue_reads_a_save_the_game_wrote() {
                                 .expect("reads back")
                                 .expect("an item");
                                 back.raw.clone_from(&turned.raw);
+                                if let ItemKind::Key(k) = &mut turned.kind {
+                                    k.key_id = Some(turned.key_id);
+                                }
                                 assert_eq!(back, turned);
                                 written += 1;
                             }
@@ -1852,6 +1860,67 @@ fn a_generator_powers_its_square_and_burns_fuel() {
     }
     s.run_lua("assert(not getSpecificPlayer(0):getCurrentSquare():haveElectricity(), 'off')")
         .expect("no power");
+    let _ = std::fs::remove_dir_all(&cache);
+}
+
+/// DrainableComboItem.update: a lit torch in the hand loses one use each ten minutes, out of the hand it goes off, and
+/// a lit candle burns wherever it is, on the floor too.
+#[test]
+fn a_torch_and_a_candle_use_themselves_up() {
+    let Some((mut s, cache, mut step)) = in_the_real_save("drain") else {
+        return;
+    };
+    s.run_lua(
+        "local inv = getSpecificPlayer(0):getInventory() \
+         T = inv:AddItem('Base.HandTorch') T:setActivated(true) TU = T:getCurrentUses() \
+         R = inv:AddItem('Base.HandTorch') R:setActivated(false) RU = R:getCurrentUses() \
+         C = inv:AddItem('Base.CandleLit') CU = C:getCurrentUses() \
+         F = getSpecificPlayer(0):getCurrentSquare():AddWorldInventoryItem('Base.CandleLit', 0, 0, 0) \
+         FU = F:getCurrentUses() \
+         getSpecificPlayer(0):setPrimaryHandItem(T) getGameTime():setTimeOfDay(12.05)",
+    )
+    .expect("a torch and candles");
+    for hour in ["12.05", "12.2", "12.4"] {
+        s.run_lua(&format!("getGameTime():setTimeOfDay({hour})"))
+            .expect("the clock");
+        for _ in 0..40 {
+            step(&mut s, &[]);
+        }
+    }
+    s.run_lua(
+        "assert(T:isActivated() and T:getCurrentUses() == TU - 2, 'torch ' .. T:getCurrentUses() .. ' of ' .. TU) \
+         assert(R:getCurrentUses() == RU, 'the other is off') \
+         assert(C:getCurrentUses() < CU, 'candle ' .. C:getCurrentUses()) \
+         assert(F:getCurrentUses() < FU, 'candle on the floor ' .. F:getCurrentUses()) \
+         getSpecificPlayer(0):setPrimaryHandItem(nil)",
+    )
+    .expect("used up");
+    step(&mut s, &[]);
+    s.run_lua("assert(not T:isActivated(), 'off when not held')")
+        .expect("it goes off");
+    let _ = std::fs::remove_dir_all(&cache);
+}
+
+/// ZoneGenerator.genAnimalsPath over the real map: the two cells the real game generated in this save
+/// (`metagrid/metacell_31_44.bin`, `_31_45.bin`) got no path there and get none here, and no cell of the map fails.
+/// The hand-made map gives none at all with this seed: each point of a path must lie in a forest chunk without
+/// vegetation, town or water zones.
+#[test]
+fn cells_without_animal_zones_ask_for_paths() {
+    let Some((mut s, cache, mut step)) = in_the_real_save("paths") else {
+        return;
+    };
+    for _ in 0..3 {
+        step(&mut s, &[]);
+        s.tick_animals();
+    }
+    for cell in [(31, 44), (31, 45)] {
+        let [ours, theirs] = s.animal_paths_of(cell).expect("paths");
+        assert_eq!(ours, theirs, "cell {cell:?}");
+    }
+    for cell in (0..80).flat_map(|x| (0..64).map(move |y| (x, y))) {
+        s.animal_paths_of(cell).expect("paths");
+    }
     let _ = std::fs::remove_dir_all(&cache);
 }
 

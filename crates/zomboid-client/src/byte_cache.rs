@@ -10,6 +10,16 @@ pub struct CacheStats {
     pub evictions: u64,
     pub entries: usize,
 }
+impl CacheStats {
+    pub fn add(&mut self, o: &Self) {
+        self.bytes += o.bytes;
+        self.budget += o.budget;
+        self.hits += o.hits;
+        self.misses += o.misses;
+        self.evictions += o.evictions;
+        self.entries += o.entries;
+    }
+}
 pub struct ByteCache<K, V> {
     entries: HashMap<K, (V, usize, u64)>,
     limit: usize,

@@ -209,7 +209,7 @@ pub(super) fn add_to_ground(
             at,
             save: Box::new(save),
         });
-    Ok(())
+    super::appliances::process_drainables(s, item)
 }
 
 /// The FluidContainer component, taken off its entity (one left without components has none)

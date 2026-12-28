@@ -158,6 +158,7 @@ fn the_scene_over_the_menu_world_holds_the_same_chunks_and_the_save_s_room_flags
         None,
         None,
         None,
+        None,
     )
     .expect("the scene's own world");
     let own_time = t.elapsed();
@@ -175,6 +176,7 @@ fn the_scene_over_the_menu_world_holds_the_same_chunks_and_the_save_s_room_flags
             scripts: Some(scripts),
             meta_grid,
         }),
+        None,
     )
     .expect("the scene over the menu's world");
     let reused_time = t.elapsed();

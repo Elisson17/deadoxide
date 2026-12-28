@@ -1056,6 +1056,70 @@ fn model_in_view(
         && (c[1] - cam.center[1]).abs() * cam.zoom <= size.1 as f32 * 0.5 + 256.0
 }
 
+/// F8, for hitches.txt: what the player's sight makes of the zombies near and which squares near throw a shadow on it.
+fn sight_report(
+    scene: &Scene,
+    player: &DesktopPlayer,
+    map: &zomboid_scene::cutaway_view::LightMap,
+) -> String {
+    use std::fmt::Write;
+    use zomboid_engine::zombie::iso::{
+        iso_grid_square::GetSquare, iso_object::ObjectKind,
+        sprite_details::iso_flag_type::IsoFlagType as F,
+    };
+    const NEAR: i32 = 12;
+    let p = player.position();
+    let (px, py, pz) = (p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32);
+    let look = look_angle_from_rendered(player.angle()).to_degrees();
+    let mut s = format!(
+        "SIGHT at {:.1},{:.1},{:.0}, looks to {look:.0} degrees (0: east, 90: south)",
+        p.x, p.y, p.z
+    );
+    for (id, a) in player.live_zombie_actors() {
+        let m = &a.character.moving;
+        let dist = (m.x - p.x).hypot(m.y - p.y);
+        if dist > NEAR as f32 {
+            continue;
+        }
+        let light = map.get(&(m.x.floor() as i32, m.y.floor() as i32, m.z.floor() as i32));
+        let _ = write!(
+            s,
+            "\n    zombie {id} at {:.1},{:.1} ({dist:.1} tiles, {:.0} degrees): solid {:.2}, sees {:?}, could see {:?}",
+            m.x,
+            m.y,
+            (m.y - p.y).atan2(m.x - p.x).to_degrees(),
+            desktop_sight::alpha(id),
+            light.map(|l| l.vis & 2 != 0),
+            light.map(|l| l.vis & 4 != 0),
+        );
+    }
+    let Some(st) = &scene.state else { return s };
+    for y in py - NEAR..=py + NEAR {
+        for x in px - NEAR..=px + NEAR {
+            let Some(sq) = st.get_grid_square(x, y, pz) else {
+                continue;
+            };
+            let blocks = |r| st.world.sprites.sprite(r).properties.has(F::blocksight);
+            let tree = (sq.objects.iter())
+                .any(|o| matches!(o.kind, ObjectKind::IsoTree(_)) && o.sprite.is_some_and(blocks));
+            if !tree && !sq.has(F::solid) && !sq.has(F::blocksight) {
+                continue;
+            }
+            let _ = write!(
+                s,
+                "\n    {x},{y} hides what is behind (solid {}, blocksight {}, tree {tree}):",
+                sq.has(F::solid),
+                sq.has(F::blocksight)
+            );
+            for r in sq.objects.iter().filter_map(|o| o.sprite) {
+                let name = st.world.sprites.sprite(r).name.as_deref();
+                let _ = write!(s, " {}", name.unwrap_or("?"));
+            }
+        }
+    }
+    s
+}
+
 fn look_angle_from_rendered(rendered: f32) -> f32 {
     rendered - (std::f64::consts::PI / 2.0) as f32
 }
@@ -2399,8 +2463,17 @@ impl Gfx {
                 player,
                 renderer,
                 &corpses,
+                |at| model_in_view(at, scene, max_z, cam, size),
                 false,
             )?;
+            zomboid_engine::perf::waiting(
+                "zombies in sight without clothes",
+                (drawn.iter().filter(|(id, _)| !renderers.has_visual(*id))).count(),
+            );
+            zomboid_engine::perf::waiting(
+                "corpses in view without clothes",
+                (corpses.iter().filter(|c| !renderers.has_visual(c.id))).count(),
+            );
             for corpse in &corpses {
                 renderers.draw_corpse(
                     &self.device,
@@ -2644,8 +2717,17 @@ fn screenshot(
         if let Some(z) = zombie_renderers.as_mut() {
             z.refresh_corpses(scene);
             let seen: Vec<_> = z.corpses.iter().cloned().collect();
-            z.prepare(&gfx.device, &gfx.queue, format, p, &renderer, &seen, true)
-                .map_err(anyhow::Error::msg)?;
+            z.prepare(
+                &gfx.device,
+                &gfx.queue,
+                format,
+                p,
+                &renderer,
+                &seen,
+                |_| true,
+                true,
+            )
+            .map_err(anyhow::Error::msg)?;
         }
         gfx.draw_player_sample(
             &view,
@@ -2870,6 +2952,7 @@ fn walk_script(script: &str) -> Vec<(std::collections::HashSet<KeyCode>, f32)> {
                     'A' => Some(KeyCode::KeyA),
                     'S' => Some(KeyCode::KeyS),
                     'D' => Some(KeyCode::KeyD),
+                    'E' => Some(KeyCode::KeyE),
                     'R' => Some(KeyCode::ShiftLeft),
                     _ => None,
                 })
@@ -4204,13 +4287,16 @@ impl App {
                     &parts.character_renderer,
                 ) {
                     let started = std::time::Instant::now();
+                    z.refresh_corpses(&self.scene);
+                    let corpses: Vec<_> = z.corpses.iter().cloned().collect();
                     z.prepare(
                         &parts.gfx.device,
                         &parts.gfx.queue,
                         parts.format,
                         p,
                         renderer,
-                        &[],
+                        &corpses,
+                        |_| true,
                         true,
                     )
                     .map_err(|e| format!("native zombie visual preload: {e}"))?;
@@ -4731,7 +4817,11 @@ impl ApplicationHandler for App {
                 if let PhysicalKey::Code(k) = event.physical_key {
                     // no key binding of the original's
                     if k == KeyCode::F8 && event.state == ElementState::Pressed && !event.repeat {
-                        self.hitches.toggle_panel();
+                        let shown = self.hitches.toggle_panel();
+                        let map = l.gfx.cutaway.light_map();
+                        if let (true, Some(p), Some(map)) = (shown, &self.real_player, map) {
+                            self.hitches.tell(sight_report(&self.scene, p, &map));
+                        }
                     }
                     if k == KeyCode::KeyA {
                         if let Some(ui) = &l.lua_inventory {
@@ -5609,9 +5699,6 @@ impl ApplicationHandler for App {
                                     .lua_inventory
                                     .as_ref()
                                     .is_some_and(|ui| ui.window_menu_open())
-                                && !keys.iter().any(|v| *v)
-                                && !sprint
-                                && !crouch
                                 && aim.is_none()
                                 && !melee
                                 && !l
@@ -5621,7 +5708,7 @@ impl ApplicationHandler for App {
                             let context_allowed = !player
                                 .corpse_key(&self.scene, self.held.contains_key("Interact"))
                                 && context_allowed;
-                            if run {
+                            if run && !keys.iter().any(|v| *v) {
                                 match player.update_curtain_context_key(
                                     &self.scene,
                                     self.held.contains_key("Interact"),
@@ -5646,11 +5733,10 @@ impl ApplicationHandler for App {
                                     Err(e) => log::error!("curtain context: {e}"),
                                 }
                             } else {
-                                match player.update_context_key_with_zombies(
+                                match player.update_context_key_target(
                                     &self.scene,
                                     self.held.contains_key("Interact"),
                                     context_allowed,
-                                    &self.world.zombies,
                                 ) {
                                     Ok(Some(target)) => {
                                         if let Some(worker) = &self.async_stream {

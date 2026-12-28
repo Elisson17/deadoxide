@@ -498,6 +498,15 @@ fn load_assets(
 
 /// The world's own tables reach the animals: the virtual ones and the designation zones of the save
 fn start(s: &Rc<JavaStatics>, save_dir: PathBuf, zones: &[DesignationZone]) -> Result<(), Fail> {
+    let generator = match super::paths::ZoneGenerator::new(s, &save_dir) {
+        Ok(g) => Some(g),
+        Err(e) => {
+            let line = format!("ZoneGenerator: {}", text(e));
+            s.state.live_animals.trouble.borrow_mut().push(line);
+            None
+        }
+    };
+    s.state.live_animals.tracks.borrow_mut().generator = generator;
     let population = with_grid(s, |g, _| {
         Ok(AnimalPopulation::new(AnimalZoneGrid::of(g), Some(save_dir)))
     })?;
@@ -678,6 +687,7 @@ fn save_all(s: &Rc<JavaStatics>, t: &mut KahluaThread) -> Result<Option<Vec<u8>>
         }
         let to = p.save_real_animals(animals, cx);
         p.save(now);
+        p.save_metacells();
         (to, p.zones.save())
     })?;
     let Some((to, zones)) = done else {

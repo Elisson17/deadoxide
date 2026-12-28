@@ -38,11 +38,11 @@ fn player(root: &Path, scene: &Scene, p: (i32, i32, i32), dir: D) -> Result<Desk
 
 fn press(player: &mut DesktopPlayer, scene: &Scene) -> Result<Option<DoorTarget>> {
     ensure!(player
-        .update_context_key_with_zombies(scene, true, true, &[])
+        .update_context_key_target(scene, true, true)
         .map_err(anyhow::Error::msg)?
         .is_none());
     player
-        .update_context_key_with_zombies(scene, false, true, &[])
+        .update_context_key_target(scene, false, true)
         .map_err(anyhow::Error::msg)
 }
 
@@ -538,7 +538,7 @@ fn counter_climb(
         // The real E context handler dispatches the long press while held.
         for _ in 0..120 {
             ensure!(actor
-                .update_context_key_with_zombies(scene, true, true, &[])
+                .update_context_key_target(scene, true, true)
                 .map_err(anyhow::Error::msg)?
                 .is_none());
             if actor.controller.window_action_pending_or_active() {
@@ -546,7 +546,7 @@ fn counter_climb(
             }
         }
         ensure!(actor
-            .update_context_key_with_zombies(scene, false, true, &[])
+            .update_context_key_target(scene, false, true)
             .map_err(anyhow::Error::msg)?
             .is_none());
     }

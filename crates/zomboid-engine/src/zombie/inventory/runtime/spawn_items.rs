@@ -260,7 +260,7 @@ fn create_key_ring(
             let key = w
                 .add_item_type(inner, "Base.Key1")?
                 .ok_or("missing Base.Key1")?;
-            w.items[key].key_id = building_key;
+            w.set_key_id(key, building_key);
         }
     }
     Ok(ring)

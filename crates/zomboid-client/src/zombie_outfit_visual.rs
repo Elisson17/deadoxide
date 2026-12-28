@@ -478,15 +478,20 @@ pub struct ZombieOutfitVisualLoader {
 }
 impl ZombieOutfitVisualLoader {
     pub fn new(root: &Path) -> Result<Self, String> {
+        Self::sharing_budget(root, 1)
+    }
+    /// One of `loaders` that together keep no more in memory than one alone.
+    pub fn sharing_budget(root: &Path, loaders: usize) -> Result<Self, String> {
+        let mb = |n: usize| n * 1024 * 1024 / loaders;
         Ok(Self {
             root: root.to_owned(),
             male: EquipmentAssetLoader::new(root, false)?,
             female: None,
             clothing: HashMap::new(),
             decals: HashMap::new(),
-            textures: crate::byte_cache::ByteCache::new(128 * 1024 * 1024, 4096),
-            body_textures: crate::byte_cache::ByteCache::new(32 * 1024 * 1024, 256),
-            geometry: crate::byte_cache::ByteCache::new(64 * 1024 * 1024, 1024),
+            textures: crate::byte_cache::ByteCache::new(mb(128), 4096),
+            body_textures: crate::byte_cache::ByteCache::new(mb(32), 256),
+            geometry: crate::byte_cache::ByteCache::new(mb(64), 1024),
             styles: None,
         })
     }

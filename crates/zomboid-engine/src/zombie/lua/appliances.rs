@@ -29,14 +29,17 @@ use super::exposed_methods::{
 use super::exposed_player::{IsoPlayerObject, MapObjectObject};
 use super::exposer::{Fail, Imp, JavaStatics};
 use super::item_place::{
-    add_item, container_of, item_of, read_item, remove, values_of, write_container,
+    add_item, character_of, container_of, hand, item_of, read_item, remove, values_of,
+    write_container,
 };
+use super::item_state::play_activation_sound;
+use super::item_uses::use_item;
 use super::object_power::{check_object_powered, have_electricity};
 use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
 use crate::se::krka::kahlua::vm::object::{Object, Userdata};
 use crate::zombie::audio::audio_system::EmitterOwner;
 use crate::zombie::entity::components::component_save::DRYING_ID;
-use crate::zombie::inventory::inventory_item::{InventoryItem, ItemKind};
+use crate::zombie::inventory::inventory_item::{InventoryItem, ItemKind, ItemType};
 use crate::zombie::inventory::item_picker_roll::{
     script_bool, script_complex, script_float, script_int, script_str,
 };
@@ -92,13 +95,24 @@ struct Stove {
     sound: Cell<i64>,
 }
 
-/// The fields of a Food in `processItems` that a save does not hold.
+/// The fields of an item in `processItems` that a save does not hold.
 struct Processed {
     item: Value,
+    drain: Option<Drain>,
     temperature_time_accum: Cell<f32>,
     /// an alarm clock's ringing
     emitter: EmitterOwner,
     sound: Cell<i64>,
+}
+
+/// A DrainableComboItem that uses itself up: its script's fields and its own
+struct Drain {
+    while_equipped: bool,
+    while_unequipped: bool,
+    ticks_per_use: i32,
+    can_be_activated: bool,
+    ticks: Cell<f32>,
+    last_update_minutes: Cell<i32>,
 }
 
 /// The saved fields of an IsoStove.
@@ -736,6 +750,8 @@ pub(super) fn add_to_process_items(s: &Js, item: &Value) -> Result<(), Fail> {
         for inner in values_of(&c)? {
             add_to_process_items(s, &inner)?;
         }
+    } else {
+        process_drainables(s, item)?;
     }
     if food && !is_processed(s, item) {
         s.state
@@ -744,12 +760,105 @@ pub(super) fn add_to_process_items(s: &Js, item: &Value) -> Result<(), Fail> {
             .borrow_mut()
             .push(Rc::new(Processed {
                 item: item.clone(),
+                drain: None,
                 temperature_time_accum: Cell::new(0.0),
                 emitter: Default::default(),
                 sound: Cell::new(-1),
             }));
     }
     Ok(())
+}
+
+/// `addToProcessItems` of a DrainableComboItem, or of those in a bag. Only one that uses itself up joins: the update of
+/// the others does nothing a player sees. NOT PORTED: the heat of one that cooks (no item of the game does) and a towel
+/// in the rain (`updateTowelWetness`).
+pub(super) fn process_drainables(s: &Js, item: &Value) -> Result<(), Fail> {
+    let (drainable, bag) = read_item(item, |i| {
+        let bag = matches!(i.kind, ItemKind::Container(_));
+        Ok((i.item_type == ItemType::Drainable, bag))
+    })?;
+    if bag {
+        let c: Value = item_of(item)?.bag_container(item);
+        for inner in values_of(&c)? {
+            process_drainables(s, &inner)?;
+        }
+    }
+    if !drainable || is_processed(s, item) {
+        return Ok(());
+    }
+    let drain = with_script_and_all(s, item, |_, script, _| Drain {
+        while_equipped: script_bool(script, "useWhileEquipped"),
+        while_unequipped: script_bool(script, "useWhileUnequipped"),
+        ticks_per_use: script_int(script, "ticksPerEquipUse"),
+        can_be_activated: script_bool(script, "activatedItem"),
+        ticks: Cell::new(0.0),
+        last_update_minutes: Cell::new(-1),
+    })?;
+    if drain.while_equipped || drain.while_unequipped {
+        let new = Rc::new(Processed {
+            item: item.clone(),
+            drain: Some(drain),
+            temperature_time_accum: Cell::new(0.0),
+            emitter: Default::default(),
+            sound: Cell::new(-1),
+        });
+        s.state.appliances.items.borrow_mut().push(new);
+    }
+    Ok(())
+}
+
+/// zombie.inventory.types.DrainableComboItem.update, what it uses up. False: the item is gone.
+fn update_drainable(
+    s: &Js,
+    t: &mut KahluaThread,
+    (item, d): (&Value, &Drain),
+    multiplier: f32,
+) -> Result<bool, Fail> {
+    let state = || read_item(item, |i| Ok((i.uses, i.activated)));
+    let container = container_of(item_of(item)?)?;
+    if container.is_none() && world_item(item)?.is_none() {
+        return Ok(false);
+    }
+    let (uses, activated) = state()?;
+    if d.while_equipped && uses > 0 {
+        let owner = container.as_ref().map(character_of).transpose()?.flatten();
+        let held = match &owner {
+            Some(p) => {
+                let attached = p.actions.attached.borrow();
+                attached.iter().any(|(_, x)| Rc::ptr_eq(x, item))
+                    || hand(p, true)?.is_some_and(|h| Rc::ptr_eq(&h, item))
+                    || hand(p, false)?.is_some_and(|h| Rc::ptr_eq(&h, item))
+            }
+            None => false,
+        };
+        if held && (activated || !d.can_be_activated) {
+            let mut minutes = 0;
+            with_game_time(s, |g| minutes = g.get_minutes() / 10 * 10);
+            let last = d.last_update_minutes.get();
+            if minutes != last {
+                if last > -1 {
+                    use_item(s, t, item)?;
+                }
+                d.last_update_minutes.set(minutes);
+            }
+        } else if !held && d.can_be_activated && activated {
+            write_item(&item_of(item)?.place(), |i| i.activated = false)?;
+            play_activation_sound(s, item, "Deactivate")?;
+        }
+    }
+    if d.while_unequipped && uses > 0 && (activated || !d.can_be_activated) {
+        d.ticks.set(d.ticks.get() + multiplier);
+        while d.ticks.get() >= d.ticks_per_use as f32 {
+            d.ticks.set(d.ticks.get() - d.ticks_per_use as f32);
+            if container_of(item_of(item)?)?.is_none() && world_item(item)?.is_none() {
+                return Ok(false);
+            }
+            if state()?.0 > 0 {
+                use_item(s, t, item)?;
+            }
+        }
+    }
+    Ok(true)
 }
 
 fn is_processed(s: &Js, item: &Value) -> bool {
@@ -1553,7 +1662,9 @@ impl MenuSession {
                     ItemKind::AlarmClock(_) | ItemKind::Clothing(_, Some(_))
                 ))
             });
-            let updated = if matches!(alarm, Ok(true)) {
+            let updated = if let Some(d) = &p.drain {
+                update_drainable(&s, t, (&p.item, d), multiplier)
+            } else if matches!(alarm, Ok(true)) {
                 update_alarm(&s, &p, player.as_ref())
             } else {
                 update_food(&s, t, &p, multiplier, player.as_ref())
@@ -1565,7 +1676,7 @@ impl MenuSession {
                     // its container went with its chunk
                     remove_from_process_items(&s, &p.item);
                     if read_item(&p.item, |_| Ok(())).is_ok() {
-                        note("Food.update", Err(e));
+                        note("InventoryItem.update", Err(e));
                     }
                 }
             }

@@ -1,8 +1,7 @@
 //! zombie.characters.animals.AnimalTracks and zombie.iso.objects.IsoAnimalTrack as Lua values, and the virtual animals
 //! of the session (zombie.characters.animals.AnimalPopulationManager), which leave them.
 //!
-//! PLACEHOLDER: `AnimalPaths` is not given (the virtual animals' paths need the lots of cells that are not loaded), so
-//! an animal between two zones waits; `glow` marks nothing on screen.
+//! PLACEHOLDER: `glow` marks nothing on screen.
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -19,12 +18,15 @@ use super::super::floor_items::add_world_inventory_item;
 use super::super::item_place::{loose_item, read_item};
 use super::super::new_game_player::{create_item, perk_level};
 use super::objects::{list, object_of};
+use super::paths::SessionPaths;
 use super::{draw, is_loaded, thrown, tick_of};
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, TableRef, Userdata};
-use crate::zombie::characters::animals::animal_population::{AnimalPopulation, PopulationCx};
+use crate::zombie::characters::animals::animal_population::{
+    AnimalPaths, AnimalPopulation, PopulationCx,
+};
 use crate::zombie::characters::animals::animal_tracks::AnimalTracks;
 use crate::zombie::characters::animals::animal_tracks_definitions::{
     load_tracks_definitions, TracksDefs,
@@ -48,6 +50,8 @@ pub struct Tracks {
     pub population: Option<AnimalPopulation>,
     pub defs: Option<TracksDefs>,
     pub migration: Option<MigrationDefs>,
+    /// IsoWorld.getZoneGenerator; None when it could not start (said once)
+    pub generator: Option<super::paths::ZoneGenerator>,
     /// `InventoryItem.animalTracks`, by the item's id
     items: HashMap<i32, Rc<AnimalTracks>>,
 }
@@ -94,9 +98,10 @@ pub fn with_population<R>(
     super::super::exposed_animals::ensure_loaded(s).map_err(thrown)?;
     ensure_defs(s)?;
     let tick = tick_of(s, t)?;
-    let track_chance = {
+    let (track_chance, chance) = {
         let mut v = super::super::vehicles::Cx { s, t };
-        v.sandbox_int("AnimalTrackChance")?
+        let track_chance = v.sandbox_int("AnimalTrackChance")?;
+        (track_chance, v.sandbox_int("AnimalPathChance")?)
     };
     let state = s.state.animals.borrow();
     let (Some(all), Some(genome)) = (&state.animal_defs, &state.genome) else {
@@ -109,6 +114,11 @@ pub fn with_population<R>(
     else {
         return Ok(None);
     };
+    let paths = tracks.generator.as_ref().map(|generator| SessionPaths {
+        s,
+        generator,
+        chance,
+    });
     let r = draw(s, |rand| {
         let mut cx = PopulationCx {
             rand,
@@ -119,7 +129,7 @@ pub fn with_population<R>(
             world_age_hours: tick.world_age_hours,
             thirty_fps_multiplier: tick.thirty_fps_multiplier,
             track_chance,
-            paths: None,
+            paths: paths.as_ref().map(|p| p as &dyn AnimalPaths),
         };
         f(population, &mut cx)
     })?;

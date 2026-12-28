@@ -133,8 +133,8 @@ fn items(out: &mut String, w: &World, c: ContainerId, indent: &str) {
         if let Kind::Literature(l) = &item.kind {
             extra += &format!(" lockedBy={}", l.locked_by.as_deref().unwrap_or("null"));
         }
-        if item.key_id != -1 {
-            extra += &format!(" keyId={}", item.key_id);
+        if item.get_key_id() != -1 {
+            extra += &format!(" keyId={}", item.get_key_id());
         }
         out.push_str(&format!(
             "{indent}{} | {} | id={}{extra}\n",

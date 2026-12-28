@@ -102,18 +102,10 @@ impl Ground for SceneGround {
             free: sq.is_free(false, false),
         })
     }
-    /// The type of `IsoGridSquare.zone` (IsoMetaChunk.getZoneAt: the last zone, a preferred one first)
     fn zone_type(&self, x: i32, y: i32, z: i32) -> Option<String> {
-        let mut st = self.0.borrow_mut();
-        let grid = &mut st.as_mut()?.world.meta_grid;
-        let zones = grid.get_zones_at(x, y, z);
-        let zone = |r: &zomboid_engine::zombie::iso::iso_meta_grid::ZoneRef| r.0 as usize;
-        let preferred = zones
-            .iter()
-            .rev()
-            .find(|r| grid.zones[zone(r)].is_preferred_zone_for_square);
-        let own = preferred.or(zones.last())?;
-        grid.zones[zone(own)].type_.clone()
+        let st = self.0.borrow();
+        let found = st.as_ref()?.world.meta_grid.zone_type_at(x, y, z);
+        found.map(str::to_string)
     }
     fn zones(&self, x: i32, y: i32) -> Vec<(String, Option<String>)> {
         let mut st = self.0.borrow_mut();

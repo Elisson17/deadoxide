@@ -256,8 +256,7 @@ fn copy_condition_states_from(
     Ok(())
 }
 
-/// zombie.inventory.InventoryItem.Use(false, false, false), and DrainableComboItem's. NOT PORTED: a drainable that lies
-/// on the floor (ItemUser.UseItem).
+/// zombie.inventory.InventoryItem.Use(false, false, false), and DrainableComboItem's (ItemUser.UseItem on the floor).
 pub(super) fn use_item(
     s: &Rc<JavaStatics>,
     thread: &mut KahluaThread,
@@ -289,8 +288,28 @@ pub(super) fn use_item(
     let replace_on_use = set(false, replace_on_use);
     let replace_on_deplete = set(true, replace_on_deplete);
     if read_item(item, |i| Ok(i.item_type == ItemType::Drainable))? {
-        if item_of(item)?.world_item.borrow().is_some() {
-            return Err(not_ported("ItemUser.UseItem of an item on the floor"));
+        if let Some(w) = super::container_items::world_item(item)? {
+            // ItemUser.UseItem(item, false, false, 1, false, false)
+            if !disappears {
+                return Ok(());
+            }
+            let uses = read_item(item, |i| Ok(i.uses))?;
+            set_current_uses(s, item, uses - uses.min(1))?;
+            let empty = uses - uses.min(1) <= 0;
+            for full_type in [replace_on_use, replace_on_deplete.filter(|_| empty)] {
+                let Some(full_type) = full_type else {
+                    continue;
+                };
+                if let Some(new) = super::new_game_player::create_item(s, thread, &full_type)? {
+                    let new = super::item_place::loose_item(new)?;
+                    super::floor_items::add_beside(s, thread, &w, &new)?;
+                    copy_condition_states_from(s, thread, &new, item)?;
+                }
+            }
+            if empty {
+                super::floor_items::transmit_remove(s, thread, &w)?;
+            }
+            return Ok(());
         }
         write_item(&item_of(item)?.place(), |i| i.uses -= 1)?;
         if read_item(item, |i| Ok(i.uses))? <= 0 {

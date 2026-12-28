@@ -157,6 +157,9 @@ impl ErosionCategory for WallVines {
                 match (obj, game_obj_overlay) {
                     (Some(_), Some(g)) => {
                         let mut top = CategoryData::alloc(Category::WallVines, 0, 0);
+                        // a draw of its own: a server's table gives the same one again, single player's does not
+                        let pick = ed.rand(env.rands, x, y, refs.len() as i32);
+                        let d = &mut ed.regions[di];
                         top.game_obj = at(&refs, pick)?;
                         top.max_stage = if e_value > 75 {
                             2
@@ -170,7 +173,7 @@ impl ErosionCategory for WallVines {
                             + (g.cycle_time as f32 / (d.max_stage as f32 + 1.0) * 4.0) as i32;
                         d.has_top = Some(Box::new(top));
                     }
-                    _ => d.max_stage = 2,
+                    _ => ed.regions[di].max_stage = 2,
                 }
             } else {
                 d.max_stage = 2;

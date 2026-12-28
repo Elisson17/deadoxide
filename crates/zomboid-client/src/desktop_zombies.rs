@@ -4,7 +4,8 @@
 use crate::character_renderer::{CharacterRenderer, CharacterView};
 use crate::desktop_corpses::{Corpse, Corpses};
 use crate::zombie_outfit_visual::{ZombieOutfitVisual, ZombieOutfitVisualLoader};
-use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::{collections::HashMap, path::Path, rc::Rc};
 use zomboid_engine::zombie::core::skinnedmodel::{
     population::zombie_outfits::{DressedZombie, ZombieOutfits},
@@ -35,7 +36,9 @@ use zomboid_scene::{scene::SceneState, sim::Zombie};
 
 /// Tiles from the player within which the loading screen makes the zombies' visuals; the farther ones are made while playing,
 /// nearest first (the original's textures and models load asynchronously too).
-const PRELOAD_TILES: f32 = 36.0;
+const PRELOAD_TILES: f32 = 60.0;
+/// What a frame spends at most on beginning to hand visuals to the card.
+const UPLOAD_MS: f64 = 2.0;
 
 /// Zero-age spawn fixture for the controlled animation regression.
 #[cfg(test)]
@@ -516,9 +519,11 @@ pub fn sneak_shelter(st: &SceneState, p: (i32, i32, i32), z: (i32, i32, i32)) ->
 pub struct ZombieRenderers {
     clips: Rc<AnimationClips>,
     female: (ImportedSkinnedMesh, SkinningData),
-    jobs: SyncSender<VisualKey>,
-    results: Receiver<Result<ZombieOutfitVisual, String>>,
-    pending: Option<(usize, VisualKey)>,
+    jobs: Sender<(usize, VisualKey)>,
+    results: Receiver<(usize, VisualKey, Result<ZombieOutfitVisual, String>)>,
+    /// the ids the workers have
+    pending: Vec<usize>,
+    workers: usize,
     actors: HashMap<usize, (VisualKey, CharacterRenderer)>,
     pub corpses: Corpses,
     /// `Zombie_Idle_FloorOnBack` and `Zombie_Idle_FloorOnFront` at time 0
@@ -526,7 +531,8 @@ pub struct ZombieRenderers {
     pub uploaded: u32,
     pub rendered: u32,
     pub prepare_ms: f64,
-    cache_stats: std::sync::Arc<std::sync::Mutex<[crate::byte_cache::CacheStats; 3]>>,
+    /// each worker's
+    cache_stats: Arc<Mutex<Vec<[crate::byte_cache::CacheStats; 3]>>>,
 }
 
 #[derive(Clone)]
@@ -622,53 +628,58 @@ impl ZombieRenderers {
         }
         let female = Self::load_female(root)?;
         let root = root.to_owned();
-        // Own all Rc-based asset caches on the worker. Only original visual
-        // inputs and fully composed CPU assets cross the bounded channel.
-        let (jobs, rx) = mpsc::sync_channel::<VisualKey>(1);
-        let (tx, results) = mpsc::sync_channel(1);
-        let cache_stats = std::sync::Arc::new(std::sync::Mutex::new(
-            [crate::byte_cache::CacheStats::default(); 3],
-        ));
-        let worker_stats = cache_stats.clone();
-        std::thread::Builder::new()
-            .name("zombie-visual-preparation".into())
-            .spawn(move || {
-                let mut loader = ZombieOutfitVisualLoader::new(&root);
-                while let Ok(key) = rx.recv() {
-                    let t = zomboid_engine::perf::span("zombie clothes load");
-                    let result = match &mut loader {
-                        Ok(loader) => {
-                            let made =
-                                loader.load_with_human(key.female, &key.human, &key.items, &source);
-                            made.map(|mut v| {
-                                if !key.skeleton {
-                                    let hair =
-                                        loader.hair(key.female, &key.human, &key.items, &source);
-                                    v.equipment.extend(hair);
-                                }
-                                v
-                            })
+        // Own all Rc-based asset caches on the workers. Only original visual
+        // inputs and fully composed CPU assets cross the channels.
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let workers = (threads / 4).clamp(1, 3);
+        let (jobs, rx) = mpsc::channel::<(usize, VisualKey)>();
+        let rx = Arc::new(Mutex::new(rx));
+        let (tx, results) = mpsc::channel();
+        let cache_stats = Arc::new(Mutex::new(vec![Default::default(); workers]));
+        for worker in 0..workers {
+            let (root, source) = (root.clone(), source.clone());
+            let (rx, tx, worker_stats) = (rx.clone(), tx.clone(), cache_stats.clone());
+            std::thread::Builder::new()
+                .name("zombie-visual-preparation".into())
+                .spawn(move || {
+                    let mut loader = ZombieOutfitVisualLoader::sharing_budget(&root, workers);
+                    loop {
+                        let job = rx.lock().unwrap_or_else(PoisonError::into_inner).recv();
+                        let Ok((id, key)) = job else { break };
+                        let t = zomboid_engine::perf::span("zombie clothes load");
+                        let result = match &mut loader {
+                            Ok(loader) => loader
+                                .load_with_human(key.female, &key.human, &key.items, &source)
+                                .map(|mut v| {
+                                    if !key.skeleton {
+                                        let hair = loader
+                                            .hair(key.female, &key.human, &key.items, &source);
+                                        v.equipment.extend(hair);
+                                    }
+                                    v
+                                }),
+                            Err(e) => Err(e.clone()),
+                        };
+                        if let Ok(loader) = &loader {
+                            if let Ok(mut stats) = worker_stats.lock() {
+                                stats[worker] = loader.cache_stats();
+                            }
                         }
-                        Err(e) => Err(e.clone()),
-                    };
-                    if let Ok(loader) = &loader {
-                        if let Ok(mut stats) = worker_stats.lock() {
-                            *stats = loader.cache_stats();
+                        drop(t);
+                        if tx.send((id, key, result)).is_err() {
+                            break;
                         }
                     }
-                    drop(t);
-                    if tx.send(result).is_err() {
-                        break;
-                    }
-                }
-            })
-            .map_err(|e| format!("starting zombie visual worker: {e}"))?;
+                })
+                .map_err(|e| format!("starting zombie visual worker: {e}"))?;
+        }
         Ok(Self {
             clips,
             female,
             jobs,
             results,
-            pending: None,
+            pending: Vec::new(),
+            workers,
             actors: HashMap::new(),
             corpses: Corpses::default(),
             corpse_poses: [None, None],
@@ -696,7 +707,7 @@ impl ZombieRenderers {
     }
 
     /// Prepare existing residents before the first interactive frame, and
-    /// thereafter submit at most one completed outfit per redraw. A damage
+    /// thereafter submit completed outfits for at most UPLOAD_MS per redraw. A damage
     /// update retains its last complete visual until the new one is ready.
     /// The descriptor generation prevents showing a recycled slot's outfit.
     #[allow(clippy::too_many_arguments)]
@@ -708,16 +719,12 @@ impl ZombieRenderers {
         player: &crate::desktop_player::DesktopPlayer,
         shared: &CharacterRenderer,
         seen_corpses: &[Rc<Corpse>],
+        in_view: impl Fn([f32; 3]) -> bool,
         blocking: bool,
     ) -> Result<(), String> {
         let start = std::time::Instant::now();
         self.uploaded = 0;
         self.rendered = 0;
-        let resident = || {
-            player
-                .live_zombie_actors()
-                .filter(|(_, a)| !a.sp.died_body && !a.sp.population_virtualization_pending)
-        };
         let corpses = &self.corpses;
         self.actors.retain(|id, (key, _)| {
             if Corpses::is_corpse(*id) {
@@ -728,26 +735,26 @@ impl ZombieRenderers {
             })
         });
         loop {
-            if self.pending.is_some() {
-                let result = if blocking {
-                    Some(
-                        self.results
-                            .recv()
-                            .map_err(|_| "zombie visual worker stopped")?,
-                    )
-                } else {
-                    match self.results.try_recv() {
-                        Ok(r) => Some(r),
-                        Err(TryRecvError::Empty) => None,
-                        Err(TryRecvError::Disconnected) => {
-                            return Err("zombie visual worker stopped".into())
-                        }
+            self.order_visuals(player, seen_corpses, &in_view, blocking)?;
+            if self.pending.is_empty()
+                || !blocking && start.elapsed().as_secs_f64() * 1000.0 > UPLOAD_MS
+            {
+                break;
+            }
+            let done = if blocking {
+                (self.results.recv()).map_err(|_| "zombie visual worker stopped")?
+            } else {
+                match self.results.try_recv() {
+                    Ok(done) => done,
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        return Err("zombie visual worker stopped".into())
                     }
-                };
-                let Some(result) = result else {
-                    break;
-                };
-                let (id, key) = self.pending.take().expect("pending visual");
+                }
+            };
+            {
+                let (id, key, result) = done;
+                self.pending.retain(|p| *p != id);
                 let wanted = if Corpses::is_corpse(id) {
                     self.corpses.get(id).is_some()
                 } else {
@@ -774,54 +781,83 @@ impl ZombieRenderers {
                     self.uploaded += 1;
                 }
             }
-            // Prefer actors lacking a complete visual, then nearer actors,
-            // with stable slot order as a tie breaker.
-            let p = player.position();
-            let dist = |a: &IsoZombie| {
-                let m = &a.character.moving;
-                (m.x - p.x).powi(2) + (m.y - p.y).powi(2)
-            };
-            let next = resident()
-                .filter(|(id, a)| self.actors.get(id).is_none_or(|(key, _)| !key.matches(a)))
-                .filter(|(_, a)| !blocking || dist(a) <= PRELOAD_TILES * PRELOAD_TILES)
-                .min_by(|(id, a), (other, b)| {
-                    self.actors
-                        .contains_key(id)
-                        .cmp(&self.actors.contains_key(other))
-                        .then_with(|| dist(a).total_cmp(&dist(b)))
-                        .then_with(|| id.cmp(other))
-                });
-            let (id, key) = match next {
-                Some((id, actor)) => (id, VisualKey::new(actor)?),
-                None => {
-                    // then the corpses in view; one the game never gave a skin has none to load
-                    let next = seen_corpses.iter().find(|c| {
-                        c.visual.human.skin_texture_name.is_some()
-                            && self
-                                .actors
-                                .get(&c.id)
-                                .is_none_or(|(key, _)| !key.same_look(&c.visual))
-                    });
-                    match next {
-                        Some(c) => (c.id, c.visual.clone()),
-                        None => break,
-                    }
-                }
-            };
-            self.jobs
-                .send(key.clone())
-                .map_err(|_| "zombie visual worker stopped")?;
-            self.pending = Some((id, key));
-            if !blocking {
-                break;
-            }
         }
         self.prepare_ms = start.elapsed().as_secs_f64() * 1000.;
         Ok(())
     }
 
+    /// Keeps two orders for each worker: first what has no visual, in view, near. Few, so that what comes into view
+    /// does not wait behind the rest.
+    fn order_visuals(
+        &mut self,
+        player: &crate::desktop_player::DesktopPlayer,
+        seen_corpses: &[Rc<Corpse>],
+        in_view: &impl Fn([f32; 3]) -> bool,
+        blocking: bool,
+    ) -> Result<(), String> {
+        let free = (self.workers * 2).saturating_sub(self.pending.len());
+        if free == 0 {
+            return Ok(());
+        }
+        let p = player.position();
+        let dist = |[x, y, _]: [f32; 3]| (x - p.x).powi(2) + (y - p.y).powi(2);
+        let near = |at| !blocking || dist(at) <= PRELOAD_TILES * PRELOAD_TILES;
+        let mut wanted = Vec::new();
+        for (id, a) in player.live_zombie_actors() {
+            let m = &a.character.moving;
+            let at = [m.x, m.y, m.z];
+            if !a.sp.died_body
+                && !a.sp.population_virtualization_pending
+                && near(at)
+                && !self.pending.contains(&id)
+                && self.actors.get(&id).is_none_or(|(key, _)| !key.matches(a))
+            {
+                let rank = (self.has_visual(id), !in_view(at), dist(at));
+                wanted.push((rank, id, Err(a)));
+            }
+        }
+        for c in seen_corpses {
+            // one the game never gave a skin has none to load
+            if c.visual.human.skin_texture_name.is_some()
+                && near(c.position)
+                && !self.pending.contains(&c.id)
+                && (self.actors.get(&c.id)).is_none_or(|(key, _)| !key.same_look(&c.visual))
+            {
+                let rank = (
+                    self.has_visual(c.id),
+                    !in_view(c.position),
+                    dist(c.position),
+                );
+                wanted.push((rank, c.id, Ok(c)));
+            }
+        }
+        wanted.sort_by(|(a, i, _), (b, j, _)| {
+            (a.0, a.1)
+                .cmp(&(b.0, b.1))
+                .then(a.2.total_cmp(&b.2))
+                .then(i.cmp(j))
+        });
+        for (_, id, of) in wanted.into_iter().take(free) {
+            let key = match of {
+                Ok(corpse) => corpse.visual.clone(),
+                Err(actor) => VisualKey::new(actor)?,
+            };
+            (self.jobs.send((id, key))).map_err(|_| "zombie visual worker stopped")?;
+            self.pending.push(id);
+        }
+        Ok(())
+    }
+
+    /// Of all the workers.
     pub(crate) fn cache_stats(&self) -> [crate::byte_cache::CacheStats; 3] {
-        self.cache_stats.lock().map(|s| *s).unwrap_or_default()
+        let mut all = <[crate::byte_cache::CacheStats; 3]>::default();
+        let stats = (self.cache_stats.lock()).unwrap_or_else(PoisonError::into_inner);
+        for worker in stats.iter() {
+            for (sum, one) in all.iter_mut().zip(worker) {
+                sum.add(one);
+            }
+        }
+        all
     }
     pub(crate) fn resource_stats(&self) -> crate::character_renderer::InstanceResources {
         let mut out = crate::character_renderer::InstanceResources::default();
@@ -830,8 +866,11 @@ impl ZombieRenderers {
         }
         out
     }
+    pub fn has_visual(&self, id: usize) -> bool {
+        self.actors.contains_key(&id)
+    }
     pub fn pending_visuals(&self) -> usize {
-        usize::from(self.pending.is_some())
+        self.pending.len()
     }
 
     fn load_female(root: &Path) -> Result<(ImportedSkinnedMesh, SkinningData), String> {

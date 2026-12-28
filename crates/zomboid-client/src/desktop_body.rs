@@ -58,7 +58,7 @@ impl DesktopPlayer {
 
     /// The world around the body for this step. The clock is the session's, which goes on at its own pace: the step takes
     /// all the time that passed since the last one, and None when none did. Without a session a step lasts `time`.
-    /// NOT PORTED: the sounds that stress (the scene's have no `stresshumans`), puddles and mud.
+    /// NOT PORTED: the sounds that stress but a thump's (a falling tree, a car that hits something), puddles and mud.
     pub(super) fn body_facts(
         &mut self,
         scene: &Scene,
@@ -100,6 +100,7 @@ impl DesktopPlayer {
         facts.in_toxic_building = toxic_air;
         let p = &self.controller.player;
         let at = p.current_square?;
+        facts.stress_from_sounds = self.combat.sounds.stress_from_sounds(at.0, at.1);
         facts.square = scene.body_square(at);
         facts.room_size = scene.room_area(at).map_or(-1, |a| a as i32);
         facts.in_building = scene.building_at(at).is_some();

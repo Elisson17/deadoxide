@@ -160,8 +160,17 @@ pub(super) fn activation_sound(
     id: &str,
 ) -> super::exposer::Ret {
     want_args(n, true, 0)?;
-    let u = item_arg(cf, 0)?;
-    let sound = with_script_and_all(s, &u, |i, script, _| {
+    play_activation_sound(s, &item_arg(cf, 0)?, id)?;
+    Ok(0)
+}
+
+/// zombie.inventory.InventoryItem.playActivateSound / playDeactivateSound
+pub(super) fn play_activation_sound(
+    s: &Rc<JavaStatics>,
+    u: &Rc<dyn Userdata>,
+    id: &str,
+) -> Result<(), Fail> {
+    let sound = with_script_and_all(s, u, |i, script, _| {
         if matches!(i.kind, ItemKind::Weapon(_)) {
             return None;
         }
@@ -176,13 +185,13 @@ pub(super) fn activation_sound(
             .find(|(k, _)| *k == id)
             .map(|(_, v)| v.trim().to_string())
     })?;
-    let holder = container_of(item_of(&u)?)?;
+    let holder = container_of(item_of(u)?)?;
     if let (Some(sound), Some(c)) = (sound, holder) {
         if let Some(p) = character_of(&c)? {
             super::timed_action::play_sound(s, &p, sound)?;
         }
     }
-    Ok(0)
+    Ok(())
 }
 
 /// Food.age against `offAge` and `offAgeMax`. A fertilized egg never rots: its data is NOT PORTED (none is loaded).

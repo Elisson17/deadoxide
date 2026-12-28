@@ -5723,17 +5723,21 @@ impl PlayerController {
     }
 
     fn validate_stationary_adjacent_action(&self, start: Square) -> Result<(), String> {
+        self.validate_adjacent_action(start, false)
+    }
+
+    fn validate_adjacent_action(&self, start: Square, walking: bool) -> Result<(), String> {
         if self.hit_reaction_active()
             || self.frame_time.is_some()
             || self.state.fence.is_some()
             || self.state.wall_climb.is_some()
             || self.state.rope.is_some()
             || self.state.window.is_some()
-            || self.state.ai != AiState::Idle
+            || !(self.state.ai == AiState::Idle || walking && self.state.ai == AiState::Movement)
             || self.player.current_square != Some(start)
-            || self.player.player_moving
+            || (self.player.player_moving && !walking)
             || self.player.aiming
-            || self.player.is_running()
+            || (self.player.is_running() && !walking)
             || self.player.is_sprinting()
             || self.player.force_aim
             || self.player.force_run
@@ -5846,7 +5850,9 @@ impl PlayerController {
         nearby_zombie_penalty: f32,
         rand: &mut RandAbstract<Random>,
     ) -> Result<(), String> {
-        self.validate_stationary_adjacent_action(start)?;
+        // the idle, movement and run states all go to climbwall at EventClimbWall; IsoPlayer.canClimbOverWall refuses
+        // only a sprint
+        self.validate_adjacent_action(start, true)?;
         let easy_climbing = match self.sandbox.get("EasyClimbing") {
             Some(crate::zombie::sandbox_options::Value::Boolean(v)) => *v,
             _ => return Err("missing EasyClimbing".into()),
