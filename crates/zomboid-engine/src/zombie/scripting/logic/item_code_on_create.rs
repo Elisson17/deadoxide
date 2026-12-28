@@ -1,12 +1,16 @@
 //! zombie.scripting.logic.ItemCodeOnCreate: the `OnCreate` of the item scripts, which `InventoryItem.initialiseItem`
 //! runs inside `Item.InstanceItem` on the thread of a running game (a standalone ItemPickerJava never runs them).
 //!
-//! Ported here: the draws, in their order and bounds, so that the rolls after such an item stay the original's. NOT
-//! PORTED: what the functions write with them, which is the item's name, texture, model, colour and mod data (a book's
-//! title, a photo's subject, a card's holder, a schematic's recipes).
-use super::on_create_table::{BOOKS, COMIC_BOOKS, MAGAZINES};
+//! Ported here: the draws, in their order and bounds, so that the rolls after such an item stay the original's, and what
+//! a newspaper, a flier and a brochure have to read (`PrintMedia`). NOT PORTED: what the other functions write, which is
+//! the item's name, texture, model, colour and mod data (a book's title, a photo's subject, a card's holder, a
+//! schematic's recipes).
+use super::on_create_table::{BOOKS, BROCHURES, COMIC_BOOKS, FLIERS, MAGAZINES, NEWSPAPERS};
 use crate::java::{self, JavaRandom};
+use crate::java_formatter::FormatArg;
+use crate::se::krka::kahlua::j2se::kahlua_table_impl::{KahluaTable, LuaValue};
 use crate::zombie::core::random::rand_abstract::RandAbstract;
+use crate::zombie::core::translator::Translator;
 use crate::zombie::inventory::item_picker_roll::script_complex;
 use crate::zombie::scripting::item::Item;
 
@@ -33,24 +37,101 @@ pub(crate) fn subjects(script: &Item, param: &str) -> Vec<String> {
         .collect()
 }
 
-/// The draws of the function `name` (a script's `OnCreate`), and the name of the texture it gives the item, when it
-/// does (`item.setTexture(Texture.getSharedTexture(name))`). `Err` for a function that is not ported.
+/// What a function gives the item.
+#[derive(Default)]
+pub struct Written {
+    /// `item.setTexture(Texture.getSharedTexture(name))`
+    pub texture: Option<String>,
+    pub print: Option<PrintMedia>,
+}
+
+/// RecipeCodeHelper.setPrintMediaInfo with the name nameNewspaper or setFlierName gives the item.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PrintMedia {
+    /// `Newspaper.toString()`, `Flier.toString()`: the path of the ResourceLocation, in lower case
+    id: String,
+    /// The part of the translation keys between `Print_Media_` and `_title`
+    key: String,
+    newspaper: bool,
+}
+
+impl PrintMedia {
+    /// RecipeCodeHelper.nameNewspaper: an issue is drawn even for a paper that then takes the last one.
+    pub fn newspaper<R: JavaRandom>(paper: usize, last: bool, rand: &mut RandAbstract<R>) -> Self {
+        let (id, issues) = NEWSPAPERS[paper];
+        let mut issue = rand.next(issues.len() as i32) as usize;
+        if last {
+            issue = issues.len() - 1;
+        }
+        PrintMedia {
+            id: id.to_lowercase(),
+            key: format!("{id}_July{}", issues[issue]),
+            newspaper: true,
+        }
+    }
+
+    /// ItemCodeOnCreate.setFlierName of a flier or a brochure
+    fn flier(id: &str) -> Self {
+        PrintMedia {
+            id: id.to_lowercase(),
+            key: id.to_string(),
+            newspaper: false,
+        }
+    }
+
+    /// `item.setName`: the title of a paper; of a flier `display` (`getDisplayName()`) and the title. `setName` keeps
+    /// 256 characters.
+    pub fn name(&self, display: &str, translator: &mut Translator) -> Result<String, String> {
+        let title = translator.get_text(&self.text_key("Print_Media", "title"), &[])?;
+        let name = if self.newspaper {
+            title
+        } else {
+            let args = [display.to_string(), title].map(FormatArg::Str);
+            translator.get_text("IGUI_Newspaper_Name", &args)?
+        };
+        Ok(name.chars().take(256).collect())
+    }
+
+    /// The two entries of the item's mod data
+    pub fn mod_data(&self) -> [(LuaValue, LuaValue); 2] {
+        let text = |t: &str| LuaValue::String(t.to_string());
+        let title = self.text_key("Print_Media", "title");
+        let entries = vec![
+            (text("title"), text(&title)),
+            (text("info"), text(&self.text_key("Print_Media", "info"))),
+            (text("id"), text(&self.id)),
+            (text("text"), text(&self.text_key("Print_Text", "info"))),
+        ];
+        [
+            (text("printMedia"), LuaValue::Table(KahluaTable { entries })),
+            (text("literatureTitle"), text(&title)),
+        ]
+    }
+
+    fn text_key(&self, start: &str, end: &str) -> String {
+        format!("{start}_{}_{end}", self.key)
+    }
+}
+
+/// The draws of the function `name` (a script's `OnCreate`), and what it gives the item. `Err` for a function that is not ported.
 pub fn on_create<R: JavaRandom>(
     name: &str,
     item: &OnCreateItem<'_>,
     rand: &mut RandAbstract<R>,
-) -> Result<Option<String>, String> {
+) -> Result<Written, String> {
     let Some(function) = name.strip_prefix("ItemCodeOnCreate.") else {
         return match name {
             // media/lua/shared/Fishing/fishing_properties.lua: names the item, draws nothing
-            "Fishing.onCreateChum" => Ok(None),
+            "Fishing.onCreateChum" => Ok(Written::default()),
             // the same file: they draw with ZombRand, which is RandLua, not this generator. NOT PORTED here: the rod's
             // line and hook (mod data), the fish's size with its weight, food values and name
-            "Fishing.onCreateFishingRod" | "Fishing.onCreateFish" => Ok(None),
+            "Fishing.onCreateFishingRod" | "Fishing.onCreateFish" => Ok(Written::default()),
             _ => Err(format!("not ported: OnCreate {name}")),
         };
     };
     let mut texture = None;
+    let mut print = None;
+    let newest = (item.has_tag)("newspaper_new");
     match function {
         "scratchTicketWinner" => {
             rand.next(1194);
@@ -96,10 +177,12 @@ pub fn on_create<R: JavaRandom>(
             date(if new { 1993 } else { 1953 }, item, rand);
         }
         "onCreateBrochure" => {
-            rand.next(22);
+            let pick = rand.next(BROCHURES.len() as i32);
+            print = Some(PrintMedia::flier(BROCHURES[pick as usize]));
         }
         "onCreateFlier" => {
-            rand.next(111);
+            let pick = rand.next(FLIERS.len() as i32);
+            print = Some(PrintMedia::flier(FLIERS[pick as usize]));
         }
         "onCreateComicBook" => {
             let pick = rand.next(COMIC_BOOKS.len() as i32);
@@ -112,17 +195,13 @@ pub fn on_create<R: JavaRandom>(
             }
             comic_book(comic.0, rand);
         }
-        // RecipeCodeHelper.nameNewspaper draws the issue even for a paper that then takes the last one
-        "onCreateDispatchNewNewspaper" | "onCreateKnewsNewNewspaper" => {
-            rand.next(6);
-        }
-        "onCreateHeraldNewNewspaper" | "onCreateTimesNewNewspaper" => {
-            rand.next(5);
-        }
+        "onCreateHeraldNewNewspaper" => print = Some(PrintMedia::newspaper(0, newest, rand)),
+        "onCreateKnewsNewNewspaper" => print = Some(PrintMedia::newspaper(1, newest, rand)),
+        "onCreateTimesNewNewspaper" => print = Some(PrintMedia::newspaper(2, newest, rand)),
+        "onCreateDispatchNewNewspaper" => print = Some(PrintMedia::newspaper(3, newest, rand)),
         "onCreateRecentNewspaper" => {
-            // Registries.NEWSPAPER: Kentucky Herald, Knox Knews, Louisville Sun Times, National Dispatch
-            let paper = rand.next(4);
-            rand.next([5, 6, 5, 6][paper as usize]);
+            let paper = rand.next(NEWSPAPERS.len() as i32) as usize;
+            print = Some(PrintMedia::newspaper(paper, newest, rand));
         }
         "onCreateSubjectBook" => {
             let n = books_by_cover_and_subjects(item);
@@ -208,8 +287,8 @@ pub fn on_create<R: JavaRandom>(
         "onCreateRandomColor" => {
             rand.next_range(0, COLORS - 1);
         }
-        "onCreateFlierNolan"
-        | "onCreateRecipeMagazine"
+        "onCreateFlierNolan" => print = Some(PrintMedia::flier("NolansUsedCars")),
+        "onCreateRecipeMagazine"
         | "onCreateHairDyeBottle"
         | "onCreatePopBottle"
         | "onCreateSodaCan"
@@ -217,7 +296,7 @@ pub fn on_create<R: JavaRandom>(
         | "onCreateSkeletonDisplay" => {}
         _ => return Err(format!("not ported: OnCreate {name}")),
     }
-    Ok(texture)
+    Ok(Written { texture, print })
 }
 
 /// `Colors.GetColorsCount()`

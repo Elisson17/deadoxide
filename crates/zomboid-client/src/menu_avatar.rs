@@ -26,11 +26,15 @@ use crate::character_renderer::{
     equipment_visual::{EquipmentAssetLoader, EquipmentVisual},
     load_body_texture, CharacterRenderer, CharacterView, UiModelCamera,
 };
+use crate::desktop_animals::{load_mesh, scale, Mesh};
 use crate::zombie_outfit_visual::{ZombieOutfitVisual, ZombieOutfitVisualLoader};
 use zomboid_engine::zombie::core::skinnedmodel::visual::item_visual::ItemVisual;
+use zomboid_engine::zombie::lua::animals::avatar::AvatarDraw;
+use zomboid_engine::zombie::lua::animals::draw::AnimalDraw;
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 struct FrameKey {
+    animal: Option<AvatarDraw>,
     saved: Option<Rc<SavedLook>>,
     appearance: (bool, String),
     hair: Option<MenuAvatarFeature>,
@@ -47,6 +51,7 @@ struct FrameKey {
 impl From<&MenuAvatar> for FrameKey {
     fn from(a: &MenuAvatar) -> Self {
         Self {
+            animal: a.animal.clone(),
             saved: a.saved.clone(),
             appearance: (a.female, a.skin_texture.clone()),
             hair: a.hair.clone(),
@@ -99,6 +104,7 @@ struct MenuAvatarPreviews {
     outfit_cache: HashMap<OutfitKey, Rc<ZombieOutfitVisual>>,
     body_outfit: HashMap<(bool, String), OutfitKey>,
     images: HashMap<FrameKey, Preview>,
+    animals: HashMap<(String, String), (Rc<Mesh>, CharacterRenderer)>,
     /// Seconds into the idle animation; None: the still pose of a screenshot
     idle_time: Option<f32>,
     root: std::path::PathBuf,
@@ -213,6 +219,7 @@ impl MenuAvatarPreviews {
             outfit_cache: HashMap::new(),
             body_outfit: HashMap::new(),
             images: HashMap::new(),
+            animals: HashMap::new(),
             idle_time: None,
             root: root.to_owned(),
         })
@@ -304,6 +311,9 @@ impl MenuAvatarPreviews {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
     ) -> Result<wgpu::Texture, String> {
+        if let Some(animal) = &a.animal {
+            return self.render_animal(a, &animal.0, device, queue);
+        }
         let key = (a.female, a.skin_texture.clone());
         if !self.renderers.contains_key(&key) {
             let (rgba, w, h) = load_body_texture(&self.root, &a.skin_texture)?;
@@ -443,46 +453,7 @@ impl MenuAvatarPreviews {
                 .iter()
                 .cloned(),
         );
-        let [_, _, rw, rh] = a.rect;
-        if rw <= 0 || rh <= 0 {
-            return Err("menu avatar: invalid UI3DModel rectangle".into());
-        }
-        // AnimationPlayer.getRenderedAngle after ModelInstance.SetForceDir(angle): setTargetAndCurrentDirection
-        // stores Vector2.getDirection(x, y) (atan2 wrapped to [-PI, PI]); the rendered angle adds PI / 2
-        let angle = zomboid_engine::zombie::core::math::pz_math::wrap(
-            a.angle.1.atan2(a.angle.0),
-            -std::f32::consts::PI,
-            std::f32::consts::PI,
-        ) + std::f32::consts::FRAC_PI_2;
-        // UI3DModel.Drawer.render: `size = isometric ? 22 : 25; size -= zoom`; Drawer.init: the y offset is
-        // `isometric ? -0.45 : -0.5` unless the element's yOffset is non-zero
-        let size_v = if a.isometric { 22.0 } else { 25.0 } - a.zoom;
-        let y_offset = if a.offset.1 != 0.0 {
-            a.offset.1
-        } else if a.isometric {
-            -0.45
-        } else {
-            -0.5
-        };
-        let view = CharacterView {
-            position: [0.0, 0.0, 0.0],
-            rendered_angle: angle,
-            camera_center: [0.0; 2],
-            zoom: 1.0,
-            viewport: (rw as u32, rh as u32),
-            alpha: 1.0,
-            ambient: 1.0,
-            // AnimatedModel.DoRender: a UI3DModel's default lights (no setAmbient/setLights)
-            lights: Some(
-                zomboid_engine::zombie::core::skinnedmodel::shader::shader::ui_model_lights(angle),
-            ),
-            square_depth: None,
-            ui_camera: Some(UiModelCamera {
-                size_v,
-                isometric: a.isometric,
-                offset: [a.offset.0, y_offset, 0.0],
-            }),
-        };
+        let view = view_of(a)?;
         let renderer = self
             .renderers
             .get_mut(&key)
@@ -490,6 +461,77 @@ impl MenuAvatarPreviews {
         renderer.set_equipment(device, queue, wgpu::TextureFormat::Rgba8Unorm, &equipment)?;
         renderer.render_preview(device, queue, &palette, view, &pose, source)
     }
+}
+
+impl MenuAvatarPreviews {
+    fn render_animal(
+        &mut self,
+        a: &MenuAvatar,
+        d: &AnimalDraw,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Result<wgpu::Texture, String> {
+        let view = view_of(a)?;
+        let look = (d.mesh.clone(), d.texture.clone());
+        if !self.animals.contains_key(&look) {
+            let mesh = Rc::new(load_mesh(&self.root, &d.mesh)?);
+            let (rgba, w, h) = load_body_texture(&self.root, &d.texture)?;
+            let format = wgpu::TextureFormat::Rgba8Unorm;
+            let made = CharacterRenderer::new(device, queue, format, &mesh.0, &rgba, (w, h))?;
+            self.animals.insert(look.clone(), (mesh, made));
+        }
+        let (mesh, renderer) = self.animals.get_mut(&look).ok_or("animal cache")?;
+        let source = (d.clips.skinning_data()).ok_or("an animal without a skeleton")?;
+        let mut palette = d.pose.skin_transforms(source, &mesh.1)?;
+        for m in &mut palette {
+            scale(m, d.scale);
+        }
+        renderer.render_preview(device, queue, &palette, view, &d.pose, source)
+    }
+}
+
+/// UI3DModel.Drawer: the camera and the lights of a model
+fn view_of(a: &MenuAvatar) -> Result<CharacterView, String> {
+    let [_, _, rw, rh] = a.rect;
+    if rw <= 0 || rh <= 0 {
+        return Err("menu avatar: invalid UI3DModel rectangle".into());
+    }
+    // AnimationPlayer.getRenderedAngle after ModelInstance.SetForceDir(angle): setTargetAndCurrentDirection
+    // stores Vector2.getDirection(x, y) (atan2 wrapped to [-PI, PI]); the rendered angle adds PI / 2
+    let angle = zomboid_engine::zombie::core::math::pz_math::wrap(
+        a.angle.1.atan2(a.angle.0),
+        -std::f32::consts::PI,
+        std::f32::consts::PI,
+    ) + std::f32::consts::FRAC_PI_2;
+    // UI3DModel.Drawer.render: `size = isometric ? 22 : 25; size -= zoom`; Drawer.init: the y offset is
+    // `isometric ? -0.45 : -0.5` unless the element's yOffset is non-zero
+    let size_v = if a.isometric { 22.0 } else { 25.0 } - a.zoom;
+    let y_offset = if a.offset.1 != 0.0 {
+        a.offset.1
+    } else if a.isometric {
+        -0.45
+    } else {
+        -0.5
+    };
+    Ok(CharacterView {
+        position: [0.0, 0.0, 0.0],
+        rendered_angle: angle,
+        camera_center: [0.0; 2],
+        zoom: 1.0,
+        viewport: (rw as u32, rh as u32),
+        alpha: 1.0,
+        ambient: 1.0,
+        // AnimatedModel.DoRender: a UI3DModel's default lights (no setAmbient/setLights)
+        lights: Some(
+            zomboid_engine::zombie::core::skinnedmodel::shader::shader::ui_model_lights(angle),
+        ),
+        square_depth: None,
+        ui_camera: Some(UiModelCamera {
+            size_v,
+            isometric: a.isometric,
+            offset: [a.offset.0, y_offset, 0.0],
+        }),
+    })
 }
 
 #[cfg(test)]
@@ -521,6 +563,7 @@ mod tests {
                 .map_err(|e| e.to_string())?;
         let mut previews = MenuAvatarPreviews::new(&root)?;
         let avatar = |skin_texture: &str| MenuAvatar {
+            animal: None,
             rect: [0, 0, 256, 420],
             animate: true,
             saved: None,
@@ -578,6 +621,7 @@ mod tests {
                 .map_err(|e| e.to_string())?;
         let mut previews = MenuAvatarPreviews::new(&root)?;
         let base = MenuAvatar {
+            animal: None,
             rect: [0, 0, 300, 460],
             animate: true,
             saved: None,

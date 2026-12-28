@@ -29,7 +29,9 @@ use crate::zombie::inventory::item_picker_roll::{
     has_tag, map_definition_ids, script_complex, script_item_type, script_str, MoveableSprite,
 };
 use crate::zombie::scripting::item::{Item, Value};
-use crate::zombie::scripting::logic::item_code_on_create::{on_create, subjects, OnCreateItem};
+use crate::zombie::scripting::logic::item_code_on_create::{
+    on_create, subjects, OnCreateItem, PrintMedia,
+};
 use crate::zombie::util::string_utils::is_null_or_whitespace;
 
 /// An InventoryItem `instanceItem` made (a garment is a `MenuClothingItemObject`).
@@ -41,6 +43,8 @@ pub struct InstancedItemObject {
     texture: RefCell<Option<TextureRef>>,
     /// The texture OnCreate drew, when it is not the script's icon
     drawn_texture: Option<String>,
+    /// What OnCreate gave a newspaper, a flier or a brochure to read; only an item of the session shows it
+    print: Option<PrintMedia>,
     /// The look its texture was picked from
     visual: Option<ItemVisual>,
     /// `table`: null until getModData
@@ -117,7 +121,14 @@ pub(super) fn instance_session_item(
     if visual.is_some() {
         real.visual = visual;
     }
-    let real = Object::Userdata(loose_item(real)?);
+    let real = loose_item(real)?;
+    if let Some(print) = any
+        .downcast_ref()
+        .and_then(|i: &InstancedItemObject| i.print.as_ref())
+    {
+        super::item_on_create::write_print(s, &real, print)?;
+    }
+    let real = Object::Userdata(real);
     if deferred {
         lua_on_create(s, t, full_type, &real)?;
     }
@@ -395,6 +406,7 @@ fn instance_drawn(
     // InventoryItem.initialiseItem: the script's OnCreate
     let lua_create = script_str(script, "luaCreate").map(java::trim);
     let mut drawn_texture = None;
+    let mut print = None;
     if let Some(name) = lua_create.filter(|n| n.starts_with("ItemCodeOnCreate.")) {
         let options = super::exposed_methods::sandbox_options_instance(s, t)?;
         let start_year = options.0.borrow().get_int("StartYear").unwrap_or(1);
@@ -413,7 +425,9 @@ fn instance_drawn(
             year: 1993 + start_year - 1,
         };
         let set = on_create(name, &item, &mut client.rand_standard.borrow_mut());
-        if let Some(name) = set.map_err(|e| not_ported(&e))? {
+        let written = set.map_err(|e| not_ported(&e))?;
+        print = written.print;
+        if let Some(name) = written.texture {
             texture = shared_texture(s, &name)?;
             drawn_texture = own_texture(script, name);
         }
@@ -440,6 +454,7 @@ fn instance_drawn(
             class: class_named(&format!("zombie.inventory.types.{class_name}")),
             id: Cell::new(0),
             texture: RefCell::new(texture),
+            print,
             drawn_texture,
             visual: asset.is_some().then_some(visual),
             mod_data: RefCell::new(None),

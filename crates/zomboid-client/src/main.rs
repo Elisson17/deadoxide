@@ -4533,6 +4533,7 @@ impl ApplicationHandler for App {
                 }
                 WindowEvent::MouseWheel { delta, .. } => i.wheel += menu::wheel_notches(*delta),
                 WindowEvent::KeyboardInput { event, .. } => {
+                    i.key_events.extend(menu::key_events(event));
                     if let PhysicalKey::Code(c) = event.physical_key {
                         let k = zomboid_engine::org::lwjglx::input::key_codes::to_lwjgl_key(
                             menu::glfw_key(c),
@@ -4555,7 +4556,8 @@ impl ApplicationHandler for App {
                 }
                 _ => {}
             }
-            i.menu_open
+            let key = matches!(ev, WindowEvent::KeyboardInput { .. });
+            i.menu_open || i.typing && key
         })
         .unwrap_or(false);
         if menu_open

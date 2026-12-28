@@ -280,6 +280,15 @@ pub fn global(name: &str) -> Option<Imp> {
             }
             Ok(0)
         },
+        // LuaManager.GlobalObject.openURl
+        "openUrl" => |_, _, cf, n| {
+            want_args(n, false, 1)?;
+            let url = super::exposed_methods::string_arg(cf, 0)?;
+            if let Some(url) = url.filter(|u| is_indie_stone_url(u)) {
+                open_url(&url);
+            }
+            Ok(0)
+        },
         // LuaManager.GlobalObject.isDesktopOpenSupported: `return true`
         "isDesktopOpenSupported" => |_, _, cf, n| {
             want_args(n, false, 0)?;
@@ -623,5 +632,50 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             _ => return None,
         }),
         _ => None,
+    }
+}
+
+/// zombie.Lua.LuaManager.isIndieStoneUrl
+fn is_indie_stone_url(url: &str) -> bool {
+    [
+        "https://steamcommunity.com",
+        "https://projectzomboid.com",
+        "https://theindiestone.com",
+        "https://pzwiki.net",
+    ]
+    .iter()
+    .any(|site| {
+        url.strip_prefix(site)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    })
+}
+
+/// zombie.network.DesktopBrowser.openURL (an IOException is logged and changes nothing)
+fn open_url(url: &str) {
+    use std::process::Command;
+    if cfg!(windows) {
+        let _ = Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", url])
+            .spawn();
+        return;
+    }
+    for browser in [
+        "google-chrome",
+        "firefox",
+        "mozilla",
+        "epiphany",
+        "konqueror",
+        "netscape",
+        "opera",
+        "links",
+        "lynx",
+        "chromium",
+        "brave-browser",
+    ] {
+        let found = Command::new("which").arg(browser).output();
+        if found.is_ok_and(|o| !o.stdout.is_empty()) {
+            let _ = Command::new(browser).arg(url).spawn();
+            return;
+        }
     }
 }

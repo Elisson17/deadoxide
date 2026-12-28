@@ -290,10 +290,14 @@ pub struct SessionInput {
     pub wheel: f64,
     /// LWJGL key codes down
     pub keys: std::collections::BTreeSet<usize>,
+    /// The keyboard's events since the UI's last frame
+    pub key_events: Vec<zomboid_engine::zombie::input::game_keyboard::KeyEvent>,
     /// The window lost (false) or got (true) the keyboard since the UI's last frame
     pub focus: Vec<bool>,
     /// `UIManager.visibleAllUi` is false: the in-game menu (MainScreen) has the input
     pub menu_open: bool,
+    /// A text box has the keyboard
+    pub typing: bool,
     /// GameTime.isGamePaused (SpeedControls' current speed is 0)
     pub paused: bool,
 }

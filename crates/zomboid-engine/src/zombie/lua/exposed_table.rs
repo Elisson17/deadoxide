@@ -101,7 +101,7 @@ use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 555] = [
+pub static JAVA_CLASSES: [JavaClass; 556] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -659,10 +659,11 @@ pub static JAVA_CLASSES: [JavaClass; 555] = [
     JavaClass { name: "zombie.characters.AttachedItems.AttachedItems", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.iso.objects.IsoCarBatteryCharger", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.seating.SeatingManager", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.core.Clipboard", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 510] = [
+pub static CLASSES: [Exposed; 511] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -4233,6 +4234,13 @@ pub static CLASSES: [Exposed; 510] = [
         has_metatable: true,
         statics: &[("class", S::Class), ("getInstance", S::Method(1))],
         methods: &[("init", 1), ("write", 1), ("getFacingDirection", 4), ("Reset", 1), ("initModData", 1), ("getTileProperty", 2), ("getOrCreateTile", 1), ("setTileProperty", 1), ("initGameData", 1), ("fixDefaultPositions", 1), ("getTilePositionCount", 3), ("mergeAfterEditing", 1), ("removeTilePosition", 1), ("getTilePositionProperty", 1), ("setTilePositionProperty", 1), ("hasTilePositionWithID", 1), ("getAnimationTrackFraction", 1), ("addTilePosition", 1), ("getTilePositionTranslate", 1), ("getTilePositionID", 1), ("getAdjacentPosition", 2), ("getTranslation", 4), ("getDeferredMovement", 1), ("getModIDs", 1), ("getTile", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 555,
+        global: Some("Clipboard"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("setClipboard", S::Method(1)), ("initMainThread", S::Method(1)), ("getClipboard", S::Method(1)), ("rememberCurrentValue", S::Method(1)), ("updateMainThread", S::Method(1)), ("new", S::Method(1))],
+        methods: &[("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
     },
 ];
 

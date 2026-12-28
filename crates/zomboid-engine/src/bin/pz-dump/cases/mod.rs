@@ -161,6 +161,7 @@ cases! {
     tilenames,
     tislogo,
     translator,
+    uiscript,
     vehicles,
     visited,
     wgbiomes,

@@ -19,6 +19,8 @@ pub struct UIManager {
     pub show_paused_message: bool,
     /// `suspend` (TISLogoState sets it while the logos show: update and render then do nothing)
     pub suspend: bool,
+    /// `Core.currentTextEntryBox`
+    pub current_text_entry_box: Option<Rc<dyn Userdata>>,
     /// `lastMouseX`, `lastMouseY`
     pub last_mouse_x: i32,
     pub last_mouse_y: i32,
@@ -36,6 +38,8 @@ pub struct UIManager {
     pub to_top: Vec<Rc<dyn Userdata>>,
     /// zombie.ui.UIElement.stencilLevel (a static of UIElement, kept with the UI statics; 0 at class load)
     pub stencil_level: i32,
+    /// zombie.ui.AtomUI.stencilLevel, its own static
+    pub atom_stencil_level: i32,
     /// `playerInventoryUI`, `playerLootUI` (setPlayerInventory; read by isMouseOverInventory, NOT PORTED on this
     /// path). The desktop's live Lua UI keeps its own pair in `lua::ui_runtime`.
     pub player_inventory_ui: Option<Rc<dyn Userdata>>,
@@ -121,6 +125,7 @@ impl Default for UIManager {
             to_remove: Vec::new(),
             black: None,
             show_paused_message: true,
+            current_text_entry_box: None,
             suspend: false,
             last_mouse_x: 0,
             last_mouse_y: 0,
@@ -131,6 +136,7 @@ impl Default for UIManager {
             transition_clock: Default::default(),
             to_top: Vec::new(),
             stencil_level: 0,
+            atom_stencil_level: 0,
             visible_all_ui: true,
             speed: SpeedControlsState::default(),
             speed_controls: None,

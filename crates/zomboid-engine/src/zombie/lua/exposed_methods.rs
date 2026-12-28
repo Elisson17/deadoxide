@@ -307,6 +307,7 @@ pub struct State {
     pub mouse: RefCell<crate::zombie::input::mouse::Mouse>,
     /// zombie.input.GameKeyboard's statics and its KeyboardState (fed by the host).
     pub keyboard: RefCell<crate::zombie::input::game_keyboard::GameKeyboard>,
+    pub clipboard: RefCell<super::text_entry::Clipboard>,
     /// The AngelCodeFont objects handed to Lua, by font.
     pub fonts: RefCell<
         Vec<(
@@ -1503,6 +1504,9 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::exposed_radial_menu::static_method(class, name) {
         return Some(f);
     }
+    if let Some(f) = super::exposed_atom_ui::static_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_vehicle_gauge::static_method(class, name) {
         return Some(f);
     }
@@ -1826,6 +1830,9 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         return Some(f);
     }
     if let Some(f) = super::exposed_radial_menu::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_atom_ui::instance_method(class, name) {
         return Some(f);
     }
     if let Some(f) = super::exposed_vehicle_gauge::instance_method(class, name) {

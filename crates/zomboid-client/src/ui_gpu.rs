@@ -79,6 +79,20 @@ fn sdf(v: V) -> vec4<f32> {
     return text;
 }
 
+// media/shaders/outline.frag: params.xy = stepSize, outline = outlineColor
+fn outlined(v: V) -> vec4<f32> {
+    var alpha = 8.0 * step(0.5, textureSampleLevel(tex, samp, v.uv, 0.0).a);
+    for (var i = -1; i <= 1; i++) {
+        for (var j = -1; j <= 1; j++) {
+            if (i != 0 || j != 0) {
+                let at = v.uv + v.params.xy * vec2<f32>(f32(i), f32(j));
+                alpha -= step(0.5, textureSampleLevel(tex, samp, at, 0.0).a);
+            }
+        }
+    }
+    return vec4<f32>(v.outline.rgb, alpha * v.outline.a);
+}
+
 // vboRenderer_PositionColorUV, sdf, worldMapVisited and worldMapGrid (params.xy = UVOffset) of media/shaders
 fn run_color(v: V) -> vec4<f32> {
     let texel = textureSampleLevel(tex, samp, v.uv, 0.0);
@@ -94,6 +108,7 @@ fn run_color(v: V) -> vec4<f32> {
             let hidden = vec4<f32>(v.col.rgb, texel.g * texel.r);
             return mix(hidden, vec4<f32>(0.5, 0.5, 0.5, 0.5 * texel.g), 1.0 - texel.r);
         }
+        case 5u: { return outlined(v); }
         default: {
             let a = textureSampleLevel(tex, samp, v.uv - v.params.xy, 0.0);
             let b = textureSampleLevel(tex, samp, v.uv + v.params.xy, 0.0);
@@ -915,6 +930,13 @@ impl UiGpu {
                         (d.col0 as u32).to_le_bytes(),
                         alpha,
                     );
+                    if let Some([x, y, color @ ..]) = d.outline {
+                        for v in &mut verts[first as usize..] {
+                            v.kind = 5;
+                            v.params = [x, y, 0.0];
+                            v.outline = color;
+                        }
+                    }
                     calls.push(Call {
                         first,
                         count: 6,

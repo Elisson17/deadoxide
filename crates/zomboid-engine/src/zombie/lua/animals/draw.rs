@@ -49,7 +49,7 @@ fn some(s: &Option<String>) -> Option<&String> {
 }
 
 /// zombie.core.skinnedmodel.visual.AnimalVisual.getModelTest, then getSkinTexture, of a live animal
-fn look_of_live(a: &IsoAnimal) -> Option<(String, String)> {
+pub(super) fn look_of_live(a: &IsoAnimal) -> Option<(String, String)> {
     let def = &a.adef;
     let headless = flag(&a.mod_data, "headless");
     let mut skin = a.skin_texture.clone();
@@ -142,7 +142,7 @@ fn look_of_corpse(
 }
 
 /// The `mesh` of a model script
-fn mesh_of(s: &Rc<JavaStatics>, model: &str) -> Option<String> {
+pub(super) fn mesh_of(s: &Rc<JavaStatics>, model: &str) -> Option<String> {
     let client = new_game_player::client(s).ok()?;
     let shared = new_game_player::shared(&client).ok()?;
     let script = shared.scripts.get_model_script(model)?;

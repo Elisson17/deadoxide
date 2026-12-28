@@ -23,7 +23,9 @@ use crate::zombie::core::colors::Colors;
 use crate::zombie::inventory::inventory_item::{InventoryItem, ItemKind};
 use crate::zombie::inventory::item_picker_roll::{has_tag, script_str};
 use crate::zombie::scripting::item::Item;
-use crate::zombie::scripting::logic::item_code_on_create::{on_create, subjects, OnCreateItem};
+use crate::zombie::scripting::logic::item_code_on_create::{
+    on_create, subjects, OnCreateItem, PrintMedia,
+};
 
 type Js = Rc<JavaStatics>;
 type Value = Rc<dyn Userdata>;
@@ -209,7 +211,7 @@ fn gas_mask(s: &Js, u: &Value) -> Result<(), Fail> {
     })
 }
 
-/// A function whose names and titles are not ported: its draws and the texture it gives the item.
+/// A function whose names and titles are not ported but for print media: its draws and what it gives the item.
 fn draws_only(s: &Js, t: &mut KahluaThread, name: &str, u: &Value) -> Result<(), Fail> {
     let options = super::exposed_methods::sandbox_options_instance(s, t)?;
     let start_year = options.0.borrow().get_int("StartYear").unwrap_or(1);
@@ -231,11 +233,28 @@ fn draws_only(s: &Js, t: &mut KahluaThread, name: &str, u: &Value) -> Result<(),
         };
         on_create(name, &item, &mut client.rand_standard.borrow_mut())
     })?;
-    let Some(texture) = drawn.map_err(|e| not_ported(&e))? else {
+    let written = drawn.map_err(|e| not_ported(&e))?;
+    if let Some(print) = &written.print {
+        write_print(s, u, print)?;
+    }
+    let Some(texture) = written.texture else {
         return Ok(());
     };
     let texture = script(s, u, |_, i| own_texture(i, texture))?;
     write(u, |i| i.texture = texture)
+}
+
+/// What there is to read in a newspaper, a flier or a brochure, and its name.
+pub(super) fn write_print(s: &Js, u: &Value, print: &PrintMedia) -> Result<(), Fail> {
+    let display = script(s, u, super::exposed_inventory_item::display_name)?;
+    let name = print.name(&display, &mut client(s)?.translator.borrow_mut());
+    let name = name.map_err(|e| not_ported(&e))?;
+    write(u, |i| {
+        i.name = Some(name);
+        for (key, value) in print.mod_data() {
+            set_mod_data(i, key, value);
+        }
+    })
 }
 
 /// The texture as the item keeps it: the script's own icon is what an item without one shows, and is not saved.

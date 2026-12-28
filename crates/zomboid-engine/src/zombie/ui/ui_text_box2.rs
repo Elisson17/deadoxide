@@ -1,9 +1,7 @@
 //! zombie.ui.UITextBox2: the text entry box ISTextEntryBox makes (`javaObject`). Ported: the constructor without a
 //! frame, SetText, update, Paginate and the field setters the Lua calls. Not ported: the frame (`UINineGrid`, a
-//! `hasFrame` box), the blink timer (`blinkFrame` reads GameTime's wall clock; nothing headless reads it), the
-//! highlight lines, `Core.currentTextEntryBox` (the box with keyboard focus; set by the constructor and `focus`),
-//! `Keyboard.enableRepeatEvents`, keyboard and mouse input, and the clipboard. `render` covers ordinary text and the
-//! clear button; focused text-entry cursor/selection rendering remains outside this slice.
+//! `hasFrame` box) and the highlight lines (nothing sets one). Its keyboard, mouse and clipboard are in
+//! `zombie::lua::text_entry`.
 use std::cell::RefCell;
 
 use super::ui_element::{UIElement, UIElementObject};
@@ -53,6 +51,9 @@ pub struct UITextBox2 {
     pub to_selection_index: i32,
     pub mask: bool,
     pub ignore_first: bool,
+    pub selecting_range: bool,
+    pub blink_frame: f32,
+    pub blink_state: bool,
     pub has_frame: bool,
     pub num_visible_lines: i32,
     pub top_line_index: i32,
@@ -100,6 +101,9 @@ impl Default for UITextBox2 {
             to_selection_index: 0,
             mask: false,
             ignore_first: false,
+            selecting_range: false,
+            blink_frame: 12.0,
+            blink_state: true,
             has_frame: false,
             num_visible_lines: 0,
             top_line_index: 0,
@@ -211,7 +215,7 @@ impl UITextBox2 {
         Ok(changed)
     }
 
-    /// zombie.ui.UITextBox2.update without the blink timer: the length limit, upper case, the shown text (masked),
+    /// zombie.ui.UITextBox2.update without the blink timer (`update_blink`): the length limit, upper case, the shown text (masked),
     /// Paginate, the height grown to one line, `numVisibleLines`, the scroll height, `topLineIndex` (UIDebugConsole
     /// is null) and `setYScroll(-topLineIndex * lineHeight)`, whose change the caller reports (true).
     pub fn update(&mut self, e: &mut UIElement, tm: &TextManager) -> Result<bool, String> {
@@ -226,9 +230,15 @@ impl UITextBox2 {
         if self.mask {
             let n = self.internal_text.encode_utf16().count();
             if n != self.text.encode_utf16().count() {
+                if self.doing_text_entry {
+                    self.reset_blink();
+                }
                 self.text = "*".repeat(n);
             }
         } else {
+            if self.doing_text_entry && self.text != self.internal_text {
+                self.reset_blink();
+            }
             self.text = self.internal_text.clone();
         }
         self.paginate(e, tm)?;
@@ -401,6 +411,22 @@ impl UITextBox2 {
             }
         }
         0
+    }
+
+    /// zombie.ui.UITextBox2.resetBlink
+    pub fn reset_blink(&mut self) {
+        self.blink_state = true;
+        self.blink_frame = 12.0;
+    }
+
+    /// The blink timer of zombie.ui.UITextBox2.update; `seconds` is GameTime.getRealworldSecondsSinceLastUpdate
+    pub fn update_blink(&mut self, seconds: f32) {
+        if self.blink_frame > 0.0 {
+            self.blink_frame -= seconds * 30.0;
+        } else {
+            self.blink_state = !self.blink_state;
+            self.blink_frame = if self.blink_state { 12.0 } else { 8.0 };
+        }
     }
 
     /// zombie.ui.UITextBox2.selectAll

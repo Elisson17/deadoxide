@@ -77,6 +77,8 @@ pub struct TextureDraw {
     pub v3: f32,
     pub single_col: bool,
     pub f1: f32,
+    /// Drawn while IsoObject.OutlineShader is on (media/shaders/outline.frag): `stepSize`, then `outlineColor`
+    pub outline: Option<[f32; 6]>,
     /// The runs of a GenericDrawer (`drawer`), in window pixels
     pub drawer: Option<Rc<Vec<Run>>>,
 }
@@ -88,6 +90,7 @@ impl TextureDraw {
         self.flipped = false;
         self.tex = None;
         self.drawer = None;
+        self.outline = None;
         self.col0 = -1;
         self.col1 = -1;
         self.col2 = -1;

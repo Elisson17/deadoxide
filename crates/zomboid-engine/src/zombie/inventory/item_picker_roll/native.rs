@@ -57,6 +57,13 @@ fn live_item(w: &mut World<'_>, i: &LootItem, skipped: &mut Skipped) -> Result<I
     if let (Some(head), Some(condition)) = (&mut it.tool_head, i.head_condition) {
         head.condition = condition;
     }
+    if let Some((name, print)) = &i.print {
+        it.name = name.clone();
+        let data = it.mod_data.get_or_insert_default();
+        for (key, value) in print.mod_data() {
+            data.rawset(key, value);
+        }
+    }
     if let Some(m) = i.media_index {
         it.recorded_media_index = m;
     }

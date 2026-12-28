@@ -823,6 +823,20 @@ impl MenuSession {
             .set_state(keys_down);
     }
 
+    /// The key events polled with `keyboard`, in order
+    pub fn key_events(&self, events: Vec<crate::zombie::input::game_keyboard::KeyEvent>) {
+        self.lm.statics.state.keyboard.borrow_mut().events = events;
+    }
+
+    pub fn set_clipboard(&self, host: Box<dyn super::text_entry::ClipboardHost>) {
+        self.lm.statics.state.clipboard.borrow_mut().host = Some(host);
+    }
+
+    /// A text box has the keyboard
+    pub fn is_typing(&self) -> bool {
+        super::text_entry::is_typing(&self.lm.statics)
+    }
+
     /// One UI frame: GameKeyboard.update, UIManager.update (the mouse; `do_tick` is the 100 ms UI tick), the states' update
     /// (GameStateMachine.update), SpriteRenderState.prePopulating, UIManager.render; the sprites it queued (the main list: the UI list stays empty in this frame).
     pub fn frame(
@@ -862,6 +876,9 @@ impl MenuSession {
             .borrow_mut()
             .pre_populating();
         self.with_states(|m, s| m.render(s))?;
+        // Core.DoFrameReady
+        super::text_entry::update_keyboard(&self.lm.statics, &env, &mut self.lm.thread)
+            .map_err(|e| format!("Core.updateKeyboard: {e:?}"))?;
         Ok(self.sprites())
     }
 

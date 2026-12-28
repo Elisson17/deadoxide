@@ -13,6 +13,7 @@ use crate::zombie::core::skinnedmodel::visual::human_visual::{
     HumanVisual, LiveHumanVisual, VisualRefs,
 };
 use crate::zombie::core::skinnedmodel::visual::item_visual::ItemVisual;
+use crate::zombie::lua::animals::avatar::{AvatarDraw, AvatarModel};
 use crate::zombie::lua::exposer::class_named;
 
 /// zombie.core.skinnedmodel.advancedanimation.AnimatedModel, the fields UI3DModel's simple setters write. Not
@@ -152,9 +153,10 @@ impl UI3DModel {
 pub struct UI3DModelObject {
     pub element: UIElementObject,
     pub model: RefCell<UI3DModel>,
+    pub avatar: RefCell<AvatarModel>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub(crate) struct AvatarAppearance {
     /// of a character in the world: its visual and what it wears, with blood, dirt, holes and wounds
     pub(crate) saved: Option<Rc<SavedLook>>,
@@ -256,6 +258,8 @@ pub struct MenuAvatar {
     pub rect: [i32; 4],
     /// `AnimatedModel.animate`: the idle animation runs
     pub animate: bool,
+    /// An animal, drawn in place of a person
+    pub animal: Option<AvatarDraw>,
     pub saved: Option<Rc<SavedLook>>,
     pub female: bool,
     pub skin_texture: String,
@@ -272,9 +276,18 @@ pub struct MenuAvatar {
 
 impl UI3DModelObject {
     /// zombie.ui.UI3DModel.render: snapshot the drawer's placement and the current model for the desktop host.
-    pub(crate) fn menu_avatar(&self, draw_index: usize) -> Option<MenuAvatar> {
+    pub(crate) fn menu_avatar(
+        &self,
+        draw_index: usize,
+        animal: Option<AvatarDraw>,
+    ) -> Option<MenuAvatar> {
         let model = self.model.borrow();
-        let appearance = model.animated_model.appearance.as_ref()?;
+        let looks = model.animated_model.appearance.as_ref();
+        let looks = looks.filter(|_| animal.is_none()).cloned();
+        if looks.is_none() && animal.is_none() {
+            return None;
+        }
+        let appearance = looks.unwrap_or_default();
         let rect = {
             let x = get_absolute_x(&self.element);
             let y = get_absolute_y(&self.element);
@@ -289,12 +302,13 @@ impl UI3DModelObject {
         (rect[2] > 0 && rect[3] > 0).then(|| MenuAvatar {
             rect,
             animate: model.animated_model.animate,
-            saved: appearance.saved.clone(),
+            animal,
+            saved: appearance.saved,
             female: appearance.female,
-            skin_texture: appearance.skin.clone(),
-            hair: appearance.hair.clone(),
-            beard: appearance.beard.clone(),
-            clothing: appearance.clothing.clone(),
+            skin_texture: appearance.skin,
+            hair: appearance.hair,
+            beard: appearance.beard,
+            clothing: appearance.clothing,
             angle: model.animated_model.angle,
             isometric: model.animated_model.isometric,
             zoom: model.zoom,

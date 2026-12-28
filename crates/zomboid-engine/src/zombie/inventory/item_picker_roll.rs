@@ -19,6 +19,7 @@ use crate::zombie::core::random::rand_abstract::RandAbstract;
 use crate::zombie::game_window::ClientStartup;
 use crate::zombie::sandbox_options::{SandboxOptions, Value as SoValue};
 use crate::zombie::scripting::item::{parse_float, Item, Value};
+use crate::zombie::scripting::logic::item_code_on_create::PrintMedia;
 use crate::zombie::scripting::objects::resource_location::ResourceLocation;
 
 mod classes;
@@ -134,6 +135,8 @@ pub struct LootItem {
     pub alarm: Option<AlarmState>,
     /// `recordedMediaIndex` (`setRecordedMediaData`): an index of `RecordedMedia.indexes`.
     pub media_index: Option<i16>,
+    /// What a newspaper, a flier or a brochure has to read, and its name.
+    pub print: Option<(String, PrintMedia)>,
 }
 
 /// An ItemContainer: the type, the capacity set on it, its items and the square it was made for (`sourceGrid`).
@@ -1448,6 +1451,7 @@ impl<'a, R: JavaRandom> LootRoller<'a, R> {
             radio_channel,
             alarm,
             media_index: None,
+            print: None,
         };
         if class == ItemType::Moveable {
             // the instance's `actualWeight` is 1.0 until a sprite of the running game gives its `PickUpWeight`; the
@@ -1546,7 +1550,7 @@ impl<'a, R: JavaRandom> LootRoller<'a, R> {
                 self.rand.next(max_index);
             }
         }
-        self.initialise_item(script, class)?;
+        self.initialise_item(script, &mut item, &display)?;
         // createItemInternal
         if empty_fluid && item.fluid_amount.is_some() {
             item.fluid_amount = Some((0.0, 0.0));
@@ -1854,7 +1858,8 @@ impl<'a, R: JavaRandom> LootRoller<'a, R> {
                         self.rot_item(&mut container.items[idx])?;
                     }
                     if has_tag(script, "Regional") && container.square.is_some() {
-                        self.on_create_region();
+                        container.items[idx].print =
+                            Some(self.on_create_region(has_tag(script, "newspaper_new"))?);
                     }
                     if is_clothing(class) && (dirty_clothes || wet_clothes) {
                         if dirty_clothes {
@@ -2196,7 +2201,8 @@ impl<'a, R: JavaRandom> LootRoller<'a, R> {
                     self.wear_down_item(&mut container_at_mut(root, bag).items[idx])?;
                 }
                 if has_tag(script, "Regional") && root.square.is_some() {
-                    self.on_create_region();
+                    container_at_mut(root, bag).items[idx].print =
+                        Some(self.on_create_region(has_tag(script, "newspaper_new"))?);
                 }
                 if let Some(sw) = script_str(script, "spawnWith").filter(|s| !s.is_empty()) {
                     if !dist.is_worn && !dist.is_trash {

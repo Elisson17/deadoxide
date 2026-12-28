@@ -375,6 +375,19 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 Ok(0)
             }
         }
+        // setMinXCell, ..., setMaxYCell: the sliders of WorldSelect
+        ("zombie.iso.worldgen.WorldGenParams", "setMinXCell") => {
+            |_, _, cf, n| world_bound(cf, n, |p, v| p.min_x_cell = v)
+        }
+        ("zombie.iso.worldgen.WorldGenParams", "setMinYCell") => {
+            |_, _, cf, n| world_bound(cf, n, |p, v| p.min_y_cell = v)
+        }
+        ("zombie.iso.worldgen.WorldGenParams", "setMaxXCell") => {
+            |_, _, cf, n| world_bound(cf, n, |p, v| p.max_x_cell = v)
+        }
+        ("zombie.iso.worldgen.WorldGenParams", "setMaxYCell") => {
+            |_, _, cf, n| world_bound(cf, n, |p, v| p.max_y_cell = v)
+        }
         ("zombie.iso.worldgen.WorldGenParams", "getSeedString") => |_, _, cf, n| {
             want_args(n, true, 0)?;
             let v = with_this!(
@@ -473,4 +486,15 @@ fn list_of(state: &State, field: &'static str) -> Object {
         .entry(field)
         .or_insert_with(|| ud(Rc::new(ArrayListObject::default())))
         .clone()
+}
+
+fn world_bound(
+    cf: &FrameRef,
+    n: i32,
+    set: fn(&mut crate::zombie::iso::worldgen::world_gen_params::WorldGenParams, i32),
+) -> Result<i32, Fail> {
+    want_args(n, true, 1)?;
+    let v = int_arg(cf, 1)?;
+    with_this!(cf, WorldGenParamsObject, o, set(&mut o.0.borrow_mut(), v));
+    Ok(0)
 }

@@ -5,6 +5,7 @@
 //! event it raised fails instead of running, which the original allows. Their draws come from a generator of their
 //! own, started from the session's one (`Rand` in the original): the ground draws from that one while an animal acts.
 pub mod animal;
+pub mod avatar;
 pub mod corpse;
 pub mod data;
 pub mod draw;

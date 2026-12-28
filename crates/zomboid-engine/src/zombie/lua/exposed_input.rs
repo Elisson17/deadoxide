@@ -1,5 +1,5 @@
 //! zombie.input.GameKeyboard and Mouse as LuaManager.GlobalObject hands them to the Lua: the session's keyboard and
-//! mouse states. NOT PORTED: `Core.currentTextEntryBox` (the key reads answer false while a text box is typed in).
+//! mouse states. The key reads answer false while a text box is typed in.
 use std::rc::Rc;
 
 use super::exposed_methods::{
@@ -23,6 +23,9 @@ fn key_down(s: &Rc<JavaStatics>, key: i32, was: bool) -> Result<bool, Fail> {
         return m
             .is_button_down_ui_check(key - 10000)
             .map_err(|e| Fail::Lua(Throwable::runtime(e)));
+    }
+    if super::text_entry::is_typing(s) {
+        return Ok(false);
     }
     let k = s.state.keyboard.borrow();
     let Ok(key) = usize::try_from(key) else {

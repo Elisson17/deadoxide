@@ -34,7 +34,7 @@ const KEPT: usize = 64;
 
 /// A mesh of `media/models_X` and a texture of `media/textures/Body`
 type Look = (String, String);
-type Mesh = (ImportedSkinnedMesh, SkinningData);
+pub(crate) type Mesh = (ImportedSkinnedMesh, SkinningData);
 type Picture = (Vec<u8>, u32, u32);
 
 /// The mesh when it was asked for, and the texture
@@ -43,7 +43,7 @@ struct Loaded {
     picture: Picture,
 }
 
-fn load_mesh(root: &Path, name: &str) -> Result<Mesh, String> {
+pub(crate) fn load_mesh(root: &Path, name: &str) -> Result<Mesh, String> {
     let (path, _) = mesh_path(root, name)?;
     let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let scene = assimp::import_file(&path.to_string_lossy(), &bytes, "mesh")?;
@@ -232,7 +232,7 @@ impl AnimalRenderers {
 }
 
 /// `Shader.setScale(finalScale)`: the vertex shader's factor on the skinned position
-fn scale(m: &mut Matrix4f, by: f32) {
+pub(crate) fn scale(m: &mut Matrix4f, by: f32) {
     for v in [
         &mut m.m00, &mut m.m01, &mut m.m02, &mut m.m03, &mut m.m10, &mut m.m11, &mut m.m12,
         &mut m.m13, &mut m.m20, &mut m.m21, &mut m.m22, &mut m.m23,

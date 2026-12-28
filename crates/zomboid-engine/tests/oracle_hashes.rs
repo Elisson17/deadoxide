@@ -2212,3 +2212,24 @@ fn worldshaders_matches_original() {
 fn map_clipper_matches_original() {
     check("mapclipper", &[]);
 }
+
+/// UiScriptProbe's cases: windows the game's own Lua opens over the main menu, driven with the mouse and the keyboard
+fn uiscript(case: &str) {
+    let scratch = oracle_scratch(case);
+    let _ = std::fs::remove_dir_all(&scratch);
+    let script =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../tests/{case}_script.txt"));
+    let script = script.to_str().expect("utf-8 path");
+    check(case, &[scratch.as_str(), script, "shared", "client"]);
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
+#[test]
+fn textentry_matches_original() {
+    uiscript("textentry");
+}
+
+#[test]
+fn printmedia_matches_original() {
+    uiscript("printmedia");
+}

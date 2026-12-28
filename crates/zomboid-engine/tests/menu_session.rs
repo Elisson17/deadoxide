@@ -6,6 +6,8 @@ use std::path::Path;
 use zomboid_engine::fmod::fmod::fmod_manager::FmodManager;
 use zomboid_engine::fmod::fmod::fmod_sound_emitter::AudioPlayer;
 use zomboid_engine::fmod::fmod::fmod_sound_emitter::FmodTables;
+use zomboid_engine::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
+use zomboid_engine::se::krka::kahlua::vm::object::Object;
 use zomboid_engine::zombie::core::random::rand_abstract::RandAbstract;
 use zomboid_engine::zombie::inventory::inventory_item_factory::InventoryItemFactory;
 use zomboid_engine::zombie::iso::chunk_save::{ClassSave, SaveLoadContext};
@@ -1595,6 +1597,169 @@ fn a_stove_heats_and_a_fridge_cools() {
     )
     .expect("off");
     let _ = std::fs::remove_dir_all(&cache);
+}
+
+/// ISTextEntryBox typed in: a click gives it the keyboard, the keys edit it, Ctrl+A / X / V go through the clipboard, a
+/// drag selects, Enter reaches its Lua and a click elsewhere takes the keyboard away
+#[test]
+fn a_text_box_is_typed_in() {
+    use zomboid_engine::zombie::input::game_keyboard::KeyEvent;
+    let Some((mut s, _cache, mut step)) = in_the_real_save("typing") else {
+        return;
+    };
+    s.run_lua(
+        "BOX = ISTextEntryBox:new('', 300, 300, 200, 24) BOX:initialise() BOX:instantiate() \
+         BOX:addToUIManager() ENTERED = 0 LOST = 0 CHANGED = 0 \
+         BOX.onCommandEntered = function() ENTERED = ENTERED + 1 end \
+         BOX.onLostFocus = function() LOST = LOST + 1 end \
+         BOX.onTextChange = function() CHANGED = CHANGED + 1 end",
+    )
+    .expect("the box");
+    let key = |key: i32| KeyEvent {
+        key,
+        down: true,
+        character: 0,
+    };
+    let typed = |text: &str| -> Vec<KeyEvent> {
+        let all = text.encode_utf16().map(|character| KeyEvent {
+            character,
+            ..key(0)
+        });
+        all.collect()
+    };
+    let mut now = 1_000_000;
+    let mut frame =
+        |s: &mut MenuSession, at: (i32, i32), left: bool, events: Vec<KeyEvent>, held: &[usize]| {
+            now += 700;
+            let mut down = [false; 8];
+            down[0] = left;
+            s.mouse(at.0, at.1, down, now);
+            s.keyboard(held);
+            s.key_events(events);
+            s.frame(true).expect("a frame");
+        };
+    step(&mut s, &[]);
+    let inside = (450, 312);
+    // not clicked yet: the keyboard is the game's
+    frame(&mut s, inside, false, typed("x"), &[]);
+    s.run_lua("assert(BOX:getInternalText() == '')")
+        .expect("empty");
+    frame(&mut s, inside, true, vec![], &[]);
+    frame(&mut s, inside, false, typed("ola mundo"), &[]);
+    assert!(s.is_typing());
+    s.run_lua(
+        "assert(BOX:getInternalText() == 'ola mundo', BOX:getInternalText()) assert(CHANGED == 9)",
+    )
+    .expect("typed");
+    // Backspace, Home, Delete; the game's own key reads stay false
+    frame(
+        &mut s,
+        inside,
+        false,
+        vec![key(14), key(199), key(211)],
+        &[14],
+    );
+    s.run_lua("assert(BOX:getInternalText() == 'la mund') assert(not isKeyDown(14))")
+        .expect("edited");
+    // Ctrl+A, Ctrl+X, then twice Ctrl+V
+    frame(&mut s, inside, false, vec![], &[29]);
+    frame(&mut s, inside, false, vec![key(30), key(45)], &[29]);
+    s.run_lua("assert(BOX:getInternalText() == '') assert(Clipboard.getClipboard() == 'la mund')")
+        .expect("cut");
+    frame(&mut s, inside, false, vec![key(47), key(47)], &[29]);
+    s.run_lua("assert(BOX:getInternalText() == 'la mundla mund')")
+        .expect("pasted");
+    // a drag from the end to the left edge selects all of it: the next letter replaces it
+    frame(&mut s, inside, false, vec![], &[]);
+    frame(&mut s, (900, 700), true, vec![], &[]);
+    s.run_lua("assert(LOST == 2, LOST)").expect("left");
+    assert!(!s.is_typing());
+    frame(&mut s, inside, false, vec![], &[]);
+    frame(&mut s, inside, true, vec![], &[]);
+    frame(&mut s, (301, 312), true, vec![], &[]);
+    frame(&mut s, (301, 312), false, typed("z"), &[]);
+    s.run_lua("assert(BOX:getInternalText() == 'z', BOX:getInternalText())")
+        .expect("replaced");
+    // a text wider than the box scrolls and still draws; Enter; only numbers
+    for _ in 0..12 {
+        frame(&mut s, inside, false, typed("largo "), &[]);
+    }
+    frame(&mut s, inside, false, vec![key(28)], &[]);
+    s.run_lua("assert(ENTERED == 1) BOX:clear() BOX:setOnlyNumbers(true)")
+        .expect("entered");
+    frame(&mut s, inside, false, typed("a1-b2.5"), &[]);
+    s.run_lua("assert(BOX:getInternalText() == '1-2.5', BOX:getInternalText())")
+        .expect("numbers");
+}
+
+/// UIElement.StartOutline and EndOutline: only what is drawn between them is under the outline shader
+#[test]
+fn the_outline_covers_only_its_own_drawing() {
+    let Some((mut s, _cache, mut step)) = in_the_real_save("outline") else {
+        return;
+    };
+    s.run_lua(
+        "local p = ISPanel:new(10, 10, 300, 300) p:initialise() p:instantiate() p:addToUIManager() \
+         local t = getTexture('media/ui/ResizeIcon.png') W, H = t:getWidthOrig(), t:getHeightOrig() \
+         p.render = function(self) self:drawTexture(t, 0, 0, 1, 1, 1, 1) \
+           self:StartOutline(t, 0.5, 0.25, 0.5, 0.75, 1) self:drawTexture(t, 90, 0, 1, 1, 1, 1) \
+           self:EndOutline() self:drawTexture(t, 180, 0, 1, 1, 1, 1) end",
+    )
+    .expect("the panel");
+    let client = s.lm.statics.state.client.borrow().clone();
+    let client = client.expect("the client");
+    client.textures.borrow_mut().finish_loading();
+    step(&mut s, &[]);
+    let sprites = s.sprites();
+    let first = sprites.sprite[..sprites.num_sprites]
+        .iter()
+        .position(|d| d.outline.is_some())
+        .expect("an outlined sprite");
+    let axes: Vec<_> = sprites.sprite[first - 1..first + 2]
+        .iter()
+        .map(|d| (d.x0, d.outline))
+        .collect();
+    let [before, (100.0, Some([x, y, color @ ..])), after] = axes[..] else {
+        panic!("{axes:?}");
+    };
+    assert_eq!((before, after), ((10.0, None), (190.0, None)));
+    assert_eq!(color, [0.25, 0.5, 0.75, 1.0]);
+    drop(sprites);
+    s.run_lua(&format!(
+        "assert(math.abs(W * {x} - 0.5) < 0.001 and math.abs(H * {y} - 0.5) < 0.001)"
+    ))
+    .expect("the step");
+}
+
+/// ISAnimalUI: the window opens, and its UI3DModel shows the cow in an idle pose that moves
+#[test]
+fn the_animal_window_shows_the_cow() {
+    let Some((mut s, _cache, mut step)) = in_the_real_save("cowui") else {
+        return;
+    };
+    s.enable_avatar_previews();
+    s.run_lua(
+        "local p = getSpecificPlayer(0) \
+         local breed = AnimalDefinitions.getDef('cow'):getBreeds():get(0) \
+         COW = addAnimal(getCell(), p:getXi() + 1, p:getYi(), p:getZi(), 'cow', breed) \
+         COW:addToWorld() \
+         COWUI = ISAnimalUI:new(100, 100, 680, 500, COW, p) \
+         COWUI:initialise() COWUI:addToUIManager()",
+    )
+    .expect("the window");
+    let mut shown = |s: &mut MenuSession| {
+        for _ in 0..10 {
+            step(s, &[]);
+        }
+        let all = s.menu_avatars();
+        all.into_iter().find_map(|a| a.animal).expect("the cow")
+    };
+    let first = shown(&mut s);
+    assert!(!first.0.mesh.is_empty() && !first.0.texture.is_empty());
+    assert!(first.0.scale > 0.0);
+    assert!(shown(&mut s) != first, "the cow stands still");
+    s.run_lua("assert(COWUI.avatarPanel == nil or COWUI:isVisible())")
+        .expect("open");
 }
 
 /// A cow beside the player: calm, it moos once; stressed, that voice takes the place of the other; its pain is heard over
@@ -3492,4 +3657,116 @@ fn a_script_picks_up_a_corpse() {
     let item = |r: &R| matches!(r, R::PickUpCorpseItem { body, .. } if body.zombie_rot_stage_at_death == 1);
     assert!(s.take_world_requests().iter().any(item));
     let _ = std::fs::remove_dir_all(cache);
+}
+
+/// The windows made of atoms (PZAPI.UI): a flyer opens, zooms with the wheel, shows its text page with the button and
+/// closes with Escape; the fishing journal opens, changes tab and closes with its cross.
+#[test]
+fn the_flyer_and_the_fishing_journal_open() {
+    let Some((mut s, cache, _)) = in_the_real_save("atoms") else {
+        return;
+    };
+    let mut t = 100_000;
+    let mut frame = |s: &mut MenuSession, at: (i32, i32), wheel: i32, down: bool, key: usize| {
+        t += 150;
+        s.make_speed_controls();
+        let mut buttons = [false; 8];
+        buttons[0] = down;
+        s.mouse(at.0, at.1, buttons, t);
+        s.lm.statics.state.mouse.borrow_mut().wheel_delta = wheel;
+        s.keyboard(if key == 0 {
+            &[]
+        } else {
+            std::slice::from_ref(&key)
+        });
+        s.frame(true).expect("in game");
+    };
+    // the middle of an element on the screen, which Lua leaves in the player's mod data
+    let middle = |s: &mut MenuSession, element: &str| {
+        s.run_lua(&format!(
+            "local o = {element} \
+             local p = o.javaObj:getLuaAbsolutePosition(o.javaObj:getWidth() * (0.5 - o.javaObj:getPivotX()), \
+                                                       o.javaObj:getHeight() * (0.5 - o.javaObj:getPivotY())) \
+             AT = string.format('%d %d', p.x, p.y)"
+        ))
+        .expect(element);
+        let at = KahluaTableImpl::rawget(&s.lm.env, &Object::str("AT")).expect("AT");
+        let at = at.java_to_string();
+        let (x, y) = at.split_once(' ').expect("two numbers");
+        (x.parse().expect("x"), y.parse().expect("y"))
+    };
+    s.run_lua(
+        "local paper = instanceItem('Base.Newspaper_Knews_New') \
+         local print = paper:getModData().printMedia \
+         assert(print.id == 'knoxknews', print.id) \
+         assert(print.title == 'Print_Media_KnoxKnews_July6_title', print.title) \
+         assert(paper:getName() == getText(print.title) and paper:getName() ~= print.title, paper:getName()) \
+         local item = instanceItem('Base.Flier') \
+         print = item:getModData().printMedia \
+         assert(PrintMediaDefinitions.MiscDetails[print.id], print.id) \
+         assert(string.find(item:getName(), getText(print.title), 1, true), item:getName()) \
+         local new = PZAPI.UI.PrintMedia.instantiate \
+         PZAPI.UI.PrintMedia.instantiate = function(self) WIN = self return new(self) end \
+         ISReadABook.displayPrintMedia({ item = item, playerNum = 0, \
+             revealPrintMediaLocationsOnMap = function() end }) \
+         assert(WIN.javaObj:isVisible() and WIN.width > 100 and WIN.height > 100, 'the flyer')",
+    )
+    .expect("the flyer");
+    frame(&mut s, (1, 1), 0, false, 0);
+    let body = middle(&mut s, "WIN.children.body");
+    s.run_lua("SCALE = WIN.children.body.children.printMedia.scaleX")
+        .expect("scale");
+    frame(&mut s, body, 0, false, 0);
+    frame(&mut s, body, 120, false, 0);
+    s.run_lua("assert(WIN.children.body.children.printMedia.scaleX > SCALE, 'the wheel zooms in')")
+        .expect("zoom");
+    let read = "WIN.children.bottomButtons.children.readNewspaper";
+    let button = middle(&mut s, read);
+    for down in [false, true, false] {
+        frame(&mut s, button, 0, down, 0);
+    }
+    s.run_lua(&format!(
+        "assert(not {read}.isClosed, 'the text page') \
+         local text = WIN.children.body.children.textNode.children.container.children.text \
+         assert(text.javaObj:getTextHeight() > 0 and text.javaObj:getTextWidth() > 0, 'its text')"
+    ))
+    .expect("the text page");
+    let runs = |s: &MenuSession| {
+        let sr = s.lm.statics.state.sprite_renderer.borrow();
+        let states = [&sr.populating.main, &sr.populating.state_ui];
+        states
+            .iter()
+            .flat_map(|state| &state.sprite[..state.num_sprites])
+            .filter(|d| d.drawer.is_some())
+            .count()
+    };
+    assert!(runs(&s) > 0, "the text is drawn");
+    frame(&mut s, (1, 1), 0, false, 1);
+    frame(&mut s, (1, 1), 0, false, 0);
+    frame(&mut s, (1, 1), 0, false, 0);
+    let open = |s: &MenuSession| {
+        let ui = &ui_manager(&s.lm.statics).borrow().ui;
+        ui.iter()
+            .filter(|u| u.class().name.contains("AtomUI"))
+            .count()
+    };
+    assert_eq!(open(&s), 0, "Escape closes the flyer");
+
+    s.run_lua(
+        "ISWorldObjectContextMenu.openFishWindow() WIN = PZAPI.UI.instances.fishWindow \
+         TABS = WIN.children.body.children.tabPanel \
+         assert(WIN.javaObj:isVisible(), 'the journal')",
+    )
+    .expect("the journal");
+    for _ in 0..3 {
+        frame(&mut s, (1, 1), 0, false, 0);
+    }
+    assert_eq!(open(&s), 1);
+    let close = middle(&mut s, "WIN.children.bar.children.closeButton");
+    for down in [false, true, false] {
+        frame(&mut s, close, 0, down, 0);
+    }
+    s.run_lua("assert(not WIN.javaObj:isVisible(), 'the cross hides the journal')")
+        .expect("closed");
+    let _ = std::fs::remove_dir_all(&cache);
 }

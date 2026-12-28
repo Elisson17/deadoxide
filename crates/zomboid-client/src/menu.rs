@@ -21,6 +21,7 @@ use winit::{
     window::{Window, WindowId},
 };
 use zomboid_engine::zombie::core::display_mode::DisplayMode;
+use zomboid_engine::zombie::input::game_keyboard::KeyEvent;
 use zomboid_engine::zombie::iso::chunk_save_worker;
 use zomboid_engine::zombie::lua::client_boot::{
     DisplayModes, DisplayRequest, MenuBoot as MenuBootSteps, MenuSession,
@@ -149,6 +150,8 @@ struct App {
     unfocused: bool,
     /// The keys held, as LWJGL key codes
     keys: std::collections::BTreeSet<usize>,
+    /// The keyboard's events since the last frame
+    key_events: Vec<KeyEvent>,
     start: std::time::Instant,
     /// `ZRS_FRAME_TIMES=1`: the mean time of the port's frame and of the rasterizing, every 60 frames (stderr)
     frame_times: FrameTimes,
@@ -289,6 +292,7 @@ impl App {
         crate::session_ui::with_input(|i| {
             i.wheel = 0.0;
             i.focus.clear();
+            i.key_events.clear();
         });
         for gained in &inp.focus {
             if let Err(e) = self.session.display_focus(*gained) {
@@ -320,6 +324,7 @@ impl App {
             }
         }
         self.session.keyboard(&keys);
+        self.session.key_events(inp.key_events.clone());
         // UIManager.init's SpeedControls exist in the game
         self.session.make_speed_controls();
         // IsoPlayer.update ran in the world scene: the session's players[0] takes over its state
@@ -419,9 +424,11 @@ impl App {
         self.display_step();
         // what MainScreen's ToggleEscapeMenu left: UIManager.visibleAllUi and the game speed
         let (visible_all_ui, paused) = self.session.ui_flags();
+        let typing = self.session.is_typing();
         crate::session_ui::with_input(|i| {
             i.menu_open = !visible_all_ui;
             i.paused = paused;
+            i.typing = typing;
         });
         if !self.session.ui_render_this_frame {
             return Ok(false);
@@ -553,6 +560,8 @@ impl App {
         self.session.mouse(pos.0, pos.1, down, now);
         self.session
             .keyboard(&self.keys.iter().copied().collect::<Vec<_>>());
+        let events = std::mem::take(&mut self.key_events);
+        self.session.key_events(events);
         drop(
             self.session
                 .frame(do_tick)
@@ -927,6 +936,7 @@ impl ApplicationHandler for App {
                 self.unfocused = !focused;
                 if !focused {
                     self.keys.clear();
+                    self.key_events.clear();
                     self.cursor = (-1, -1);
                     self.pending.blur(&mut self.buttons);
                 } else if let Some(l) = &self.live {
@@ -963,6 +973,7 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::KeyboardInput { event, .. } if !self.unfocused => {
+                self.key_events.extend(key_events(&event));
                 if let winit::keyboard::PhysicalKey::Code(c) = event.physical_key {
                     let k =
                         zomboid_engine::org::lwjglx::input::key_codes::to_lwjgl_key(glfw_key(c));
@@ -1656,6 +1667,7 @@ pub fn run(
         let mut session = session;
         crate::sound::attach(&mut session);
         session.enable_avatar_previews();
+        session.set_clipboard(Box::new(SystemClipboard));
         // Dev flags for a hands-free run of the whole start (`--menu-save <Sandbox save folder name>` goes straight to the
         // loading screen of that save in the cache dir, as Continue does; `--auto-click` clicks "click to start" the
         // frame it shows): the timing of the loading screen, the click and the world scene's first frame.
@@ -1702,6 +1714,7 @@ pub fn run(
             last_tick_frame: std::time::Instant::now(),
             video_serial: 0,
             last_ui: Vec::new(),
+            key_events: Vec::new(),
             last_avatars: Vec::new(),
             avatar_previews: MenuAvatarSystem::new(root),
             avatar_preview_error_reported: false,
@@ -2009,6 +2022,45 @@ pub(crate) fn glfw_key(c: winit::keyboard::KeyCode) -> i32 {
         K::SuperRight => 347,
         K::ContextMenu => 348,
         _ => -1,
+    }
+}
+
+/// The events GLFW's key and character callbacks give for one of the window's; it types no control characters.
+pub(crate) fn key_events(event: &winit::event::KeyEvent) -> Vec<KeyEvent> {
+    use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
+    let down = event.state.is_pressed();
+    let mut all = Vec::new();
+    if let winit::keyboard::PhysicalKey::Code(c) = event.physical_key {
+        all.push(KeyEvent {
+            key: zomboid_engine::org::lwjglx::input::key_codes::to_lwjgl_key(glfw_key(c)),
+            down,
+            character: 0,
+        });
+    }
+    if let Some(text) = event.text_with_all_modifiers().filter(|_| down) {
+        let typed = text.chars().filter(|c| !c.is_control());
+        let units = typed.collect::<String>();
+        all.extend(units.encode_utf16().map(|character| KeyEvent {
+            key: 0,
+            down,
+            character,
+        }));
+    }
+    all
+}
+
+/// GLFW's clipboard functions; a clipboard that fails reads empty, as Clipboard.getClipboard catches
+struct SystemClipboard;
+
+impl zomboid_engine::zombie::lua::text_entry::ClipboardHost for SystemClipboard {
+    fn get(&self) -> String {
+        let text = arboard::Clipboard::new().and_then(|mut c| c.get_text());
+        text.unwrap_or_default()
+    }
+    fn set(&self, text: &str) {
+        if let Err(e) = arboard::Clipboard::new().and_then(|mut c| c.set_text(text)) {
+            log::warn!("the clipboard: {e}");
+        }
     }
 }
 

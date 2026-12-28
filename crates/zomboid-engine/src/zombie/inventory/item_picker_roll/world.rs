@@ -6,7 +6,9 @@ use super::*;
 use crate::zombie::core::tile_property_alias_map::TilePropertyAliasMap;
 use crate::zombie::iso::sprite::iso_sprite_manager::{IsoSpriteManager, SpriteRef};
 use crate::zombie::population_spawn::loot_zombie_intensity;
-use crate::zombie::scripting::logic::item_code_on_create::{on_create, subjects, OnCreateItem};
+use crate::zombie::scripting::logic::item_code_on_create::{
+    on_create, subjects, OnCreateItem, PrintMedia,
+};
 
 /// zombie.radio.media.RecordedMedia as `init` leaves it: its `indexes`, and per category the media that can spawn.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -213,7 +215,12 @@ impl<R: JavaRandom> LootRoller<'_, R> {
     }
 
     /// zombie.inventory.InventoryItem.initialiseItem: the script's `OnCreate`.
-    pub(super) fn initialise_item(&mut self, script: &Item, class: ItemType) -> Result<(), String> {
+    pub(super) fn initialise_item(
+        &mut self,
+        script: &Item,
+        made: &mut LootItem,
+        display: &str,
+    ) -> Result<(), String> {
         let (Some(names), Some(function)) =
             (self.world.survivor_names, script_str(script, "luaCreate"))
         else {
@@ -221,13 +228,22 @@ impl<R: JavaRandom> LootRoller<'_, R> {
         };
         let item = OnCreateItem {
             has_tag: &|t| has_tag(script, t),
-            literature: class == ItemType::Literature,
+            literature: made.class == ItemType::Literature,
             book_subjects: subjects(script, "book_subject"),
             magazine_subjects: subjects(script, "magazine_subject"),
             names,
             year: 1993 + self.sandbox.get_int("StartYear").unwrap_or(1) - 1,
         };
-        on_create(java::trim(function), &item, &mut self.rand).map(drop)
+        let written = on_create(java::trim(function), &item, &mut self.rand)?;
+        if let Some(print) = written.print {
+            made.print = Some(self.printed(print, display)?);
+        }
+        Ok(())
+    }
+
+    fn printed(&self, p: PrintMedia, display: &str) -> Result<(String, PrintMedia), String> {
+        let name = p.name(display, &mut self.startup.translator.borrow_mut())?;
+        Ok((name, p))
     }
 
     /// What `container.getParent()` accepts: `IsoObject.isItemAllowedInContainer` (a mannequin's; a washer or dryer takes
@@ -366,24 +382,27 @@ impl<R: JavaRandom> LootRoller<'_, R> {
 
     /// ItemPickerJava.onCreateRegion(item, getSquareRegion(square)) and RecipeCodeHelper.nameNewspaper: a paper of
     /// the region's list (`Rand.Next(list)`), then an issue (`Rand.Next(issues)`; a `NewspaperNew` item takes the
-    /// last issue after drawing). The region is the name of the square's `Region` zone, else "General". The item's new
-    /// name and `printMedia` mod data are NOT PORTED.
-    pub(super) fn on_create_region(&mut self) {
-        // ItemGenerationConstants.REGIONAL_PAPERS by issue count: the Knox Knews has 6, the others 5
+    /// last issue after drawing). The region is the name of the square's `Region` zone, else "General".
+    pub(super) fn on_create_region(
+        &mut self,
+        newest: bool,
+    ) -> Result<(String, PrintMedia), String> {
+        // ItemGenerationConstants.REGIONAL_PAPERS: places in NEWSPAPERS
         let region = self
             .around
             .zones
             .iter()
             .find(|(t, _)| t.as_deref() == Some("Region"))
             .and_then(|(_, n)| n.as_deref());
-        let papers: &[i32] = match region {
-            Some("Louisville") => &[5, 5],
-            Some("MarchRidge") => &[5, 6],
-            Some("Muldraugh") => &[5],
-            _ => &[6, 5],
+        let papers: &[usize] = match region {
+            Some("Louisville") => &[2, 0],
+            Some("MarchRidge") => &[2, 1],
+            Some("Muldraugh") => &[0],
+            _ => &[1, 0],
         };
         let paper = self.rand.next(papers.len() as i32);
-        self.rand.next(papers[paper as usize]);
+        let print = PrintMedia::newspaper(papers[paper as usize], newest, &mut self.rand);
+        self.printed(print, "")
     }
 
     /// zombie.inventory.types.Moveable.ReadFromWorldSprite of the script's `WorldObjectSprite`: the weight the instance

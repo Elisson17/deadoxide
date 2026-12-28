@@ -20,6 +20,7 @@ zomboid-scene = { path = "../zomboid-scene" }
 zomboid-game = { path = "../zomboid-game" }
 zomboid-ui = { path = "../zomboid-ui" }
 zomboid-audio = { path = "../zomboid-audio" }
+arboard = { version = "3.7.0", default-features = false }
 
 # FMOD Studio over the game's own DLLs (see src/sound.rs and build.rs); on by default: both DLLs are delay-loaded, so a
 # machine without them runs silent (`--no-default-features` builds without FMOD)

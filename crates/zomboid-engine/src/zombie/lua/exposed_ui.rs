@@ -15,6 +15,8 @@ use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, TableRef, Throwable, Userdata};
+use crate::zombie::core::skinnedmodel::advancedanimation::animation_variable_source::SlotValue;
+use crate::zombie::ui::atom_ui::atom_ui;
 use crate::zombie::ui::ui_3d_model::{UI3DModel, UI3DModelObject};
 use crate::zombie::ui::ui_element::{self as ue, ui_element, UIElement, UIElementObject};
 use crate::zombie::ui::ui_text_box2::{UITextBox2, UITextBox2Object};
@@ -143,6 +145,30 @@ fn element_arg(cf: &FrameRef, i: i32) -> Result<Option<Rc<dyn Userdata>>, Fail> 
         Object::Userdata(u) if ui_element(&u).is_some() => Ok(Some(u)),
         o => Err(type_error("UIElement", &o)),
     }
+}
+
+/// A UIElementInterface parameter: a UIElement or an AtomUI, or null for nil.
+fn interface_arg(cf: &FrameRef, i: i32) -> Result<Option<Rc<dyn Userdata>>, Fail> {
+    match cf.get(i) {
+        Object::Userdata(u) if atom_ui(&u).is_some() => Ok(Some(u)),
+        _ => element_arg(cf, i),
+    }
+}
+
+/// zombie.ui.UIManager.pushToTop: `toTop.add(aThis)`, the public static ArrayList the exposer published
+pub(super) fn push_to_top(s: &Rc<JavaStatics>, u: Rc<dyn Userdata>) -> Result<(), Fail> {
+    if let Object::Userdata(l) = s.field("zombie.ui.UIManager", "toTop") {
+        if let Some(l) = l
+            .as_any()
+            .downcast_ref::<super::exposed_methods::ArrayListObject>()
+        {
+            l.0.borrow_mut().push(Object::Userdata(u));
+            return Ok(());
+        }
+    }
+    Err(Fail::Lua(Throwable::runtime(
+        "not ported: UIManager.pushToTop without the UIManager.toTop list",
+    )))
 }
 
 /// The receiver, a UIElement (or a subclass).
@@ -404,6 +430,7 @@ fn ported_static_method(class: &str, name: &str) -> Option<Imp> {
                 ud(Rc::new(UI3DModelObject {
                     element: UIElementObject(RefCell::new(element)),
                     model: RefCell::new(model),
+                    avatar: RefCell::default(),
                 })),
             )
         },
@@ -440,6 +467,8 @@ fn ported_static_method(class: &str, name: &str) -> Option<Imp> {
                 element: UIElementObject(RefCell::new(element)),
                 boxed: RefCell::new(boxed),
             });
+            // `Core.currentTextEntryBox = this`
+            ui_manager(s).borrow_mut().current_text_entry_box = Some(o.clone());
             // the constructor's SetText ran on a table-less element: setYScroll's callback finds nothing
             let _ = thread;
             ret(cf, Object::Userdata(o))
@@ -447,6 +476,17 @@ fn ported_static_method(class: &str, name: &str) -> Option<Imp> {
         ("zombie.ui.UITransition", "new") => |_, _, cf, n| {
             static_args(n, 0)?;
             ret(cf, ud(Rc::new(UITransitionObject::default())))
+        },
+        ("zombie.core.Clipboard", "getClipboard") => |s, _, cf, n| {
+            static_args(n, 0)?;
+            let text = s.state.clipboard.borrow_mut().get();
+            ret_str(cf, Some(&text))
+        },
+        ("zombie.core.Clipboard", "setClipboard") => |s, _, cf, n| {
+            static_args(n, 1)?;
+            let text = string_arg(cf, 0)?.ok_or_else(npe)?;
+            s.state.clipboard.borrow_mut().set(&text);
+            Ok(0)
         },
         ("zombie.GameWindow", "doRenderEvent") => |s, _, cf, n| {
             static_args(n, 1)?;
@@ -456,13 +496,13 @@ fn ported_static_method(class: &str, name: &str) -> Option<Imp> {
         },
         ("zombie.ui.UIManager", "AddUI") => |s, _, cf, n| {
             static_args(n, 1)?;
-            let el = element_arg(cf, 0)?.ok_or_else(npe)?;
+            let el = interface_arg(cf, 0)?.ok_or_else(npe)?;
             ui_manager(s).borrow_mut().add_ui(&el);
             Ok(0)
         },
         ("zombie.ui.UIManager", "RemoveElement") => |s, _, cf, n| {
             static_args(n, 1)?;
-            let el = element_arg(cf, 0)?.ok_or_else(npe)?;
+            let el = interface_arg(cf, 0)?.ok_or_else(npe)?;
             ui_manager(s).borrow_mut().remove_element(&el);
             Ok(0)
         },
@@ -678,21 +718,7 @@ fn ported_element_method(name: &str) -> Option<Imp> {
         "bringToTop" => |s, _, cf, n| {
             want_args(n, true, 0)?;
             let u = me(cf)?;
-            // UIManager.pushToTop: `toTop.add(aThis)`, the public static ArrayList the exposer published
-            let Object::Userdata(l) = s.field("zombie.ui.UIManager", "toTop") else {
-                return Err(Fail::Lua(Throwable::runtime(
-                    "not ported: UIElement.bringToTop without the UIManager.toTop list",
-                )));
-            };
-            let Some(l) = l
-                .as_any()
-                .downcast_ref::<super::exposed_methods::ArrayListObject>()
-            else {
-                return Err(Fail::Lua(Throwable::runtime(
-                    "not ported: UIElement.bringToTop without the UIManager.toTop list",
-                )));
-            };
-            l.0.borrow_mut().push(Object::Userdata(u.clone()));
+            push_to_top(s, u.clone())?;
             let parent = ui_element(&u).ok_or_else(npe)?.0.borrow().parent();
             if let Some(p) = parent.as_ref().and_then(ui_element) {
                 p.0.borrow_mut().to_top.push(u.clone());
@@ -1397,6 +1423,40 @@ fn ported_element_method(name: &str) -> Option<Imp> {
             renderer.render_poly(xy, r, g, b, a);
             Ok(0)
         },
+        // UIElement.StartOutline(Texture, float, float, float, float, float); no texture keeps the shader's first step
+        "StartOutline" => |s, _, cf, n| {
+            want_args(n, true, 6)?;
+            let thickness = float_arg(cf, 2)?;
+            let step = match texture_arg(cf, 1)? {
+                Some(t) => {
+                    let [_, _, w, h] = texture_sizes(s, &t)?;
+                    [thickness / w as f32, thickness / h as f32]
+                }
+                None => [0.001; 2],
+            };
+            let [x, y] = step;
+            let c = [
+                float_arg(cf, 3)?,
+                float_arg(cf, 4)?,
+                float_arg(cf, 5)?,
+                float_arg(cf, 6)?,
+            ];
+            let mut sr = s.state.sprite_renderer.borrow_mut();
+            sr.populating
+                .main
+                .start_outline([x, y, c[0], c[1], c[2], c[3]]);
+            Ok(0)
+        },
+        "EndOutline" => |s, _, _, n| {
+            want_args(n, true, 0)?;
+            s.state
+                .sprite_renderer
+                .borrow_mut()
+                .populating
+                .main
+                .end_outline();
+            Ok(0)
+        },
         // DrawTextureScaledAspect(Texture, double x, y, width, height, r, g, b, alpha)
         "DrawTextureScaledAspect" => |s, _, cf, n| scaled_aspect(s, cf, n, true),
         "DrawTextureScaledAspect2" => |s, _, cf, n| scaled_aspect(s, cf, n, false),
@@ -1573,10 +1633,27 @@ fn ported_element_method(name: &str) -> Option<Imp> {
             });
             ret(cf, value)
         },
-        // zombie.ui.UI3DModel.setCharacter: `animatedModel.setCharacter(character)`; another value than the player
-        // (null, an animal) is NOT PORTED and leaves the model as it is
+        // zombie.ui.UI3DModel.setCharacter: `animatedModel.setCharacter(character)`; null leaves a person's model as it
+        // is (NOT PORTED)
         "setCharacter" => |s, _, cf, n| {
             want_args(n, true, 1)?;
+            let animal = match cf.get(1) {
+                Object::Userdata(u) => {
+                    let a = u
+                        .as_any()
+                        .downcast_ref::<super::animals::animal::AnimalObject>();
+                    a.map(|a| a.key)
+                }
+                _ => None,
+            };
+            let state = with_model(cf, |m| m.animated_model.state.clone())?;
+            with_avatar(cf, |a| match animal {
+                Some(key) => a.set_animal(s, key, state.as_deref()),
+                None => {
+                    a.clear_animal();
+                    Ok(())
+                }
+            })??;
             with_model(cf, |m| match cf.get(1) {
                 Object::Userdata(u) => u
                     .as_any()
@@ -1586,6 +1663,69 @@ fn ported_element_method(name: &str) -> Option<Imp> {
                     }),
                 _ => Ok(()),
             })??;
+            Ok(0)
+        },
+        // null for a person: NOT PORTED
+        "getCharacter" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let key = with_avatar(cf, |a| a.character)?;
+            ret(cf, super::animals::object_or_nil(s, key))
+        },
+        "setAnimSetName" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let name = string_arg(cf, 1)?;
+            let name = name.filter(|n| !crate::java::trim(n).is_empty());
+            let name = name.ok_or_else(|| {
+                Fail::Lua(Throwable::runtime(
+                    "IllegalArgumentException: invalid AnimSet",
+                ))
+            })?;
+            with_avatar(cf, |a| a.anim_set = Some(name))?;
+            Ok(0)
+        },
+        "setVariable" => |_, _, cf, n| {
+            want_args(n, true, 2)?;
+            let name = string_arg(cf, 1)?.ok_or_else(npe)?;
+            let value = match cf.get(2) {
+                Object::Nil => SlotValue::String(None),
+                Object::Boolean(v) => SlotValue::Bool(v),
+                Object::Number(v) => SlotValue::Float(v as f32),
+                Object::String(v) => SlotValue::String(Some(String::from_utf16_lossy(&v))),
+                o => return Err(type_error("java.lang.String", &o)),
+            };
+            with_avatar(cf, |a| a.vars.set(&name, value))?;
+            Ok(0)
+        },
+        // the slot itself (an IAnimationVariableSlot): the scripts compare it with a string, which is never equal
+        "getVariable" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let name = string_arg(cf, 1)?.ok_or_else(npe)?;
+            let slot = with_avatar(cf, |a| a.vars.slot(&name))?;
+            let slot = slot.map(|_| {
+                ud(Rc::new(super::exposer::JavaObject {
+                    class: &crate::se::krka::kahlua::vm::object::classes::OBJECT,
+                    id: "IAnimationVariableSlot",
+                }))
+            });
+            ret(cf, slot.unwrap_or(Object::Nil))
+        },
+        "clearVariable" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let name = string_arg(cf, 1)?.ok_or_else(npe)?;
+            with_avatar(cf, |a| a.vars.clear(&name))?;
+            Ok(0)
+        },
+        "clearVariables" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_avatar(cf, |a| a.vars = Default::default())?;
+            Ok(0)
+        },
+        "reportEvent" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let name = string_arg(cf, 1)?.unwrap_or_default();
+            if !crate::java::trim(&name).is_empty() {
+                with_avatar(cf, |a| a.report_event(&name))?;
+            }
             Ok(0)
         },
         // setDirection(IsoDirections): `dir`, and the model's angle from IsoDirections.ToVector unless null
@@ -2350,9 +2490,16 @@ pub(super) fn render_element(
         }
     }
     if let Some(model) = u.as_any().downcast_ref::<UI3DModelObject>() {
+        let animate = model.model.borrow().animated_model.animate;
+        let shown = s.state.sprite_renderer.borrow().avatar_previews;
+        // the time delta of an update under `useUiFbo`: the UI's own frame
+        let dt = ui_manager(s).borrow().ui_render_interval_ms as f32 / 1000.0;
+        let animal = shown
+            .then(|| model.avatar.borrow_mut().draw(s, animate, dt))
+            .flatten();
         let mut sprites = s.state.sprite_renderer.borrow_mut();
         if sprites.avatar_previews {
-            if let Some(avatar) = model.menu_avatar(sprites.populating.main.num_sprites) {
+            if let Some(avatar) = model.menu_avatar(sprites.populating.main.num_sprites, animal) {
                 sprites.menu_avatars.push(avatar);
             }
         }
@@ -2544,15 +2691,13 @@ fn world_map_render(
 
 /// zombie.ui.UITextBox2.render: a visible box its parent does not cut off (`maxDrawHeight`) shows its text
 /// (masked as '*'s), runs UIElement.render, Paginate, then draws its lines inside a stencil of its inset rectangle
-/// (clamped to the parents), the placeholder when empty, and clears the stencil. Not ported, an error when reached:
-/// keepCursorVisible and the cursor/selection drawing of a box doing text entry (focus is not ported, so none is), and
-/// highlight lines (nothing sets one: all 0, no draw). `consoleHasFocus` (a static nothing in the menu reads) is not kept.
+/// (clamped to the parents), the cursor and the selection of a box typed in, the placeholder when empty, and clears the
+/// stencil. Not ported: highlight lines (nothing sets one: all 0, no draw). `consoleHasFocus` (a static nothing in the menu reads) is not kept.
 fn text_box2_render(
     s: &Rc<JavaStatics>,
     thread: &mut KahluaThread,
     u: &Rc<dyn Userdata>,
 ) -> Result<(), Fail> {
-    let not_ported = |what: &str| Fail::Lua(Throwable::runtime(format!("not ported: {what}")));
     let e = ui_element(u).ok_or_else(npe)?;
     let tb = u
         .as_any()
@@ -2597,18 +2742,15 @@ fn text_box2_render(
         })?;
         x_inset = tb.boxed.borrow().get_inset();
     }
-    // keepCursorVisible
-    {
-        let mut b = tb.boxed.borrow_mut();
-        if !b.lines.is_empty() && b.doing_text_entry && !b.multiple_line {
-            return Err(not_ported("UITextBox2.keepCursorVisible"));
-        }
-        b.x_offset = 0;
-    }
     let (width, height) = {
         let m = e.0.borrow();
         (m.width, m.height)
     };
+    with_tm(s, |tm| {
+        let mut b = tb.boxed.borrow_mut();
+        b.keep_cursor_visible(tm, width as i32)
+    })?
+    .map_err(box_fail)?;
     let mut right = width as i32 - x_inset;
     let clear_button = {
         let b = tb.boxed.borrow();
@@ -2617,8 +2759,8 @@ fn text_box2_render(
     if clear_button {
         let size = tb.boxed.borrow().clear_button_size;
         right -= 2 + size + 2;
-        // UITextBox2.selectingRange is always false until text selection is ported.
-        let over_clear = super::ui_input::is_mouse_over(s, u)
+        let over_clear = !tb.boxed.borrow().selecting_range
+            && super::ui_input::is_mouse_over(s, u)
             && s.state.mouse.borrow().x >= (ue::get_absolute_x(e) as i32 + right);
         let alpha = if over_clear { 1.0_f32 } else { 0.5_f32 };
         let fraction = {
@@ -2704,9 +2846,8 @@ fn text_box2_render(
         b.doing_text_entry
     };
     if doing_text_entry {
-        return Err(not_ported("UITextBox2.render of a box doing text entry"));
-    }
-    if b.internal_text.is_empty() {
+        draw_text_entry(s, u, tb, [x_inset, y_inset, line_height])?;
+    } else if b.internal_text.is_empty() {
         if let Some(placeholder) = &b.placeholder_text {
             let text: Vec<u16> = placeholder.encode_utf16().collect();
             let [r, g, bl, _] = b.placeholder_text_color;
@@ -2727,6 +2868,73 @@ fn text_box2_render(
     clear_stencil_rect(s);
     if ui_manager(s).borrow().stencil_level > 0 {
         repaint_stencil_rect(s, u, rect)?;
+    }
+    Ok(())
+}
+
+/// UITextBox2.render's cursor (while the blink shows it) and selection
+fn draw_text_entry(
+    s: &Rc<JavaStatics>,
+    u: &Rc<dyn Userdata>,
+    tb: &UITextBox2Object,
+    [x_inset, y_inset, line_height]: [i32; 3],
+) -> Result<(), Fail> {
+    let b = tb.boxed.borrow().clone();
+    let line = |i: i32| -> Option<(i32, Vec<u16>)> {
+        let i = usize::try_from(i).ok()?;
+        let text = b.lines.get(i)?.encode_utf16().collect();
+        Some((*b.text_offset_of_line_start.get(i)?, text))
+    };
+    // `fontObj.getWidth(text, 0, n - 1, true)`
+    let width = |text: &[u16], n: i32| {
+        with_tm(s, |tm| {
+            let font = tm.get_font_from_enum(b.font).ok_or("no font")?;
+            let w = font.borrow().get_width_range(text, 0, n - 1, true);
+            w
+        })?
+        .map_err(box_fail)
+    };
+    // `new Color(170, 170, 220, 240)` and `new Color(100, 100, 220, 160)`
+    let c = |v: i32| f64::from(v as f32 / 255.0);
+    if b.blink_state {
+        let mut text_offset = 0;
+        if let Some((start, text)) = line(b.cursor_line) {
+            let n = (b.text_entry_cursor_pos - start).min(text.len() as i32);
+            text_offset = width(&text, n)?;
+            if text_offset > 0 {
+                text_offset -= 1;
+            }
+        }
+        let client = s.state.client.borrow().clone();
+        let white = client.and_then(|c| c.textures.borrow_mut().get_white(true));
+        let at = [
+            f64::from(-b.x_offset + x_inset + text_offset),
+            f64::from(y_inset + b.cursor_line * line_height),
+            1.0,
+            f64::from(line_height),
+        ];
+        draw_texture_scaled_col(s, u, white, at, [c(170), c(170), c(220), c(240)])?;
+    }
+    if b.lines.is_empty() || b.to_selection_index == b.text_entry_cursor_pos {
+        return Ok(());
+    }
+    let from = b.text_entry_cursor_pos.min(b.to_selection_index);
+    let to = b.text_entry_cursor_pos.max(b.to_selection_index);
+    for i in b.to_display_line(from)..=b.to_display_line(to) {
+        let Some((start, text)) = line(i) else {
+            continue;
+        };
+        let l = start.max(from);
+        let h = (start + text.len() as i32).min(to);
+        let lx = width(&text, l - start)?;
+        let hx = width(&text, h - start)?;
+        let at = [
+            f64::from(-b.x_offset + x_inset + lx),
+            f64::from(y_inset + i * line_height),
+            f64::from(hx - lx),
+            f64::from(line_height),
+        ];
+        draw_texture_scaled_col(s, u, None, at, [c(100), c(100), c(220), c(160)])?;
     }
     Ok(())
 }
@@ -2815,6 +3023,8 @@ pub fn ui_manager_render(
         });
         if draw == Some(true) {
             render(s, thread, &el)?;
+        } else if let Some(a) = atom_ui(&el) {
+            super::exposed_atom_ui::render(s, thread, a)?;
         }
         i += 1;
     }
@@ -2991,20 +3201,15 @@ pub fn text_box_update(
         }
     })?
     .map_err(box_fail)?;
+    let mut seconds = 0.0;
+    super::exposed_game_time::with_game_time(s, |g| {
+        seconds = g.get_realworld_seconds_since_last_update();
+    });
+    b.boxed.borrow_mut().update_blink(seconds);
     if changed {
         invoke_on_scroll_pos_changed(thread, u)?;
     }
     Ok(())
-}
-
-/// The table's callback `name(table)` of a UITextBox2 (`LuaManager.caller.pcall`, when the table has it).
-fn text_box_callback(thread: &mut KahluaThread, u: &Rc<dyn Userdata>, name: &str) -> Ret {
-    let table = ui_element(u).ok_or_else(npe)?.0.borrow().table.clone();
-    let f = tableget(&table, name)?;
-    if table.is_some() && !f.is_nil() {
-        call_void(thread, &f, &[table.map_or(Object::Nil, Object::Table)])?;
-    }
-    Ok(0)
 }
 
 /// UITextBox2's own methods (zombie::ui::ui_text_box2); the UIElement ones are below.
@@ -3195,33 +3400,38 @@ fn text_box_method(name: &str) -> Option<Imp> {
             }
             Err(npe())
         },
-        // focus: `doingTextEntry = true` (Core.currentTextEntryBox is not modelled)
-        "focus" => |_, _, cf, n| {
+        "focus" => |s, _, cf, n| {
             want_args(n, true, 0)?;
-            with_box(cf, |_, b| b.doing_text_entry = true)?;
+            super::text_entry::focus(s, &me(cf)?)?;
             Ok(0)
         },
-        // unfocus: `doingTextEntry = false`, then the table's onLostFocus
-        "unfocus" => |_, thread, cf, n| {
+        "unfocus" => |s, thread, cf, n| {
             want_args(n, true, 0)?;
-            with_box(cf, |_, b| b.doing_text_entry = false)?;
-            text_box_callback(thread, &me(cf)?, "onLostFocus")
+            super::text_entry::unfocus(s, thread, &me(cf)?)?;
+            Ok(0)
         },
-        // clearInput: the texts and cursor cleared, update, then the table's onTextChange
         "clearInput" => |s, thread, cf, n| {
             want_args(n, true, 0)?;
-            with_box(cf, |_, b| {
-                b.text.clear();
-                b.internal_text.clear();
-                b.text_entry_cursor_pos = 0;
-                b.to_selection_index = 0;
-            })?;
-            let u = me(cf)?;
-            text_box_update(s, thread, &u, None)?;
-            text_box_callback(thread, &u, "onTextChange")
+            super::text_entry::clear_input(s, thread, &me(cf)?)?;
+            Ok(0)
         },
         _ => return None,
     })
+}
+
+/// Runs `f` on a UI3DModel receiver's animation.
+fn with_avatar<T>(
+    cf: &FrameRef,
+    f: impl FnOnce(&mut super::animals::avatar::AvatarModel) -> T,
+) -> Result<T, Fail> {
+    match cf.get(0) {
+        Object::Userdata(u) if u.as_any().is::<UI3DModelObject>() => {
+            let model = u.as_any().downcast_ref::<UI3DModelObject>();
+            Ok(f(&mut model.ok_or_else(npe)?.avatar.borrow_mut()))
+        }
+        Object::Nil => Err(npe()),
+        o => Err(type_error("zombie.ui.UI3DModel", &o)),
+    }
 }
 
 /// Runs `f` on a UI3DModel receiver's own fields.

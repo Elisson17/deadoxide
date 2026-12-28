@@ -1,5 +1,6 @@
 //! Package `zombie.ui`: the fonts of `TextManager`, UIElement and UIManager's lists.
 pub mod action_progress_bar;
+pub mod atom_ui;
 pub mod clock;
 pub mod dialog_button;
 pub mod fonts_file;

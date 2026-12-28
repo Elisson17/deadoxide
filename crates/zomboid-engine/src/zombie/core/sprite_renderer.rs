@@ -34,9 +34,26 @@ pub struct GenericSpriteRenderState {
     pub style: Vec<Style>,
     pub num_sprites: usize,
     pub default_style: Style,
+    /// IsoObject.OutlineShader, while it is on: the first sprite under it and its uniforms
+    outline: Option<(usize, [f32; 6])>,
 }
 
 impl GenericSpriteRenderState {
+    /// IsoObject.OutlineShader.StartShader, setOutlineColor and setStepSize: the shader's `uniforms` (`stepSize`, then
+    /// `outlineColor`) for the sprites queued until `end_outline`
+    pub fn start_outline(&mut self, uniforms: [f32; 6]) {
+        self.outline = Some((self.num_sprites, uniforms));
+    }
+
+    /// zombie.IndieGL.EndShader after `start_outline`
+    pub fn end_outline(&mut self) {
+        if let Some((from, uniforms)) = self.outline.take() {
+            for d in &mut self.sprite[from..self.num_sprites] {
+                d.outline = Some(uniforms);
+            }
+        }
+    }
+
     /// zombie.core.sprite.GenericSpriteRenderState.CheckSpriteSlots: the next slot exists (a new TextureDraw).
     fn check_sprite_slots(&mut self) {
         if self.sprite.len() == self.num_sprites {
@@ -227,6 +244,27 @@ impl GenericSpriteRenderState {
         let c = color_to_abgr(r, g, b, a);
         let [x0, y0, x1, y1, x2, y2, x3, y3] = xy;
         self.sprite[n].create(Some(tex), x0, y0, x1, y1, x2, y2, x3, y3, c, c, c, c);
+        self.style[n] = self.default_style;
+        self.num_sprites += 1;
+    }
+
+    /// zombie.core.sprite.GenericSpriteRenderState.render(Texture, double x1, y1, ..., x4, y4, u1, v1, ..., u4, v4, r,
+    /// g, b, a): the corners and their UVs, one colour, no readiness check.
+    pub fn render_quad_uv(
+        &mut self,
+        tex: &TextureRef,
+        xy: [f32; 8],
+        uv: [f32; 8],
+        [r, g, b, a]: [f32; 4],
+    ) {
+        self.check_sprite_slots();
+        let n = self.num_sprites;
+        let d = &mut self.sprite[n];
+        d.reset();
+        let c = color_to_abgr(r, g, b, a);
+        let [x0, y0, x1, y1, x2, y2, x3, y3] = xy;
+        d.create(Some(tex), x0, y0, x1, y1, x2, y2, x3, y3, c, c, c, c);
+        [d.u0, d.v0, d.u1, d.v1, d.u2, d.v2, d.u3, d.v3] = uv;
         self.style[n] = self.default_style;
         self.num_sprites += 1;
     }

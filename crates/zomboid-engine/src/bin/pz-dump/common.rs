@@ -5922,6 +5922,8 @@ pub enum MenuFrame {
         script: &'static [(i32, i32, bool, usize, bool)],
         last_dump: bool,
     },
+    /// UiScriptProbe: the text of its script file
+    Script(&'static str),
     /// ClockDrawProbe: zombie.ui.Clock.render for the probe's scenarios
     Clock,
     /// A case's own output over the loaded menu (OverheadTextProbe, MoodlesUiProbe)
@@ -6518,6 +6520,9 @@ pub fn luaload_after(
             menudraw_dump(&mut sb, "main", &sr.populating.main, false);
         }
         return Ok(sb);
+    }
+    if let Some(MenuFrame::Script(script)) = frame {
+        return crate::cases::uiscript::play(&mut lm, script);
     }
     if let Some(MenuFrame::Clock) = frame {
         return clock_scenarios(&lm);

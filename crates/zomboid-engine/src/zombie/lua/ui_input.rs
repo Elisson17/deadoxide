@@ -8,10 +8,13 @@
 //! stays null in the menu).
 use std::rc::Rc;
 
+use super::exposed_atom_ui as atom;
 use super::exposed_ui::{call_void, on_resize, tableget, ui_manager};
 use super::exposer::{Fail, JavaStatics};
+use super::text_entry;
 use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
 use crate::se::krka::kahlua::vm::object::{Object, TableRef, Userdata};
+use crate::zombie::ui::atom_ui::atom_ui;
 use crate::zombie::ui::ui_element::{self as ue, ui_element, UIElementObject};
 
 fn el(u: &Rc<dyn Userdata>) -> Result<&UIElementObject, Fail> {
@@ -37,7 +40,7 @@ pub(super) fn pcall_boolean(
 }
 
 /// UIElement.getXScrolled / getYScrolled(parent): the position plus the parent's scroll when it scrolls children.
-fn scrolled(child: &UIElementObject, parent: &UIElementObject) -> (f64, f64) {
+pub(super) fn scrolled(child: &UIElementObject, parent: &UIElementObject) -> (f64, f64) {
     let c = child.0.borrow();
     let p = parent.0.borrow();
     if p.scroll_children && c.scroll_with_parent {
@@ -51,6 +54,9 @@ fn scrolled(child: &UIElementObject, parent: &UIElementObject) -> (f64, f64) {
 /// under a later sibling (a later top-level element, or a later visible sibling that consumes mouse events), up to
 /// the root.
 pub fn is_point_over(s: &Rc<JavaStatics>, u: &Rc<dyn Userdata>, sx: f64, sy: f64) -> bool {
+    if let Some(a) = atom_ui(u) {
+        return a.is_over_element(sx, sy);
+    }
     let Some(e) = ui_element(u) else {
         return false;
     };
@@ -140,6 +146,9 @@ pub fn on_mouse_down(
         .is::<crate::zombie::ui::new_health_panel::HudButtonObject>()
     {
         return super::exposed_speed_controls::hud_button_on_mouse_down(u);
+    }
+    if text_entry::text_box(u).is_some() {
+        return text_entry::on_mouse_down(s, thread, u, x, y);
     }
     let e = el(u)?;
     let now = s.state.mouse.borrow().now_ms;
@@ -331,6 +340,26 @@ pub fn on_mouse_up(
     {
         return super::exposed_speed_controls::hud_button_on_mouse_up(s, u);
     }
+    // UITextBox2.onMouseUp
+    if let Some(b) = text_entry::text_box(u) {
+        if !b.element.0.borrow().visible {
+            return Ok(false);
+        }
+        on_mouse_up_element(s, thread, u, x, y)?;
+        b.boxed.borrow_mut().selecting_range = false;
+        return Ok(true);
+    }
+    on_mouse_up_element(s, thread, u, x, y)
+}
+
+/// zombie.ui.UIElement.onMouseUp's own body (see `on_mouse_up`).
+fn on_mouse_up_element(
+    s: &Rc<JavaStatics>,
+    thread: &mut KahluaThread,
+    u: &Rc<dyn Userdata>,
+    x: f64,
+    y: f64,
+) -> Result<bool, Fail> {
     let e = el(u)?;
     let (parent, mdh, visible, xs, ys, consume, table) = {
         let m = e.0.borrow();
@@ -421,6 +450,13 @@ pub fn on_mouse_up_outside(
     y: f64,
 ) -> Result<(), Fail> {
     let e = el(u)?;
+    // UITextBox2.onMouseUpOutside
+    if let Some(b) = text_entry::text_box(u) {
+        if !e.0.borrow().visible {
+            return Ok(());
+        }
+        b.boxed.borrow_mut().selecting_range = false;
+    }
     let (table, xs, ys) = {
         let m = e.0.borrow();
         (m.table.clone(), m.x_scroll, m.y_scroll)
@@ -646,6 +682,9 @@ pub fn on_mouse_move(
     {
         return super::exposed_moodles_ui::on_mouse_move(s, thread, u, dx, dy);
     }
+    if text_entry::text_box(u).is_some() {
+        return text_entry::on_mouse_move(s, thread, u, dx, dy);
+    }
     on_mouse_move_element(s, thread, u, dx, dy)
 }
 
@@ -747,6 +786,9 @@ pub fn on_mouse_move_outside(
     {
         return super::exposed_moodles_ui::on_mouse_move_outside(s, thread, u, dx, dy);
     }
+    if text_entry::text_box(u).is_some() {
+        return text_entry::on_mouse_move_outside(s, thread, u, dx, dy);
+    }
     on_mouse_move_outside_element(s, thread, u, dx, dy)
 }
 
@@ -789,6 +831,9 @@ pub fn update(
     u: &Rc<dyn Userdata>,
     do_tick: bool,
 ) -> Result<(), Fail> {
+    if let Some(a) = atom_ui(u) {
+        return atom::update(thread, a, do_tick);
+    }
     if u.as_any()
         .is::<crate::zombie::ui::ui_text_box2::UITextBox2Object>()
     {
@@ -905,8 +950,47 @@ fn on_mouse_wheel(
         && pcall_boolean(thread, &f, &[table_obj(&table), Object::Number(del)])? == Some(true))
 }
 
+/// The position of a top-level element (getX, getY)
+fn origin(u: &Rc<dyn Userdata>) -> Result<(f64, f64), Fail> {
+    if let Some(a) = atom_ui(u) {
+        return Ok(a.position());
+    }
+    let m = el(u)?.0.borrow();
+    Ok((m.x, m.y))
+}
+
+/// UIManager.updateMouseButtons for a top-level AtomUI: whether it consumed the click; `None` for another element
+fn atom_button(
+    s: &Rc<JavaStatics>,
+    thread: &mut KahluaThread,
+    u: &Rc<dyn Userdata>,
+    btn: i32,
+    (mx, my): (i32, i32),
+    down: bool,
+) -> Result<Option<bool>, Fail> {
+    let Some(a) = atom_ui(u) else {
+        return Ok(None);
+    };
+    let (ux, uy) = a.position();
+    let at = (f64::from(mx) - ux, f64::from(my) - uy);
+    Ok(Some(match is_over_element(u, mx, my) {
+        0 => {
+            atom::on_mouse_button_outside(thread, a, btn, at, down)?;
+            false
+        }
+        1 => atom::on_consume_mouse_button(s, thread, a, btn, at, down)?,
+        _ => false,
+    }))
+}
+
 /// UIManager.isOverElement: -1 not visible, 1 capturing or under the cursor (maxDrawHeight-clipped), 0 outside.
 fn is_over_element(u: &Rc<dyn Userdata>, mx: i32, my: i32) -> i32 {
+    if let Some(a) = atom_ui(u) {
+        if !a.atom.borrow().visible {
+            return -1;
+        }
+        return i32::from(a.is_over_element(f64::from(mx), f64::from(my)));
+    }
     let Some(e) = ui_element(u) else {
         return -1;
     };
@@ -977,6 +1061,7 @@ pub fn ui_manager_update(
         let mut last = Vec::new();
         m.ui.retain(|u| {
             let top = ui_element(u).is_some_and(|e| e.0.borrow().always_on_top)
+                || atom_ui(u).is_some_and(|a| a.atom.borrow().always_on_top)
                 || to_top
                     .iter()
                     .any(|t| matches!(t, Object::Userdata(t) if Rc::ptr_eq(t, u)));
@@ -988,7 +1073,9 @@ pub fn ui_manager_update(
         m.ui.extend(last);
         let mut i = 0;
         while i < m.ui.len() {
-            if ui_element(&m.ui[i]).is_some_and(|e| e.0.borrow().always_back) {
+            if ui_element(&m.ui[i]).is_some_and(|e| e.0.borrow().always_back)
+                || atom_ui(&m.ui[i]).is_some_and(|a| a.atom.borrow().always_back)
+            {
                 let el = m.ui.remove(i);
                 m.ui.insert(0, el);
             }
@@ -1005,16 +1092,20 @@ pub fn ui_manager_update(
     let mut consumed_click = false;
     if mouse.is_button_pressed(0) || mouse.is_button_released(0) {
         let pressed = mouse.is_button_pressed(0);
+        if pressed {
+            text_entry::unfocus_active(s, thread)?;
+        }
         let ui = ui_manager(s).borrow().ui.clone();
         let mut consumed = false;
         for u in ui.iter().rev() {
             if consumed {
                 break;
             }
-            let (ux, uy) = {
-                let m = el(u)?.0.borrow();
-                (m.x, m.y)
-            };
+            if let Some(c) = atom_button(s, thread, u, 0, (mx, my), pressed)? {
+                consumed = c;
+                continue;
+            }
+            let (ux, uy) = origin(u)?;
             let (lx, ly) = (f64::from(mx) - ux, f64::from(my) - uy);
             match (is_over_element(u, mx, my), pressed) {
                 (0, true) => on_mouse_down_outside(thread, u, lx, ly)?,
@@ -1039,10 +1130,11 @@ pub fn ui_manager_update(
             if consumed_right {
                 break;
             }
-            let (ux, uy) = {
-                let m = el(u)?.0.borrow();
-                (m.x, m.y)
-            };
+            if let Some(c) = atom_button(s, thread, u, 1, (mx, my), down)? {
+                consumed_right = c;
+                continue;
+            }
+            let (ux, uy) = origin(u)?;
             let (lx, ly) = (f64::from(mx) - ux, f64::from(my) - uy);
             match is_over_element(u, mx, my) {
                 0 => on_right_mouse_outside(thread, u, lx, ly, outside)?,
@@ -1125,6 +1217,17 @@ pub fn ui_manager_update(
         let mut consumed = false;
         let ui = ui_manager(s).borrow().ui.clone();
         for u in ui.iter().rev() {
+            if let Some(a) = atom_ui(u) {
+                let (ux, uy) = a.position();
+                let at = (f64::from(mx) - ux, f64::from(my) - uy);
+                if a.is_over_element(f64::from(mx), f64::from(my))
+                    && atom::on_consume_mouse_wheel(thread, a, f64::from(del), at)?
+                {
+                    consumed = true;
+                    break;
+                }
+                continue;
+            }
             // onConsumeMouseWheel: false when not visible (the tutorial's stealControl is not ported)
             let (visible, capture) = {
                 let m = el(u)?.0.borrow();
@@ -1153,6 +1256,20 @@ pub fn ui_manager_update(
     if lmx != mx || lmy != my {
         let ui = ui_manager(s).borrow().ui.clone();
         for u in ui.iter().rev() {
+            if let Some(a) = atom_ui(u) {
+                if !a.atom.borrow().visible {
+                    continue;
+                }
+                let (ux, uy) = a.position();
+                let d = (f64::from(mx - lmx), f64::from(my - lmy));
+                let at = (f64::from(mx) - ux, f64::from(my) - uy);
+                if !a.is_over_element(f64::from(mx), f64::from(my)) {
+                    atom::on_mouse_move_outside(thread, a, d, at)?;
+                } else if !consumed_move && atom::on_consume_mouse_move(thread, a, d, at)? {
+                    consumed_move = true;
+                }
+                continue;
+            }
             let e = el(u)?;
             let (visible, ux, uy, cap) = {
                 let m = e.0.borrow();
@@ -1237,6 +1354,12 @@ fn ui_manager_on_key(
 ) -> Result<bool, Fail> {
     let ui = ui_manager(s).borrow().ui.clone();
     for u in ui.iter().rev() {
+        if let Some(a) = atom_ui(u) {
+            if a.atom.borrow().visible && atom::on_consume_key(thread, a, handler, key)? {
+                return Ok(true);
+            }
+            continue;
+        }
         let wants = {
             let m = el(u)?.0.borrow();
             m.visible && m.want_key_events
@@ -1252,8 +1375,7 @@ fn ui_manager_on_key(
 /// (unless eaten, loading, typing in a text box or a UI element consumes onKeyRelease) fires OnKeyPressed,
 /// OnCustomUIKey and OnCustomUIKeyReleased; a key held (unless consumed by onKeyRepeat) fires OnKeyKeepPressed; a
 /// press (unless consumed by onKeyPress) fires OnKeyStartPressed and OnCustomUIKeyPressed. LuaManager.thread is
-/// UIManager.defaultthread in the menu. Core.currentTextEntryBox is not ported (no text box takes focus in the
-/// menu frames run so far): never typing.
+/// UIManager.defaultthread in the menu.
 pub fn game_keyboard_update(
     s: &Rc<JavaStatics>,
     env: &TableRef,
@@ -1280,7 +1402,7 @@ pub fn game_keyboard_update(
             .map_err(Fail::Lua)?;
         Ok(())
     };
-    let doing_text_entry = false;
+    let doing_text_entry = text_entry::is_typing(s);
     for n in 1..state.len() {
         let (down, last, no_events, do_lua) = {
             let mut k = s.state.keyboard.borrow_mut();
