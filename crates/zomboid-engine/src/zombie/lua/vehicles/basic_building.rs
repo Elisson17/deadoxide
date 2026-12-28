@@ -400,16 +400,17 @@ impl Run<'_, '_, '_> {
                     if !self.h.has_square(at) {
                         continue;
                     }
-                    if !fireplace && self.look(at)?.iter().any(|o| o.holds("fireplace")) {
+                    let mut objects = self.look(at)?;
+                    if !fireplace && objects.iter().any(|o| o.holds("fireplace")) {
                         for item in ["Base.Tongs", "Base.Bellows", "Base.FireplacePoker"] {
                             if self.chance(4)? {
                                 self.on_ground(at, item)?;
                                 fireplace = true;
                             }
                         }
+                        // what is put down here comes in its turn, as in the original
+                        objects = self.look(at)?;
                     }
-                    // what is put down here comes in its turn, as in the original
-                    let mut objects = self.look(at)?;
                     let mut i = 0;
                     while let Some(o) = objects.get(i) {
                         self.object(at, o, houses)?;
@@ -533,11 +534,13 @@ impl Run<'_, '_, '_> {
         let ([x1, y1, x2, y2], z) = (room.bounds, room.z);
         for x in x1..x2 {
             for y in y1..y2 {
-                let objects = self.look((x, y, z))?;
-                if objects
-                    .iter()
-                    .any(|o| o.name.as_deref().is_some_and(is_kids_tile))
-                {
+                let found = with_tables(self.h.cx.s, |g, t| {
+                    let q = g.get_grid_square(x, y, z);
+                    let mut sprites = q.iter().flat_map(|q| &q.objects).filter_map(|o| o.sprite);
+                    Ok(sprites
+                        .any(|r| (t.sprites.sprite(r).name.as_deref()).is_some_and(is_kids_tile)))
+                })?;
+                if found {
                     return Ok(true);
                 }
             }

@@ -69,6 +69,9 @@ const ON_SCREEN_RADIUS: i32 = 2;
 const FAR_WAIT_MS: i64 = 250;
 /// The chunks a frame of the live game may make the light's input of: a row of new chunks takes a few frames.
 const FED_PER_FRAME: usize = 4;
+/// How long the light waits for the whole row before it goes on with the chunks that are made: a fast car brings new ones
+/// before the last are, and its light stayed where it had been.
+const FED_WAIT_MS: i64 = 250;
 /// The frame size FrameState wants (only the chunk-dirty test reads it).
 const OFFSCREEN: (i32, i32) = (1920, 1080);
 pub(crate) const TILE_SCALE: i32 = 2;
@@ -721,11 +724,13 @@ struct FedWindow {
     radius: i32,
     sky: Option<i32>,
     chunks: Vec<Arc<Vec<VisSquare>>>,
+    /// every chunk is here as it is now
+    whole: bool,
 }
 
 impl FedWindow {
-    /// The squares of `p`'s chunks: the ones `fed` still holds, and the changed ones made again. `None` once `budget` of
-    /// them were made and more are left: `fed` keeps them for the next call.
+    /// The squares of `p`'s chunks: the ones `fed` still holds, and the changed ones made again, the nearest first. Once
+    /// `budget` of them were made the others are as they were, or left out: `fed` keeps the made ones for the next call.
     fn new(
         p: &Prepared,
         fed: &mut HashMap<(i32, i32), FedChunk>,
@@ -733,57 +738,62 @@ impl FedWindow {
         alias: &zomboid_engine::zombie::core::tile_property_alias_map::TilePropertyAliasMap,
         sky: Option<i32>,
         budget: usize,
-    ) -> Option<Self> {
+    ) -> Self {
         fed.retain(|k, _| p.handles.contains_key(k));
-        let mut made = 0;
+        let (mut made, mut whole) = (0, true);
         let grid = StaticsGrid {
             st: &p.st,
             handles: &p.handles,
         };
-        let chunks =
-            p.st.chunks
-                .iter()
-                .map(|c| {
-                    let source = ChunkSource::of(p, (c.wx, c.wy));
-                    if let Some(f) = fed
-                        .get(&(c.wx, c.wy))
-                        .filter(|f| Some(f.source) == source && f.coloured == sky.is_some())
-                    {
-                        return Some(Arc::clone(&f.squares));
-                    }
-                    if made == budget {
-                        return None;
-                    }
-                    made += 1;
-                    let squares: Vec<_> = (c.get_min_level()..=c.get_max_level())
-                        .flat_map(|z| c.get_squares_for_level(z).iter().flatten())
-                        .map(|q| {
-                            let mut v = feed_square(sm, alias, &grid, q, 0);
-                            if let Some(sky) = sky {
-                                // updateChunk's colour arguments (squareSet, squareSetLightTransmission)
-                                v.colour = feed_colour_inputs(sm, alias, &grid, q, sky);
-                            }
-                            v
-                        })
-                        .collect();
-                    let squares = Arc::new(squares);
-                    if let Some(source) = source {
-                        let fresh = FedChunk {
-                            source,
-                            coloured: sky.is_some(),
-                            squares: Arc::clone(&squares),
-                        };
-                        fed.insert((c.wx, c.wy), fresh);
-                    }
-                    Some(squares)
-                })
-                .collect::<Option<Vec<_>>>()?;
-        Some(FedWindow {
+        let mut chunks: Vec<&IsoChunk> = p.st.chunks.iter().collect();
+        chunks.sort_by_key(|c| (c.wx - p.center.0).abs().max((c.wy - p.center.1).abs()));
+        let chunks = chunks
+            .into_iter()
+            .filter_map(|c| {
+                let source = ChunkSource::of(p, (c.wx, c.wy));
+                if let Some(f) = fed
+                    .get(&(c.wx, c.wy))
+                    .filter(|f| Some(f.source) == source && f.coloured == sky.is_some())
+                {
+                    return Some(Arc::clone(&f.squares));
+                }
+                if made == budget {
+                    whole = false;
+                    let old = fed.get(&(c.wx, c.wy));
+                    let old = old.filter(|f| f.coloured == sky.is_some());
+                    return old.map(|f| Arc::clone(&f.squares));
+                }
+                made += 1;
+                let squares: Vec<_> = (c.get_min_level()..=c.get_max_level())
+                    .flat_map(|z| c.get_squares_for_level(z).iter().flatten())
+                    .map(|q| {
+                        let mut v = feed_square(sm, alias, &grid, q, 0);
+                        if let Some(sky) = sky {
+                            // updateChunk's colour arguments (squareSet, squareSetLightTransmission)
+                            v.colour = feed_colour_inputs(sm, alias, &grid, q, sky);
+                        }
+                        v
+                    })
+                    .collect();
+                let squares = Arc::new(squares);
+                if let Some(source) = source {
+                    let fresh = FedChunk {
+                        source,
+                        coloured: sky.is_some(),
+                        squares: Arc::clone(&squares),
+                    };
+                    fed.insert((c.wx, c.wy), fresh);
+                }
+                Some(squares)
+            })
+            .collect();
+        FedWindow {
             center: p.center,
             radius: p.radius,
             sky,
             chunks,
-        })
+            whole,
+        }
     }
 
     /// The squares fed to a new library state, without its first pass. `seen`: the squares the player has seen in this
@@ -1032,10 +1042,11 @@ impl CutawayView {
             } else {
                 usize::MAX
             };
-            let window = (ask && full)
-                .then(|| FedWindow::new(p, &mut self.fed, sm, alias, sky, budget))
-                .flatten();
-            if ask && window.is_some() == full {
+            let window =
+                (ask && full).then(|| FedWindow::new(p, &mut self.fed, sm, alias, sky, budget));
+            let whole = window.as_ref().is_none_or(|w| w.whole);
+            let waited = (thread.last_start).is_some_and(|t| time_ms - t >= FED_WAIT_MS);
+            if ask && (whole || waited) {
                 let colour = sky.map(|sky| {
                     let power = self.light_power;
                     let relight = std::mem::take(&mut self.relight);
@@ -1065,7 +1076,7 @@ impl CutawayView {
                 {
                     thread.in_flight = true;
                     thread.last_start = Some(time_ms);
-                    p.thread_fed = Some(sky);
+                    p.thread_fed = whole.then_some(sky);
                     p.thread_key = Some(key);
                     self.colour_dirty = false;
                 }
@@ -1099,11 +1110,7 @@ impl CutawayView {
             }
         } else if p.lighting.is_none() || p.lighting_sky != self.sky_light {
             // a new window, a changed world or the sky: feed every square to a new library state (`updateChunk`)
-            let Some(window) =
-                FedWindow::new(p, &mut self.fed, sm, alias, self.sky_light, usize::MAX)
-            else {
-                return Vec::new();
-            };
+            let window = FedWindow::new(p, &mut self.fed, sm, alias, self.sky_light, usize::MAX);
             let mut ls = window.state(&self.seen);
             ls.player = args.player;
             ls.update(true);

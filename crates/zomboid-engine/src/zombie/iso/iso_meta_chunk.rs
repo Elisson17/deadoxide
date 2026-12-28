@@ -6,12 +6,17 @@ use super::room_def::RoomDef;
 
 /// zombie.iso.IsoMetaChunk: per-chunk meta data: zombie intensity and the rooms and zones overlapping the chunk.
 /// A map has about four million of them, nearly all without rooms and zones, so the lists are allocated on first use
-/// (null `rooms` / `zones` in the original) and an `Option<IsoMetaChunk>` stays 16 bytes.
+/// (null `rooms` / `zones` in the original) and an `Option<IsoMetaChunk>` stays 16 bytes. About 900 000 have one zone
+/// and nothing else: that one is kept in place, without a list.
 #[derive(Clone, Debug, PartialEq)]
 pub struct IsoMetaChunk {
     /// zombieIntensity + 1
     intensity_plus_one: NonZeroU16,
-    /// None when both lists are empty
+    /// `only_zone` is the chunk's one zone, and there is no list
+    one: bool,
+    /// 0 unless `one`
+    only_zone: ZoneRef,
+    /// None when both lists are empty, or `one`
     lists: Option<Box<Lists>>,
 }
 
@@ -25,6 +30,8 @@ impl Default for IsoMetaChunk {
     fn default() -> Self {
         IsoMetaChunk {
             intensity_plus_one: NonZeroU16::MIN,
+            one: false,
+            only_zone: ZoneRef(0),
             lists: None,
         }
     }
@@ -36,14 +43,33 @@ impl IsoMetaChunk {
         self.zones().len()
     }
     pub fn zones(&self) -> &[ZoneRef] {
+        if self.one {
+            return std::slice::from_ref(&self.only_zone);
+        }
         self.lists.as_ref().map_or(&[], |l| &l.zones)
     }
     /// zombie.iso.IsoMetaChunk.addZone
     pub fn add_zone(&mut self, zone: ZoneRef) {
-        self.lists.get_or_insert_default().zones.push(zone);
+        if self.one || self.lists.is_some() {
+            self.lists().zones.push(zone);
+        } else {
+            (self.one, self.only_zone) = (true, zone);
+        }
+    }
+    /// The lists, with the zone kept in place moved to them
+    fn lists(&mut self) -> &mut Lists {
+        let lists = self.lists.get_or_insert_default();
+        if std::mem::take(&mut self.one) {
+            lists.zones.push(self.only_zone);
+            self.only_zone = ZoneRef(0);
+        }
+        lists
     }
     /// zombie.iso.IsoMetaChunk.removeZone: the first occurrence.
     pub fn remove_zone(&mut self, zone: ZoneRef) {
+        if self.one && self.only_zone == zone {
+            return self.clear_zones();
+        }
         if let Some(l) = &mut self.lists {
             if let Some(i) = l.zones.iter().position(|z| *z == zone) {
                 l.zones.remove(i);
@@ -53,6 +79,7 @@ impl IsoMetaChunk {
     }
     /// zombie.iso.IsoMetaChunk.clearZones
     pub fn clear_zones(&mut self) {
+        (self.one, self.only_zone) = (false, ZoneRef(0));
         if let Some(l) = &mut self.lists {
             l.zones.clear();
         }
@@ -60,6 +87,9 @@ impl IsoMetaChunk {
     }
     /// The zones' new positions in the grid's list after others left it (`new_index` by old position).
     pub fn renumber_zones(&mut self, new_index: &[ZoneRef]) {
+        if self.one {
+            self.only_zone = new_index[self.only_zone.0 as usize];
+        }
         if let Some(l) = &mut self.lists {
             for z in &mut l.zones {
                 *z = new_index[z.0 as usize];
@@ -73,6 +103,13 @@ impl IsoMetaChunk {
             .is_some_and(|l| l.rooms.is_empty() && l.zones.is_empty())
         {
             self.lists = None;
+        }
+        let one = self.lists.as_ref().and_then(|l| match l.zones[..] {
+            [zone] if l.rooms.is_empty() => Some(zone),
+            _ => None,
+        });
+        if let Some(zone) = one {
+            (self.one, self.only_zone, self.lists) = (true, zone, None);
         }
     }
     /// zombie.iso.IsoMetaChunk.getRoomsSize
@@ -92,7 +129,7 @@ impl IsoMetaChunk {
     }
     /// zombie.iso.IsoMetaChunk.addRoom
     pub fn add_room(&mut self, room: RoomRef) {
-        self.lists.get_or_insert_default().rooms.push(room);
+        self.lists().rooms.push(room);
     }
     /// zombie.iso.IsoMetaChunk.removeRoom
     pub fn remove_room(&mut self, room: RoomRef) {
@@ -185,6 +222,23 @@ mod tests {
         c.clear_zones();
         assert_eq!((c.get_rooms_size(), c.get_zones_size()), (1, 0));
         c.remove_room(RoomRef(2));
+        assert_eq!(c, empty);
+        // one zone alone has no list, whichever way it came to be alone
+        c.add_zone(ZoneRef(0));
+        let one = c.clone();
+        assert_eq!((c.zones(), c.lists.is_none()), (&[ZoneRef(0)][..], true));
+        c.add_zone(ZoneRef(2));
+        c.add_room(RoomRef(1));
+        c.renumber_zones(&[ZoneRef(5), ZoneRef(6), ZoneRef(7)]);
+        assert_eq!(c.zones(), [ZoneRef(5), ZoneRef(7)]);
+        c.remove_zone(ZoneRef(7));
+        c.remove_room(RoomRef(1));
+        assert_eq!((c.zones(), c.lists.is_none()), (&[ZoneRef(5)][..], true));
+        c.renumber_zones(&[ZoneRef(0); 6]);
+        assert_eq!(c, one);
+        c.remove_zone(ZoneRef(1));
+        assert_eq!(c, one);
+        c.remove_zone(ZoneRef(0));
         assert_eq!(c, empty);
     }
 }

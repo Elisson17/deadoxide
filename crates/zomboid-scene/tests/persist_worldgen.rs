@@ -218,6 +218,65 @@ fn the_loot_of_a_new_world_is_saved() {
     remove(&save);
 }
 
+/// A new chunk is written as soon as its eight neighbours are here, not once the whole window is: a player who drives
+/// never has the whole window. What a later neighbour changes in it is written again.
+#[test]
+fn a_new_chunk_is_saved_before_the_window_is_full() {
+    let Some((root, save)) = new_world("persist-early") else {
+        return;
+    };
+    let mut scene = load(&root, &save);
+    let keys = |scene: &Scene| -> std::collections::BTreeSet<(i32, i32)> {
+        let chunks = &scene.state.as_ref().expect("state").chunks;
+        chunks.iter().map(|c| (c.wx, c.wy)).collect()
+    };
+    let old = keys(&scene);
+    let file = |&(wx, wy): &(i32, i32)| {
+        let folder = save.join("map").join(wx.to_string());
+        folder.join(format!("{wy}.bin")).is_file()
+    };
+    let (x, y) = (PLAYER.0 + 40.0, PLAYER.1);
+    let mut early = 0;
+    while let Some(_step) = scene
+        .stream_around_budget_unrebuilt(x, y, 4)
+        .expect("the drive")
+    {
+        let here = keys(&scene);
+        for k in here.difference(&old) {
+            let around = (0..9).map(|i| (k.0 + i % 3 - 1, k.1 + i / 3 - 1));
+            let ready = around.clone().all(|n| here.contains(&n));
+            assert!(!ready || file(k), "{k:?} waits for its file");
+            early += usize::from(ready && here.len() < old.len());
+        }
+    }
+    assert!(early > 0, "nothing was saved before the window was full");
+    scene.save_changed_chunks(true).expect("save");
+    let objects = |scene: &Scene| -> BTreeMap<(i32, i32, i32), (i64, Vec<String>)> {
+        let state = scene.state.as_ref().expect("state");
+        let mut found = BTreeMap::new();
+        for c in &state.chunks {
+            let levels = c.get_min_level()..=c.get_max_level();
+            for q in levels.flat_map(|z| c.get_squares_for_level(z)).flatten() {
+                let sprites = q.objects.iter().filter_map(|o| o.sprite);
+                let names = sprites.map(|s| format!("{:?}", state.world.sprites.sprite(s).name));
+                found.insert((q.x, q.y, q.z), (q.room_id, names.collect()));
+            }
+        }
+        found
+    };
+    let made = objects(&scene);
+    drop(scene);
+    let again = scene::load_streaming_with_metadata(&root, Some(&save), x, y, 2, true, None, None)
+        .expect("world");
+    let loaded = objects(&again);
+    let differ = made
+        .iter()
+        .filter(|(k, v)| loaded.get(k) != Some(v))
+        .count();
+    assert_eq!(differ, 0);
+    remove(&save);
+}
+
 /// The chunks at the edge of the map are saved unfilled. A later session that goes there fills them, once: what the
 /// first one filled stays as it was, and an empty container it left is not filled again.
 #[test]

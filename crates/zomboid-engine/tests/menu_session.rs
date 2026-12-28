@@ -3695,7 +3695,7 @@ fn a_script_picks_up_a_corpse() {
         let file = file.expect("the chunk file");
         file.set_modified(std::time::SystemTime::now())
             .expect("its time");
-        let left = s.bring_chunks([(wx, wy)].into());
+        let left = s.bring_chunks([(wx, wy)].into(), &Default::default());
         assert!(left.expect("the chunk again").is_empty());
     };
     read_again(&mut s);

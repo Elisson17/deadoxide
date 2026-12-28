@@ -1226,9 +1226,10 @@ fn run_worker(
                     priority = None;
                 }
                 if let Some(f) = filler.as_mut().filter(|_| persist_worldgen) {
-                    f.fill(&mut scene, (x, y));
-                    // what the erosion changed is written at once: the session reads the chunks from their files
-                    if report.unloaded > 0 || report.eroded > 0 {
+                    let filled = f.fill(&mut scene, (x, y));
+                    // what is new and what the erosion changed is written at once: the session reads the chunks from
+                    // their files, and the crash on a new road waits for that while the player drives to it
+                    if filled || report.unloaded > 0 || report.eroded > 0 {
                         f.save(&mut scene);
                     }
                 }

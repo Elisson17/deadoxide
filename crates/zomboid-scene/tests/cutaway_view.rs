@@ -248,6 +248,40 @@ fn a_window_reached_by_walking_equals_one_made_from_nothing() {
     assert!(!walked.frame().flagged.is_empty());
 }
 
+/// A car that brings new chunks faster than a frame takes them to the lighting thread still has the light around it: the
+/// light goes on with the chunks it has.
+#[test]
+fn the_light_follows_a_fast_car() {
+    let (root, save) = paths();
+    if !save.join("map_ver.bin").is_file() || !root.join("media").is_dir() {
+        eprintln!("skipped: no game install or save");
+        return;
+    }
+    let scene = scene::load_region_from_save(&root, Some(&save), 31, 45, 31, 45).expect("scene");
+    let mut view = CutawayView::with_radius(9);
+    view.set_lighting_thread(Some(15)).expect("thread");
+    view.set_sky_light(Some(0x80_80_80));
+    let (mut lit, frames) = (0, 120);
+    for i in 0..frames {
+        // a chunk every six frames
+        let x = 7980.5 + i as f32 * 8.0 / 6.0;
+        let player = CutawayPlayer {
+            x,
+            y: 11570.5,
+            z: 0.0,
+            forward: (1.0, 0.0),
+        };
+        view.update(&scene, player, 1_000_000 + i * 16);
+        let map = view.light_map().expect("light");
+        lit += i32::from(map.contains_key(&(x as i32, 11570, 0)));
+        std::thread::sleep(std::time::Duration::from_millis(16));
+    }
+    assert!(
+        lit > 110,
+        "the car's square has light in {lit} of {frames} frames"
+    );
+}
+
 /// A flashlight and a siren lamp in the dark street south of the house light the squares around them, and only while they
 /// are on; the lighting is then what it was. Not an oracle comparison (that is `lightingtorch`).
 #[test]

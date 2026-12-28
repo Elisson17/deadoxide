@@ -100,6 +100,7 @@ pub(super) fn put_down(cx: &mut Cx, item: &Item, at: At, [x, y, z]: [f32; 3]) ->
 
 /// `new BaseVehicle(IsoWorld.instance.currentCell)`
 fn new_vehicle(cx: &mut Cx) -> Result<Rc<VehicleObject>, Fail> {
+    let _t = crate::perf::span("story: new vehicle");
     let new = cx.rand(SpawnedVehicle::new)?;
     VehicleObject::from_saved(cx, &new.vehicle, false)
 }
@@ -232,6 +233,7 @@ pub struct SessionStoryHost<'a, 'b> {
 impl SessionStoryHost<'_, '_> {
     /// `addToWorld` and VehiclesDB2.addVehicle
     fn enter(&mut self, v: &VehicleObject, crashed: bool) -> Result<(), Fail> {
+        let _t = crate::perf::span("story: vehicle into the world");
         enter_world(self.cx, v, crashed)?;
         self.store.update(self.cx, v)
     }
@@ -348,7 +350,7 @@ impl StoryHost for SessionStoryHost<'_, '_> {
         self.cx.rand(f)
     }
     fn has_square(&self, (x, y, z): At) -> bool {
-        self.cx.square(x, y, z).is_some()
+        self.cx.ground().is_some_and(|g| g.has_square(x, y, z))
     }
     fn is_water_square(&self, (x, y, z): At) -> bool {
         self.cx.square(x, y, z).is_some_and(|q| q.water)

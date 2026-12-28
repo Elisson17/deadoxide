@@ -6285,7 +6285,12 @@ impl ApplicationHandler for App {
                 }
                 profile.stream =
                     (frame_profile::ms(stream_start) - profile.color - profile.depth).max(0.0);
-                let visual_sample = if self.interpolate_visuals && !self.player_failed {
+                // a vehicle moves its player every frame, not every tick: between two ticks the camera would fall behind it
+                let driven = (self.real_player.as_ref())
+                    .filter(|p| p.vehicle.is_some())
+                    .map(|p| p.position());
+                let smooth = self.interpolate_visuals && driven.is_none();
+                let visual_sample = if smooth && !self.player_failed {
                     match (&self.previous_visual, &self.real_player) {
                         (Some(previous), Some(player)) => {
                             match previous.interpolate(player, self.acc * TICK_HZ) {
@@ -6302,14 +6307,18 @@ impl ApplicationHandler for App {
                     None
                 };
                 {
-                    let (x, y, z) = visual_sample.as_ref().map_or(
-                        (
-                            self.world.player.x,
-                            self.world.player.y,
-                            self.height.unwrap_or(self.world.player.z as f32),
-                        ),
-                        |sample| (sample.position.x, sample.position.y, sample.position.z),
-                    );
+                    let (x, y, z) = visual_sample
+                        .as_ref()
+                        .map(|s| s.position)
+                        .or(driven)
+                        .map_or(
+                            (
+                                self.world.player.x,
+                                self.world.player.y,
+                                self.height.unwrap_or(self.world.player.z as f32),
+                            ),
+                            |p| (p.x, p.y, p.z),
+                        );
                     let seat = self.real_player.as_ref().and_then(|p| p.vehicle);
                     let character_z = z;
                     let z = seat.map_or(z, |s| s.camera_z);

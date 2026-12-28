@@ -636,13 +636,15 @@ impl ZombieRenderers {
         let rx = Arc::new(Mutex::new(rx));
         let (tx, results) = mpsc::channel();
         let cache_stats = Arc::new(Mutex::new(vec![Default::default(); workers]));
+        let textures = ZombieOutfitVisualLoader::shared_textures();
         for worker in 0..workers {
+            let textures = textures.clone();
             let (root, source) = (root.clone(), source.clone());
             let (rx, tx, worker_stats) = (rx.clone(), tx.clone(), cache_stats.clone());
             std::thread::Builder::new()
                 .name("zombie-visual-preparation".into())
                 .spawn(move || {
-                    let mut loader = ZombieOutfitVisualLoader::sharing_budget(&root, workers);
+                    let mut loader = ZombieOutfitVisualLoader::sharing(&root, workers, textures);
                     loop {
                         let job = rx.lock().unwrap_or_else(PoisonError::into_inner).recv();
                         let Ok((id, key)) = job else { break };
@@ -663,6 +665,10 @@ impl ZombieRenderers {
                         if let Ok(loader) = &loader {
                             if let Ok(mut stats) = worker_stats.lock() {
                                 stats[worker] = loader.cache_stats();
+                                // one for all the workers
+                                if worker != 0 {
+                                    stats[worker][0] = Default::default();
+                                }
                             }
                         }
                         drop(t);

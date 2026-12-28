@@ -197,7 +197,10 @@ impl VehicleHost {
         let player = m.world_load.player0.clone().map(|p| p as Chr);
         let wanted = s.state.vehicles.wanted_chunks.take();
         let t = perf::span("vehicles: read chunk files");
-        let brought = m.bring_chunks(wanted);
+        // a car that is late appears in front of the player: the roads before the buildings
+        let roads = self.stories.iter().filter(|s| s.building.is_none());
+        let roads = roads.flat_map(ReadyStory::chunks).collect();
+        let brought = m.bring_chunks(wanted, &roads);
         drop(t);
         let cx = &mut Cx {
             s: &s,
@@ -311,12 +314,14 @@ impl VehicleHost {
     }
 
     /// The rest of zombie.iso.IsoChunk.updateVehicleStory: `randomizeVehicleStory` of the stories whose squares are here,
-    /// and `randomizeZoneStory` of the zone stories.
+    /// and `randomizeZoneStory` of the zone stories. Of the buildings one a frame, where the original does each with the
+    /// chunk that completed it: seven of them came in one frame of a town (84 ms).
     fn run_stories(&mut self, cx: &mut Cx) {
         let here = cx.world().chunks.borrow().clone();
         // the story goes with its chunk
         self.stories
             .retain(|s| here.contains(&(s.chunk.wx, s.chunk.wy)));
+        let mut building = false;
         let (ready, waiting) =
             std::mem::take(&mut self.stories)
                 .into_iter()
@@ -326,11 +331,21 @@ impl VehicleHost {
                             || (has_chunk(&cx.s.state, c)
                                 && !cx.world().wanted_chunks.borrow().contains(&c))
                     };
-                    s.chunks().all(|c| here.contains(&c) && there(c))
+                    let ready = !(building && s.building.is_some())
+                        && s.chunks().all(|c| here.contains(&c) && there(c));
+                    building |= ready && s.building.is_some();
+                    ready
                 });
         self.stories = waiting;
         for mut s in ready {
             let class = s.story.class_name().to_string();
+            let _t = perf::span(if s.building.is_some() {
+                "story: building"
+            } else if s.story.zone().is_some() {
+                "story: zone"
+            } else {
+                "story: road"
+            });
             s.story.base.rvs_vehicle_key_added_to_zombie = self.keyed_stories.contains(&class);
             let zombies_option = cx.sandbox_int("Zombies").unwrap_or(4);
             let mut host = SessionStoryHost {

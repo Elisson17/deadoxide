@@ -373,7 +373,8 @@ impl DepthAtlas {
             sheet_bytes: 0,
             sheet_evictions: 0,
             tiles: ByteCache::new(64 * 1024 * 1024, 16384),
-            crops: ByteCache::new(64 * 1024 * 1024, 32768),
+            // a page on the video card is not cropped again: 145 hits of 5291 in a town
+            crops: ByteCache::new(4 * 1024 * 1024, 32768),
         })
     }
 

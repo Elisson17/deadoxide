@@ -102,6 +102,11 @@ impl Ground for SceneGround {
             free: sq.is_free(false, false),
         })
     }
+    fn has_square(&self, x: i32, y: i32, z: i32) -> bool {
+        let st = self.0.borrow();
+        st.as_ref()
+            .is_some_and(|st| st.get_grid_square(x, y, z).is_some())
+    }
     fn zone_type(&self, x: i32, y: i32, z: i32) -> Option<String> {
         let st = self.0.borrow();
         let found = st.as_ref()?.world.meta_grid.zone_type_at(x, y, z);

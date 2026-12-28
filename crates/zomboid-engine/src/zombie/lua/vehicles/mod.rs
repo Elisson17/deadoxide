@@ -141,6 +141,10 @@ pub struct SquareContainer {
 /// The loaded world under the vehicles, given by the host that holds the chunks.
 pub trait Ground {
     fn square(&self, x: i32, y: i32, z: i32) -> Option<GroundSquare>;
+    /// Whether `square` gives one
+    fn has_square(&self, x: i32, y: i32, z: i32) -> bool {
+        self.square(x, y, z).is_some()
+    }
     /// `IsoGridSquare.getZoneType`
     fn zone_type(&self, x: i32, y: i32, z: i32) -> Option<String>;
     /// `IsoMetaGrid.getZonesAt(x, y, 0)`: the type and the name of each

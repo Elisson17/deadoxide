@@ -5684,3 +5684,29 @@ thread of its own and one frame ahead, reading each frame from the file. These f
 Compared with the game's own SDK (`binktown`, `binkmode`, `binkguide`: Muldraugh, Apocalypse and `sg_aiming`, every frame and two past the end): RGBA identical.
 Seen on the screen of the port: Apocalypse and Muldraugh; menu at 163-165 fps. NOT PORTED: the audio track (about 70-130 bytes a frame, which looks like silence; not decoded),
 `guide_combat_2.bk2` (Bink 2). The pacing is still a PLACEHOLDER (the header's fps on the host's clock), and the screens were not compared with the original's side by side.
+
+## The car on the screen, crashes that came late, and memory (branch `feat/rest-windows`, 2026-12-28, 42.23, Windows)
+
+Same save, machine and window as the sections above. No frame of the original was timed or compared here.
+
+- **The car shook on the screen**: a vehicle moves its player every frame, but the camera stood between the last two ticks of the 30 Hz step. Faster than 80 km/h the car
+  jumped 13 px a frame (median; worst 56), now 0 (worst 0.4). In a vehicle the camera takes the place of this frame (`main.rs`, `driven`). The steps of the car itself stay uneven at 60 fps:
+  its physics runs in whole 0.01 s steps, as `WorldSimulation.updatePhysic` does.
+- **The light stayed behind a fast car** (from about 94 km/h; worse since the light took 4 chunks a frame): it waited until every new chunk of the window was made, and more came before that. The car's shadow went out
+  and its colour froze. The light now goes on every 250 ms with the chunks that are there, the nearest first (`cutaway_view.rs`, test `the_light_follows_a_fast_car`).
+  It costs: above 70 km/h 19.2 ms a frame against 17.3 with the light left behind (52 and 58 fps; one run each).
+- **Crashes appeared in front of the player**: a road story waits for its chunks' files. The files were written only once the whole window was full, which a driver never has, and were read in the same queue as
+  those of the buildings. A new chunk is now written once its eight neighbours are here (test `a_new_chunk_is_saved_before_the_window_is_full`) and the roads are read first. Waits of the road stories
+  in the last runs: 16 to 534 ms, 36 to 88 squares away (before, up to 2.7 s). A story still needs its files, so one close to a very fast car can be seen coming: how the original looks there is UNKNOWN.
+- **Building stories**: one a frame, seven of them had come in one frame of 84 ms. The original does each with the chunk that completed it.
+- **Memory**: the zombies' clothes textures are decoded once for all the workers (64 MiB instead of 128), equal character textures are one on the card, a map chunk with one zone needs no list, and the depth crops
+  keep 4 MiB instead of 64.
+
+| Town at (8104, 11600), ~26 s of driving up to 50-60 km/h | before | after |
+|---|---|---|
+| hitches | 13, 766 ms | 10, 536 ms (4 to 15 in the runs between: the car takes other ways) |
+| private memory / resident | 5123 / 2076 MB | 4938 / 1914 MB |
+| committed on the card | 3150 MB | 3133 MB |
+
+Still there: the drawing in town (walls and light, up to 32 ms in a slow frame) and the memory of the scenery's pages, 1451 MB in 271 pages that are nearly all in use; the game's
+option `textureCompression` (off by default) would make them smaller at a loss and is NOT PORTED. About 500 MB of the heap is what the allocator keeps between blocks.

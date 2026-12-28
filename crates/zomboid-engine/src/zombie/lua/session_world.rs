@@ -127,17 +127,20 @@ impl MenuSession {
         Ok(())
     }
 
-    /// Reads the asked chunks that are not here, or whose file changed: at most one a call, the others are given back.
+    /// Reads the asked chunks that are not here, or whose file changed: at most one a call, those of `first` before the
+    /// others; the others are given back.
     /// NOT the original's: there every loaded chunk is in the one IsoWorld.
     pub fn bring_chunks(
         &mut self,
         mut wanted: BTreeSet<(i32, i32)>,
+        first: &BTreeSet<(i32, i32)>,
     ) -> Result<BTreeSet<(i32, i32)>, String> {
         if wanted.is_empty() || !matches!(*self.world_load.chunk_tables.borrow(), Some(Ok(_))) {
             return Ok(wanted);
         }
         let map = PathBuf::from(GameLoadingHost::current_save_dir(self)).join("map");
-        for (wx, wy) in wanted.clone() {
+        let (now, later): (Vec<_>, Vec<_>) = wanted.iter().partition(|c| first.contains(c));
+        for (wx, wy) in now.into_iter().chain(later) {
             let file = map.join(wx.to_string()).join(format!("{wy}.bin"));
             let Some(now) = stamp(&file) else {
                 continue;

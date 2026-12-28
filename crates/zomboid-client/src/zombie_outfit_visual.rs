@@ -10,6 +10,7 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     rc::Rc,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 use zomboid_engine::zombie::core::skinnedmodel::{
     model::skinning_data::SkinningData,
@@ -464,13 +465,16 @@ pub struct ZombieOutfitVisual {
     pub omitted: Vec<String>,
 }
 
+/// The pictures and masks of `media/textures` that were decoded, which the loaders of several threads can share
+pub(crate) type SharedTextures = Arc<Mutex<crate::byte_cache::ByteCache<String, Arc<Rgba>>>>;
+
 pub struct ZombieOutfitVisualLoader {
     root: PathBuf,
     male: EquipmentAssetLoader,
     female: Option<EquipmentAssetLoader>,
     clothing: HashMap<String, ClothingItem>,
     decals: HashMap<String, (String, [u32; 4])>,
-    textures: crate::byte_cache::ByteCache<String, Rc<Rgba>>,
+    textures: SharedTextures,
     body_textures: crate::byte_cache::ByteCache<String, Rc<Rgba>>,
     geometry: crate::byte_cache::ByteCache<(bool, String, Option<String>), EquipmentVisual>,
     /// `HairStyles.instance` and `BeardStyles.instance`, once asked for
@@ -478,10 +482,19 @@ pub struct ZombieOutfitVisualLoader {
 }
 impl ZombieOutfitVisualLoader {
     pub fn new(root: &Path) -> Result<Self, String> {
-        Self::sharing_budget(root, 1)
+        Self::sharing(root, 1, Self::shared_textures())
+    }
+    /// 64 MiB: about 250 pictures of 256 x 256, some 70 of them the masks every zombie needs
+    pub(crate) fn shared_textures() -> SharedTextures {
+        let cache = crate::byte_cache::ByteCache::new(64 * 1024 * 1024, 4096);
+        Arc::new(Mutex::new(cache))
     }
     /// One of `loaders` that together keep no more in memory than one alone.
-    pub fn sharing_budget(root: &Path, loaders: usize) -> Result<Self, String> {
+    pub(crate) fn sharing(
+        root: &Path,
+        loaders: usize,
+        textures: SharedTextures,
+    ) -> Result<Self, String> {
         let mb = |n: usize| n * 1024 * 1024 / loaders;
         Ok(Self {
             root: root.to_owned(),
@@ -489,7 +502,7 @@ impl ZombieOutfitVisualLoader {
             female: None,
             clothing: HashMap::new(),
             decals: HashMap::new(),
-            textures: crate::byte_cache::ByteCache::new(mb(128), 4096),
+            textures,
             body_textures: crate::byte_cache::ByteCache::new(mb(32), 256),
             geometry: crate::byte_cache::ByteCache::new(mb(64), 1024),
             styles: None,
@@ -568,15 +581,18 @@ impl ZombieOutfitVisualLoader {
     }
     pub(crate) fn cache_stats(&self) -> [crate::byte_cache::CacheStats; 3] {
         [
-            self.textures.stats(),
+            self.lock_textures().stats(),
             self.body_textures.stats(),
             self.geometry.stats(),
         ]
     }
-    fn texture(&mut self, name: &str) -> Result<Rc<Rgba>, String> {
+    fn lock_textures(&self) -> MutexGuard<'_, crate::byte_cache::ByteCache<String, Arc<Rgba>>> {
+        self.textures.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+    fn texture(&mut self, name: &str) -> Result<Arc<Rgba>, String> {
         let key = name.to_ascii_lowercase();
-        if let Some(t) = self.textures.get(&key) {
-            return Ok(Rc::clone(t));
+        if let Some(t) = self.lock_textures().get(&key) {
+            return Ok(Arc::clone(t));
         }
         let path = asset_path(&self.root, name)?;
         let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -584,12 +600,12 @@ impl ZombieOutfitVisualLoader {
         if w == 0 || h == 0 {
             return Err(format!("empty clothing texture {name}"));
         }
-        let img = Rc::new(Rgba {
+        let img = Arc::new(Rgba {
             pixels,
             size: (w, h),
         });
         let bytes = key.capacity() + img.pixels.capacity();
-        self.textures.insert(key, Rc::clone(&img), bytes);
+        self.lock_textures().insert(key, Arc::clone(&img), bytes);
         Ok(img)
     }
     fn clothing(&mut self, name: &str) -> Result<ClothingItem, String> {
@@ -726,7 +742,7 @@ impl ZombieOutfitVisualLoader {
         }
         Ok(())
     }
-    fn visible_masks(&mut self, mask: BodyMask, folder: &str) -> Result<Vec<Rc<Rgba>>, String> {
+    fn visible_masks(&mut self, mask: BodyMask, folder: &str) -> Result<Vec<Arc<Rgba>>, String> {
         if mask.is_all() {
             return Ok(Vec::new());
         }

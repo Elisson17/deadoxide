@@ -567,7 +567,7 @@ pub struct CharacterRenderer {
     uniform: wgpu::Buffer,
     bind: wgpu::BindGroup,
     shared: Rc<CharacterPipeline>,
-    _texture: wgpu::Texture,
+    _texture: Rc<wgpu::Texture>,
     depth: Option<DepthTarget>,
     equipment: Vec<(CharacterRenderer, EquipmentBinding)>,
 }
@@ -582,13 +582,69 @@ struct GpuMesh {
     vertex_key: Vec<GpuVertex>,
     index_key: Vec<u32>,
 }
+/// The textures of live renderers by the hash of the pixels and the size
+type KnownTextures = std::collections::HashMap<(u64, (u32, u32)), std::rc::Weak<wgpu::Texture>>;
 struct CharacterPipeline {
     meshes: std::cell::RefCell<std::collections::HashMap<u64, Vec<std::rc::Weak<GpuMesh>>>>,
+    /// the zombies of one outfit wear one picture
+    textures: std::cell::RefCell<KnownTextures>,
     bgl: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     pipeline: wgpu::RenderPipeline,
 }
 impl CharacterPipeline {
+    /// The texture of these pixels: the one a live renderer has already, or a new one.
+    fn texture(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        rgba: &[u8],
+        (width, height): (u32, u32),
+    ) -> Rc<wgpu::Texture> {
+        use std::hash::{Hash, Hasher};
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        rgba.hash(&mut hash);
+        let key = (hash.finish(), (width, height));
+        let mut known = self.textures.borrow_mut();
+        if let Some(t) = known.get(&key).and_then(std::rc::Weak::upgrade) {
+            return t;
+        }
+        known.retain(|_, t| t.strong_count() != 0);
+        let size = wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        };
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Human skin"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            // Match existing tile atlas's non-sRGB texture format.
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            rgba,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * 4),
+                rows_per_image: Some(height),
+            },
+            size,
+        );
+        let texture = Rc::new(texture);
+        known.insert(key, Rc::downgrade(&texture));
+        texture
+    }
     fn mesh(
         &self,
         device: &wgpu::Device,
@@ -732,6 +788,7 @@ impl CharacterPipeline {
             sampler,
             pipeline,
             meshes: Default::default(),
+            textures: Default::default(),
         }
     }
 }
@@ -774,39 +831,7 @@ impl CharacterRenderer {
         {
             return Err("invalid menu Human body texture".into());
         }
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("menu Human outfit texture"),
-            size: wgpu::Extent3d {
-                width: w,
-                height: h,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            rgba,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(w * 4),
-                rows_per_image: Some(h),
-            },
-            wgpu::Extent3d {
-                width: w,
-                height: h,
-                depth_or_array_layers: 1,
-            },
-        );
+        let texture = self.shared.texture(device, queue, rgba, size);
         let view = texture.create_view(&Default::default());
         self.bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Human outfit bindings"),
@@ -1081,37 +1106,7 @@ impl CharacterRenderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let extent = wgpu::Extent3d {
-            width: w,
-            height: h,
-            depth_or_array_layers: 1,
-        };
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Human skin"),
-            size: extent,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            // Match existing tile atlas's non-sRGB texture format.
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            rgba,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(w * 4),
-                rows_per_image: Some(h),
-            },
-            extent,
-        );
+        let texture = shared.texture(device, queue, rgba, (w, h));
         let texture_view = texture.create_view(&Default::default());
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("character bindings"),
@@ -1468,7 +1463,7 @@ mod tests {
         assert!(Rc::ptr_eq(&a.mesh, &b.mesh));
         assert_ne!(a.palette_buffer, b.palette_buffer);
         assert_ne!(a.uniform, b.uniform);
-        assert_ne!(a._texture, b._texture);
+        assert!(!Rc::ptr_eq(&a._texture, &b._texture));
         assert_eq!(
             a.mesh_resources(),
             (1, a.instance_resources().geometry_bytes)
@@ -1485,6 +1480,7 @@ mod tests {
             true,
         )?;
         assert!(!Rc::ptr_eq(&a.mesh, &c.mesh));
+        assert!(Rc::ptr_eq(&a._texture, &c._texture));
         assert_eq!(a.mesh_resources().0, 2);
         drop(c);
         assert_eq!(a.mesh_resources().0, 1);

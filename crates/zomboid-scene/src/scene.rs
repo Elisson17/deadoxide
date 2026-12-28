@@ -3395,21 +3395,25 @@ impl Scene {
             if stream.persist_worldgen {
                 stream.own_chunks.extend(generated.iter().copied());
                 stream.pending_save.extend(generated);
-                // Do not commit new files while a window is still being filled.
-                // Additional blending/attachment handshakes can change earlier chunks.
+                // The blending/attachment handshake of a neighbour that comes later changes a chunk: its file is written
+                // once its eight neighbours are here. Not when the whole window is: a player who drives never has that,
+                // and the crash on the road waits for the files (`VehicleHost::run_stories`).
                 let present: HashSet<_> = state.chunks.iter().map(|ch| (ch.wx, ch.wy)).collect();
-                let pending_neighbours = next
-                    .missing_resident(&present)
-                    .into_iter()
-                    .any(|(wx, wy)| state.world.meta_grid.is_valid_chunk(wx, wy));
-                if !pending_neighbours && !stream.pending_save.is_empty() {
+                let done = |&(wx, wy): &(i32, i32)| {
+                    present.contains(&(wx, wy))
+                        && (0..9).map(|i| (wx + i % 3 - 1, wy + i / 3 - 1)).all(|n| {
+                            present.contains(&n) || !state.world.meta_grid.is_valid_chunk(n.0, n.1)
+                        })
+                };
+                let done: HashSet<_> = stream.pending_save.iter().copied().filter(done).collect();
+                if !done.is_empty() {
                     let sv = stream
                         .save
                         .as_ref()
                         .ok_or_else(|| anyhow!("missing stream save"))?;
                     let mut bytes = Vec::new();
                     for chunk in &state.chunks {
-                        if stream.pending_save.contains(&(chunk.wx, chunk.wy)) {
+                        if done.contains(&(chunk.wx, chunk.wy)) {
                             bytes.push((
                                 chunk.wx,
                                 chunk.wy,
