@@ -460,6 +460,7 @@ fn transmit_mod_data(s: &JavaStatics, o: &MapObjectObject) -> Result<(), Fail> {
 /// the original they are the squares' and objects' own, saved with them.
 /// `squares`: those where one was asked for (`container_follow::touch`).
 /// shortcut: a table Lua keeps and changes in a later frame is seen the next time it asks for it.
+#[allow(clippy::type_complexity)]
 pub(super) fn changed_mod_data(
     s: &JavaStatics,
     squares: &[((i32, i32, i32), Rc<GridSquareObject>)],

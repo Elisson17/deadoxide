@@ -981,14 +981,7 @@ fn compost_method(name: &str) -> Option<Imp> {
         "setCompost" => |s, _, cf, n| {
             want_args(n, true, 1)?;
             // PZMath.clamp
-            let v = float_arg(cf, 1)?;
-            let v = if v < 0.0 {
-                0.0
-            } else if v > 100.0 {
-                100.0
-            } else {
-                v
-            };
+            let v = float_arg(cf, 1)?.clamp(0.0, 100.0);
             change(s, map_object(&receiver(cf)?)?, |o| {
                 if let ClassSave::Compost { compost, .. } = class_mut(o, new_compost) {
                     *compost = v;

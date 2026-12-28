@@ -428,14 +428,7 @@ fn item_method(name: &str) -> Option<Imp> {
         // InventoryItem.setItemHeat: held to 0..3
         "setItemHeat" => |_, _, cf, n| {
             want_args(n, true, 1)?;
-            let mut v = float_arg(cf, 1)?;
-            if v > 3.0 {
-                v = 3.0;
-            }
-            if v < 0.0 {
-                v = 0.0;
-            }
-            set_heat(cf, v)
+            set_heat(cf, float_arg(cf, 1)?.clamp(0.0, 3.0))
         },
         // InventoryItem.setColor(Color): `col`
         "setColor" => |_, _, cf, n| {

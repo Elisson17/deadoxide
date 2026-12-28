@@ -841,7 +841,7 @@ pub(super) fn resources_method(name: &str) -> Option<Imp> {
             }
         }
         let v = cf.get(list);
-        let more = out.into_iter().map(|r| ud(r));
+        let more = out.into_iter().map(ud);
         list_arg(&v)?.0.borrow_mut().extend(more);
         Ok(v)
     }

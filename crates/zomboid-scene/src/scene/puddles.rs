@@ -17,7 +17,13 @@ static HEIGHTS: OnceLock<Vec<[u8; 3]>> = OnceLock::new();
 
 /// The heights of puddles_hm.png, read once by whoever draws it.
 pub fn set_heights(rgba: &[u8]) {
-    HEIGHTS.get_or_init(|| rgba.chunks_exact(4).map(|p| [p[0], p[1], p[2]]).collect());
+    HEIGHTS.get_or_init(|| {
+        rgba.as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| [p[0], p[1], p[2]])
+            .collect()
+    });
 }
 
 /// The puddle of a square: at its north, west, south and east corner whether the ruts of a road lead north-east or

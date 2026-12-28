@@ -715,11 +715,10 @@ mod layer_tests {
     }
 
     fn state(draws: Vec<TextureDraw>) -> GenericSpriteRenderState {
-        GenericSpriteRenderState {
-            num_sprites: draws.len(),
-            sprite: draws,
-            ..Default::default()
-        }
+        let mut s = GenericSpriteRenderState::default();
+        s.num_sprites = draws.len();
+        s.sprite = draws;
+        s
     }
 
     /// A GL state entry with the given ints (TextureDraw.glEnable / glStencilFunc / glStencilOp / glColorMask...).

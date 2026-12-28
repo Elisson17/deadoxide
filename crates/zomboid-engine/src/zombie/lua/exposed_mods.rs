@@ -103,7 +103,7 @@ fn mod_object(s: &Rc<JavaStatics>, handle: Option<usize>) -> Object {
 
 /// A list of ids, null when the mod names none.
 fn ids(v: Option<&[String]>) -> Object {
-    v.map_or(Object::Nil, |v| list(v))
+    v.map_or(Object::Nil, list)
 }
 
 fn list(items: &[String]) -> Object {

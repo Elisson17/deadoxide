@@ -519,9 +519,8 @@ pub fn layout_text(
             let mut id = i32::from(data[i]);
             if id == 10 {
                 x = 0.0;
-                for _ in start_index..=i {
-                    add_tracking.push(0.0);
-                }
+                let more = add_tracking.len() + (start_index..=i).count();
+                add_tracking.resize(more, 0.0);
                 start_index = i + 1;
                 last_space = None;
                 space_num = 0;

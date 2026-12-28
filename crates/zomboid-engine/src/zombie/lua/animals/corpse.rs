@@ -79,7 +79,7 @@ fn set_position(s: &Rc<JavaStatics>, cf: &FrameRef, n: i32, axis: usize) -> Resu
     want_args(n, true, 1)?;
     let mut v = float_arg(cf, 1)?;
     if axis == 2 {
-        v = v.max(-32.0).min(31.0);
+        v = v.clamp(-32.0, 31.0);
     }
     let o = receiver(cf)?;
     if !is_animal(&o) {

@@ -86,7 +86,9 @@ impl Resting {
         };
         let (dx, dy) = (x - self.place[0], y - self.place[1]);
         let dist = dx * dx + dy * dy;
-        !(dist < 4.0) && !(dist > 16.0) && sees()
+        #[allow(clippy::neg_cmp_op_on_partial_ord)] // a NaN distance passes, as in the original
+        let near = !(dist < 4.0) && !(dist > 16.0);
+        near && sees()
     }
 
     /// The rest of updateBodies for a corpse that did not wake, with updateRotting. `removal`: the option

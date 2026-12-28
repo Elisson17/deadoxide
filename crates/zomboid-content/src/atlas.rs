@@ -463,7 +463,6 @@ impl PackPageCatalog {
     }
 
     /// `first`: packs whose sprites win over the game folder's (the loaded mods').
-
     pub fn open_with_cache(
         root: &Path,
         first: &[PathBuf],

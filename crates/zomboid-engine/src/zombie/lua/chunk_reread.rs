@@ -133,6 +133,7 @@ pub(super) fn after(
             .map(|o| known(s, o).map(|k| (k, None)))
             .collect();
         let same = |k: &Known, n: &Known| k.looks == n.looks;
+        #[allow(clippy::type_complexity)]
         let tests: [&dyn Fn(&Known, &Known) -> bool; 3] = [
             &|k, n| same(k, n) && k.index == n.index,
             &same,

@@ -174,6 +174,7 @@ pub fn save_drying(l: &LogicSave, crafts: &[(Vec<u8>, f64)]) -> Result<Vec<u8>, 
 
 /// CraftLogic.load, then DryingCraftLogic.load: each craft's bytes without the block length, and its wetness (all 0.0
 /// when the two counts differ)
+#[allow(clippy::type_complexity)]
 pub fn load_drying(b: &mut ByteBuffer) -> Result<(LogicSave, Vec<(Vec<u8>, f64)>), String> {
     let header = BitHeaderRead::alloc_read(HeaderSize::Byte, b)?;
     let string = |b: &mut ByteBuffer, flag: i64| -> Result<Option<String>, String> {

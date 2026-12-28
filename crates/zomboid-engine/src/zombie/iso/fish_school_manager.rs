@@ -266,7 +266,7 @@ impl FishSchoolManager {
     ) -> Vec<((i32, i32), f32)> {
         let mut out = Vec::new();
         // without chum only the shoals draw
-        let squares = if self.chum_points.len() == 0 {
+        let squares = if self.chum_points.is_empty() {
             &water.shoals
         } else {
             &water.squares

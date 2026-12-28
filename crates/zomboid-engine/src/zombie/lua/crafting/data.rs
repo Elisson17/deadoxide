@@ -217,6 +217,7 @@ pub(super) struct RecipeData {
     /// `variableInputOverfilledItems`
     overfilled: RefCell<Vec<(Io, Vec<Value>)>>,
     /// `variableInputOverfilledResources`, a HashMap by identity in the original: here in the order they went in
+    #[allow(clippy::type_complexity)]
     overfilled_slots: RefCell<Vec<(Io, Vec<(Res, Value)>)>>,
     /// `elapsedTime`
     pub elapsed: Cell<f64>,

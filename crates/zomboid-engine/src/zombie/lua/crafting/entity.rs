@@ -288,6 +288,7 @@ fn verify(tile: &TileInfo, sprite: Option<&str>) -> bool {
 }
 
 /// The objects of a square and whether each has a SpriteConfig, with their sprites' names; None: it is not loaded
+#[allow(clippy::type_complexity)]
 fn on_square(s: &Js, at: [i32; 3]) -> Result<Option<Vec<(bool, Option<String>)>>, Fail> {
     with_tables(s, |g, t| {
         let q = g.get_grid_square(at[0], at[1], at[2]);
@@ -436,6 +437,7 @@ pub(in crate::zombie::lua) fn transfer_components(
     target: &Object,
 ) -> Result<(), Fail> {
     /// The components of an item or a map object; None for another value (null)
+    #[allow(clippy::type_complexity)]
     fn of(s: &Js, o: &Object) -> Result<Option<Vec<(i16, Vec<u8>)>>, Fail> {
         let Object::Userdata(u) = o else {
             return Ok(None);

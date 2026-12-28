@@ -231,12 +231,7 @@ fn next_splat_index(save: &ChunkSave) -> i32 {
 
 /// The splats of one level of a chunk that renderOneLevel_Blood draws, sorted by type; `area`: minX, minY, maxX, maxY in
 /// world squares. `option` is Core.getOptionBloodDecals.
-pub fn drawn<'a>(
-    chunk: &'a IsoChunk,
-    level: i32,
-    area: [i32; 4],
-    option: i32,
-) -> Vec<&'a FloorBloodSplat> {
+pub fn drawn(chunk: &IsoChunk, level: i32, area: [i32; 4], option: i32) -> Vec<&FloorBloodSplat> {
     let Some(shown) = usize::try_from(option - 1)
         .ok()
         .and_then(|i| RENDER_BY_INDEX.get(i))

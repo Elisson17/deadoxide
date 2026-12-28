@@ -653,7 +653,7 @@ fn resource_method(name: &str) -> Option<Imp> {
             want_args(n, true, 1)?;
             let i = item_arg(cf, 1)?;
             let there = me(cf)?.remove(&i);
-            ret(cf, first(Some(i).filter(|_| there)))
+            ret(cf, first(there.then_some(i)))
         },
         "clear" => |_, _, cf, n| {
             want_args(n, true, 0)?;
@@ -714,7 +714,7 @@ fn group_method(name: &str) -> Option<Imp> {
 }
 
 pub(super) fn resource_list(v: &[Res]) -> Object {
-    as_list(v.iter().cloned().map(|r| ud(r)).collect())
+    as_list(v.iter().cloned().map(ud).collect())
 }
 
 /// ResourceUpdateSystem: the group's marks are taken off. Whether any was set

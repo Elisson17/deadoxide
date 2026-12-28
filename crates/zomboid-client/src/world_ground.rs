@@ -107,8 +107,10 @@ fn load_sheet(packs: &PackPageCatalog) -> Result<Sheet, String> {
             let to = ((y + line) * SIDE + x) as usize * 4;
             let from = &pixels.rgba[from..from + w as usize * 4];
             for (p, q) in from
-                .chunks_exact(4)
-                .zip(sheet.rgba[to..].chunks_exact_mut(4))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(sheet.rgba[to..].as_chunks_mut::<4>().0.iter_mut())
             {
                 let a = u32::from(p[3]);
                 let again = if blood { a } else { 255 };

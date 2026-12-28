@@ -138,10 +138,12 @@ pub(super) fn instance_method(class: &str, name: &str) -> Option<Imp> {
             if let Some(l) = s.state.attached_lists.of(o) {
                 return ret(cf, Object::Userdata(l));
             }
-            let now = match o.loose.object.borrow().as_deref() {
-                Some(o) => Some(o.attached_anim_sprite.clone()),
-                None => None,
-            };
+            let now = o
+                .loose
+                .object
+                .borrow()
+                .as_deref()
+                .map(|o| o.attached_anim_sprite.clone());
             let now = match now {
                 Some(v) => v,
                 None => on(s, o, |_, o, _, _| Ok(o.attached_anim_sprite.clone()))?,
