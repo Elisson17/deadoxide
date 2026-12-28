@@ -391,7 +391,12 @@ fn instance_drawn(
             let mut rng = s.state.menu_outfit_rng.borrow_mut();
             let seed = rng.get_seed();
             rng.set_seed(i64::from(d.outfit_seed));
-            let picked = pick_menu_item_visual(&mut visual, asset, &mut rng, decals.as_ref());
+            let no_black = s.state.sandbox_options.borrow().as_ref().is_none_or(|o| {
+                let value = o.0.borrow().get("NoBlackClothes").cloned();
+                value == Some(crate::zombie::sandbox_options::Value::Boolean(true))
+            });
+            let picked =
+                pick_menu_item_visual(&mut visual, asset, &mut rng, decals.as_ref(), no_black);
             rng.set_seed(seed);
             picked.map_err(|e| not_ported(&e))?;
             if asset.base_textures.len() > 1 || visual.texture_choice > -1 {

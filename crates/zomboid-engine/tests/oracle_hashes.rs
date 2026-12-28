@@ -2233,3 +2233,13 @@ fn textentry_matches_original() {
 fn printmedia_matches_original() {
     uiscript("printmedia");
 }
+
+#[test]
+fn newgame_matches_original() {
+    uiscript("newgame");
+}
+
+#[test]
+fn charcreate_matches_original() {
+    uiscript("charcreate");
+}

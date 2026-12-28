@@ -5567,3 +5567,24 @@ The user drove the port. Compiled and measured in the port alone; no oracle, tes
   A shotgun's spread uses this shot's muzzle, the original the previous one's.
 - Found by those runs: a walk to a point gave up after 180 ticks however far it was (it now counts only ticks without progress); a pose with a grappling track was refused,
   though `AnimationPlayer` never looks at that flag; the zombie's action state `grappled` (GenericDefaultState) was not connected.
+
+## Screens over the main menu, compared (branch `feat/rest-windows`, 2026-12-28, 42.23, Windows)
+
+`UiScriptProbe` / `pz-dump` `uiscript` play a script (`tests/<case>_script.txt`: Lua lines and mouse, wheel and keyboard frames)
+over the game's own Lua and compare every TextureDraw of the marked frames, 1280 x 720. Identical (`tools/oracle.d/7700-uiscript.sh`):
+
+- `textentry` (27566 lines): UITextBox2 typed in, cursor, selection, clipboard, several lines, blink.
+- `printmedia` (48767 lines): the AtomUI window of a flier and of a newspaper, drag, zoom, pages.
+- `newgame`: the modes, the spawn map's list, seed and save name, the sandbox options (pages, search, presets). The spawn map's
+  picture is a GL drawer of the original's: its centre and zoom are compared, the picture is not.
+- `charcreate`: professions, traits, help window, look and clothes, colour pickers, random, save. The 3D avatar is hidden (no
+  model without a window): NOT COMPARED here.
+
+Found by them and fixed: `SandboxOption.parse` and `StringSandboxOption.setValue` were not ported (the advanced sandbox page stopped
+with a Lua error); `Clipboard` was not exposed; the random tint of the menu's clothes ignored `NoBlackClothes`.
+
+In the probe only: SDFShader is marked as compiled (its uniforms print as `TEXT`), and the clothing XMLs are read before the script
+(the original's file queue waits behind textures that need a window). With no avatar both sides raise the same missing skin colour.
+
+StartOutline / EndOutline (fluid containers): the queue and the shader's validity are tested, the picture is NOT COMPARED.
+Not ported: AtomUITextEntry, AtomUIMap, UITextBox2's nine-patch frame, the gamepad's on-screen keyboard events.

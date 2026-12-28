@@ -1475,6 +1475,32 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             }
             Ok(0)
         },
+        // Boolean/Double/Integer/StringConfigOption.parse: Boolean's reads a null as invalid, the numbers' `parseDouble`
+        // of a null is a NullPointerException
+        (
+            "zombie.SandboxOptions$BooleanSandboxOption"
+            | "zombie.SandboxOptions$DoubleSandboxOption"
+            | "zombie.SandboxOptions$EnumSandboxOption"
+            | "zombie.SandboxOptions$IntegerSandboxOption"
+            | "zombie.SandboxOptions$StringSandboxOption",
+            "parse",
+        ) => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = string_arg(cf, 1)?.ok_or_else(npe)?;
+            let (owner, i) = option_owner(cf)?;
+            let of = owner.as_any().downcast_ref::<SandboxOptionsObject>();
+            of.ok_or_else(npe)?.0.borrow_mut().parse(i, &v);
+            Ok(0)
+        },
+        // StringConfigOption.setValue (a sandbox option has no list of `values`): a null reads as ""
+        ("zombie.SandboxOptions$StringSandboxOption", "setValue") => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = string_arg(cf, 1)?.unwrap_or_default();
+            let (owner, i) = option_owner(cf)?;
+            let of = owner.as_any().downcast_ref::<SandboxOptionsObject>();
+            of.ok_or_else(npe)?.0.borrow_mut().set_string(i, &v);
+            Ok(0)
+        },
         // StringConfigOption.getSplitCSVList: `valueCacheSet`
         ("zombie.SandboxOptions$StringSandboxOption", "getSplitCSVList") => |_, _, cf, n| {
             want_args(n, true, 0)?;

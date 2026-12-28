@@ -442,9 +442,20 @@ impl SandboxOptions {
                     )),
                 }
             }
-            // Length limits of string options are not applied yet.
+            // setValueFromObject: no length limit here
             Kind::Str { .. } => self.values[i] = Value::Str(s.to_string()),
         }
+    }
+
+    /// zombie.config.StringConfigOption.setValue for option `i`: cut at the option's length (UTF-16 units)
+    pub fn set_string(&mut self, i: usize, value: &str) {
+        let mut units: Vec<u16> = value.encode_utf16().collect();
+        if let Kind::Str { max_length, .. } = OPTIONS[i].kind {
+            if max_length > 0 {
+                units.truncate(max_length as usize);
+            }
+        }
+        self.values[i] = Value::Str(String::from_utf16_lossy(&units));
     }
 
     /// zombie.config.DoubleConfigOption.setValue / IntegerConfigOption.setValue (EnumConfigOption is an integer

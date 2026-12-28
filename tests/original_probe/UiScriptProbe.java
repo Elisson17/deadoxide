@@ -67,6 +67,20 @@ public class UiScriptProbe {
         for (int i = 0; i < 4; i++) set(shader, shader.getClass(), uniforms[i], i);
     }
 
+    /** Every item's clothing XML, read at once as the port does: the file queue stays behind textures that need a window */
+    static void clothing() throws Exception {
+        var manager = zombie.core.skinnedmodel.population.ClothingItemAssetManager.instance;
+        var done = manager.getClass().getDeclaredMethod("onFileTaskFinished", zombie.core.skinnedmodel.population.ClothingItem.class, Object.class);
+        done.setAccessible(true);
+        var fs = zombie.GameWindow.fileSystem;
+        for (zombie.scripting.objects.Item item : zombie.scripting.ScriptManager.instance.getAllItems()) {
+            var asset = item.getClothingItemAsset();
+            if (asset == null || asset.isReady()) continue;
+            var task = new zombie.asset.FileTask_ParseXML(zombie.core.skinnedmodel.population.ClothingItemXML.class, asset.getPath().getPath(), r -> { }, fs);
+            done.invoke(manager, asset, task.call());
+        }
+    }
+
     static void hex(StringBuilder sb, float... values) {
         for (float v : values) sb.append(' ').append(Integer.toHexString(Float.floatToRawIntBits(v)));
     }
@@ -95,7 +109,7 @@ public class UiScriptProbe {
                 hex(sb.append("GLYPH"), d.x0, d.y0, d.x1, d.y1, d.x2, d.y2, d.x3, d.y3);
                 sb.append(' ').append(Integer.toHexString(d.col0)).append('\n');
             } else {
-                sb.append("DRAW ").append(list).append(' ').append(type).append(' ').append(d.tex == null ? "-" : d.tex.getName());
+                sb.append("DRAW ").append(list).append(' ').append(type).append(' ').append(d.tex == null || !type.equals("glDraw") ? "-" : d.tex.getName());
                 int[] ints = {d.col0, d.col1, d.col2, d.col3};
                 if (type.equals("glDraw")) {
                     hex(sb, d.x0, d.x1, d.x2, d.x3, d.y0, d.y1, d.y2, d.y3, d.u0, d.u1, d.u2, d.u3, d.v0, d.v1, d.v2, d.v3);
@@ -140,6 +154,7 @@ public class UiScriptProbe {
         }
         Mouse.buttonDownStates = new boolean[8];
         Mouse.buttonPrevStates = new boolean[8];
+        clothing();
         sdfShader();
         int frame = 0;
         for (String line : script) {

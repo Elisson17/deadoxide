@@ -413,6 +413,7 @@ pub(super) fn pick_menu_item_visual(
     asset: &crate::zombie::core::skinnedmodel::population::clothing_item::ClothingItem,
     rng: &mut crate::zombie::core::skinnedmodel::population::outfit_rng::OutfitRng,
     decals: Option<&crate::zombie::core::skinnedmodel::population::clothing_decals::ClothingDecals>,
+    no_black_clothes: bool,
 ) -> Result<(), String> {
     let mut live = crate::zombie::inventory::runtime::visual::Visual::default();
     live.full_type.clone_from(&visual.full_type);
@@ -420,7 +421,7 @@ pub(super) fn pick_menu_item_visual(
         .clone_from(&visual.clothing_item_name);
     live.alternate_model_name
         .clone_from(&visual.alternate_model_name);
-    live.pick_uninitialized_values(asset, rng, decals, false)?;
+    live.pick_uninitialized_values(asset, rng, decals, no_black_clothes)?;
     visual.hue = live.hue;
     visual.tint = live
         .tint

@@ -78,7 +78,8 @@ fn dump(sb: &mut String, list: &str, s: &GenericSpriteRenderState) {
         if d.drawer.is_some() {
             continue;
         }
-        let name = d.tex.as_ref().map(|t| t.borrow().name.clone());
+        let tex = d.tex.as_ref().filter(|_| d.r#type == Type::GlDraw);
+        let name = tex.map(|t| t.borrow().name.clone());
         let name = name.unwrap_or_else(|| "-".into());
         let _ = write!(sb, "DRAW {list} {} {name}", d.r#type.name());
         let mut ints = vec![d.col0, d.col1, d.col2, d.col3];

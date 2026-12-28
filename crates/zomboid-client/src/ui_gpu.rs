@@ -1201,3 +1201,15 @@ pub fn read_back(
     buffer.unmap();
     Ok(rgba)
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_shader_is_valid() {
+        use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
+        let module = wgpu::naga::front::wgsl::parse_str(super::SHADER).expect("ui shader");
+        Validator::new(ValidationFlags::all(), Capabilities::empty())
+            .validate(&module)
+            .expect("valid ui shader");
+    }
+}
