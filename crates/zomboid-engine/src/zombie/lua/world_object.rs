@@ -2250,15 +2250,6 @@ pub(super) fn square_method(name: &str) -> Option<Imp> {
                 "constructedobjects_signs_01_4"
             ]
         )),
-        // IsoGridSquare.isCanSee: `lighting[playerIndex].bCanSee()`. PLACEHOLDER: seen once, not now (the scene hands
-        // only the seen squares to the session)
-        "isCanSee" => |s, _, cf, n| {
-            want_args(n, true, 1)?;
-            int_arg(cf, 1)?;
-            let at = square_xyz(cf)?;
-            let b = s.state.pick.borrow().seen.contains(&at);
-            ret_bool(cf, b)
-        },
         "isInARoom" => square_is!(|q, _| room_index(q).is_some()),
         "getCurtain" => |s, _, cf, n| {
             want_args(n, true, 1)?;

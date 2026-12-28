@@ -1,4 +1,4 @@
-//! pz-dump textentry, printmedia: UiScriptProbe on the port, over the same script file.
+//! pz-dump textentry, printmedia, newgame, charcreate: UiScriptProbe on the port, over the same script file.
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -231,7 +231,7 @@ fn uiscript(root: &Path, cache_dir: &str, script: &str, dirs: &[String]) -> Resu
 
 pub fn route(a: &[String]) -> Option<Result<String, String>> {
     Some(match a.get(1).map(String::as_str) {
-        Some("textentry" | "printmedia") if a.len() >= 5 => {
+        Some("textentry" | "printmedia" | "newgame" | "charcreate") if a.len() >= 5 => {
             uiscript(Path::new(&a[2]), &a[3], &a[4], &a[5..])
         }
         _ => return None,

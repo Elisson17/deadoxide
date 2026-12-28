@@ -2,7 +2,7 @@
 //! cutaway wall, what stands against that wall in another room, the furniture in front of the character) and the squares
 //! it reads, `calculateObjectsObscuringPlayer`. Ported from the Java text; no oracle case covers it yet.
 //! PLACEHOLDER: an object takes its target at once (the original fades `alpha` to it, `fadingInSquares`); the character
-//! never sits on a chair or lies on a bed; an open door keeps the alpha `fbo_render_info` gives it.
+//! never sits on a chair or lies on a bed; an open door outside a cut wall keeps the alpha `fbo_render_info` gives it.
 use std::collections::BTreeMap;
 
 use zomboid_content::atlas::Atlas;
@@ -195,6 +195,41 @@ impl AlphaFrame<'_, '_> {
         out
     }
 
+    /// IsoGridSquare.calculateWallAlphaCommon for a door, open or not, in a cut wall: 0.4, or 0 when
+    /// FBORenderCell.renderMinusFloor_DoorOrWall has not seen it (bHasSeenDoorN / bHasSeenDoorW: the first window or door
+    /// of that side on the square is a door, and the player could see the square or the one behind the wall).
+    fn cut_door_alpha(&self, square: &IsoGridSquare, o: &IsoObject, flags: i32) -> Option<f32> {
+        let sprite = self.e.sm.sprite(o.sprite?);
+        if sprite.cut_w && sprite.cut_n {
+            return None;
+        }
+        let west = match sprite.tile_type {
+            T::doorFrW | T::doorW => true,
+            T::doorFrN | T::doorN if !sprite.cut_w => false,
+            _ => return None,
+        };
+        if flags & if west { 2 } else { 1 } == 0 {
+            return None;
+        }
+        let door = |o: &IsoObject| {
+            let wall = if west { F::DoorWallW } else { F::DoorWallN };
+            match tile_type(self.e, o) {
+                T::doorFrW | T::doorW if west => true,
+                T::doorFrN | T::doorN if !west => true,
+                _ => has_flag(self.e, o, wall),
+            }
+        };
+        let window = |o: &IsoObject| is_window_or_window_frame(self.e, o, !west);
+        let first = square.objects.iter().find(|o| window(o) || door(o));
+        let (x, y, z) = (square.x, square.y, square.z);
+        let behind = if west { (x - 1, y) } else { (x, y - 1) };
+        let could_see = |x, y| self.e.vis.is_could_see(0, x, y, z);
+        let seen = first.is_some_and(|o| !window(o))
+            && (could_see(x, y)
+                || self.e.sq(behind.0, behind.1, z).is_some() && could_see(behind.0, behind.1));
+        Some(if seen { 0.4 } else { 0.0 })
+    }
+
     /// FBORenderCell.calculateObjectTargetAlpha for an object that is not an open door.
     fn target_alpha(&self, square: &IsoGridSquare, i: usize, flags: i32, obscuring: bool) -> f32 {
         let o = &square.objects[i];
@@ -209,21 +244,19 @@ impl AlphaFrame<'_, '_> {
             if sprite.cut_w && sprite.cut_n {
                 return 1.0;
             }
-            let (door, bit) = if west {
-                (matches!(t, T::doorFrW | T::doorW), 2)
-            } else {
-                (matches!(t, T::doorFrN | T::doorN), 1)
-            };
-            let window = matches!(o.kind, ObjectKind::IsoWindow(_));
-            if !(door || window) || flags & bit == 0 {
+            if let Some(alpha) = self.cut_door_alpha(square, o, flags) {
+                return alpha;
+            }
+            let bit = if west { 2 } else { 1 };
+            if !matches!(o.kind, ObjectKind::IsoWindow(_)) || flags & bit == 0 {
                 return 1.0;
             }
-            // hasSeenDoorW/N: a door of that side on the square, which this one is; hasSeenWindowW/N likewise
+            // hasSeenWindowW/N
             let seen_window = || {
                 let mut all = square.objects.iter();
                 all.any(|o| is_window_or_window_frame(self.e, o, !west))
             };
-            return if door || seen_window() { 0.4 } else { 0.0 };
+            return if seen_window() { 0.4 } else { 0.0 };
         }
         self.not_door_or_wall(square, o, i, flags, obscuring)
     }
@@ -359,6 +392,9 @@ impl AlphaFrame<'_, '_> {
             let obscures = obscuring.contains(&s);
             for (i, o) in square.objects.iter().enumerate() {
                 if matches!(&o.kind, ObjectKind::IsoDoor(d) if d.open) {
+                    if let Some(alpha) = self.cut_door_alpha(square, o, flags) {
+                        out.insert((s.0, s.1, s.2, i as u32), alpha);
+                    }
                     continue;
                 }
                 let alpha = self.target_alpha(square, i, flags, obscures);
