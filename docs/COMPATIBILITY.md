@@ -5588,3 +5588,24 @@ In the probe only: SDFShader is marked as compiled (its uniforms print as `TEXT`
 
 StartOutline / EndOutline (fluid containers): the queue and the shader's validity are tested, the picture is NOT COMPARED.
 Not ported: AtomUITextEntry, AtomUIMap, UITextBox2's nine-patch frame, the gamepad's on-screen keyboard events.
+
+## The full battery of 2026-12-28 (branch `feat/rest-windows`, 42.23, Windows)
+
+- Tests of the whole workspace: pass, except `oracle_hashes` for `luagame` and `msstartup` (their goldens print the repo's path: they pass in the main folder only).
+  Ignored tests with the game's files: 115 pass; 26 need saves or files that are not on this machine (the same 26 as on 2026-12-26).
+- `sh tools/oracle.sh` over the case files: identical, except the known ones: `fdlibm` and `mapstreets` (last digits), `luabuild` (the original itself changes from run
+  to run). `luagame`: the original gives one of two answers, apart in the last digit of 9 numbers of a hidden popup (its picture's size); the port always gives the same one
+  of them, so the case passes in some runs and not in others (3 of 6 failed that day). Not compared: `luaexpose` (measures only), `menucharacter` (a diagnosis), `corpsesave` (needs a save).
+- `chunkresave` on a save the port continued: 1 of 35 chunks differs, in the 3 tint bytes of one shirt. The tint of the loot's clothing is not saved when the loot is
+  made (NOT PORTED, `item_picker_roll/native.rs`), so each load draws it again. The original reads the file.
+- Lua warnings: the same 22 kinds as the real client's log.
+
+Both windows side by side, 1280 x 720, the same save (`target/compare`: `vis.sh`, `sight.sh`, `anim.sh`):
+
+- Pixels within 8/255 of the original: 93.3% of the world at noon, 93.8% of the ground, 80.6% at night, 80.6% with a torch.
+- Fixed: the doors of a cut wall were always drawn at 0.4. The original draws a door only when the player could see its square or the one behind the wall
+  (`FBORenderCell.renderMinusFloor_DoorOrWall`, `IsoGridSquare.calculateWallAlphaCommon`): the three ghost doors are gone from the port's picture.
+- Fixed: `IsoGridSquare.isCanSee` answered "seen once" to Lua. It now answers the square's light: with the player's back turned, false for the same 3 of 4 squares.
+- Still different: a window in a cut wall is fainter (the original draws its frame sharp); a lit pink wall behind the kitchen (8034, 11557) is missing; the kitchen is brighter
+  under the torch (the player crouched in one window and stood in the other: cause UNKNOWN); a dead body looks different.
+- NOT PORTED, found here: `IsoAnimal.getAlpha` for Lua; `addZombiesInOutfit` with 6 arguments, so a falling zombie was NOT compared side by side.

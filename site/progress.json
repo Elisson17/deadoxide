@@ -1,7 +1,7 @@
 {
-  "generated": "2026-12-26",
+  "generated": "2026-12-28",
   "game": "Project Zomboid 42.23.0 (Steam build 27379912)",
-  "overall": 54.5,
+  "overall": 62,
   "note": "Area values and weighted total are subjective author estimates, not measured full-game parity. Source tests and legacy measurement dates are documented independently.",
   "methodology": {
     "authorEstimate": true,
@@ -15,11 +15,11 @@
     "weightsPreservedFromPreviousPanel": true
   },
   "engine": {
-    "classesTouched": 2747,
+    "classesTouched": 2758,
     "classes": 3322,
-    "methodsCited": 6782,
+    "methodsCited": 7107,
     "methods": 44634,
-    "methodPercent": 15.19,
+    "methodPercent": 15.92,
     "oracleCases": [
       "actioncontext.linux",
       "actioncontext.windows",
@@ -33,6 +33,7 @@
       "animscene.windows",
       "animsets.linux",
       "animsets.windows",
+      "basementchunk.windows",
       "basements.linux",
       "basements.windows",
       "bink.linux",
@@ -45,6 +46,7 @@
       "cellload-edge.windows",
       "cellload.windows",
       "characterinput.windows",
+      "charcreate.windows",
       "chatinit.windows",
       "choosegameinfo.linux",
       "choosegameinfo.windows",
@@ -215,6 +217,7 @@
       "msstartup.windows",
       "msstate.linux",
       "msstate.windows",
+      "newgame.windows",
       "newgamedress.windows",
       "newgamerules.windows",
       "newgamesave.windows",
@@ -253,6 +256,7 @@
       "playerwindow.windows",
       "playerwindowinjury.windows",
       "playerwindowlock.windows",
+      "printmedia.windows",
       "radio.windows",
       "radioinit.windows",
       "ragdoll.windows",
@@ -277,7 +281,9 @@
       "specialcollide.windows",
       "stairs.linux",
       "stairs.windows",
+      "storylayout.windows",
       "storyselect.windows",
+      "textentry.windows",
       "texturepacks.windows",
       "tiledefs.linux",
       "tiledefs.windows",
@@ -372,23 +378,23 @@
       "id": "lua",
       "name": "The game's Lua scripts run",
       "weight": 20,
-      "score": 0.47472574747257473,
+      "score": 0.599053559905356,
       "measured": true,
-      "how": "Measured 2026-12-25 by `node tools/measure_lua_api.mjs`: of the 4649 Java functions the game's own Lua files call (by name), the share the port has written for every class that has a function of that name. Until 2026-12-22 the score was 20% times the share of files that execute, an author weighting. Written does not mean proven: a function may still refuse some arguments, and not every one has an oracle.",
+      "how": "Measured 2026-12-28 by `node tools/measure_lua_api.mjs`: of the 4649 Java functions the game's own Lua files call (by name), the share the port has written for every class that has a function of that name. Until 2026-12-22 the score was 20% times the share of files that execute, an author weighting. Written does not mean proven: a function may still refuse some arguments, and not every one has an oracle.",
       "facts": [
-        "Java functions called by media/lua: 4649; written for every class: 2207; for some class: 3237 (51922 of the 56259 call sites)",
+        "Java functions called by media/lua: 4649; written for every class: 2785; for some class: 3995 (54450 of the 56259 call sites)",
         "Measured 2026-12-22 on windows with game 42.23 (zomboid-lua built 2026-12-15): Lua files 1396/1398 executed without error under partial bindings",
         "Warning kinds identical to the real client log on the same run: 22/22",
         "Original inventory Lua menus and selected timed interactions now run in a constrained live client, but full events, Java APIs, other UI and mod callbacks are missing"
       ],
-      "percent": 47.5
+      "percent": 59.9
     },
     {
       "id": "render",
       "name": "World rendering",
       "weight": 20,
-      "score": 0.6,
-      "how": "Author estimate updated for the original FBO/depth GPU pipeline, animated Human, resident zombie meshes and authentic clothing assets; raised 2026-12-13 for the wall cutaways and the Lighting64.dll visibility, colour, room lights and seen memory drawn by the client, and 2026-12-20 for the character model lights and the roofs seen from outside, and 2026-12-22 for the translucent doors, windows and furniture in front of the player, and 2026-12-25 for the weather particles, the items on the ground and the light of vehicles and flashlights, proven by oracles. Old frame comparisons are historical and NOT the formula for this score.",
+      "score": 0.7,
+      "how": "Author estimate updated for the original FBO/depth GPU pipeline, animated Human, resident zombie meshes and authentic clothing assets; raised 2026-12-13 for the wall cutaways and the Lighting64.dll visibility, colour, room lights and seen memory drawn by the client, and 2026-12-20 for the character model lights and the roofs seen from outside, and 2026-12-22 for the translucent doors, windows and furniture in front of the player, and 2026-12-25 for the weather particles, the items on the ground and the light of vehicles and flashlights, proven by oracles, and 2026-12-28 for blood, snow, puddles, fire, flies, wind and trees in front of the player, tested but mostly not compared with the original's picture. Old frame comparisons are historical and NOT the formula for this score.",
       "facts": [
         "Basis: docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0; domain 50 and the ui area reviewed 2026-12-07 at 0f71235; domains 15, 18, 19 and 50 reviewed 2026-12-13 at e73db2b; domains 10, 16, 19, 32 and 50 reviewed 2026-12-20 at d892b3f; domain 16 reviewed 2026-12-22 at 0309ba8; domains 18 and 25 reviewed 2026-12-23 at 8cb031e + 9e41eb2; domains 6, 16, 34, 36, 37 and 45 reviewed 2026-12-24; domains 9, 24, 25, 26, 27, 31, 35, 40 and 46 reviewed 2026-12-25); author estimate",
         "Live source-asset sprite, animated character and depth/FBO chunk renderer; real eight-outfit zombie GPU fixture (PLAYER_ROADMAP.md)",
@@ -396,17 +402,17 @@
         "Reference measurement from 2026-11-25; not rechecked in this audit: legacy frame differences 15.16 and 26.09 /255; not rerun on the current renderer",
         "Character model lights (modellights oracle) and roofs seen from the street are drawn; doors, windows and furniture in front of the player are translucent (no fade, no oracle of the picture); trees in front of the player, the edge of the darkness and the shadow under the character still differ from the original",
         "Rain, fog and falling snow (weatherfx), the place of every item on the ground (itemmodel) and the light of headlights, lightbars and flashlights (lightingtorch) match the original; the picture of the vehicles and of the world map has no oracle",
-        "Temporary lights, water, snow on the ground, puddles, hair/beard, all clothing states and exact screen parity remain incomplete"
+        "Temporary lights, water, hair/beard, all clothing states and exact screen parity remain incomplete"
       ],
       "measured": false,
-      "percent": 60
+      "percent": 70
     },
     {
       "id": "sim",
       "name": "Gameplay and zombies",
       "weight": 25,
-      "score": 0.46,
-      "how": "Author estimate across gameplay scope (raised 2026-12-20 for the loot of the map's containers in new worlds and 2026-12-23 for the treatment of wounds and crafting by hand, and 2026-12-24 for the zombie population, the running clock, building on the ground and looting corpses, and 2026-12-25 for the needs, body, food and wet clothes that follow the clock, proven by oracles, and for farming, fishing, foraging, traps, bombs and fire compared with the original in its own window, and sleep, appliances and driving, which run in automatic tests, and 2026-12-26 for the falling bodies and hits proven by oracles, and the state of live animals), informed by the updated 50-domain audit and integrated combat tests; not the percent of Java method names cited. Game-wide mechanics that are missing or never ran still weigh heavily.",
+      "score": 0.57,
+      "how": "Author estimate across gameplay scope (raised 2026-12-20 for the loot of the map's containers in new worlds and 2026-12-23 for the treatment of wounds and crafting by hand, and 2026-12-24 for the zombie population, the running clock, building on the ground and looting corpses, and 2026-12-25 for the needs, body, food and wet clothes that follow the clock, proven by oracles, and for farming, fishing, foraging, traps, bombs and fire compared with the original in its own window, and sleep, appliances and driving, which run in automatic tests, and 2026-12-26 for the falling bodies and hits proven by oracles, and the state of live animals, and 2026-12-28 for death, cutting trees, workbenches, experience, radio and television, map stories, basements, crossings, moving bodies and firearms, tested, only in part compared with the original), informed by the updated 50-domain audit and integrated combat tests; not the percent of Java method names cited. Game-wide mechanics that are missing or never ran still weigh heavily.",
       "facts": [
         "Basis: docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0; domain 50 and the ui area reviewed 2026-12-07 at 0f71235; domains 15, 18, 19 and 50 reviewed 2026-12-13 at e73db2b; domains 10, 16, 19, 32 and 50 reviewed 2026-12-20 at d892b3f; domain 16 reviewed 2026-12-22 at 0309ba8; domains 18 and 25 reviewed 2026-12-23 at 8cb031e + 9e41eb2; domains 6, 16, 34, 36, 37 and 45 reviewed 2026-12-24; domains 9, 24, 25, 26, 27, 31, 35, 40 and 46 reviewed 2026-12-25); author estimate",
         "Resident IsoZombie with animation/root motion, tracking, bounded hearing/attacks, hits/death and original outfit selection",
@@ -424,7 +430,7 @@
         "Missing: a second player, sleep intruders, world stories, multiplayer and much more"
       ],
       "measured": false,
-      "percent": 46
+      "percent": 57
     },
     {
       "id": "saves",
@@ -448,15 +454,15 @@
       "id": "ui",
       "name": "Menus, interface, settings",
       "weight": 5,
-      "score": 0.3231563340837955,
+      "score": 0.38064121370913967,
       "measured": true,
-      "how": "Measured 2026-12-26 on windows at e35c8f40 by `sh tools/measure_ui.sh`: the original game's interface is a fixed list of 36 items (its screens, panels, settings files and the UI plumbing under them), each with the oracle cases that prove it (the original Java vs the port, byte for byte) and the original code it stands for (Lua files and decompiled Java classes or methods). The score is the share of that code's lines in the items whose every oracle case passed on that run; an item without an oracle case counts as not done. A proven item is identical in the scenarios its cases run, not in every branch of its code.",
+      "how": "Measured 2026-12-28 on windows at 18b96445 by `sh tools/measure_ui.sh`: the original game's interface is a fixed list of 36 items (its screens, panels, settings files and the UI plumbing under them), each with the oracle cases that prove it (the original Java vs the port, byte for byte) and the original code it stands for (Lua files and decompiled Java classes or methods). The score is the share of that code's lines in the items whose every oracle case passed on that run; an item without an oracle case counts as not done. A proven item is identical in the scenarios its cases run, not in every branch of its code.",
       "facts": [
-        "Items proven: 22/36; original code covered: 41195/127477 lines",
-        "Proven: logo screens (TISLogoState); game state machine and terms of service; main menu state: startup, update, render; main menu screen: the Lua UI built, drawn and clicked; main menu background video (Bink); save info read by Continue and the load screen (getSaveInfo, checkSavePlayerExists); Continue to the loading screen; in-game state control flow; settings file options.ini (Core.loadOptions, saveOptions, ConfigFile and the option classes); options screen; key bindings (keys.ini, rebinding); mod and map info (ChooseGameInfo) and mod loading; credits screen; fonts and text drawing; translations; XUI scripts (skins, styles, layouts) and UI texture packs; load game screen (the Lua list and its buttons); mods screen (ModSelector, mod info, nag panel); crafting window: recipes, their inputs and outputs, crafting by hand; in-game HUD: mood icons, clock, action progress bar; right-click menu of the world; layout of an item tooltip",
-        "Not proven (no oracle yet, or a failing case): new game: mode, world, map, sandbox options, spawn; character creation; multiplayer screens (server list, connect, coop); in-game HUD: equipped items, speed controls, progress bar; inventory and loot windows; context menus: inventory, moveables and the menu itself; health panel; character info, skills and protection panels; building and workbench windows, the older crafting window; world map and mini map; tooltip windows; in-game menus: pause, death screen, sleep, dialogs; radial menus and gamepad UI; XUI skin and builder on the Lua side"
+        "Items proven: 24/36; original code covered: 48523/127477 lines",
+        "Proven: logo screens (TISLogoState); game state machine and terms of service; main menu state: startup, update, render; main menu screen: the Lua UI built, drawn and clicked; main menu background video (Bink); save info read by Continue and the load screen (getSaveInfo, checkSavePlayerExists); Continue to the loading screen; in-game state control flow; settings file options.ini (Core.loadOptions, saveOptions, ConfigFile and the option classes); options screen; key bindings (keys.ini, rebinding); mod and map info (ChooseGameInfo) and mod loading; new game: mode, world, map, sandbox options, spawn; character creation; credits screen; fonts and text drawing; translations; XUI scripts (skins, styles, layouts) and UI texture packs; load game screen (the Lua list and its buttons); mods screen (ModSelector, mod info, nag panel); crafting window: recipes, their inputs and outputs, crafting by hand; in-game HUD: mood icons, clock, action progress bar; right-click menu of the world; layout of an item tooltip",
+        "Not proven (no oracle yet, or a failing case): multiplayer screens (server list, connect, coop); in-game HUD: equipped items, speed controls, progress bar; inventory and loot windows; context menus: inventory, moveables and the menu itself; health panel; character info, skills and protection panels; building and workbench windows, the older crafting window; world map and mini map; tooltip windows; in-game menus: pause, death screen, sleep, dialogs; radial menus and gamepad UI; XUI skin and builder on the Lua side"
       ],
-      "percent": 32.3
+      "percent": 38.1
     },
     {
       "id": "audio",
@@ -464,12 +470,12 @@
       "weight": 5,
       "score": 0.4799374674309536,
       "measured": true,
-      "how": "Measured 2026-12-26 on windows at e35c8f40 by `AREA=audio sh tools/measure_ui.sh` (until 2026-12-23: an author estimate of 12%): the original's own sound classes are a fixed list of 19 items, each with the oracle cases that prove it (the original Java vs the port, byte for byte, FMOD itself replaced by a recorder) and the lines of its decompiled Java. The score is the share of those lines in the items whose every case passed on that run; an item written without a case counts as not done. It does not say how the game sounds: nobody compared the two by ear, and the calls that start a sound inside other classes (eating, equipping, generators...) are not in the list.",
+      "how": "Measured 2026-12-28 on windows at 4949a1e3 by `AREA=audio sh tools/measure_ui.sh` (until 2026-12-23: an author estimate of 12%): the original's own sound classes are a fixed list of 19 items, each with the oracle cases that prove it (the original Java vs the port, byte for byte, FMOD itself replaced by a recorder) and the lines of its decompiled Java. The score is the share of those lines in the items whose every case passed on that run; an item written without a case counts as not done. It does not say how the game sounds: nobody compared the two by ear, and the calls that start a sound inside other classes (eating, equipping, generators...) are not in the list.",
       "facts": [
         "Items proven: 7/19; original code covered: 7368/15352 lines",
         "Proven: sound scripts and the GameSounds registry; sound banks and events (FMOD); sound manager, emitters and music; music intensity and threat; the walls, room, zone and water around the listener; distant sounds: gunfire, house alarms, power cut; footstep material",
-        "Written, not proven by an oracle (4030 lines): the sound of walls, trees, appliances and doors around; weather, clock and music parameters; player sound parameters; firearm loops and firearm parameters; zombie voices, steps and thumps",
-        "Not written (3954 lines): vehicles: engine, horn, siren, alarm, impacts; items: cooking, alarm clocks; corpse flies; helicopter; animals and fish; craft benches, fire, radio and television sound; methods of the classes above no Rust comment cites (mostly debug and old music calls)"
+        "Written, not proven by an oracle (7287 lines): the sound of walls, trees, appliances and doors around; weather, clock and music parameters; player sound parameters; firearm loops and firearm parameters; zombie voices, steps and thumps; vehicles: engine, horn, siren, alarm, impacts; items: cooking, alarm clocks; corpse flies; helicopter; animals and fish; craft benches, fire, radio and television sound",
+        "Not written (697 lines): methods of the classes above no Rust comment cites (mostly debug and old music calls)"
       ],
       "percent": 48
     },
