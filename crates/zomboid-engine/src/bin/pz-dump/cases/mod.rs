@@ -51,6 +51,7 @@ cases! {
     erosionini,
     exercise_pose,
     fdlibm,
+    fences,
     fmod,
     fonts,
     footstep,

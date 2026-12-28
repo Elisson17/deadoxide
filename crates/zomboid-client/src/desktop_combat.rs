@@ -574,8 +574,15 @@ impl DesktopPlayer {
                 fence_thumpers_required: sandbox
                     .get_int("ZombieLore.FenceThumpersRequired")
                     .ok_or("missing ZombieLore.FenceThumpersRequired")?,
+                fence_damage_multiplier: match sandbox.get("ZombieLore.FenceDamageMultiplier") {
+                    Some(zomboid_engine::zombie::sandbox_options::Value::Double(d)) => *d as f32,
+                    _ => 1.0,
+                },
+                broken_fences: None,
+                bent_fences: None,
                 bent_fence_tiles: Some(bent_fence_tiles),
                 crowd: Default::default(),
+                square_zombies: Default::default(),
                 attackers: Vec::new(),
                 vehicles: Default::default(),
                 dropped_items: Some(dropped_items),
