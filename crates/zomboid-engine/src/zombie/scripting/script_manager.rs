@@ -957,6 +957,20 @@ impl ScriptManager {
         )
     }
 
+    /// The lookup data of the sound collection (ScriptManager.getGameSound).
+    pub fn sound_index(&self) -> BucketIndex {
+        let module_of = |name: &str| self.module_list.iter().position(|m| m.name == name);
+        BucketIndex::new(
+            &self.module_list,
+            (self.sounds.iter()).filter_map(|r| {
+                Some((
+                    module_of(r.base.module.as_deref()?)?,
+                    r.base.script_object_name.as_deref()?,
+                ))
+            }),
+        )
+    }
+
     /// The lookup data of the timedAction collection (ScriptManager.getTimedActionScript).
     pub fn timed_action_index(&self) -> BucketIndex {
         BucketIndex::new(

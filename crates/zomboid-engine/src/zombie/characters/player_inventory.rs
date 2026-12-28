@@ -378,6 +378,9 @@ pub(super) fn supported_item<'w>(world: &'w World<'_>, id: ItemId) -> Result<&'w
         .items
         .get(id)
         .ok_or_else(|| "unknown item handle".to_owned())?;
+    if item.mirror.is_some() {
+        return Ok(item);
+    }
     if item.item_type == ItemType::Food {
         super::player_consumption::validate_food_item(world, id)?;
         return Ok(item);

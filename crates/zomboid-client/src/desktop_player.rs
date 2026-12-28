@@ -86,6 +86,8 @@ use zomboid_engine::zombie::lua::exposed_doors::BehaviorResult;
 #[path = "desktop_combat.rs"]
 mod combat;
 use combat::DesktopCombat;
+#[path = "desktop_mirror.rs"]
+mod desktop_mirror;
 #[path = "desktop_firearm.rs"]
 mod firearm;
 use firearm::DesktopFirearm;
@@ -186,6 +188,7 @@ pub struct DesktopPlayer {
     combat: DesktopCombat,
     body: body::DesktopBody,
     firearm: DesktopFirearm,
+    mirror: desktop_mirror::Mirror,
     shove_weapon: ShoveWeapon,
     shove_damage_bounds: (f32, f32),
     shove_endurance_mod: f32,
@@ -685,6 +688,7 @@ impl DesktopPlayer {
             combat: DesktopCombat::default(),
             body: Default::default(),
             firearm: DesktopFirearm::default(),
+            mirror: Default::default(),
             shove_weapon: ShoveWeapon::from_bare_hands_item(scripts.item(index))?,
             shove_damage_bounds: ShoveWeapon::bare_hands_damage_bounds(scripts.item(index))?,
             shove_endurance_mod,
@@ -828,10 +832,18 @@ impl DesktopPlayer {
                             item.kind,
                             zomboid_engine::zombie::inventory::runtime::item::Kind::WindowTool
                         ) && item.full_type != "Base.BlowTorch"
+                            && item.mirror.is_none()
                         {
                             continue;
                         }
-                        visuals.push(loader.load_live_held(scripts, item, hand)?);
+                        match loader.load_live_held(scripts, item, hand) {
+                            Ok(v) => visuals.push(v),
+                            // as the original's "Model not found"
+                            Err(e) if item.mirror.is_some() => {
+                                log::warn!("the item in the hand: {e}")
+                            }
+                            Err(e) => return Err(e),
+                        }
                     }
                 }
                 for w in e.worn() {
@@ -1890,6 +1902,7 @@ impl DesktopPlayer {
                 self.window_materials = WindowMaterials::default();
             }
         }
+        self.follow_hands(scene, clock)?;
         let mut rates = self.collision.rates(scene, &self.controller.player)?;
         let (equipment, weapon) = self.inventory_ui.equipment_movement(
             scene,
@@ -1906,19 +1919,10 @@ impl DesktopPlayer {
         // IsoPlayer.updateInternal2 clears running/sprinting while aiming.
         // Physical Shift/Alt must not veto attacks in the aimed root.
         let combat_gait_allowed = aim.is_some() || (!run && !sprint);
-        self.prepare_melee_request(
-            scene,
-            zombies,
-            aim,
-            attack && !melee && combat_gait_allowed && !crouch,
-        );
-        self.prepare_firearm(
-            scene,
-            clock,
-            attack && !melee && combat_gait_allowed && !crouch,
-            by_script,
-            aim.is_some(),
-        )?;
+        let attack = attack && !melee && combat_gait_allowed && !crouch;
+        let attack = self.ask_attack(scene, attack, by_script);
+        self.prepare_melee_request(scene, zombies, aim, attack);
+        self.prepare_firearm(scene, clock, attack, by_script, aim.is_some())?;
         self.prepare_stomp_request(scene, zombies, aim, melee)?;
         let candidate = if melee {
             self.standing_shove_target(scene, zombies, aim)
@@ -2140,6 +2144,7 @@ impl DesktopPlayer {
         self.combat.sim_profile.player_controller_ms += elapsed(finishing_start);
         let attacks_start = timer();
         self.finish_zombie_reaction_contacts(zombies);
+        self.tell_swing();
         for contact in self.controller.take_melee_contacts() {
             self.resolve_melee_contact(scene, zombies, contact)?;
         }
@@ -2155,6 +2160,7 @@ impl DesktopPlayer {
         for critical in self.controller.take_shove_contacts() {
             self.resolve_standing_shove(scene, zombies, critical)?;
         }
+        self.tell_finished();
         self.combat.sim_profile.player_attacks_ms = elapsed(attacks_start);
         if !was_rope && self.controller.rope_active() {
             // Original rope enter aligns immediately, after the mover stage.

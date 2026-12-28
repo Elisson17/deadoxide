@@ -72,6 +72,8 @@ pub struct IsoPlayerObject {
     pub tissues_used: std::cell::Cell<u32>,
     /// the number of the last `XpNews` the Lua heard of
     pub xp_news: std::cell::Cell<u32>,
+    /// the same of the last `CombatNews`
+    pub combat_news: std::cell::Cell<u32>,
     /// IsoPlayer.justMoved and IsoGameCharacter.hasPath of the simulated player
     pub just_moved: std::cell::Cell<(bool, bool)>,
     /// IsoPlayer.nextRandXpCheckTimes
@@ -614,6 +616,7 @@ impl IsoPlayerObject {
             max_weight: std::cell::Cell::new(8),
             tissues_used: Default::default(),
             xp_news: Default::default(),
+            combat_news: Default::default(),
             just_moved: Default::default(),
             next_rand_xp_check_times: Default::default(),
             worn: RefCell::new(None),

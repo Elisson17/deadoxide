@@ -22,6 +22,7 @@ use crate::zombie::characters::body_damage::body_damage::BodyDamage;
 use crate::zombie::characters::body_damage::body_part::BodyPart;
 use crate::zombie::characters::body_damage::nutrition::Nutrition;
 use crate::zombie::characters::clothing_wetness::{Worn, WornCloth};
+use crate::zombie::characters::held_items::{CombatNews, HeldHands};
 use crate::zombie::characters::iso_game_character::Xp;
 use crate::zombie::characters::live_body::{MedicineEffects, SleepState};
 use crate::zombie::characters::moodles::moodles::Moodles;
@@ -50,6 +51,9 @@ pub struct SimulatedPlayerState {
     /// `LocalPlayer.tissues_used`
     pub tissues_used: u32,
     pub xp_news: Vec<XpNews>,
+    /// what it did with its weapon, and the items it was told its hands hold
+    pub combat_news: Vec<CombatNews>,
+    pub hands: HeldHands,
     pub traits: CharacterTraits,
     pub xp: Xp,
     pub moodles: Moodles,
@@ -102,6 +106,8 @@ impl SimulatedPlayerState {
             worn: p.worn.clone(),
             tissues_used: p.tissues_used,
             xp_news: p.xp_news.clone(),
+            combat_news: p.combat_news.clone(),
+            hands: p.hands.clone(),
             traits: p.traits.clone(),
             xp: p.xp.clone(),
             moodles: p.moodles.clone(),
@@ -146,6 +152,8 @@ pub struct PlayerChanges {
     pub metabolic_target: Option<f32>,
     /// what the player wears and holds, when it is not what the simulated player has
     pub worn: Option<Worn>,
+    /// the items in the hands, the same way
+    pub hands: Option<HeldHands>,
     /// the body parts that changed, by index: as they were and as they are
     pub parts: Vec<(usize, BodyPart, BodyPart)>,
     /// the experience and the skill levels, as they were and as they are
@@ -184,6 +192,9 @@ impl PlayerChanges {
         n.set_lipids(n.lipids + lipids);
         if let Some((before, now)) = &self.xp {
             p.xp.take_changes(before, now);
+        }
+        if let Some(hands) = &self.hands {
+            p.hands = hands.clone();
         }
         if let Some((before, now)) = &self.effects {
             p.effects.take_changes(before, now);
@@ -398,6 +409,7 @@ impl MenuSession {
         let (n, n0) = (nutrients(&ip.nutrition), nutrients(&taken.nutrition));
         let (b, b0) = (meal_body(&c.body_damage), meal_body(&taken.body_damage));
         let worn = self.worn(p);
+        let hands = super::session_combat::held_hands(p);
         let before = &taken.body_damage.body_parts;
         let parts = (before.iter().zip(&c.body_damage.body_parts).enumerate())
             .filter(|(_, (before, now))| before != now)
@@ -414,6 +426,7 @@ impl MenuSession {
             metabolic_target: target(&c.body_damage)
                 .filter(|now| target(&taken.body_damage).is_none_or(|before| *now > before)),
             worn: (worn != taken.worn).then_some(worn),
+            hands: (hands != taken.hands).then_some(hands),
             parts: parts.collect(),
             xp: (c.xp != taken.xp).then(|| (taken.xp.clone(), c.xp.clone())),
             traits: (c.traits != taken.traits).then(|| c.traits.clone()),
@@ -426,6 +439,7 @@ impl MenuSession {
         };
         if changes.metabolic_target.is_some()
             || changes.worn.is_some()
+            || changes.hands.is_some()
             || !changes.parts.is_empty()
             || changes.xp.is_some()
             || changes.traits.is_some()
@@ -526,6 +540,14 @@ impl MenuSession {
         super::exposed_map_symbols::follow_symbols(&self.lm.statics);
         super::exposed_xp::follow_xp(&self.lm.statics, &mut self.lm.thread, &p, &live.xp_news)
             .map_err(|e| format!("the experience: {e:?}"))?;
+        let errors = super::session_combat::follow_combat(
+            &self.lm.statics,
+            &mut self.lm.thread,
+            &p,
+            &live.combat_news,
+        )
+        .map_err(|e| format!("the fight: {e:?}"))?;
+        self.ingame_errors.extend(errors);
         self.follow_death(&p, live)
     }
 }

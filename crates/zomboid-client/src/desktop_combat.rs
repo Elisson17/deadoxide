@@ -10,6 +10,7 @@ mod waking;
 
 use super::DesktopPlayer;
 use std::{collections::HashMap, path::Path, rc::Rc};
+use zomboid_engine::zombie::characters::held_items::CombatEvent;
 use zomboid_engine::zombie::characters::iso_zombie_kill::Corpse;
 use zomboid_engine::zombie::characters::iso_zombie_ragdoll::RagdollContact;
 use zomboid_engine::zombie::characters::iso_zombie_thump::{LiveThumpBatch, ThumpTarget};
@@ -212,7 +213,10 @@ fn corpse_drop(
 }
 
 impl DesktopPlayer {
-    fn equipped_melee(&self, scene: &Scene) -> Option<(usize, i32, f32, bool, MeleeWeapon)> {
+    pub(super) fn equipped_melee(
+        &self,
+        scene: &Scene,
+    ) -> Option<(usize, i32, f32, bool, MeleeWeapon)> {
         let inv = &self.controller.player.inventory;
         let i = inv.equipment().primary()?;
         let item = inv.items().get(i)?;
@@ -225,6 +229,9 @@ impl DesktopPlayer {
         let mut weapon =
             MeleeWeapon::from_item(scene.state.as_ref()?.world.scripts.items.get(item.script)?)
                 .ok()?;
+        if let Some(held) = item.mirror.as_ref().and_then(|m| m.weapon.as_ref()) {
+            weapon.follow(held);
+        }
         if let Some(sharpness) = item.sharpness {
             let maximum = item
                 .tool_head
@@ -366,6 +373,18 @@ impl DesktopPlayer {
                 from_behind: behind,
             })
         });
+        // CombatManager.pressedAttack: a spear strikes from above who stands far, with nobody close by
+        let overhead = floor_target.is_none()
+            && both_hands
+            && weapon.spear
+            && hits.first().is_some_and(|h| {
+                let z = &zombies[h.id];
+                let far = |x: f32, y: f32| (z.x - x).hypot(z.y - y);
+                far(owner.position[0], owner.position[1]) > 1.25
+                    && !(targets.iter()).any(|t| {
+                        t.id != h.id && !t.dead && far(t.position[0], t.position[1]) <= 1.7
+                    })
+            });
         self.controller.set_melee_request(Some(MeleeRequest {
             floor_target,
             item,
@@ -379,6 +398,7 @@ impl DesktopPlayer {
                 },
             speed_multiplier: 1.0,
             critical_chance: chance,
+            overhead,
         }));
     }
 
@@ -1807,6 +1827,8 @@ impl DesktopPlayer {
         if item != contact.item || native_id != contact.native_id {
             return Ok(());
         }
+        self.tell_hit_point();
+        let mirrored = self.controller.player.mirrored_weapon().is_some();
         let dir = self.controller.player.base.forward_direction;
         let (owner, targets) = self.melee_targets(scene, zombies, [dir.x, dir.y]);
         let p = &mut self.controller.player;
@@ -2025,33 +2047,21 @@ impl DesktopPlayer {
             // Original processMaintenanceCheck follows OnWeaponHitXp.
             let script = &st.world.scripts.items[p.inventory.items()[item].script];
             let maintenance = p.perk_level("Maintenance");
-            let mut level = -1;
-            if weapon.hit.is_of_category("axe") {
-                level = p.perk_level("Axe");
+            if mirrored {
+                // the session wears its own item
+                p.tell_combat(CombatEvent::MeleeWear);
+            } else {
+                let level = weapon.weapon_level(|perk| p.perk_level(perk));
+                p.inventory.melee_damage_check(
+                    item,
+                    native_id,
+                    script,
+                    maintenance,
+                    level,
+                    1.0,
+                    &mut self.rng,
+                )?;
             }
-            for (cat, perk) in [
-                ("spear", "Spear"),
-                ("smallblade", "SmallBlade"),
-                ("longblade", "LongBlade"),
-                ("blunt", "Blunt"),
-                ("smallblunt", "SmallBlunt"),
-            ] {
-                if weapon.hit.is_of_category(cat) {
-                    level += p.perk_level(perk);
-                }
-            }
-            if level == -1 {
-                level = 0;
-            }
-            p.inventory.melee_damage_check(
-                item,
-                native_id,
-                script,
-                maintenance,
-                level.min(10),
-                1.0,
-                &mut self.rng,
-            )?;
             if self.rng.next_bool(2)
                 && (!weapon.hit.two_hand_weapon || both_hands || !self.rng.next_bool(3))
                 && !script
@@ -2085,7 +2095,8 @@ impl DesktopPlayer {
         }
         Ok(())
     }
-    /// Direct body-collider firearm hit with the original non-ragdoll reaction branch.
+    /// Direct body-collider firearm hit with the original non-ragdoll reaction branch. None: the target took nothing;
+    /// else whether it was a hit. `award`: a hit gives its experience.
     #[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
     pub(super) fn resolve_native_firearm_hit(
         &mut self,
@@ -2096,7 +2107,8 @@ impl DesktopPlayer {
         shot: zomboid_engine::zombie::characters::player_firearm_hit::PistolShot,
         script: &zomboid_engine::zombie::scripting::item::Item,
         aiming_delay: f32,
-    ) -> Result<bool, String> {
+        award: bool,
+    ) -> Result<Option<bool>, String> {
         use zomboid_engine::zombie::{
             characters::iso_zombie_shot::Shot,
             characters::player_firearm_hit::{self as firearm_hit, ShotFacts},
@@ -2105,10 +2117,10 @@ impl DesktopPlayer {
         };
         let st = scene.state.as_ref().ok_or("no native firearm scene")?;
         let Some(actor) = self.combat.actors.get(id).and_then(Option::as_ref) else {
-            return Ok(false);
+            return Ok(None);
         };
         if actor.is_dead() || self.combat.suspended.contains(&id) {
-            return Ok(false);
+            return Ok(None);
         }
         let p = &self.controller.player;
         let pos = self.collision.position();
@@ -2201,7 +2213,7 @@ impl DesktopPlayer {
             .get_int("FirearmUseDamageChance")
             .ok_or("missing firearm damage mode")?;
         if !hit && mode == 1 {
-            return Ok(false);
+            return Ok(None);
         }
         let rolled = self.rng.next_float(shot.min_damage, shot.max_damage);
         let weapon = HitWeapon::from_live_pistol(script)?;
@@ -2279,7 +2291,7 @@ impl DesktopPlayer {
             // CombatManager.calculateHitLocationData leaves hitHead 0 for a ranged weapon
             crate::sound::with_zombies(|z, a| z.bullet_hit(a, id, sound, false));
         }
-        if hit {
+        if hit && award {
             Self::award_native_hit_xp(
                 &mut self.controller.player,
                 self.assets.inventory_sandbox(),
@@ -2289,7 +2301,7 @@ impl DesktopPlayer {
             )?;
         }
         log::info!("firearm hit zombie {id}: part={part} chance={} critical={critical} health {before:.3} -> {:.3}",chance.hit,actor.character.health);
-        Ok(true)
+        Ok(Some(hit))
     }
     fn native_target_defense(
         actor: &IsoZombie,

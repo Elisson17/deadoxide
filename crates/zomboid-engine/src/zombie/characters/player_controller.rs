@@ -891,6 +891,8 @@ pub struct MeleeRequest {
     pub speed_multiplier: f32,
     /// None means the initial target list is empty (the original Miss attack).
     pub critical_chance: Option<f32>,
+    /// the target makes the attack an overhead one (a spear's, at a distance)
+    pub overhead: bool,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct MeleeContact {
@@ -931,6 +933,8 @@ pub struct FirearmRequest {
     /// a script asked for the shot (IsoPlayer.DoAttack) and makes its sound itself, as ISReloadWeaponAction.attackHook
     pub by_script: bool,
     pub single_shoot_speed: f32,
+    /// SwipeStatePlayer.enter's `autoShootSpeed`: the weapon's cyclicRateMultiplier
+    pub auto_shoot_speed: f32,
     pub vertical_aim_angle: f32,
     pub recoil_var_y: f32,
 }
@@ -2022,21 +2026,21 @@ impl AnimState {
                 SlotValue::Float(self.firearm_action?.request.reload_speed),
                 false,
             ),
-            "isloading" => (
+            "isloading" if self.firearm_action.is_some() => (
                 SlotValue::Bool(
                     self.firearm_action
                         .is_some_and(|a| a.request.kind == FirearmActionKind::InsertMagazine),
                 ),
                 false,
             ),
-            "isunloading" => (
+            "isunloading" if self.firearm_action.is_some() => (
                 SlotValue::Bool(
                     self.firearm_action
                         .is_some_and(|a| a.request.kind == FirearmActionKind::EjectMagazine),
                 ),
                 false,
             ),
-            "isracking" => (
+            "isracking" if self.firearm_action.is_some() => (
                 SlotValue::Bool(
                     self.firearm_action
                         .is_some_and(|a| a.request.kind == FirearmActionKind::Rack),
@@ -2165,8 +2169,10 @@ impl AnimState {
             "weapon" => (SlotValue::String(Some(self.equipment_weapon.into())), false),
             "rangedweapon" => (SlotValue::Bool(self.ranged_weapon), false),
             "firemode" => (SlotValue::String(Some(self.firearm_mode.into())), false),
-            // Ordinary standing rack, not the separate RackAiming graph.
-            "rackaiming" => (SlotValue::Bool(false), false),
+            // Ordinary standing rack, not the separate RackAiming graph; the session's Lua sets its own
+            "rackaiming" if !self.session_variables.contains_key("rackaiming") => {
+                (SlotValue::Bool(false), false)
+            }
             "rangedweaponempty" => (
                 SlotValue::Bool(self.firearm_attack.is_some_and(|a| a.request.empty)),
                 false,
@@ -2175,6 +2181,13 @@ impl AnimState {
                 SlotValue::Float(
                     self.firearm_attack
                         .map_or(1.0, |a| a.request.single_shoot_speed),
+                ),
+                false,
+            ),
+            "autoshootspeed" if self.firearm_attack.is_some() => (
+                SlotValue::Float(
+                    self.firearm_attack
+                        .map_or(1.0, |a| a.request.auto_shoot_speed),
                 ),
                 false,
             ),
@@ -2983,7 +2996,11 @@ impl AnimatorOwner for Owner<'_> {
                         "attackcollisioncheck"
                             if matches!(
                                 param.to_ascii_lowercase().as_str(),
-                                "meleeswing" | "meleestab" | "meleetofloor" | "meleestabtofloor"
+                                "meleeswing"
+                                    | "meleestab"
+                                    | "meleetofloor"
+                                    | "meleestabtofloor"
+                                    | "spearstab"
                             ) =>
                         {
                             if !a.attacked {
@@ -4056,25 +4073,9 @@ impl PlayerController {
         }
         if let Some(request) = self.state.firearm_request.take() {
             if melee_requested
-                && self.player.aiming
-                && matches!(self.state.ai, AiState::Aim | AiState::Strafe)
-                && self.state.firearm_attack.is_none()
-                && self.state.firearm_action.is_none()
-                && self.state.melee_attack.is_none()
-                && self.state.shove.is_none()
-                && self.state.stomp.is_none()
-                && self.state.inventory_action.is_none()
-                && self.state.window.is_none()
-                && self.state.fence.is_none()
-                && self.state.rope.is_none()
-                && self.state.wall_climb.is_none()
-                && !self.player.sneaking
-                && !self.player.is_falling()
+                && self.attack_ready()
                 && self.state.ranged_weapon
-                && matches!(
-                    (self.state.equipment_weapon, self.state.firearm_mode),
-                    ("handgun", "") | ("firearm", "Single")
-                )
+                && matches!(self.state.equipment_weapon, "handgun" | "firearm")
             {
                 if !request.single_shoot_speed.is_finite()
                     || request.single_shoot_speed <= 0.0
@@ -4187,25 +4188,21 @@ impl PlayerController {
         // WeaponType.ONE_HANDED/TWO_HANDED weighted attack list: 20/10/10.
         if let Some(request) = self.state.melee_request.take() {
             if melee_requested
-                && self.player.aiming
-                && matches!(self.state.ai, AiState::Aim | AiState::Strafe)
-                && self.state.melee_attack.is_none()
-                && self.state.shove.is_none()
-                && self.state.stomp.is_none()
+                && self.attack_ready()
                 && self.state.melee_delay <= 0.0
-                && self.state.inventory_action.is_none()
-                && self.state.firearm_attack.is_none()
-                && self.state.firearm_action.is_none()
-                && self.state.window.is_none()
-                && self.state.fence.is_none()
-                && self.state.rope.is_none()
-                && self.state.wall_climb.is_none()
-                && !self.player.sneaking
-                && !self.player.is_falling()
-                && matches!(self.state.equipment_weapon, "1handed" | "2handed" | "knife")
+                && matches!(
+                    self.state.equipment_weapon,
+                    "1handed" | "2handed" | "knife" | "heavy" | "spear" | "chainsaw"
+                )
             {
                 let rng = rand.as_deref_mut().ok_or("melee requires original RNG")?;
-                let mut attack_type = match rng.next_long(40) {
+                // WeaponType.getPossibleAttack: heavy has no uppercut, a spear and a chainsaw have the one attack
+                let total = match self.state.equipment_weapon {
+                    "heavy" => 30,
+                    "spear" | "chainsaw" => 10,
+                    _ => 40,
+                };
+                let mut attack_type = match rng.next_long(total) {
                     0..=19 => "default",
                     20..=29 => "overhead",
                     _ => "uppercut",
@@ -4218,6 +4215,9 @@ impl PlayerController {
                 speed += self.player.perk_level("Fitness") as f32 * 0.02;
                 speed *= rng.next_float(1.1, 1.2);
                 speed = (speed * request.speed_multiplier).clamp(0.8, 1.6);
+                if self.state.equipment_weapon == "heavy" {
+                    speed *= 1.2;
+                }
                 let variation = match rng.next(3) {
                     0 => rng.next_float(-1.0, -0.5),
                     2 => rng.next_float(0.5, 1.0),
@@ -4226,6 +4226,9 @@ impl PlayerController {
                 // CombatManager.pressedAttack clears criticalHit on ordinary
                 // knife attacks unless the separate close-kill branch was selected.
                 let critical = if let Some(chance) = request.critical_chance {
+                    if request.overhead {
+                        attack_type = "overhead";
+                    }
                     let rolled = (rng.next(100) as f32) < chance;
                     rolled && self.state.equipment_weapon != "knife"
                 } else {
@@ -6591,6 +6594,23 @@ impl PlayerController {
     pub fn set_firearm_aim_angle(&mut self, angle: f32) {
         self.state.firearm_aim_angle = angle;
     }
+    /// An aimed attack can begin now: IsoPlayer.updateInternal2's conditions and those of the port's states.
+    pub fn attack_ready(&self) -> bool {
+        self.player.aiming
+            && matches!(self.state.ai, AiState::Aim | AiState::Strafe)
+            && self.state.melee_attack.is_none()
+            && self.state.shove.is_none()
+            && self.state.stomp.is_none()
+            && self.state.inventory_action.is_none()
+            && self.state.firearm_attack.is_none()
+            && self.state.firearm_action.is_none()
+            && self.state.window.is_none()
+            && self.state.fence.is_none()
+            && self.state.rope.is_none()
+            && self.state.wall_climb.is_none()
+            && !self.player.sneaking
+            && !self.player.is_falling()
+    }
     /// Set from the currently admitted weapon's original FireMode.
     /// Empty string for stock handgun, Single for a detachable rifle.
     pub fn set_firearm_mode(&mut self, mode: &'static str) {
@@ -7722,6 +7742,83 @@ mod tests {
         assert!(events > 0 && still.is_empty(), "{still:?}");
     }
 
+    /// The session's ISRackFirearm, ISInsertMagazine and ISEjectMagazine with every reload type of the game: the events
+    /// their Lua waits for arrive, standing and aiming.
+    #[test]
+    #[ignore = "requires original game assets (PZ_ROOT)"]
+    fn real_player_asset_session_reloads() {
+        use crate::zombie::characters::exercise::ExerciseRequest;
+        let root = std::env::var_os("PZ_ROOT").expect("PZ_ROOT");
+        let fs = ZomboidFileSystem::init(std::path::Path::new(&root)).unwrap();
+        let assets = PlayerLocomotionAssets::load(&fs).unwrap();
+        let time = PlayerFrameTime {
+            multiplier: 1.6,
+            thirty_fps_multiplier: 1.0,
+            real_seconds: 1.0 / 30.0,
+            animation_delta: 1.0 / 30.0,
+            delta_minutes_per_day: 1.0,
+            world_seconds: 0.0,
+        };
+        let text = |v: &str| SlotValue::String(Some(v.into()));
+        let mut rand = RandAbstract::new(Random::new(42));
+        let mut missing = Vec::new();
+        for (reload, flag, wanted) in [
+            ("handgun", "isracking", ["rackBullet", "rackingFinished"]),
+            ("shotgun", "isracking", ["rackBullet", "rackingFinished"]),
+            ("boltaction", "isracking", ["rackBullet", "rackingFinished"]),
+            (
+                "boltactionnomag",
+                "isracking",
+                ["rackBullet", "rackingFinished"],
+            ),
+            (
+                "leveraction",
+                "isracking",
+                ["rackBullet", "rackingFinished"],
+            ),
+            ("handgun", "isloading", ["loadFinished"; 2]),
+            ("handgun", "isunloading", ["unloadFinished"; 2]),
+            ("boltaction", "isloading", ["loadFinished"; 2]),
+            ("boltaction", "isunloading", ["unloadFinished"; 2]),
+            ("shotgun", "isloading", ["loadFinished"; 2]),
+            ("revolver", "isloading", ["loadFinished"; 2]),
+            ("doublebarrelshotgun", "isloading", ["loadFinished"; 2]),
+        ] {
+            for aim in [false, true] {
+                let mut p = test_player(&mut rand);
+                p.set_resolved_position(10.5, 20.5, 0.0, Some((10, 20, 0)));
+                let mut c = PlayerController::new(p, &assets).unwrap();
+                c.request_exercise(ExerciseRequest {
+                    others: vec![
+                        ("isperforminganaction".into(), SlotValue::Bool(true)),
+                        ("performingaction".into(), text("Reload")),
+                        ("weaponreloadtype".into(), text(reload)),
+                        ("rackaiming".into(), SlotValue::Bool(aim)),
+                        ("reloadspeed".into(), SlotValue::Float(1.0)),
+                        (flag.into(), SlotValue::Bool(true)),
+                    ],
+                    ..Default::default()
+                });
+                let mut events = Vec::new();
+                for _ in 0..150 {
+                    let rates = MovementRateInputs::default();
+                    let input = LocalPlayerInput {
+                        aim_vector: Vector2::new(if aim { 1.0 } else { 0.0 }, 0.0),
+                        aim_button: aim,
+                        ..Default::default()
+                    };
+                    c.begin_tick(input, &rates, time).unwrap();
+                    c.finish_tick(time, false, &mut rand).unwrap();
+                    events.extend(c.exercise_news().events.into_iter().map(|e| e.0));
+                }
+                if wanted.iter().any(|w| !events.iter().any(|e| e == w)) {
+                    missing.push((reload, flag, aim, events));
+                }
+            }
+        }
+        assert!(missing.is_empty(), "{missing:#?}");
+    }
+
     /// A fight with everything a player can do in it, at random: the controller must never give an error, because the
     /// client stops the player for good on one (the original ignores an animation event no state listens to).
     #[test]
@@ -7780,6 +7877,7 @@ mod tests {
                         skill: 0,
                         speed_multiplier: 1.0,
                         critical_chance: [None, Some(0.0), Some(100.0)][dice.next(3) as usize],
+                        overhead: false,
                     }));
                 }
                 input.melee_pressed = dice.next(15) == 0;
@@ -10046,6 +10144,7 @@ mod tests {
                         skill: 0,
                         speed_multiplier: 1.0,
                         critical_chance,
+                        overhead: false,
                     }));
                 }
                 let input = LocalPlayerInput {
@@ -10149,6 +10248,7 @@ mod tests {
                         empty,
                         by_script: false,
                         single_shoot_speed: 1.0,
+                        auto_shoot_speed: 1.0,
                         vertical_aim_angle: 0.0,
                         recoil_var_y: 0.0,
                     }));
@@ -10403,6 +10503,7 @@ mod tests {
                         skill: 0,
                         speed_multiplier: 1.0,
                         critical_chance: Some(100.0),
+                        overhead: false,
                     }));
                 }
                 let moving = if starts_moving {

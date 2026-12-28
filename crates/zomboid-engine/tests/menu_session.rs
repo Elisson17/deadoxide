@@ -1890,6 +1890,8 @@ fn simulated(s: &MenuSession) -> zomboid_engine::zombie::lua::session_player::Si
         worn: Default::default(),
         tissues_used: 0,
         xp_news: Vec::new(),
+        combat_news: Vec::new(),
+        hands: [None, None],
         stats: c.stats.clone(),
         body_damage: c.body_damage.clone(),
         health: 1.0,
@@ -3024,6 +3026,85 @@ fn a_script_attacks() {
          assert(p:DoAttack(0) == false and not p:isDoShove() and not p:isAttackStarted())",
     )
     .expect("the rest");
+
+    // the weapon in the hand reaches the simulated player, and what the fight did to it comes back
+    use zomboid_engine::zombie::characters::held_items::{CombatEvent, CombatNews};
+    let mut live = simulated(&s);
+    let mut number = 0;
+    let mut fight = |s: &mut MenuSession, events: &[CombatEvent]| {
+        let changes = s.player_changes(&live).expect("another weapon");
+        live = simulated(s);
+        live.hands = changes.hands.expect("what the hands hold");
+        let held = live.hands[0].clone().expect("the weapon");
+        for event in events {
+            number += 1;
+            live.combat_news.push(CombatNews {
+                number,
+                item: held.id,
+                event: *event,
+            });
+        }
+        s.take_world_requests();
+        s.sync_player(&live).expect("sync");
+        // the same news again changes nothing
+        s.sync_player(&live).expect("sync");
+        live.combat_news.clear();
+        (held, s.take_world_requests())
+    };
+    s.run_lua(&format!(
+        "p = getSpecificPlayer(0) {pistol} p:setPrimaryHandItem(w) GUN = w START = w:getCondition()"
+    ))
+    .expect("the pistol");
+    use CombatEvent::*;
+    let (held, asked) = fight(&mut s, &[Attack(0.0)]);
+    assert_eq!(held.full_type, "Base.Pistol");
+    assert_eq!(held.current_ammo_count, 5);
+    let weapon = held.weapon.expect("a HandWeapon");
+    assert!(weapon.round_chambered && weapon.max_damage > weapon.min_damage);
+    assert!(asked.contains(&WorldRequest::Attack));
+    // an automatic rifle asks too, while its loop of shots sounds
+    s.run_lua(
+        "local w = p:getInventory():AddItem('Base.AssaultRifle') w:setContainsClip(true) \
+         w:setRoundChambered(true) w:setCurrentAmmoCount(5) \
+         p:setPrimaryHandItem(w) p:setSecondaryHandItem(w)",
+    )
+    .expect("the rifle");
+    s.run_lua("local w = p:getPrimaryHandItem() assert(getScriptManager():getGameSound(w:getSwingSound() .. 'FullAuto') ~= nil, w:getSwingSound()) assert(not p:isPlayingAttackLoopSound('x')) ISReloadWeaponAction.attackHook(p, 0, w)").expect("the hook");
+    for _ in 0..2 {
+        let (held, asked) = fight(&mut s, &[Attack(0.0)]);
+        println!("{held:?}");
+        assert!(asked.contains(&WorldRequest::Attack), "{asked:?}");
+        s.run_lua("p:getPrimaryHandItem():setCurrentAmmoCount(4)")
+            .expect("a round less");
+    }
+    s.run_lua("p:setSecondaryHandItem(nil) p:setPrimaryHandItem(GUN)")
+        .expect("the pistol again");
+    s.run_lua("GUN:setJammed(false) GUN:setContainsClip(true)")
+        .expect("the clip");
+    fight(&mut s, &[Swing, HitPoint, Finished]);
+    s.run_lua("assert(GUN:getCurrentAmmoCount() == 4, GUN:getCurrentAmmoCount())")
+        .expect("one round less");
+    let mut wear = vec![FirearmWear; 4000];
+    wear.push(Finished);
+    fight(&mut s, &wear);
+    s.run_lua(
+        "assert(GUN:getCondition() < START and p:getPrimaryHandItem() == nil, GUN:getCondition())",
+    )
+    .expect("the worn pistol left the hand");
+    s.run_lua(&format!(
+        "{axe} p:setPrimaryHandItem(w) p:setSecondaryHandItem(w) w:setCondition(1)"
+    ))
+    .expect("the axe");
+    let mut wear = vec![MeleeWear; 4000];
+    wear.push(Finished);
+    let (held, _) = fight(&mut s, &wear);
+    assert_eq!((held.condition, held.full_type.as_str()), (1, "Base.Axe"));
+    assert!(held.sharpness.is_some() && held.head.is_some());
+    // OnBreak's Lua gives its handle to the hand
+    s.run_lua(
+        "assert(p:getPrimaryHandItem():getType() ~= 'Axe', p:getPrimaryHandItem():getType())",
+    )
+    .expect("the axe broke");
     let _ = std::fs::remove_dir_all(cache);
 }
 

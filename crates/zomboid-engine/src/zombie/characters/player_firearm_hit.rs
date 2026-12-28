@@ -4,6 +4,7 @@
 use crate::java::JavaRandom;
 use crate::zombie::{
     core::random::rand_abstract::RandAbstract,
+    inventory::types::hand_weapon::HandWeaponSave,
     scripting::item::{Item, Value},
 };
 
@@ -13,6 +14,9 @@ use crate::zombie::{
 pub enum DetachableFirearmFamily {
     Handgun,
     RifleSingle,
+    /// a two-handed gun without a fire mode, and one that fires by itself
+    Rifle,
+    RifleAuto,
 }
 impl DetachableFirearmFamily {
     pub fn from_item(item: &Item) -> Result<Self, String> {
@@ -52,19 +56,20 @@ impl DetachableFirearmFamily {
     pub fn weapon(self) -> &'static str {
         match self {
             Self::Handgun => "handgun",
-            Self::RifleSingle => "firearm",
+            _ => "firearm",
         }
     }
     pub fn reload_type(self) -> &'static str {
         match self {
             Self::Handgun => "handgun",
-            Self::RifleSingle => "boltaction",
+            _ => "boltaction",
         }
     }
     pub fn fire_mode(self) -> &'static str {
         match self {
-            Self::Handgun => "",
+            Self::Handgun | Self::Rifle => "",
             Self::RifleSingle => "Single",
+            Self::RifleAuto => "Auto",
         }
     }
 }
@@ -86,12 +91,47 @@ pub struct FirearmShot {
     pub family: DetachableFirearmFamily,
     /// Script fact only; callers must not assume multi-target penetration is implemented.
     pub piercing_bullets: bool,
+    /// HandWeapon.maxHitCount
+    pub max_hits: usize,
+    /// a shotgun's (`rangeFalloff`) projectileSpread, projectileWeightCenter and projectileCount
+    pub spread: Option<(f32, f32, i32)>,
 }
 /// Backward-compatible name for callers of the original pistol slice.
 pub type PistolShot = FirearmShot;
 impl FirearmShot {
     pub fn from_item(item: &Item) -> Result<Self, String> {
-        let family = DetachableFirearmFamily::from_item(item)?;
+        Self::read(item, DetachableFirearmFamily::from_item(item)?)
+    }
+    /// Any aimed firearm, with the numbers the session's item has now (its parts change them).
+    pub fn of_held(item: &Item, held: &HandWeaponSave) -> Result<Self, String> {
+        let flag = |key: &str| matches!(item.get(key), Some(Value::Bool(true)));
+        if !flag("isAimedFirearm") {
+            return Err(format!("{}: not an aimed firearm", item.full_name()));
+        }
+        let mode = (held.fire_mode.as_deref()).or(match item.get("fireMode") {
+            Some(Value::Str(Some(v))) => Some(v.as_str()),
+            _ => None,
+        });
+        let family = match (flag("twoHandWeapon"), mode) {
+            (false, _) => DetachableFirearmFamily::Handgun,
+            (true, Some("Auto")) => DetachableFirearmFamily::RifleAuto,
+            (true, Some("Single")) => DetachableFirearmFamily::RifleSingle,
+            _ => DetachableFirearmFamily::Rifle,
+        };
+        let read = Self::read(item, family)?;
+        Ok(Self {
+            min_damage: held.min_damage,
+            max_damage: held.max_damage,
+            max_range: held.max_range,
+            min_sight: held.min_sight_range.unwrap_or(read.min_sight),
+            max_sight: held.max_sight_range.unwrap_or(read.max_sight),
+            hit_chance: held.hit_chance as f32,
+            aiming_time: held.aiming_time as f32,
+            recoil: held.recoil_delay as f32,
+            ..read
+        })
+    }
+    fn read(item: &Item, family: DetachableFirearmFamily) -> Result<Self, String> {
         let f = |key: &str| match item.get(key) {
             Some(Value::F32(v)) if v.is_finite() => Ok(*v),
             Some(Value::I32(v)) => Ok(*v as f32),
@@ -112,6 +152,15 @@ impl FirearmShot {
             aiming_range: f("aimingPerkRangeModifier")?,
             family,
             piercing_bullets: matches!(item.get("piercingBullets"), Some(Value::Bool(true))),
+            max_hits: f("maxHitCount")? as usize,
+            spread: match item.get("rangeFalloff") {
+                Some(Value::Bool(true)) => Some((
+                    f("projectileSpread")?,
+                    f("projectileWeightCenter")?,
+                    f("projectileCount")? as i32,
+                )),
+                _ => None,
+            },
         })
     }
     /// HandWeapon.getMaxRange(owner), stock weapon with no attached stat modifiers.

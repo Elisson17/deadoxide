@@ -102,9 +102,8 @@ impl HitWeapon {
     pub fn from_item(item: &Item) -> Result<HitWeapon, String> {
         Self::from_item_mode(item, false, false)
     }
-    /// Restricted live firearm path; the melee oracle keeps rejecting ranged scripts.
+    /// The live firearm path; the melee oracle keeps rejecting ranged scripts.
     pub fn from_live_pistol(item: &Item) -> Result<Self, String> {
-        super::player_firearm_hit::PistolShot::from_item(item)?;
         Self::from_item_mode(item, true, false)
     }
     /// The weapon of an IsoTrap

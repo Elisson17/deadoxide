@@ -4,6 +4,7 @@ use super::DesktopPlayer;
 use std::{cell::RefCell, collections::HashMap};
 use zomboid_engine::zombie::{
     characters::{
+        held_items::CombatEvent,
         iso_zombie_shot::BODYPART_COUNT,
         player_ballistics::{BallisticRay, BallisticsGeometry, BodyPart},
         player_controller::{
@@ -66,6 +67,8 @@ pub(super) struct DesktopFirearm {
     pub(super) empty: bool,
     /// the shot of a script, which makes the noise itself
     by_script: bool,
+    /// the shot under way is one of an empty weapon
+    empty_shot: bool,
 }
 
 fn script_int(script: &Item, key: &str) -> i32 {
@@ -108,6 +111,34 @@ fn is_hittable(
     dot(cross, cross) <= THRESHOLD * THRESHOLD * dot(ab, ab) && dot(ab, ap) > 0.0
 }
 
+/// zombie.CombatManager.calculateHitInfoList of a weapon with PiercingBullets: who stands a degree or more off the first
+fn keep_in_line(
+    from: [f32; 2],
+    targets: &mut Vec<(usize, f32, TargetCandidate)>,
+    at: impl Fn(usize) -> [f32; 2],
+) {
+    let mut reference = -1.0f64;
+    targets.retain(|(id, ..)| {
+        let [x, y] = at(*id);
+        let angle = f64::from(from[1] - y)
+            .atan2(f64::from(x - from[0]))
+            .to_degrees();
+        if reference < 0.0 {
+            reference = angle;
+            return true;
+        }
+        (reference - angle).abs() < 1.0
+    });
+}
+
+/// The weapon's numbers: the session's item has its own.
+fn shot_of(script: &Item, item: &LiveItem) -> Result<PistolShot, String> {
+    match item.mirror.as_ref().and_then(|m| m.weapon.as_ref()) {
+        Some(held) => PistolShot::of_held(script, held),
+        None => PistolShot::from_item(script),
+    }
+}
+
 /// zombie.CombatManager.filterTargetsByZ: who stands more than half a floor from the one nearest in height is out
 fn filter_targets_by_z(owner_z: f32, targets: &mut Vec<(usize, f32, TargetCandidate)>) {
     let mut min_delta_z = f32::MAX;
@@ -128,6 +159,17 @@ impl DesktopPlayer {
     /// IsoGameCharacter.aimingDelay, as the session reads and sets it
     pub fn aiming_delay(&self) -> f32 {
         self.firearm.aiming_delay
+    }
+
+    pub(super) fn recoil_delay(&self) -> f32 {
+        self.firearm.recoil_delay
+    }
+
+    /// SwipeStatePlayer.exit: isRangedWeaponEmpty
+    pub(super) fn end_empty_shot(&mut self) {
+        if std::mem::take(&mut self.firearm.empty_shot) {
+            self.firearm.recoil_delay = 10.0;
+        }
     }
 
     /// IsoPlayer.isAttackStarted and isDoShove (a stomp is a shove)
@@ -173,10 +215,13 @@ impl DesktopPlayer {
         self.equip_demo_weapon(scene, clock, "Base.Pistol")
     }
 
-    fn equipped_firearm(&self) -> Option<(usize, &LiveItem)> {
+    pub(super) fn equipped_firearm(&self) -> Option<(usize, &LiveItem)> {
         let inv = &self.controller.player.inventory;
         let id = inv.equipment().primary()?;
         let it = inv.items().get(id)?;
+        if it.mirror.is_some() {
+            return (it.firearm.is_some() && it.condition > 0).then_some((id, it));
+        }
         (is_detachable_semiauto(&it.full_type)
             && (!matches!(
                 it.full_type.as_str(),
@@ -193,7 +238,8 @@ impl DesktopPlayer {
         self.firearm.reticle = target;
     }
     pub fn firearm_key(&mut self, rack: bool) -> bool {
-        if self.equipped_firearm().is_none() {
+        // the session's weapon has the session's own keys
+        if (self.equipped_firearm()).is_none_or(|(_, it)| it.mirror.is_some()) {
             return false;
         }
         if !self.controller.firearm_active() && !self.controller.firearm_action_active() {
@@ -243,9 +289,10 @@ impl DesktopPlayer {
         zombies: &[Zombie],
         muzzle: Option<([f32; 3], [f32; 3])>,
         range: f32,
-    ) -> Result<Option<RayTarget>, String> {
+        shot: PistolShot,
+    ) -> Result<Vec<RayTarget>, String> {
         let Some(geometry) = self.firearm.geometry.as_ref() else {
-            return Ok(None);
+            return Ok(Vec::new());
         };
         let pos = self.collision.position();
         let from = (
@@ -259,7 +306,7 @@ impl DesktopPlayer {
                 BallisticRay::from_muzzle(at, direction, [pos.x, pos.y, pos.z], range)?
             }
             (None, Some([x, y])) => BallisticRay::from_camera_reticle_iso(x, y),
-            (None, None) => return Ok(None),
+            (None, None) => return Ok(Vec::new()),
         };
         let mut library = self.library();
         let bones = skeleton_bones(self.assets.skinning());
@@ -354,19 +401,23 @@ impl DesktopPlayer {
         }
         let closest = closest.map(|(id, part, at, _)| (id, Some(part), at));
         let Some(l) = library.as_mut() else {
-            return Ok(closest);
+            return Ok(closest.into_iter().collect());
         };
         l.targets
             .retain(|id, _| candidates.iter().any(|c| c.0 == *id));
         let c = &mut l.controller;
         let here = [pos.x, pos.y, pos.z];
         c.set_range(range);
+        let mut spread_scale = 1.0;
         if let Some((at, direction)) = muzzle {
             // getMuzzlePositionAtCharacterPlane
             let along = (0..3)
                 .map(|i| (at[i] - here[i]) * direction[i])
                 .sum::<f32>();
             let length = direction.iter().map(|v| v * v).sum::<f32>();
+            // CombatManager.fireWeapon: ballisticsSpreadAngleScale. DIFFERENT: the original's list of hits uses the scale
+            // of the shot before this one
+            spread_scale = 1.0 / (1.0 + along / length.sqrt());
             let on_plane = [0, 1, 2].map(|i| at[i] - direction[i] * (along / length));
             c.update(on_plane, direction, reticle.unwrap_or([pos.x, pos.y]));
         } else if let Some(reticle) = reticle {
@@ -375,29 +426,51 @@ impl DesktopPlayer {
         c.get_camera_targets(range + 0.5, true);
         let mut found = c.camera_targets.clone();
         if muzzle.is_some() {
-            c.get_targets(range);
-            found.extend(&c.targets);
+            if let Some((angle, center, bullets)) = shot.spread {
+                c.get_spread_data(range, angle * spread_scale, center, bullets);
+                found.extend(&c.spread);
+            } else {
+                c.get_targets(range);
+                found.extend(&c.targets);
+            }
             // the hit list: whom the library names, on the floor of the nearest in height, in the comparator's order;
-            // a pistol's MaxHitCount is 1
+            // one more hit for each further pellet
             candidates.retain(|c| found.iter().any(|h| h.id == c.0 as i32 + 1));
-            filter_targets_by_z(pos.z, &mut candidates);
+            if shot.spread.is_some() {
+                let pellets = |t: &(usize, f32, TargetCandidate)| {
+                    vec![*t; c.spread_count(t.0 as i32 + 1).max(1)]
+                };
+                candidates = candidates.iter().flat_map(pellets).collect();
+            } else {
+                filter_targets_by_z(pos.z, &mut candidates);
+            }
             candidates.sort_by(|a, b| RangeTargetComparator.compare(&a.2, &b.2));
-            let first = candidates.first().map(|c| c.0 as i32 + 1);
-            found.retain(|h| Some(h.id) == first);
+            if shot.piercing_bullets {
+                keep_in_line([pos.x, pos.y], &mut candidates, |id| {
+                    [zombies[id].x, zombies[id].y]
+                });
+            }
+            candidates.truncate(shot.max_hits);
         }
         if !c.works() {
-            return Ok(closest);
+            return Ok(closest.into_iter().collect());
         }
-        let hit = found.iter().find_map(|h| {
-            let id = usize::try_from(h.id - 1).ok()?;
-            candidates.iter().any(|c| c.0 == id).then_some((id, h))
-        });
-        Ok(hit.map(|(id, h)| {
+        let target = |id: usize| {
+            let h = found.iter().find(|h| h.id == id as i32 + 1)?;
             let named = c
                 .targeted_body_part(h.id)
                 .and_then(|n| BodyPart::ALL.get(n as usize).copied());
-            (id, named, h.at)
-        }))
+            Some((id, named, h.at))
+        };
+        if muzzle.is_none() {
+            // under the reticle: the first the library names
+            let first = found.iter().find_map(|h| {
+                let id = usize::try_from(h.id - 1).ok()?;
+                candidates.iter().any(|c| c.0 == id).then_some(id)
+            });
+            return Ok(first.and_then(target).into_iter().collect());
+        }
+        Ok(candidates.iter().filter_map(|c| target(c.0)).collect())
     }
 
     /// The library's side of the player's aim, made when the physics works.
@@ -438,7 +511,7 @@ impl DesktopPlayer {
             .world
             .scripts
             .items[item.script];
-        let shot = PistolShot::from_item(script)?;
+        let shot = shot_of(script, item)?;
         let p = &self.controller.player;
         let aiming = p.perk_level("Aiming");
         let strength = p.perk_level("Strength");
@@ -479,8 +552,10 @@ impl DesktopPlayer {
             self.ensure_ballistics()?;
             if self.firearm.reticle.is_some() {
                 let range = shot.effective_range(aiming);
-                if let Some((_, _, [x, y, z])) =
-                    self.firearm_ray_target(scene, zombies, None, range)?
+                if let Some((_, _, [x, y, z])) = (self
+                    .firearm_ray_target(scene, zombies, None, range, shot)?)
+                .first()
+                .copied()
                 {
                     let pos = self.collision.position();
                     let mut dir = Vector2::new(x - pos.x, y - pos.y);
@@ -552,10 +627,12 @@ impl DesktopPlayer {
             return Ok(());
         };
         let native_id = it.id;
-        let ammo_type = it
-            .ammo_item
-            .clone()
-            .ok_or("missing firearm ammunition type")?;
+        let mirrored = it.mirror.clone();
+        let ammo_type = match &it.ammo_item {
+            Some(ammo) => ammo.clone(),
+            None if mirrored.is_some() => String::new(),
+            None => return Err("missing firearm ammunition type".into()),
+        };
         let state = it.firearm.clone().unwrap();
         let ammo = it.current_ammo_count;
         let max = it.max_ammo;
@@ -566,7 +643,8 @@ impl DesktopPlayer {
             .world
             .scripts
             .items[it.script];
-        let family = DetachableFirearmFamily::from_item(script)?;
+        let shot = shot_of(script, it)?;
+        let family = shot.family;
         let reload_type = family.reload_type();
         self.controller.set_firearm_mode(family.fire_mode());
         if self.firearm.gun.is_some_and(|g| g != (gun, native_id)) {
@@ -589,7 +667,7 @@ impl DesktopPlayer {
             && !self.controller.firearm_action_active()
         {
             let p = &self.controller.player;
-            let recoil = script_int(script, "recoilDelay");
+            let recoil = shot.recoil as i32;
             if recoil <= 0 {
                 return Err("invalid firearm recoil".into());
             }
@@ -605,12 +683,20 @@ impl DesktopPlayer {
             let speed = (0.8f32 + 1.0 - delay.max(0) as f32 / recoil as f32).max(0.5);
             self.firearm.by_script = by_script;
             let empty = std::mem::take(&mut self.firearm.empty);
+            // ISReloadWeaponAction.canShoot answered for the session's weapon
+            let empty = empty || mirrored.is_none() && (state.jammed || !state.round_chambered);
+            self.firearm.empty_shot = empty && mirrored.is_some();
+            // SwipeStatePlayer.enter: `autoShootSpeed`
+            let cycle = (mirrored.as_ref())
+                .and_then(|m| m.weapon.as_ref()?.cyclic_rate_multiplier)
+                .filter(|v| *v > 0.0);
             self.controller.set_firearm_request(Some(FirearmRequest {
                 item: gun,
                 native_id,
-                empty: empty || state.jammed || !state.round_chambered,
+                empty,
                 by_script,
                 single_shoot_speed: speed,
+                auto_shoot_speed: cycle.unwrap_or(1.0),
                 vertical_aim_angle: self.firearm.pitch,
                 recoil_var_y: 0.0,
             }));
@@ -619,7 +705,7 @@ impl DesktopPlayer {
         if self.controller.firearm_action_active() || self.controller.firearm_active() {
             return Ok(());
         }
-        let Some(intent) = self.firearm.intent.take() else {
+        let Some(intent) = self.firearm.intent.take().filter(|_| mirrored.is_none()) else {
             return Ok(());
         };
         let inv = &self.controller.player.inventory;
@@ -893,6 +979,11 @@ impl DesktopPlayer {
         if contact.kind == FirearmContactKind::DryFire {
             return Ok(());
         }
+        let mirrored = it.mirror.is_some();
+        if mirrored {
+            self.tell_hit_point();
+        }
+        let (gun, it) = self.equipped_firearm().ok_or("firearm disappeared")?;
         let jam = self.jam_context()?;
         let script = &scene
             .state
@@ -903,7 +994,7 @@ impl DesktopPlayer {
             .items[it.script];
         let volume = script_int(script, "soundVolume");
         let radius = script_int(script, "soundRadius");
-        let shot = PistolShot::from_item(script)?;
+        let shot = shot_of(script, it)?;
         let recoil = shot.recoil_delay(
             self.controller.player.perk_level("Aiming"),
             self.controller.player.perk_level("Strength"),
@@ -915,8 +1006,8 @@ impl DesktopPlayer {
                 .is_some_and(|i| i != gun),
         );
         let range = shot.effective_range(self.controller.player.perk_level("Aiming"));
-        let target = if zombies.is_empty() {
-            None
+        let targets = if zombies.is_empty() {
+            Vec::new()
         } else {
             self.ensure_ballistics()?;
             let (_, item) = self.equipped_firearm().ok_or("firearm disappeared")?;
@@ -941,7 +1032,7 @@ impl DesktopPlayer {
                     self.controller.rendered_angle(),
                 )?
             };
-            self.firearm_ray_target(scene, zombies, Some(muzzle), range)?
+            self.firearm_ray_target(scene, zombies, Some(muzzle), range, shot)?
         };
         let Some(Value::Double(noise)) = self
             .assets
@@ -953,14 +1044,16 @@ impl DesktopPlayer {
         let scripts = self.inventory_ui.scripts(scene)?;
         let inv = &mut self.controller.player.inventory;
         let root = inv.root;
-        let fired = inv.with_world_rng(
-            &scripts,
-            self.assets.inventory_sandbox(),
-            &Self::inventory_clock(clock),
-            self.assets.equipped_encumbrance_multiplier(),
-            &mut self.rng,
-            |w| player_firearm::fire_round_with_context(w, root, gun, jam),
-        )?;
+        // the session's Lua takes the round of its own weapon (ISReloadWeaponAction.onShoot)
+        let fired = mirrored
+            || inv.with_world_rng(
+                &scripts,
+                self.assets.inventory_sandbox(),
+                &Self::inventory_clock(clock),
+                self.assets.equipped_encumbrance_multiplier(),
+                &mut self.rng,
+                |w| player_firearm::fire_round_with_context(w, root, gun, jam),
+            )?;
         if fired {
             let pos = self.collision.position();
             let at = [
@@ -978,8 +1071,10 @@ impl DesktopPlayer {
                     .sounds
                     .add_player_sound(1, at, radius, volume, world.lore.hearing);
             }
-            let processed = if let Some((id, part, _)) = target {
-                self.resolve_native_firearm_hit(
+            let mut processed = false;
+            let mut awarded = false;
+            for (id, part, _) in targets {
+                let hit = self.resolve_native_firearm_hit(
                     scene,
                     zombies,
                     id,
@@ -987,30 +1082,41 @@ impl DesktopPlayer {
                     shot,
                     script,
                     self.firearm.aiming_delay,
-                )?
-            } else {
-                false
-            };
+                    !awarded,
+                )?;
+                processed |= hit.is_some();
+                // the experience of a shotgun's shot comes once
+                awarded |= shot.spread.is_some() && hit == Some(true);
+            }
+            if mirrored && processed {
+                (self.controller.player).tell_combat(CombatEvent::FirearmWear);
+            }
             // Ordinary empty animations emit click events, not AttackCollisionCheck.
             // A real shot with no processed contact does not request condition loss.
-            let broken = self.controller.player.inventory.with_world_rng(
-                &scripts,
-                self.assets.inventory_sandbox(),
-                &Self::inventory_clock(clock),
-                self.assets.equipped_encumbrance_multiplier(),
-                &mut self.rng,
-                |w| {
-                    player_firearm::firearm_condition_loss(w, root, gun, processed, false)?;
-                    Ok(w.items[gun].broken)
-                },
-            )?;
+            let broken = !mirrored
+                && self.controller.player.inventory.with_world_rng(
+                    &scripts,
+                    self.assets.inventory_sandbox(),
+                    &Self::inventory_clock(clock),
+                    self.assets.equipped_encumbrance_multiplier(),
+                    &mut self.rng,
+                    |w| {
+                        player_firearm::firearm_condition_loss(w, root, gun, processed, false)?;
+                        Ok(w.items[gun].broken)
+                    },
+                )?;
             if broken {
                 self.firearm.pending_broken = Some((gun, contact.native_id));
             }
             self.firearm.aiming_delay =
                 (self.firearm.aiming_delay + recoil * 0.25 + shot.aiming_time * 0.05)
                     .clamp(0.0, shot.aiming_time);
-            self.firearm.recoil_delay = recoil;
+            // calculateAttackVars
+            self.firearm.recoil_delay = if shot.family == DetachableFirearmFamily::RifleAuto {
+                0.0
+            } else {
+                recoil
+            };
         }
         Ok(())
     }
@@ -1157,7 +1263,24 @@ mod tests {
         }
     }
 
-    /// `health`: what the zombie has left, with the physics library around it
+    /// The session's guns, of every family: each shot is asked of its Lua, which here answers at once.
+    #[test]
+    #[ignore = "requires the installed game (PZ_ROOT)"]
+    fn the_session_s_guns_hit_live_zombie() {
+        for (name, both) in [
+            ("Base.Pistol", false),
+            ("Base.Revolver", false),
+            ("Base.Shotgun", true),
+            ("Base.AssaultRifle", true),
+            ("Base.MSR7T_Rifle", true),
+        ] {
+            eprintln!("the session's {name}");
+            exercise_live_hit((name, "", "", both), None, false);
+        }
+    }
+
+    /// `health`: what the zombie has left, with the physics library around it. A family without a magazine is the
+    /// session's gun.
     fn exercise_live_hit(family: (&str, &str, &str, bool), health: Option<f32>, by_script: bool) {
         use zomboid_engine::zombie::characters::player_ballistics::{native_to_iso, BodyPart};
         let _ = env_logger::builder()
@@ -1178,7 +1301,12 @@ mod tests {
             None,
         )
         .unwrap();
-        if family.0 == "Base.Pistol" {
+        let session = family.1.is_empty();
+        if session {
+            let gun = super::super::desktop_mirror::tests::held(&scene, 9, family.0);
+            p.controller.player.hands = [Some(gun.clone()), family.3.then_some(gun)];
+            p.follow_hands(&scene, None).unwrap();
+        } else if family.0 == "Base.Pistol" {
             p.seed_firearm_demo(&scene, None).unwrap();
         } else {
             seed_family(&mut p, &scene, family);
@@ -1287,7 +1415,10 @@ mod tests {
             let mut aim = Vector2::new(center[0] - p.position().x, center[1] - p.position().y);
             aim.normalize();
             let press = [60, 100, 140].contains(&tick);
-            p.script_attack = by_script && press;
+            p.script_attack = by_script && press
+                || session
+                    && (p.controller.player.combat_news.last())
+                        .is_some_and(|n| matches!(n.event, CombatEvent::Attack(_)));
             if p.script_attack {
                 // the script makes the noise
                 let hearing = p.combat.world.as_ref().unwrap().lore.hearing;
@@ -1311,6 +1442,12 @@ mod tests {
             let actor = p.combat.actors[0].as_ref().unwrap();
             if actor.character.health < initial {
                 assert!(zombies[0].combat_health.unwrap() < initial);
+                if session {
+                    let news = &p.controller.player.combat_news;
+                    let told: Vec<_> = news.iter().rev().take(3).map(|n| n.event).collect();
+                    use CombatEvent::*;
+                    assert_eq!(told, [FirearmWear, HitPoint, Swing]);
+                }
                 let reaction = actor.sp.hit_reaction.clone();
                 assert!(!reaction.is_empty(), "missing original shot reaction");
                 let (mut fell, mut dead) = (0, false);

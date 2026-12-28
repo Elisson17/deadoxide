@@ -131,6 +131,7 @@ mod radio_devices;
 pub mod respawn;
 mod saved_character;
 pub mod seats;
+pub mod session_combat;
 pub mod session_player;
 pub mod session_world;
 pub mod single_player;

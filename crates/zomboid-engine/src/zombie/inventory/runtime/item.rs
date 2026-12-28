@@ -360,6 +360,8 @@ pub struct LiveItem {
     pub weapon_script_info: bool,
     /// HandWeapon's live chamber and detachable magazine fields.
     pub firearm: Option<FirearmData>,
+    /// The copy of an item the session's player holds (`PlayerInventory::mirror_hands`)
+    pub mirror: Option<Box<crate::zombie::characters::held_items::HeldItem>>,
     /// Key Attributes component, ordered by native attribute insertion order.
     pub key_origin: Option<Vec<(u8, i32)>>,
     /// EntityScriptInfo (original item script), appended by GameEntityFactory.
@@ -613,6 +615,7 @@ impl LiveItem {
             weapon_attribute_order: Vec::new(),
             weapon_script_info: false,
             firearm: None,
+            mirror: None,
             key_origin: None,
             key_script_info: None,
             uses: 1,

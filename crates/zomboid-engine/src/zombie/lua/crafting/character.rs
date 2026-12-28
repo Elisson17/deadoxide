@@ -8,6 +8,7 @@ use crate::zombie::lua::exposed_player::{
 };
 use crate::zombie::lua::exposer::Imp;
 use crate::zombie::lua::timed_action::character_arg;
+use std::rc::Rc;
 
 use super::script_objects::{recipe_arg, recipe_info, recipe_object};
 use super::{as_list, manager, scripts};
@@ -82,6 +83,18 @@ pub fn player_method(name: &str) -> Option<Imp> {
 /// ScriptManager.getCraftRecipe (then the recipe of the entity of that name) and getAllCraftRecipes
 pub(super) fn script_manager_method(name: &str) -> Option<Imp> {
     Some(match name {
+        // NOT PORTED: GameSoundScript's methods; the game's scripts only ask whether there is one
+        "getGameSound" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let name = string_arg_nn(cf, 1)?;
+            let scripts = scripts(s)?;
+            let some = scripts.get_script(&scripts.sound_index(), &name).is_some();
+            let v = Object::Userdata(Rc::new(super::super::exposer::JavaObject {
+                class: &crate::se::krka::kahlua::vm::object::classes::OBJECT,
+                id: "GameSoundScript",
+            }));
+            ret(cf, if some { v } else { Object::Nil })
+        },
         "getCraftRecipe" => |s, _, cf, n| {
             want_args(n, true, 1)?;
             let scripts = scripts(s)?;

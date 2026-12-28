@@ -822,6 +822,9 @@ fn reject_special_equipment(world: &World<'_>, id: ItemId, item: &LiveItem) -> R
 
 pub fn validate_hand_item(world: &World<'_>, root: ContainerId, id: ItemId) -> Result<(), String> {
     let item = owned_item(world, root, id)?;
+    if item.mirror.is_some() {
+        return Ok(());
+    }
     supported_item(world, id)?;
     // The new E67 HandWeapon oracle class is not yet wired into the native
     // player controller, combat or hand-save lifecycle. Only the existing

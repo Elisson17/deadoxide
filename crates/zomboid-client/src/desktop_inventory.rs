@@ -93,6 +93,9 @@ pub(crate) fn validate_desktop_item_class(item: &LiveItem) -> Result<(), String>
     use zomboid_engine::zombie::inventory::runtime::item::{
         is_clean_clothing, is_native_stock_weapon, Kind,
     };
+    if item.mirror.is_some() {
+        return Ok(());
+    }
     match (&item.kind, item.item_type) {
         (Kind::Clothing(_), ItemType::Clothing) if is_clean_clothing(&item.full_type) => Ok(()),
         (Kind::WindowTool, ItemType::Weapon) if is_native_stock_weapon(&item.full_type) => Ok(()),

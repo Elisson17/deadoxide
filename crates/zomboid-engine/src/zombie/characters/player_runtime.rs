@@ -413,6 +413,9 @@ pub struct LocalPlayer {
     pub tissues_used: u32,
     /// the last experience `award_combat_xp` gave, oldest first: the session's Lua hears of it
     pub xp_news: Vec<XpNews>,
+    /// What the session's player holds, and what this one did with it (`held_items`)
+    pub hands: super::held_items::HeldHands,
+    pub combat_news: Vec<super::held_items::CombatNews>,
     pub fitness: Fitness,
     pub traits: CharacterTraits,
     pub xp: Xp,
@@ -557,6 +560,8 @@ impl LocalPlayer {
             worn: Default::default(),
             tissues_used: 0,
             xp_news: Vec::new(),
+            hands: [None, None],
+            combat_news: Vec::new(),
             fitness,
             xp,
             traits: CharacterTraits::default(),

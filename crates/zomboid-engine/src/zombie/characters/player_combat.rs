@@ -417,6 +417,8 @@ pub fn resolve_shove(
 /// HandWeapon script. No firearm, spear, knife, charge or floor-attack fallback.
 #[derive(Clone, Debug)]
 pub struct MeleeWeapon {
+    /// SwingAnim Spear: WeaponType.SPEAR in both hands
+    pub spear: bool,
     pub hit: super::iso_zombie_hit::HitWeapon,
     pub target: ShoveWeapon,
     pub min_range: f32,
@@ -432,22 +434,10 @@ pub struct MeleeWeapon {
 }
 
 impl MeleeWeapon {
-    /// Item.InstanceItem and HandWeapon getters, bounded to the ordinary
-    /// swinging tool weapons already admitted by the live inventory factory.
+    /// Item.InstanceItem and HandWeapon getters.
     pub fn from_item(item: &crate::zombie::scripting::item::Item) -> Result<Self, String> {
         use crate::zombie::scripting::item::Value;
-        if !item.enabled
-            || !matches!(
-                item.full_name().as_str(),
-                "Base.Hammer"
-                    | "Base.Crowbar"
-                    | "Base.Plank"
-                    | "Base.MetalBar"
-                    | "Base.HuntingKnife"
-                    | "Base.Machete"
-                    | "Base.MeatCleaver"
-            )
-        {
+        if !item.enabled {
             return Err("unsupported live melee weapon".into());
         }
         let f = |name: &str| match item.get(name) {
@@ -459,12 +449,12 @@ impl MeleeWeapon {
             _ => Err(format!("invalid melee script bool {name}")),
         };
         let hit = super::iso_zombie_hit::HitWeapon::from_item(item)?;
-        if !hit.melee
-            || !matches!(item.get("swingAnim"),Some(Value::Str(Some(s))) if s.eq_ignore_ascii_case("Bat")||s.eq_ignore_ascii_case("Stab"))
-        {
+        // NOT PORTED: a weapon without categories (GridlePan, Morningstar_Scrap_Short), whose hit has no place
+        if !hit.melee {
             return Err("unsupported melee attack category".into());
         }
         let result = Self {
+            spear: matches!(item.get("swingAnim"), Some(Value::Str(Some(s))) if s.eq_ignore_ascii_case("Spear")),
             target: ShoveWeapon {
                 max_range: f("maxRange")?,
                 min_angle: f("minAngle")?,
@@ -500,14 +490,46 @@ impl MeleeWeapon {
         Ok(result)
     }
 
-    /// HandWeapon.getRangeMod, only the two admitted blunt categories.
+    /// HandWeapon.getRangeMod, by the level of the weapon's `skill_perk`.
     pub fn target_range(&self, blunt_level: i32) -> ShoveWeapon {
         let mut target = self.target;
-        if (self.hit.is_of_category("blunt") || self.hit.is_of_category("axe")) && blunt_level >= 7
-        {
+        if self.trains_its_reach() && blunt_level >= 7 {
             target.max_range *= 1.2;
         }
         target
+    }
+
+    /// The categories getRangeMod, getDamageMod and getFatigueMod know
+    fn trains_its_reach(&self) -> bool {
+        ["blunt", "axe", "spear"]
+            .iter()
+            .any(|c| self.hit.is_of_category(c))
+    }
+
+    /// IsoGameCharacter.getWeaponLevel: the axe's level is the skill's, every other category adds its skill to -1.
+    pub fn weapon_level(&self, perk_level: impl Fn(&str) -> i32) -> i32 {
+        let mut level = -1;
+        if self.hit.is_of_category("axe") {
+            level = perk_level("Axe");
+        }
+        for (category, perk) in [
+            ("spear", "Spear"),
+            ("smallblade", "SmallBlade"),
+            ("longblade", "LongBlade"),
+            ("blunt", "Blunt"),
+            ("smallblunt", "SmallBlunt"),
+        ] {
+            if self.hit.is_of_category(category) {
+                level += perk_level(perk);
+            }
+        }
+        level.clamp(0, 10)
+    }
+
+    /// The weapon as the session's item has it now.
+    pub fn follow(&mut self, held: &crate::zombie::inventory::types::hand_weapon::HandWeaponSave) {
+        self.target.max_range = held.max_range;
+        self.damage = (held.min_damage, held.max_damage);
     }
 
     pub fn skill_perk(&self) -> &'static str {
@@ -516,6 +538,7 @@ impl MeleeWeapon {
             ("axe", "Axe"),
             ("longblade", "LongBlade"),
             ("smallblade", "SmallBlade"),
+            ("spear", "Spear"),
         ] {
             if self.hit.is_of_category(category) {
                 return perk;
@@ -630,7 +653,7 @@ impl MeleeWeapon {
         both_hands: bool,
         hit_index: usize,
     ) -> f32 {
-        let category_mod = if self.hit.is_of_category("blunt") || self.hit.is_of_category("axe") {
+        let category_mod = if self.trains_its_reach() {
             if blunt_level >= 7 {
                 1.2
             } else if blunt_level >= 3 {
@@ -698,12 +721,11 @@ impl MeleeWeapon {
         .get(fitness as usize)
         .copied()
         .unwrap_or(1.0);
-        let weapon_fatigue =
-            if (self.hit.is_of_category("blunt") || self.hit.is_of_category("axe")) && blunt >= 8 {
-                0.8
-            } else {
-                1.0
-            };
+        let weapon_fatigue = if self.trains_its_reach() && blunt >= 8 {
+            0.8
+        } else {
+            1.0
+        };
         let penalty = if self.hit.two_hand_weapon && !both_hands {
             weight / 1.5 / 10.0
         } else {

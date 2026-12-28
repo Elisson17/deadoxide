@@ -392,7 +392,8 @@ impl LiveHud {
             // Live inventory items when `LocalPlayer.inventory` has populated runtime items;
             // otherwise preserve the saved `players.db` inventory loaded by `base_session`.
             let live_items = p.inventory.items();
-            if !live_items.is_empty() {
+            // copies of the session's items are no inventory of their own
+            if live_items.iter().any(|i| i.mirror.is_none()) {
                 let primary_id = p.inventory.equipment().primary();
                 let mut items = Vec::with_capacity(live_items.len());
                 for (idx, it) in live_items.iter().enumerate() {

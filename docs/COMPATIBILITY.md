@@ -5553,8 +5553,17 @@ The user drove the port. Compiled and measured in the port alone; no oracle, tes
 - `IsoPlayer.DoAttack` and the rest `ISReloadWeaponAction.attackHook` calls (`isAttackStarted`, `isDoShove`, `isAuthorizeMeleeAction`, `setRangedWeaponEmpty`,
   `addWorldSoundUnlessInvisible`, `startAttackLoopSound`) in `lua/firearm.rs`: one press of the attack button in the scene's next tick; the script makes the shot's noise. Seen in
   the port: the shove, aiming and not. By test only: a pistol and rifles shot by `DoAttack` hit a live zombie; the hook with an axe, a loaded and an empty pistol. Not compared with the original.
-  NOT PORTED: the trigger of `Hook.Attack` by the attack button (the scene attacks itself, so a mod's hook is not called), a script's swing without aiming and from a vehicle, `setClickSound`.
-- KNOWN DEFECT, older than this: the simulated player fights with bare hands in every world of 42.23. `saved_player_keys.rs` refuses the saved inventory ("unsupported saved key
-  world version 253"), and what the session equips later (`session_ui::set_inventory`) is read only by the save. Measured: a pistol in the hand of the save, aimed, gives a shove.
+  NOT PORTED: a script's swing without aiming and from a vehicle, `setClickSound`.
+- FIXED on 2026-12-27 (it was a KNOWN DEFECT here: the simulated player fought with bare hands in every 42.23 world, because the scene refuses the saved inventory,
+  key world version 253). What the session's hands hold now goes to the scene as a copy (`characters/held_items.rs`), and what the fight does comes back as events
+  (`lua/session_combat.rs`): `Hook.Attack`, `OnWeaponSwing`, `OnWeaponSwingHitPoint`, `OnPlayerAttackFinished`, the wear. The ammunition is the game's own Lua's.
+  The attack button calls `Hook.Attack` now, so a mod's hook is called too.
+  Seen in the game, on a copy of a save: pistol, shotgun (racks after the shot), hunting rifle, assault rifle (6 rounds, one each 0.17 s, then dry), axe. By tests only: bat, sledgehammer, spear, knife,
+  revolver, MSR7T. Not compared with the original's window.
+  Found on the way: `isRacking`, `isLoading` and `isUnloading` always answered false to the session's actions, so no reload of the session ended
+  (`real_player_asset_session_reloads`); `ScriptManager.getGameSound` was missing, so no automatic weapon fired; an error inside `Hook.Attack` was lost.
+  NOT PORTED: throwing weapons; the weapons without categories (GridlePan, Morningstar_Scrap_Short); the shove at a close target with a gun in the hands; a spear through a transparent wall and its
+  critical bonus; the knife's close kill; sharpness in the critical chance; wear by trees and objects; muscle strain; the axe's knockback modifier; GameSoundScript's methods.
+  A shotgun's spread uses this shot's muzzle, the original the previous one's.
 - Found by those runs: a walk to a point gave up after 180 ticks however far it was (it now counts only ticks without progress); a pose with a grappling track was refused,
   though `AnimationPlayer` never looks at that flag; the zombie's action state `grappled` (GenericDefaultState) was not connected.
