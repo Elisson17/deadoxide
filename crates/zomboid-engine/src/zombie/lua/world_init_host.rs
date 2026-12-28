@@ -1794,6 +1794,7 @@ impl Session<'_> {
 
 impl WorldInitHost for Session<'_> {
     fn call(&mut self, label: &str) -> Result<(), String> {
+        let _t = crate::perf::span(label.to_string());
         if let Some(text) = label.strip_prefix("debug.DebugType.println(") {
             GameLoadingHost::debug_general(self.s, text.strip_suffix(')').unwrap_or(text));
             return Ok(());
@@ -2374,9 +2375,15 @@ impl WorldInitHost for Session<'_> {
 
 /// GameLoadingState's `IsoWorld.instance.init()` on the session.
 pub(super) fn iso_world_init(s: &mut MenuSession) -> Result<(), String> {
+    while !iso_world_init_step(s)? {}
+    Ok(())
+}
+
+/// The next part of it; true once it returned.
+pub(super) fn iso_world_init_step(s: &mut MenuSession) -> Result<bool, String> {
     let mut load = std::mem::take(&mut s.world_load);
     let mut world = std::mem::take(&mut load.world);
-    let r = world.init(&mut Session { s, load: &mut load });
+    let r = world.init_step(&mut Session { s, load: &mut load });
     load.world = world;
     s.world_load = load;
     r

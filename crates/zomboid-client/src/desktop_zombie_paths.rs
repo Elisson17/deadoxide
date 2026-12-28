@@ -135,6 +135,7 @@ fn run_worker(shared: Shared, bounds: (i32, i32, i32, i32)) {
             (topology, requests)
         };
         let start = Instant::now();
+        let _t = zomboid_engine::perf::span("zombie paths");
         if let Some(topology) = topology {
             map.map.chunks.retain(|key, _| topology.contains_key(key));
             for (key, task) in topology.iter() {

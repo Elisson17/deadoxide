@@ -18,7 +18,8 @@ struct Slot {
 pub struct GpuProfiler {
     slots: Vec<Slot>,
     active: Option<(usize, u64)>,
-    out: BufWriter<File>,
+    /// `--gpu-profile`
+    out: Option<BufWriter<File>>,
     period: f64,
     dropped: u64,
 }
@@ -35,18 +36,22 @@ impl GpuProfiler {
     pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        path: &Path,
+        path: Option<&Path>,
     ) -> std::io::Result<Option<Self>> {
-        let mut out = BufWriter::new(File::create(path)?);
-        writeln!(
-            out,
-            "frame,status,world_ms,characters_ms,translucent_and_markers_ms,render_encoder_span_ms"
-        )?;
+        let mut out = path.map(File::create).transpose()?.map(BufWriter::new);
+        if let Some(out) = &mut out {
+            writeln!(
+                out,
+                "frame,status,world_ms,characters_ms,translucent_and_markers_ms,render_encoder_span_ms"
+            )?;
+        }
         if !device.features().contains(
             wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS,
         ) {
-            writeln!(out, ",unsupported,,,,")?;
-            out.flush()?;
+            if let Some(out) = &mut out {
+                writeln!(out, ",unsupported,,,,")?;
+                out.flush()?;
+            }
             return Ok(None);
         }
         let slots = (0..SLOTS)
@@ -111,17 +116,22 @@ impl GpuProfiler {
                 slot.read.unmap();
                 match times {
                     Some([a, b, c, total]) => {
-                        writeln!(self.out, "{frame},ok,{a:.6},{b:.6},{c:.6},{total:.6}")
+                        for (name, ms) in [
+                            ("GPU world", a),
+                            ("GPU models", b),
+                            ("GPU glass, fog, weather", c),
+                        ] {
+                            zomboid_engine::perf::note(name, ms);
+                        }
+                        format!("{frame},ok,{a:.6},{b:.6},{c:.6},{total:.6}")
                     }
-                    None => writeln!(self.out, "{frame},invalid_timestamp,,,,"),
+                    None => format!("{frame},invalid_timestamp,,,,"),
                 }
             } else {
-                writeln!(self.out, "{frame},map_failed,,,,")
+                format!("{frame},map_failed,,,,")
             };
-            if let Err(e) = row {
-                log::error!("GPU profile output: {e}");
-            }
             slot.pending = None;
+            write_row(&mut self.out, &row);
         }
     }
     pub fn begin(&mut self, device: &wgpu::Device, frame: u64) {
@@ -133,9 +143,7 @@ impl GpuProfiler {
             .map(|i| (i, frame));
         if self.active.is_none() {
             self.dropped += 1;
-            if let Err(e) = writeln!(self.out, "{frame},ring_full,,,,") {
-                log::error!("GPU profile output: {e}");
-            }
+            write_row(&mut self.out, &format!("{frame},ring_full,,,,"));
         }
     }
     pub fn mark(&self, enc: &mut wgpu::CommandEncoder, index: u32) {
@@ -170,13 +178,20 @@ impl GpuProfiler {
         self.collect(device);
         for slot in &mut self.slots {
             if let Some((frame, _)) = slot.pending.take() {
-                let _ = writeln!(self.out, "{frame},shutdown_pending,,,,");
+                write_row(&mut self.out, &format!("{frame},shutdown_pending,,,,"));
             }
         }
-        if let Err(e) = self.out.flush() {
-            log::error!("GPU profile flush: {e}");
+        if let Some(out) = &mut self.out {
+            if let Err(e) = out.flush() {
+                log::error!("GPU profile flush: {e}");
+            }
+            println!("GPU profile ring-full samples: {}", self.dropped);
         }
-        println!("GPU profile ring-full samples: {}", self.dropped);
+    }
+}
+fn write_row(out: &mut Option<BufWriter<File>>, row: &str) {
+    if let Some(Err(e)) = out.as_mut().map(|out| writeln!(out, "{row}")) {
+        log::error!("GPU profile output: {e}");
     }
 }
 fn durations(t: &[u64], period: f64) -> Option<[f64; 4]> {

@@ -139,6 +139,7 @@ impl KahluaThread {
         let top = co.borrow().get_top();
         let base = top - n_arguments - 1;
         let o = co.borrow().stack_get(base);
+        let _timed = crate::perf::lua_call(&o);
         match o {
             Object::Nil => Err(Throwable::runtime("tried to call nil")),
             Object::Function(f) => self

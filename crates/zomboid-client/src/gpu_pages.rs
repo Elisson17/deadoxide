@@ -133,6 +133,7 @@ fn decode_job(
     depth: &std::sync::Mutex<DepthAtlas>,
     job: &Job,
 ) -> Result<Prepared, String> {
+    let _t = zomboid_engine::perf::span("texture page decode");
     let info = catalog.page(&job.page).ok_or("unknown source page")?;
     let color = if job.existing.is_none() && job.color_source.is_none() {
         Some(original_color_mips(pad_source(catalog.decode(&job.page)?)?))

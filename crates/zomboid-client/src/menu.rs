@@ -385,11 +385,15 @@ impl App {
             self.session.follow_pick(under, seen);
         }
         let t_world = std::time::Instant::now();
+        let t = zomboid_engine::perf::span("session: saved world");
         if let Err(e) = self.session.follow_saved_world() {
             eprintln!("ingame: the saved world for the UI: {e}");
         }
+        drop(t);
+        let t = zomboid_engine::perf::span("session: vehicles");
         self.vehicles
             .step(&mut self.session, &self.root, &inp, crate::now_ms());
+        drop(t);
         let t_ui = std::time::Instant::now();
         drop(
             self.session
@@ -416,7 +420,9 @@ impl App {
         }
         self.upload_animated();
         // SoundManager.Update (once per GameWindow frame)
+        let t = zomboid_engine::perf::span("session: sound");
         self.session.update_sound();
+        drop(t);
         for e in self.session.boot_errors.drain(..) {
             eprintln!("ingame (not ported yet): {e}");
         }
@@ -803,6 +809,8 @@ impl ApplicationHandler for App {
         }))
         .expect("adapter");
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            // the world scene takes over this device, with its stutter detector
+            required_features: crate::gpu_profile::features(&adapter),
             // the GPU's own limits (as the original's GL context): UI power-of-two textures pass 8192
             required_limits: adapter.limits(),
             memory_hints: wgpu::MemoryHints::MemoryUsage,
@@ -1124,12 +1132,45 @@ pub fn report_click_to_first_frame() {
 
 /// The window's two phases in one event loop: the menu until its loading screen is clicked through, then the world
 /// scene the builder makes, in the same window, with the menu session ticked under it.
+/// Reads the map's small files (4000 cell headers, 32 MB) once while the menu is up, so that they are in the system's file
+/// cache when the click on "continue" makes IsoMetaGrid.CreateStep1 read them: on a cold disk that held the window for
+/// more than the 5 s after which Windows calls it "not responding". A file that cannot be read is told there.
+fn read_map_ahead(root: &std::path::Path) {
+    let maps = root.join("media/maps");
+    let started = std::thread::Builder::new()
+        .name("map headers ahead".into())
+        .spawn(move || {
+            let _t = zomboid_engine::perf::span("map headers read ahead");
+            let maps = std::fs::read_dir(maps).into_iter().flatten().flatten();
+            let files = maps.flat_map(|m| std::fs::read_dir(m.path()).into_iter().flatten());
+            let paths: Vec<_> = files.flatten().map(|f| f.path()).collect();
+            let headers: Vec<_> = paths
+                .iter()
+                .filter(|p| p.extension().is_some_and(|e| e == "lotheader"))
+                .collect();
+            std::thread::scope(|s| {
+                for part in headers.chunks(headers.len().div_ceil(4).max(1)) {
+                    s.spawn(move || {
+                        for path in part {
+                            drop(std::fs::read(path));
+                        }
+                    });
+                }
+            });
+        });
+    if let Err(e) = started {
+        log::warn!("the map's headers are not read ahead: {e}");
+    }
+}
+
 struct Flow<'a, 'b> {
     /// the menu, once `boot` made it in the first `resumed` (where the primary monitor is known)
     menu: Option<App>,
     boot: Box<MenuBoot<'a>>,
     /// The menu session that comes back after a game, booted one part per event-loop turn (`reboot`)
     rebooting: Option<Reboot>,
+    /// The stutter detector while no world is drawn
+    hitches: Option<crate::hitch::Hitches>,
     boot_steps: Box<dyn Fn(DisplayModes) -> MenuBootSteps + 'a>,
     /// the window the world scene draws in, for the menu that comes back
     window: Option<Arc<Window>>,
@@ -1345,6 +1386,10 @@ impl ApplicationHandler for Flow<'_, '_> {
 
     fn resumed(&mut self, el: &ActiveEventLoop) {
         if self.menu.is_none() {
+            let hitches = crate::hitch::Hitches::new(Some(&self.cache_dir), "menu");
+            self.hitches = Some(hitches.waiting());
+            read_map_ahead(&self.root);
+            let _t = zomboid_engine::perf::span("menu: boot");
             let monitor = el
                 .primary_monitor()
                 .or_else(|| el.available_monitors().next());
@@ -1481,7 +1526,22 @@ impl ApplicationHandler for Flow<'_, '_> {
             self.last_redraw = Some(now);
             self.loading_frames += 1;
         }
+        if let (WindowEvent::Focused(gained), Some(h)) = (&ev, &mut self.hitches) {
+            h.focus(*gained);
+        }
+        let frame = std::time::Instant::now();
         menu.window_event(el, id, ev);
+        if redraw {
+            let cache_dir = &self.cache_dir;
+            let hitches = self
+                .hitches
+                .get_or_insert_with(|| crate::hitch::Hitches::new(Some(cache_dir), "menu"));
+            let profile = crate::frame_profile::Frame {
+                cpu: crate::frame_profile::ms(frame),
+                ..Default::default()
+            };
+            hitches.frame(&profile, Default::default());
+        }
         // Core.DelayResetLua (the options screen after a language change) and Core.ResetLua (the mod list changed, or a
         // save with other mods is opened): here a fresh session with that list's mods. A loading screen the old script
         // asked for after it goes with the old session
@@ -1523,7 +1583,9 @@ impl ApplicationHandler for Flow<'_, '_> {
                         size: (live.config.width, live.config.height),
                     };
                     let t = std::time::Instant::now();
+                    let span = zomboid_engine::perf::span("loading: a stage of the world scene");
                     let step = (self.prepare)(&start, &menu.session, &gpu);
+                    drop(span);
                     if std::env::args().any(|a| a == "--start-phases")
                         && t.elapsed().as_millis() > 50
                     {
@@ -1562,6 +1624,7 @@ impl ApplicationHandler for Flow<'_, '_> {
         };
         let window = live.window.clone();
         self.window = Some(window.clone());
+        self.hitches = None;
         let Live {
             surface,
             instance,
@@ -1844,6 +1907,7 @@ pub fn run(
         boot: Box::new(boot),
         boot_steps: Box::new(boot_steps),
         rebooting: None,
+        hitches: None,
         window: None,
         auto_quit: args
             .iter()

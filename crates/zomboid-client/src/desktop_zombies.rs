@@ -635,6 +635,7 @@ impl ZombieRenderers {
             .spawn(move || {
                 let mut loader = ZombieOutfitVisualLoader::new(&root);
                 while let Ok(key) = rx.recv() {
+                    let t = zomboid_engine::perf::span("zombie clothes load");
                     let result = match &mut loader {
                         Ok(loader) => {
                             let made =
@@ -655,6 +656,7 @@ impl ZombieRenderers {
                             *stats = loader.cache_stats();
                         }
                     }
+                    drop(t);
                     if tx.send(result).is_err() {
                         break;
                     }

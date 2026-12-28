@@ -151,6 +151,7 @@ impl DepthWorker {
                 while let Ok(mut batch) = jobs.recv() {
                     // Tiles of the same source sheet consecutively, avoiding
                     // eviction/re-decode within the small decoded sheet LRU.
+                    let _t = zomboid_engine::perf::span("tile depth decode");
                     batch.sort_by(|a, b| a.key.name.cmp(&b.key.name));
                     for r in batch {
                         let result = loader

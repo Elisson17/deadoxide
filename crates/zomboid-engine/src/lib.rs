@@ -15,6 +15,7 @@ pub mod java_formatter;
 pub mod java_nio;
 pub mod native;
 pub mod org;
+pub mod perf;
 pub mod se;
 pub mod vfs;
 pub mod zombie;

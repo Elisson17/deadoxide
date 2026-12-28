@@ -982,6 +982,14 @@ impl GameLoadingHost for MenuSession {
     fn iso_world_init(&mut self) -> Result<(), String> {
         super::world_init_host::iso_world_init(self)
     }
+    /// The window client draws the loading screen between the parts: in one go they hold the window for seconds, and
+    /// Windows calls it "not responding".
+    fn iso_world_init_step(&mut self) -> Result<bool, String> {
+        if self.client_assets_loading {
+            return super::world_init_host::iso_world_init_step(self);
+        }
+        self.iso_world_init().map(|()| true)
+    }
     fn debug_general(&mut self, message: &str) {
         println!("{message}");
     }
@@ -1098,7 +1106,9 @@ pub(super) fn run_loader_if_started(s: &mut MenuSession) {
     if std::mem::take(&mut s.loading.start_loader) {
         let mut state = std::mem::take(&mut s.loading.game);
         state.run_loader(s);
+        if !state.loader_in_world_init {
+            s.lend_meta_grid();
+        }
         s.loading.game = state;
-        s.lend_meta_grid();
     }
 }

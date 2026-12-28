@@ -73,6 +73,22 @@ pub struct IsoWorldInit {
     /// IsoChunkMap.SWorldX / SWorldY (statics the saved player's chunk comes from).
     pub s_world_x: [i32; PLAYERS],
     pub s_world_y: [i32; PLAYERS],
+    /// Where `init_step` goes on, and the locals of `init` it goes on with.
+    pub(crate) step: InitStep,
+    pub(crate) was_client: bool,
+    pub(crate) sprites: String,
+}
+
+/// The parts `init` runs in, in order; scheduling only.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) enum InitStep {
+    #[default]
+    Start,
+    Definitions,
+    Tiles,
+    Systems,
+    MapZones,
+    World,
 }
 
 impl Default for IsoWorldInit {
@@ -90,6 +106,9 @@ impl Default for IsoWorldInit {
             players: [false; PLAYERS],
             s_world_x: [0; PLAYERS],
             s_world_y: [0; PLAYERS],
+            step: InitStep::Start,
+            was_client: false,
+            sprites: String::new(),
         }
     }
 }
@@ -335,7 +354,34 @@ impl IsoWorldInit {
     /// zombie.iso.IsoWorld.init: the whole world load, in the original's order. `Err` is the exception it throws
     /// (`java.io.EOFException`, `java.lang.RuntimeException: <message>`, `zombie.world.WorldDictionaryException`).
     pub fn init(&mut self, h: &mut impl WorldInitHost) -> Result<(), String> {
-        let was_client = client(h)?;
+        while !self.init_step(h)? {}
+        Ok(())
+    }
+
+    /// zombie.iso.IsoWorld.init, the next part of it; true once it returned. For a host that draws the loading screen on
+    /// the thread that loads: the original loads on another one, so frames come between any two of its calls.
+    pub fn init_step(&mut self, h: &mut impl WorldInitHost) -> Result<bool, String> {
+        let next = match self.step {
+            InitStep::Start => self.init_start(h).map(|()| Some(InitStep::Definitions)),
+            InitStep::Definitions => {
+                let goes_on = self.init_definitions(h);
+                goes_on.map(|on| on.then_some(InitStep::Tiles))
+            }
+            InitStep::Tiles => {
+                let goes_on = self.init_tiles(h);
+                goes_on.map(|on| on.then_some(InitStep::Systems))
+            }
+            InitStep::Systems => self.load_systems(h).map(|()| Some(InitStep::MapZones)),
+            InitStep::MapZones => self.load_map_zones(h).map(|()| Some(InitStep::World)),
+            InitStep::World => self.load_world(h).map(|()| None),
+        };
+        self.step = next.clone().ok().flatten().unwrap_or_default();
+        next.map(|n| n.is_none())
+    }
+
+    /// The part of `init` up to IsoMetaGrid.CreateStep1.
+    fn init_start(&mut self, h: &mut impl WorldInitHost) -> Result<(), String> {
+        self.was_client = client(h)?;
         if !h.flag("core.Core.tutorial")? {
             for (list, kind, package, names) in [
                 (
@@ -450,7 +496,11 @@ impl IsoWorldInit {
         if !server(h)? || !h.flag("network.GameServer.softReset")? {
             h.call("iso.IsoMetaGrid.CreateStep1")?;
         }
+        Ok(())
+    }
 
+    /// The part of `init` before the tile definitions. `Ok(false)`: init returns.
+    fn init_definitions(&mut self, h: &mut impl WorldInitHost) -> Result<bool, String> {
         for event in [
             "OnPreDistributionMerge",
             "OnDistributionMerge",
@@ -481,7 +531,7 @@ impl IsoWorldInit {
             debugln(h, "client: DoLuaChecksum start")?;
             match self.lua_checksum(h) {
                 Ok(true) => {}
-                Ok(false) => return Ok(()),
+                Ok(false) => return Ok(false),
                 Err(e) if is_exception(&e) => {
                     h.call("core.logger.ExceptionLogger.logException(_)")?
                 }
@@ -489,7 +539,11 @@ impl IsoWorldInit {
             }
             debugln(h, "client: DoLuaChecksum end")?;
         }
+        Ok(true)
+    }
 
+    /// The part of `init` from the tile definitions to `WorldConverter.convert`. `Ok(false)`: init returns.
+    fn init_tiles(&mut self, h: &mut impl WorldInitHost) -> Result<bool, String> {
         let loading = text(h, "IGUI_MP_LoadTileDef")?;
         loading_string(h, &loading)?;
         let sprites = obj(h.present("iso.sprite.IsoSpriteManager.instance"));
@@ -542,19 +596,13 @@ impl IsoWorldInit {
         h.call("iso.objects.ObjectRenderEffects.init")?;
         let world = string_or_empty(h, "core.Core.gameSaveWorld")?;
         h.call(&format!("iso.WorldConverter.convert({world}, {sprites})"))?;
-        if h.flag("gameStates.GameLoadingState.worldVersionError")? {
-            return Ok(());
-        }
-        self.load(h, sprites, was_client)
+        self.sprites = sprites.to_string();
+        Ok(!h.flag("gameStates.GameLoadingState.worldVersionError")?)
     }
 
-    /// The part of `init` after `WorldConverter.convert`, when the save's version is not an error.
-    fn load(
-        &mut self,
-        h: &mut impl WorldInitHost,
-        sprites: &str,
-        was_client: bool,
-    ) -> Result<(), String> {
+    /// The part of `init` after `WorldConverter.convert`, when the save's version is not an error, to the map's zones.
+    fn load_systems(&mut self, h: &mut impl WorldInitHost) -> Result<(), String> {
+        let sprites = &self.sprites;
         h.call("SandboxOptions.handleOldZombiesFile2")?;
         debugln(h, "GameTime.init() and load() start")?;
         h.object("GameTime.getInstance")?;
@@ -625,8 +673,11 @@ impl IsoWorldInit {
         h.call(&format!("iso.weather.ClimateManager.init({grid})"))?;
         h.call("iso.areas.SafeHouse.init")?;
         h.call("VirtualZombieManager.init")?;
-        h.call("core.stash.StashSystem.init")?;
+        h.call("core.stash.StashSystem.init")
+    }
 
+    /// The part of `init` that loads the map's zones.
+    fn load_map_zones(&mut self, h: &mut impl WorldInitHost) -> Result<(), String> {
         h.object("basements.Basements.getInstance")?;
         h.call("basements.Basements.beforeOnLoadMapZones")?;
         h.call("Lua.LuaEventManager.triggerEvent(OnLoadMapZones)")?;
@@ -646,7 +697,12 @@ impl IsoWorldInit {
             h.object("basements.Basements.getInstance")?;
             h.call("basements.Basements.beforeLoadMetaGrid")?;
         }
+        Ok(())
+    }
 
+    /// The part of `init` after the map's zones.
+    fn load_world(&mut self, h: &mut impl WorldInitHost) -> Result<(), String> {
+        let grid = obj(h.present("iso.IsoWorld.metaGrid"));
         debugln(h, "triggerEvent OnLoadedMapZones")?;
         h.call("Lua.LuaEventManager.triggerEvent(OnLoadedMapZones)")?;
         if server(h)? {
@@ -791,8 +847,8 @@ impl IsoWorldInit {
         debugln(h, "WorldStreamer.create() end")?;
         debugln(h, "CellLoader.LoadCellBinaryChunk start")?;
         self.current_cell = h.object(&format!(
-            "iso.CellLoader.LoadCellBinaryChunk({sprites}, {}, {})",
-            self.world_x, self.world_y
+            "iso.CellLoader.LoadCellBinaryChunk({}, {}, {})",
+            self.sprites, self.world_x, self.world_y
         ))?;
         debugln(h, "CellLoader.LoadCellBinaryChunk start")?;
         h.object("iso.weather.ClimateManager.getInstance")?;
@@ -817,7 +873,7 @@ impl IsoWorldInit {
             h.sleep(100);
         }
         debugln(h, "WorldStreamer.isBusy() loop end")?;
-        if was_client && !client(h)? {
+        if self.was_client && !client(h)? {
             return Ok(());
         }
         // the chunks the streamer loaded (none here: the host's queue is not modelled)

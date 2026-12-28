@@ -848,18 +848,22 @@ impl MenuSession {
             c.textures.borrow_mut().finish_loading();
         }
         let env = self.lm.env.clone();
+        let t = crate::perf::span("UI update");
         super::ui_input::game_keyboard_update(&self.lm.statics, &env, &mut self.lm.thread)
             .map_err(|e| format!("GameKeyboard.update: {e:?}"))?;
         super::ui_input::ui_manager_update(&self.lm.statics, &env, &mut self.lm.thread, do_tick)
             .map_err(|e| format!("UIManager.update: {e:?}"))?;
+        drop(t);
         if self.lm.statics.state.forced_loading.take() {
             self.start_loading();
         }
+        let t = crate::perf::span("game state update (Lua events)");
         // GameWindow.logic: SinglePlayerServer.update and SinglePlayerClient.update, an exception logged
         let statics = self.lm.statics.clone();
         let r = super::exposed_global_objects::single_player_update(&statics, &mut self.lm.thread);
         self.world_load.logged.extend(r.err());
         self.with_states(|m, s| m.update(s))?;
+        drop(t);
         // SpeedControls.SetCurrentGameSpeed's SoundManager.setMusicState
         let music = super::exposed_ui::ui_manager(&self.lm.statics)
             .borrow_mut()
@@ -875,7 +879,9 @@ impl MenuSession {
             .sprite_renderer
             .borrow_mut()
             .pre_populating();
+        let t = crate::perf::span("UI render");
         self.with_states(|m, s| m.render(s))?;
+        drop(t);
         // Core.DoFrameReady
         super::text_entry::update_keyboard(&self.lm.statics, &env, &mut self.lm.thread)
             .map_err(|e| format!("Core.updateKeyboard: {e:?}"))?;
@@ -1099,7 +1105,11 @@ impl GameStates<MenuState> for MenuSession {
                 let mut state = std::mem::take(&mut self.loading.game);
                 let action = state.update(self);
                 // the GameLoadingThread goes on once update has released assetLock2
+                let in_world_init = state.loader_in_world_init;
                 state.resume_loader(self);
+                if in_world_init && !state.loader_in_world_init {
+                    self.lend_meta_grid();
+                }
                 self.loading.game = state;
                 if action == StateAction::Continue {
                     if let Some(p) = &self.world_load.player {

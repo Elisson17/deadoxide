@@ -47,6 +47,7 @@ fn run(first: bool, job: Job) {
     } else if NO_PLAYER.load(Ordering::Acquire) {
         return;
     }
+    let _t = crate::perf::span("hot save to disk");
     if let Err(e) = job() {
         eprintln!("ingame: hot save: {e}");
         NO_PLAYER.fetch_or(first, Ordering::AcqRel);

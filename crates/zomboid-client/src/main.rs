@@ -54,6 +54,7 @@ mod gpu_instance;
 mod gpu_pages;
 mod gpu_profile;
 mod ground_items;
+mod hitch;
 mod hud_bridge;
 mod resource_profile;
 mod sound;
@@ -81,9 +82,16 @@ use winit::{
 use zomboid_scene::async_stream::{AsyncWorldStreamer, Completion};
 use zomboid_scene::{scene, sim};
 
-/// Startup phase timer (`--start-phases`): prints the time since the previous phase mark of this process.
+/// Startup phase timer: the time since the previous phase mark goes to the stutter log (of this thread) and, with
+/// `--start-phases`, is printed (of this process).
 pub(crate) fn start_phase(label: &str) {
     static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    thread_local! {
+        static MARK: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+    }
+    if let Some(mark) = MARK.replace(Some(std::time::Instant::now())) {
+        zomboid_engine::perf::note(format!("to '{label}'"), frame_profile::ms(mark));
+    }
     if !std::env::args().any(|a| a == "--start-phases") {
         return;
     }
@@ -2083,6 +2091,7 @@ impl Gfx {
                 }),
             }));
         }
+        let t = zomboid_engine::perf::span("draw: cutaway and light");
         // The wall cutaway of FBORenderCell.renderTilesInternal for player 0, before the chunks are drawn. The frame clock is
         // the client's own (System.currentTimeMillis of the original); the forward vector is the model's heading.
         let lit = self.lit && self.light.is_some();
@@ -2153,7 +2162,10 @@ impl Gfx {
                 );
                 let decals = view_options::get().map_or(10, |o| o.blood_decals);
                 let hours = scene.blood_age().unwrap_or(0.0);
+                let ground = zomboid_engine::perf::span("draw: blood and puddles");
                 d.apply_ground(&self.device, &self.queue, scene, decals, hours);
+                drop(ground);
+                let _paint = zomboid_engine::perf::span("draw: paint chunk pictures");
                 let chunk = ((p.x / 8.0).floor() as i32, (p.y / 8.0).floor() as i32);
                 d.refresh_cutaway(
                     chunk,
@@ -2165,6 +2177,8 @@ impl Gfx {
                 )?;
             }
         }
+        drop(t);
+        let t = zomboid_engine::perf::span("draw: sight and model lights");
         self.update_sight(scene, player, animals.as_deref(), sample);
         // ModelInstance.updateLights of the player's model, once per drawn frame (after the light map of this frame)
         let rendered_angle = sample.map_or_else(|| player.angle(), |s| s.angle);
@@ -2214,6 +2228,8 @@ impl Gfx {
         let mut model_lights =
             self.update_model_lights(scene, player, [p.x, p.y, p.z], rendered_angle, &lit_models);
         let lights = model_lights.player.take();
+        drop(t);
+        let t = zomboid_engine::perf::span("draw: map");
         let mut enc = self.device.create_command_encoder(&Default::default());
         if let Some(gpu) = &self.gpu_profiler {
             gpu.mark(&mut enc, 0);
@@ -2247,6 +2263,8 @@ impl Gfx {
         if let Some(gpu) = &self.gpu_profiler {
             gpu.mark(&mut enc, 1);
         }
+        drop(t);
+        let t = zomboid_engine::perf::span("draw: items on the ground");
         // FBORenderCell.renderItemsInWorld, and the items of the chunk textures
         if let Some(items) = &mut self.ground_items {
             items.draw(
@@ -2268,6 +2286,8 @@ impl Gfx {
                 |at| model_in_view(at, scene, max_z, cam, size),
             )?;
         }
+        drop(t);
+        let t = zomboid_engine::perf::span("draw: vehicles");
         if let Some((renderer, vehicles)) = &mut self.vehicles {
             let map = self.cutaway.light_map();
             let in_room = |x, y, z| {
@@ -2292,6 +2312,8 @@ impl Gfx {
                 },
             );
         }
+        drop(t);
+        let t = zomboid_engine::perf::span("draw: player");
         // no vehicle of the game has a passenger that is shown (`showPassenger`)
         if z <= max_z && player.vehicle.is_none() && !self.player_is_corpse {
             player.sync_equipment_visuals(
@@ -2340,6 +2362,8 @@ impl Gfx {
                 skin,
             )?;
         }
+        drop(t);
+        let t = zomboid_engine::perf::span("draw: animals");
         if let Some(animals) = animals {
             let seen = |at| model_in_view(at, scene, max_z, cam, size);
             animals.prepare(&self.device, &self.queue, renderer, seen)?;
@@ -2365,6 +2389,8 @@ impl Gfx {
                 animals.draw(device, queue, &mut enc, target, depth, i, view)?;
             }
         }
+        drop(t);
+        let t = zomboid_engine::perf::span("draw: zombies and corpses");
         if let Some(renderers) = zombie_renderers {
             renderers.prepare(
                 &self.device,
@@ -2427,6 +2453,8 @@ impl Gfx {
         if let Some(gpu) = &self.gpu_profiler {
             gpu.mark(&mut enc, 2);
         }
+        drop(t);
+        let t = zomboid_engine::perf::span("draw: glass, fog and weather");
         // FBORenderCell.performRenderTiles: translucent floors/objects
         // follow the player and other opaque moving models.
         self.world_depth
@@ -2515,6 +2543,8 @@ impl Gfx {
             gpu.mark(&mut enc, 3);
             gpu.resolve(&mut enc);
         }
+        drop(t);
+        let _t = zomboid_engine::perf::span("draw: submit to the card");
         self.queue.submit([enc.finish()]);
         if let Some(gpu) = &mut self.gpu_profiler {
             gpu.submitted();
@@ -2526,18 +2556,13 @@ impl Gfx {
 fn init_device(
     instance: &wgpu::Instance,
     surface: Option<&wgpu::Surface<'static>>,
-    profile_gpu: bool,
 ) -> anyhow::Result<(wgpu::Adapter, wgpu::Device, wgpu::Queue)> {
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         compatible_surface: surface,
         ..Default::default()
     }))?;
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        required_features: if profile_gpu {
-            gpu_profile::features(&adapter)
-        } else {
-            wgpu::Features::empty()
-        },
+        required_features: gpu_profile::features(&adapter),
         // the GPU's own limits (as the original's GL context): UI power-of-two textures pass 8192
         required_limits: adapter.limits(),
         // wgpu's default reserves 128-256 MiB blocks per device, mostly empty here
@@ -2566,7 +2591,7 @@ fn screenshot(
     fbo: bool,
 ) -> anyhow::Result<()> {
     let instance = gpu_instance::new(None);
-    let (_a, device, queue) = init_device(&instance, None, false)?;
+    let (_a, device, queue) = init_device(&instance, None)?;
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let mut gfx = Gfx::new(
         device,
@@ -3139,7 +3164,7 @@ fn stream_benchmark(
 ) -> anyhow::Result<()> {
     anyhow::ensure!(frames >= 60, "stream benchmark requires at least 60 frames");
     let instance = gpu_instance::new(None);
-    let (adapter, device, queue) = init_device(&instance, None, false)?;
+    let (adapter, device, queue) = init_device(&instance, None)?;
     println!("STREAM BENCHMARK GPU {}", adapter.get_info().name);
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let mut gfx =
@@ -3324,6 +3349,7 @@ struct App {
     height: Option<f32>,
     stream_publication: StreamPublication,
     profiler: Option<frame_profile::Profiler>,
+    hitches: hitch::Hitches,
     gpu_profile_path: Option<std::path::PathBuf>,
     resource_profiler: Option<resource_profile::ResourceProfiler>,
     world_metadata: Option<zomboid_engine::zombie::iso::iso_world::SharedWorldMetadata>,
@@ -4356,8 +4382,7 @@ impl ApplicationHandler for App {
                 p.parts.gfx.device.clone(),
                 p.parts.gfx.queue.clone(),
             ),
-            None => init_device(&instance, Some(&surface), self.gpu_profile_path.is_some())
-                .expect("gpu"),
+            None => init_device(&instance, Some(&surface)).expect("gpu"),
         };
         let caps = surface.get_capabilities(&adapter);
         self.present_modes = caps.present_modes.clone();
@@ -4457,18 +4482,19 @@ impl ApplicationHandler for App {
             return;
         };
         let mut gfx = gfx;
-        if let Some(path) = &self.gpu_profile_path {
-            match gpu_profile::GpuProfiler::new(&gfx.device, &gfx.queue, path) {
-                Ok(Some(p)) => {
-                    gfx.gpu_profiler = Some(p);
+        let path = self.gpu_profile_path.as_deref();
+        match gpu_profile::GpuProfiler::new(&gfx.device, &gfx.queue, path) {
+            Ok(Some(p)) => {
+                gfx.gpu_profiler = Some(p);
+                if let Some(path) = path {
                     println!("GPU timestamp profile -> {}", path.display());
                 }
-                Ok(None) => log::warn!("GPU timestamp queries unsupported by selected adapter"),
-                Err(e) => {
-                    log::error!("GPU profile: {e}");
-                    el.exit();
-                    return;
-                }
+            }
+            Ok(None) => log::warn!("GPU timestamp queries unsupported by selected adapter"),
+            Err(e) => {
+                log::error!("GPU profile: {e}");
+                el.exit();
+                return;
             }
         }
         let session_ui_layer = self
@@ -4666,7 +4692,9 @@ impl ApplicationHandler for App {
                     l.gfx.queue.present(f);
                 }
             }
+            WindowEvent::Focused(true) => self.hitches.focus(true),
             WindowEvent::Focused(false) => {
+                self.hitches.focus(false);
                 self.keys.clear();
                 self.drag = None;
                 if let Some(p) = &mut self.real_player {
@@ -4701,6 +4729,10 @@ impl ApplicationHandler for App {
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(k) = event.physical_key {
+                    // no key binding of the original's
+                    if k == KeyCode::F8 && event.state == ElementState::Pressed && !event.repeat {
+                        self.hitches.toggle_panel();
+                    }
                     if k == KeyCode::KeyA {
                         if let Some(ui) = &l.lua_inventory {
                             ui.set_select_all_key(event.state == ElementState::Pressed);
@@ -5704,7 +5736,7 @@ impl ApplicationHandler for App {
                                         .as_ref()
                                         .is_some_and(|ui| ui.timed_action_active()),
                             );
-                            player.set_sim_profiling(self.profiler.is_some());
+                            player.set_sim_profiling(true);
                             let player_tick_start = std::time::Instant::now();
                             if let Err(e) = player.tick_with_combat(
                                 &self.scene,
@@ -5731,11 +5763,9 @@ impl ApplicationHandler for App {
                                     .set_title(&format!("Deadoxide | player paused: {e}"));
                                 self.player_failed = true;
                             }
-                            if self.profiler.is_some() {
-                                profile.player_combat_ms += frame_profile::ms(player_tick_start);
-                                profile.simulation.accumulate(player.sim_profile());
-                                profile.path = player.path_profile();
-                            }
+                            profile.player_combat_ms += frame_profile::ms(player_tick_start);
+                            profile.simulation.accumulate(player.sim_profile());
+                            profile.path = player.path_profile();
                             if !was_attacking
                                 && (player.controller.melee_active()
                                     || player.controller.shove_active()
@@ -5970,9 +6000,7 @@ impl ApplicationHandler for App {
                     }
                     let world_lua_start = std::time::Instant::now();
                     self.world.step(&self.scene.collision, (0.0, 0.0));
-                    if self.profiler.is_some() {
-                        profile.world_lua_ms += frame_profile::ms(world_lua_start);
-                    }
+                    profile.world_lua_ms += frame_profile::ms(world_lua_start);
                     self.acc -= 1.0 / TICK_HZ;
                 }
                 profile.sim = frame_profile::ms(now);
@@ -6508,6 +6536,13 @@ impl ApplicationHandler for App {
                         {
                             layer.draw(&l.gfx.device, &l.gfx.queue, &view, slot);
                         }
+                        self.hitches.draw(
+                            &l.gfx.device,
+                            &l.gfx.queue,
+                            &view,
+                            l.config.format,
+                            size,
+                        );
                         // Core.EndFrameUI: Mouse.renderCursorTexture
                         if soft_cursor_on {
                             if let Some(c) = &l.soft_cursor {
@@ -6589,6 +6624,22 @@ impl ApplicationHandler for App {
                 profile.cpu = frame_ms;
                 profile.x = self.world.player.x;
                 profile.y = self.world.player.y;
+                self.hitches.frame(
+                    &profile,
+                    hitch::Scene {
+                        zombies: self.world.zombies.len(),
+                        km_hour: self
+                            .real_player
+                            .as_ref()
+                            .and_then(|p| p.vehicle.as_ref())
+                            .map(|v| v.speed_km_hour),
+                        chunk_paints: l
+                            .gfx
+                            .world_depth
+                            .as_ref()
+                            .map_or(0, |d| d.cache_stats().builds),
+                    },
+                );
                 if let Some(profiler) = &mut self.profiler {
                     if profile.submitted {
                         self.submitted_frames += 1;
@@ -6633,7 +6684,9 @@ impl ApplicationHandler for App {
                         }
                     }
                     let wait = self.pacer.wait(view.period(hz), std::time::Instant::now());
+                    let sleep_start = std::time::Instant::now();
                     std::thread::sleep(wait);
+                    self.hitches.waited(frame_profile::ms(sleep_start));
                 }
                 l.window.request_redraw();
             }
@@ -10161,6 +10214,13 @@ fn run_main_with_character(
         height: None,
         stream_publication: StreamPublication::new(stream_budget_ms),
         profiler,
+        hitches: hitch::Hitches::new(
+            a.iter()
+                .position(|s| s == "--cachedir")
+                .and_then(|i| a.get(i + 1))
+                .map(String::as_str),
+            "world",
+        ),
         gpu_profile_path,
         resource_profiler,
         world_metadata,

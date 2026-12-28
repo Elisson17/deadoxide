@@ -1176,6 +1176,7 @@ fn run_worker(
             continue;
         };
         let batch_start = std::time::Instant::now();
+        let t = zomboid_engine::perf::span("map streaming: load chunks");
         // WorldStreamer.threadLoop processes one pending chunk per iteration; here a few, for one publication.
         // Rendering integrates a variable number of completed chunks independently.
         match scene.stream_around_budget_projected_priority(
@@ -1201,6 +1202,8 @@ fn run_worker(
                     report.loaded,
                     batch_start.elapsed().as_secs_f64() * 1000.0
                 );
+                // not the wait for the window to take them
+                drop(t);
                 if !publish(
                     &mut scene,
                     &mut cache,

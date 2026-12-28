@@ -63,6 +63,7 @@ pub(crate) fn load_mesh(root: &Path, name: &str) -> Result<Mesh, String> {
 }
 
 fn load(root: &Path, (mesh, texture): &Look, with_mesh: bool) -> Result<Loaded, String> {
+    let _t = zomboid_engine::perf::span("animal model load");
     Ok(Loaded {
         mesh: with_mesh.then(|| load_mesh(root, mesh)).transpose()?,
         picture: load_body_texture(root, texture)?,

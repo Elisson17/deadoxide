@@ -312,6 +312,11 @@ pub trait GameLoadingHost: Frame {
     fn test_thread_crash(&mut self) -> Result<(), String>;
     /// IsoWorld.instance.init()
     fn iso_world_init(&mut self) -> Result<(), String>;
+    /// The next part of it, true once it returned: a host may give the frame back between two (`loader_in_world_init`),
+    /// under the same terms as `loader_parks_at_asset_lock2`.
+    fn iso_world_init_step(&mut self) -> Result<bool, String> {
+        self.iso_world_init().map(|()| true)
+    }
     /// GameLoadingState.gameLoadingString as `IsoWorld.init` left it, for a host that keeps it (None: unchanged)
     fn take_game_loading_string(&mut self) -> Option<String> {
         None
@@ -387,6 +392,8 @@ pub struct GameLoadingState {
     pub wait_for_asset_loading_to_finish2: bool,
     /// The GameLoadingThread is waiting at `assetLock2` with the frame given back (`loader_parks_at_asset_lock2`)
     pub loader_parked: bool,
+    /// The GameLoadingThread is inside IsoWorld.init with the frame given back (`iso_world_init_step`)
+    pub loader_in_world_init: bool,
     pub time: f32,
     pub force_done: bool,
     /// the multiplayer port warning
@@ -440,6 +447,7 @@ impl Default for GameLoadingState {
             wait_for_asset_loading_to_finish1: false,
             wait_for_asset_loading_to_finish2: false,
             loader_parked: false,
+            loader_in_world_init: false,
             time: 0.0,
             force_done: false,
             text: None,
@@ -1016,6 +1024,12 @@ impl GameLoadingState {
     /// zombie.gameStates.GameLoadingState.run: the GameLoadingThread going on after `assetLock2.wait()` returned, when
     /// it was parked there (`loader_parked`) and `update` has cleared the flag; else nothing.
     pub fn resume_loader(&mut self, h: &mut impl GameLoadingHost) {
+        if self.loader_in_world_init {
+            let was_client = h.client();
+            let r = self.run_loader_from_world_init(h, was_client);
+            self.loader_finally(h, r);
+            return;
+        }
         if !self.loader_parked || self.wait_for_asset_loading_to_finish2 {
             return;
         }
@@ -1030,7 +1044,7 @@ impl GameLoadingState {
             self.unexpected_error = true;
             h.log_exception(&e);
         }
-        if !self.loader_parked {
+        if !self.loader_parked && !self.loader_in_world_init {
             h.set_ui_suspend(false);
         }
     }
@@ -1048,21 +1062,44 @@ impl GameLoadingState {
             h.game_mode_cache_dir(),
             std::path::MAIN_SEPARATOR
         ));
+        let t = crate::perf::span("loading: load all vehicle textures");
         h.load_all_vehicle_textures()?;
+        drop(t);
         if h.client() {
             h.game_loading_request_data()?;
         }
+        let t = crate::perf::span("loading: new tutorial manager");
         h.new_tutorial_manager()?;
+        drop(t);
+        let t = crate::perf::span("loading: new game time");
         h.new_game_time()?;
+        drop(t);
+        let t = crate::perf::span("loading: new climate manager");
         h.new_climate_manager()?;
+        drop(t);
         let spawn_region = h.spawn_region();
         h.new_iso_world(&spawn_region)?;
         h.test_thread_crash()?;
-        let init = h.iso_world_init();
+        self.run_loader_from_world_init(h, was_client)
+    }
+
+    /// zombie.gameStates.GameLoadingState.runInner: from `IsoWorld.instance.init()` to `assetLock2.wait()`. (No client
+    /// gives the frame back inside IsoWorld.init, so `was_client` is the same after it.)
+    fn run_loader_from_world_init(
+        &mut self,
+        h: &mut impl GameLoadingHost,
+        was_client: bool,
+    ) -> Result<(), String> {
+        let t = crate::perf::span("loading: IsoWorld.init");
+        let init = h.iso_world_init_step();
+        drop(t);
         if let Some(text) = h.take_game_loading_string() {
             self.game_loading_string = text;
         }
-        init?;
+        self.loader_in_world_init = matches!(init, Ok(false));
+        if !init? {
+            return Ok(());
+        }
         if was_client && !h.client() {
             return Ok(());
         }
@@ -1076,11 +1113,19 @@ impl GameLoadingState {
         h.debug_general("triggerEvent OnGameTimeLoaded");
         h.trigger_event("OnGameTimeLoaded");
         h.debug_general("GlobalObjects.initSystems() start");
+        let t = crate::perf::span("loading: server global objects init");
         h.server_global_objects_init()?;
+        drop(t);
+        let t = crate::perf::span("loading: client global objects init");
         h.client_global_objects_init()?;
+        drop(t);
         h.debug_general("GlobalObjects.initSystems() end");
+        let t = crate::perf::span("loading: object picker init");
         h.object_picker_init()?;
+        drop(t);
+        let t = crate::perf::span("loading: tutorial init");
         h.tutorial_init()?;
+        drop(t);
         // the original also asks whether map_t.bin exists, and does nothing with it
         if !h.server() {
             let new_game = !h.file_in_current_save("map_ver.bin").exists();
@@ -1095,9 +1140,15 @@ impl GameLoadingState {
                 }
             }
         }
+        let t = crate::perf::span("loading: init allowed chat icons");
         h.init_allowed_chat_icons()?;
+        drop(t);
+        let t = crate::perf::span("loading: chat manager init");
         h.chat_manager_init()?;
+        drop(t);
+        let t = crate::perf::span("loading: start loading physics meshes");
         h.start_loading_physics_meshes()?;
+        drop(t);
         h.load_texture("media/textures/NewShadow.png", None)?;
         for path in [
             "media/wallcutaways.png",

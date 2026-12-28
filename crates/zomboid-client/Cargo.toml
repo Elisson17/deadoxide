@@ -13,6 +13,7 @@ env_logger = "0.11"
 anyhow = "1"
 png = "0.17"
 chrono = "0.4.45"
+sysinfo = { version = "0.31", default-features = false, features = ["system"] }
 
 zomboid-content = { path = "../zomboid-content" }
 zomboid-engine = { path = "../zomboid-engine" }

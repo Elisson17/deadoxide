@@ -407,6 +407,7 @@ fn run_light_job(
     prev_map: &mut Option<Arc<LightMap>>,
     seen: &mut HashSet<(i32, i32, i32)>,
 ) -> Result<LightResult, String> {
+    let _t = zomboid_engine::perf::span("lighting pass");
     if let Some(window) = job.window {
         let mut fed = window.state(seen);
         fed.player = job.player;
