@@ -172,7 +172,7 @@ pub(super) fn break_sound(s: &Rc<JavaStatics>, u: &Value) -> Result<Option<Strin
 }
 
 /// Item.getSoundByID: `SoundMap` is one pair per line, the last of an id wins
-fn sound_by_id(script: &ScriptItem, id: &str) -> Option<String> {
+pub(super) fn sound_by_id(script: &ScriptItem, id: &str) -> Option<String> {
     let pairs = script
         .unported
         .iter()

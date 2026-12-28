@@ -167,6 +167,7 @@ impl IngameHost for MenuSession {
                 // calculateStats ran in the simulated player's update
                 self.process_waking_up();
                 self.update_overhead_text();
+                self.helicopter_update();
                 self.ingame_sound(name, &args);
                 return Ok(());
             }

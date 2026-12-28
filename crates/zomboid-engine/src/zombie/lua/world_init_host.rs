@@ -1943,6 +1943,8 @@ impl WorldInitHost for Session<'_> {
                 let l = &mut *self.load;
                 let r = meta_tracker::load(data.as_deref(), &mut l.helicopter, &mut l.alarms);
                 l.logged.extend(r.err());
+                let player = self.s.helicopter_quarry(l.player0.as_ref());
+                l.helicopter.loaded(player.as_ref());
                 return Ok(());
             }
             "statistics.StatisticsManager.load" => {

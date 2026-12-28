@@ -186,7 +186,10 @@ struct Slot {
 /// The change a frame of `VocalSlots` asks for: stop the voice of a zombie, or start it when it has none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VocalChange {
+    /// Slot.stopPlaying
     Stop(usize),
+    /// The stop of the one whose slot another takes, in Slot.playSound
+    Evict(usize),
     Start(usize),
 }
 
@@ -263,7 +266,7 @@ impl VocalSlots {
     fn play(&mut self, slot: usize, id: usize, out: &mut Vec<VocalChange>) {
         let s = &mut self.slots[slot];
         if let Some(old) = s.character.filter(|&c| c != id) {
-            out.push(VocalChange::Stop(old));
+            out.push(VocalChange::Evict(old));
         }
         *s = Slot {
             character: Some(id),
@@ -522,7 +525,7 @@ impl ZombieSounds {
         });
         for change in changes {
             match change {
-                VocalChange::Stop(id) => {
+                VocalChange::Stop(id) | VocalChange::Evict(id) => {
                     if let Some(v) = self.voices.get_mut(&id) {
                         v.stop_vocals(a);
                     }
@@ -599,7 +602,7 @@ mod tests {
         // zombie 0 is gone: 20 takes its slot
         (1..25).for_each(|id| v.add(id));
         let next = v.update(1500, at);
-        assert!(next.contains(&VocalChange::Stop(0)) && next.contains(&VocalChange::Start(20)));
+        assert!(next.contains(&VocalChange::Evict(0)) && next.contains(&VocalChange::Start(20)));
         assert!(!next.contains(&VocalChange::Start(21)));
     }
 

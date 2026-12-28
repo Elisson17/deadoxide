@@ -332,10 +332,7 @@ impl LiveAnimals {
 
     /// zombie.characters.animals.IsoAnimal.playStressedSound: the next sound of its voice is the breed's `stressed`
     pub fn play_stressed_sound(&mut self, id: Key) {
-        let a = self.m(id);
-        if !a.is_dead() && a.animal.data.breed.get_sound(Some("stressed")).is_some() {
-            a.force_next_idle_sound = Some("stressed");
-        }
+        self.effects.push(Effect::StressedSound { animal: id });
     }
 }
 

@@ -1,6 +1,11 @@
 //! MenuSession's MainScreenState over the player's install: enter, update and exit through the GameStateMachine.
+#[path = "support/fmod_recorder.rs"]
+mod fmod_recorder;
 use std::fmt::Write as _;
 use std::path::Path;
+use zomboid_engine::fmod::fmod::fmod_manager::FmodManager;
+use zomboid_engine::fmod::fmod::fmod_sound_emitter::AudioPlayer;
+use zomboid_engine::fmod::fmod::fmod_sound_emitter::FmodTables;
 use zomboid_engine::zombie::core::random::rand_abstract::RandAbstract;
 use zomboid_engine::zombie::inventory::inventory_item_factory::InventoryItemFactory;
 use zomboid_engine::zombie::iso::chunk_save::{ClassSave, SaveLoadContext};
@@ -1496,8 +1501,20 @@ fn in_the_real_save(name: &str) -> Option<(MenuSession, std::path::PathBuf, Step
     Some((s, cache, step))
 }
 
+/// The session's sound, over a recorder.
+fn attach_recorder(s: &mut MenuSession, fmod: &fmod_recorder::Recorder) {
+    let root = std::env::var_os("PZ_ROOT").map_or_else(
+        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."),
+        std::path::PathBuf::from,
+    );
+    let tables = FmodTables::new(FmodManager::init(&root).expect("banks"));
+    s.attach_audio(Box::new(fmod.clone()), tables)
+        .expect("sound");
+}
+
 /// The stove and the fridge nearest to the player: a stove that is on heats its container and what lies in it, and cools
-/// when it is off; a fridge is cold while there is power, and warm once unplugged.
+/// when it is off; a fridge is cold while there is power, and warm once unplugged. What fries is heard once for all the
+/// foods of a stove, and no more once it is off.
 #[test]
 fn a_stove_heats_and_a_fridge_cools() {
     let Some((mut s, cache, mut step)) = in_the_real_save("stove") else {
@@ -1525,8 +1542,11 @@ fn a_stove_heats_and_a_fridge_cools() {
         let _ = std::fs::remove_dir_all(&cache);
         return;
     }
+    let fmod = fmod_recorder::Recorder::default();
+    attach_recorder(&mut s, &fmod);
     s.run_lua(
         "STEAK = STOVE:getContainer():AddItem('Base.Steak') STEAK:setHeat(1) \
+         SECOND = STOVE:getContainer():AddItem('Base.Steak') SECOND:setHeat(1) \
          STOVE:Toggle() assert(STOVE:Activated(), 'on') \
          assert(COLD:getTemperature() < 0.21, 'cold') \
          FRIDGE:setIsUnplugged(true) \
@@ -1534,22 +1554,99 @@ fn a_stove_heats_and_a_fridge_cools() {
          FRIDGE:setIsUnplugged(false)",
     )
     .expect("on");
-    for _ in 0..300 {
+    for _ in 0..450 {
         step(&mut s, &[]);
     }
     s.run_lua(
         "HOT = STOVE:getContainer():getTemperature() \
          assert(HOT > 1, 'the stove') assert(STEAK:getHeat() > 1, 'the steak') \
-         STOVE:Toggle()",
+         assert(HOT > 1.7, 'hot enough to cook: ' .. HOT) \
+         STEAK:setHeat(1.7) SECOND:setHeat(1.7)",
     )
     .expect("hot");
+    // the game's minute turns
+    for _ in 0..120 {
+        step(&mut s, &[]);
+    }
+    s.run_lua("assert(STEAK:getCookingTime() > 0, 'it cooks')")
+        .expect("cooks");
+    let frying = fmod.playing("FryingFood");
+    assert_eq!(frying.len(), 1, "{:?}", fmod.events());
+    let state = |v: i32| format!("{} CookingState={v}", frying[0]);
+    assert!(fmod.parameters().contains(&state(0)));
+    // one of them burns: a group of its own
+    s.run_lua("SECOND:setCookingTime(SECOND:getMinutesToCook() + 1)")
+        .expect("burning");
+    for _ in 0..3 {
+        step(&mut s, &[]);
+    }
+    let both = fmod.playing("FryingFood");
+    assert_eq!(both.len(), 2, "{:?}", fmod.events());
+    let burning = format!("{} CookingState=1", both[1]);
+    assert!(fmod.parameters().contains(&burning));
+    s.run_lua("HOT = STOVE:getContainer():getTemperature() STOVE:Toggle() STEAK:setHeat(1) SECOND:setHeat(1)")
+        .expect("turned off");
     for _ in 0..60 {
         step(&mut s, &[]);
     }
+    assert_eq!(fmod.playing("FryingFood"), [0i64; 0]);
     s.run_lua(
         "assert(not STOVE:Activated()) assert(STOVE:getContainer():getTemperature() < HOT, 'cools')",
     )
     .expect("off");
+    let _ = std::fs::remove_dir_all(&cache);
+}
+
+/// A cow beside the player: calm, it moos once; stressed, that voice takes the place of the other; its pain is heard over
+/// both and waits for nobody.
+#[test]
+fn a_cow_has_a_voice() {
+    let Some((mut s, cache, mut step)) = in_the_real_save("cow") else {
+        return;
+    };
+    let fmod = fmod_recorder::Recorder::default();
+    attach_recorder(&mut s, &fmod);
+    // what the world window does each frame: where the listener is, and the animals' turn
+    {
+        let host = s.audio().expect("sound");
+        let m = &s.world_load.player0.as_ref().expect("a player").player;
+        let m = m.borrow().character.moving.clone();
+        let core = &mut host.system.borrow_mut().core;
+        core.num_players = 1;
+        core.players[0] = Some(AudioPlayer {
+            x: m.x,
+            y: m.y,
+            z: m.z,
+            has_square: true,
+            deaf: false,
+            dead: false,
+        });
+    }
+    let mut frames = |s: &mut MenuSession| {
+        for _ in 0..40 {
+            step(s, &[]);
+            s.tick_animals();
+        }
+    };
+    s.run_lua(
+        "local p = getSpecificPlayer(0) \
+         local breed = AnimalDefinitions.getDef('cow'):getBreeds():get(0) \
+         COW = addAnimal(getCell(), p:getXi() + 1, p:getYi(), p:getZi(), 'cow', breed) \
+         COW:addToWorld() COW:setDebugStress(0)",
+    )
+    .expect("a cow");
+    frames(&mut s);
+    let playing = |name: &str| fmod.playing(&format!("Cow/Voice/{name}")).len();
+    assert_eq!(playing("Idle"), 1, "{:?}", fmod.events());
+    s.run_lua("COW:playStressedSound()").expect("stressed");
+    frames(&mut s);
+    let all = [playing("Idle"), playing("Stressed")];
+    assert_eq!(all, [0, 1], "{:?}", fmod.events());
+    s.run_lua("assert(COW:playBreedSound('pain') ~= 0)")
+        .expect("pain");
+    frames(&mut s);
+    let all = [playing("Idle"), playing("Stressed"), playing("Pain")];
+    assert_eq!(all, [0, 0, 1], "{:?}", fmod.events());
     let _ = std::fs::remove_dir_all(&cache);
 }
 

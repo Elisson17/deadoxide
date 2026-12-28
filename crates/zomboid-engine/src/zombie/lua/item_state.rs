@@ -749,6 +749,8 @@ pub(super) fn method(class: &str, name: &str) -> Option<Imp> {
             food!(ret_bool, |f: &FoodSave| f.is_cookable)
         }
         "getCookingTime" if class == "Food" => food!(ret_float, |f: &FoodSave| f.cooking_time),
+        // InventoryItem.setCookingTime, which only a Food reads
+        "setCookingTime" if class == "Food" => set_food!(float_arg, cooking_time),
         "getFreezingTime" if class == "Food" => food!(ret_float, |f: &FoodSave| f.freezing_time),
         // InventoryItem.getMinutesToCook / getMinutesToBurn: the script's (InstanceItem)
         "getMinutesToCook" => |s, _, cf, n| {

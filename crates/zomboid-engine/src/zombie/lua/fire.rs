@@ -5,6 +5,7 @@
 //! and window sheets, the parts of a multi-square object on other squares, what the items of a burning container add
 //! to an explosion, the heat a `perm` fire (a campfire's) gives (IsoHeatSource).
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use super::appliances::{adjust_for_framerate, rand_next};
@@ -20,6 +21,7 @@ use crate::java::JavaRandom;
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
 use crate::se::krka::kahlua::vm::object::{Object, Userdata};
+use crate::zombie::audio::audio_system::EmitterOwner;
 use crate::zombie::audio::fire_sounds::BurningFire;
 use crate::zombie::characters::body_damage::body_part_type;
 use crate::zombie::core::tile_property_alias_map::TilePropertyAliasMap;
@@ -52,6 +54,8 @@ pub struct Fires(
     pub(super) RefCell<Vec<(At, f32)>>,
     /// The frame of their flames, between 0 and 30
     pub(super) Cell<f32>,
+    /// The emitter of each that is lit, and its `soundInstance`
+    pub(super) RefCell<BTreeMap<At, (EmitterOwner, i64)>>,
 );
 
 /// The session's Rand.
@@ -1208,6 +1212,69 @@ pub(super) fn update_heaters(s: &Js) -> Result<(), Fail> {
         }
     }
     *s.state.fires.2.borrow_mut() = kept;
+    update_heater_sounds(s)
+}
+
+/// zombie.iso.objects.IsoFireplace.updateSound and IsoBarbecue.updateSound of all of them
+fn update_heater_sounds(s: &Js) -> Result<(), Fail> {
+    let Some(host) = s.state.audio.borrow().clone() else {
+        return Ok(());
+    };
+    // isLit: a fireplace, or a barbecue with propane or without
+    let mut lit: BTreeMap<At, (bool, bool)> = BTreeMap::new();
+    for &(at, _) in s.state.fires.2.borrow().iter() {
+        let kind = with_square_and_names(s, at, |q, sm, names| {
+            let o = &q.objects[heater_index(q)?];
+            match o.save.as_deref()?.class {
+                ClassSave::Fireplace { lit: true, .. } => Some((true, false)),
+                ClassSave::Barbecue { lit: true, .. } => {
+                    Some((false, o.has_property_str(sm, names, "propaneTank")))
+                }
+                _ => None,
+            }
+        });
+        if let Some(kind) = kind {
+            lit.insert(at, kind);
+        }
+    }
+    let mut sounds = s.state.fires.4.borrow_mut();
+    let mut a = host.system.borrow_mut();
+    sounds.retain(|at, (owner, instance)| {
+        let on = lit.contains_key(at);
+        if let Some(id) = owner.get().filter(|_| !on) {
+            let (e, core) = a.emitter(id);
+            e.stop_or_trigger_sound(core, *instance);
+        }
+        on
+    });
+    for (at, (fireplace, propane)) in lit {
+        let (owner, instance) = sounds.entry(at).or_default();
+        let id = owner.get().unwrap_or_else(|| {
+            let (x, y) = (at.0 as f32 + 0.5, at.1 as f32 + 0.5);
+            let id = a.get_free_emitter_at(x, y, at.2 as f32);
+            a.set_emitter_owner(id, owner);
+            owner.set(Some(id));
+            id
+        });
+        if a.emitter(id).0.is_playing(*instance) {
+            continue;
+        }
+        let bench = if fireplace {
+            let u = super::animals::objects::object_of(s, at, "IsoFireplace")?;
+            let o = u.as_ref().map(super::exposed_doors::map_object);
+            let name = |o| super::crafting::entity::bench_sound(s, o, Some("Running"), None);
+            o.transpose()?.map(name).transpose()?.flatten()
+        } else {
+            None
+        };
+        let name = bench.as_deref().unwrap_or(match (fireplace, propane) {
+            (true, _) => "FireplaceRunning",
+            (_, true) => "BBQPropaneRunning",
+            _ => "BBQRegularRunning",
+        });
+        let (e, core) = a.emitter(id);
+        *instance = e.play_sound(core, name);
+    }
     Ok(())
 }
 

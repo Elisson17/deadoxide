@@ -353,6 +353,13 @@ pub enum Effect {
     BreedSound { animal: Key, id: String },
     /// The sound of a thumped object (`AnimalAttackState.playDamageFenceSound`)
     ThumpSound { animal: Key, target: ThumpTarget },
+    /// IsoAnimal.playStressedSound
+    StressedSound { animal: Key },
+    /// The seconds the voice of an animal that was put down waits before each of these sounds
+    VoiceWaits {
+        animal: Key,
+        waits: Vec<(String, i32)>,
+    },
     /// `getXp().AddXP(perk, amount)`
     Xp {
         player: i32,

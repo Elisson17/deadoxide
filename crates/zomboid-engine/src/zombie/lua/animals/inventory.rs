@@ -189,6 +189,17 @@ pub fn put_down(
             animal: key,
             id: "put_down".into(),
         });
+        let mut waits = Vec::new();
+        for id in ["idle", "stressed"] {
+            let sound = live
+                .get(key)
+                .and_then(|a| a.animal.data.breed.get_sound(Some(id)));
+            if let Some(sound) = sound {
+                let wait = cx.rand.next_range(sound.interval_min, sound.interval_max);
+                waits.push((sound.sound_name.clone().unwrap_or_default(), wait));
+            }
+        }
+        live.effects.push(Effect::VoiceWaits { animal: key, waits });
         // the one of the item is known no more
         live.delete(old);
         Ok(key)

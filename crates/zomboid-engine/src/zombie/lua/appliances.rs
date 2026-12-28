@@ -74,6 +74,8 @@ pub struct Appliances {
     new_chunks: RefCell<Vec<(i32, i32)>>,
     /// the player's own items are in `items` (IngameState.enter)
     entered: Cell<bool>,
+    /// zombie.inventory.ItemSoundManager
+    pub(super) sounds: RefCell<super::item_sounds::ItemSounds>,
     /// what is not ported, told once
     told: RefCell<std::collections::BTreeSet<&'static str>>,
 }
@@ -761,7 +763,7 @@ fn remove_from_process_items(s: &Js, item: &Value) {
 }
 
 /// `f` of the Food part
-fn food<R>(u: &Value, f: impl FnOnce(&FoodSave) -> R) -> Result<R, Fail> {
+pub(super) fn food<R>(u: &Value, f: impl FnOnce(&FoodSave) -> R) -> Result<R, Fail> {
     read_item(u, |i| match &i.kind {
         ItemKind::Food(v) => Ok(f(v)),
         _ => Err(npe()),
@@ -1139,6 +1141,9 @@ fn cook(
             f.cooking_time > script.minutes_to_cook || f.cooking_time > script.minutes_to_burn;
         (!f.cooked && !f.burnt && done, is_rotten(f))
     })?;
+    if super::item_sounds::should_play_cooking_sound(s, item)?.is_some() {
+        super::item_sounds::add_item(s, item);
+    }
     let container = container_of(item_of(item)?)?;
     let microwave = match &container {
         Some(c) => write_container_type(c)? == "microwave",

@@ -227,6 +227,19 @@ fn sound_prefix(s: &JavaStatics, o: &MapObjectObject) -> Result<String, Fail> {
     })
 }
 
+/// The end of zombie.iso.objects.IsoDoor.getThumpSound and IsoThumpable.getThumpSound: the sound of a sound prefix
+/// (None: "WoodDoor"), None for one that has none
+pub(super) fn door_thump_sound(prefix: Option<&str>) -> Option<&'static str> {
+    Some(match prefix? {
+        "MetalGate" => "ZombieThumpChainlinkFence",
+        "MetalPoleGate" | "MetalPoleGateDouble" => "ZombieThumpMetalPoleFence",
+        "GarageDoor" => "ZombieThumpGarageDoor",
+        "MetalDoor" | "PrisonMetalDoor" => "ZombieThumpMetal",
+        "SlidingGlassDoor" => "ZombieThumpWindow",
+        _ => return None,
+    })
+}
+
 /// `owner.getEmitter().playSound(name, this)`
 fn play(s: &Js, p: &IsoPlayerObject, name: String) -> Result<(), Fail> {
     super::timed_action::play_sound(s, p, name).map(drop)

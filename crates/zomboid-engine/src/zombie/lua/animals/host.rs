@@ -2,7 +2,7 @@
 //! AnimalPopulationManager), IsoAnimal.update of those in the world, their effects outside the animals' own code,
 //! and what of them a save holds.
 //!
-//! NOT PORTED: the sound of a fence they hit, stopping a sound, their footsteps and voices (AnimalSoundState), the rats of
+//! NOT PORTED: the rats of
 //! IsoChunk.doLoadGridsquare, and on a player they hit: the hole in the clothes, the knock down and the reaction.
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,7 +20,7 @@ use super::ground::text;
 use super::tracks::with_population;
 use super::{
     animal, corpse, egg, hutch, inventory, object, objects, on_all, on_animal, ranch, thrown,
-    tick_of, trailer, with_live, AnimalSession,
+    tick_of, trailer, voices, with_live, AnimalSession,
 };
 use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
 use crate::se::krka::kahlua::vm::object::{Object, Userdata};
@@ -82,6 +82,8 @@ impl AnimalSession {
             dead_bodies,
             ranch,
             host,
+            // they go with SoundManager.stop (`voices::reset`)
+            voices: _,
         } = self;
         *anim_assets.borrow_mut() = assets;
         live.take();
@@ -109,15 +111,6 @@ impl AnimalSession {
         host.saved_to.take();
         host.told.take();
     }
-}
-
-/// The sound of an animal, from its square
-fn play(s: &Rc<JavaStatics>, animal: Key, name: &str) -> Result<(), Fail> {
-    let at = on_animal(s, animal, |a| a.current.unwrap_or_else(|| a.tile()))?;
-    if let Some(audio) = s.state.audio.borrow().as_ref() {
-        audio.play_square(name, at);
-    }
-    Ok(())
 }
 
 fn player_value(s: &Rc<JavaStatics>, index: i32) -> Result<Rc<dyn Userdata>, Fail> {
@@ -206,6 +199,7 @@ fn virtualize(s: &Rc<JavaStatics>, t: &mut KahluaThread, keys: &[Key]) -> Result
                 continue;
             }
             live.unloaded(*key, cx.tick.env.calendar_millis);
+            voices::unloaded(s, *key);
             if let Some(a) = live.take(*key) {
                 taken.push((a.animal, [a.forward.x, a.forward.y]));
             }
@@ -224,17 +218,11 @@ fn virtualize(s: &Rc<JavaStatics>, t: &mut KahluaThread, keys: &[Key]) -> Result
 
 fn act(s: &Rc<JavaStatics>, t: &mut KahluaThread, effect: Effect) -> Result<(), Fail> {
     match effect {
-        Effect::Sound { animal, name } => play(s, animal, &name),
-        Effect::BreedSound { animal, id } => {
-            let sound = on_animal(s, animal, |a| {
-                let kind = a.animal.kind.clone().unwrap_or_default();
-                (kind, a.animal.data.breed.name.clone())
-            })?;
-            match corpse::breed_sound(s, &sound.0, sound.1.as_deref(), &id) {
-                Some(name) => play(s, animal, &name),
-                None => Ok(()),
-            }
+        Effect::Sound { animal, name } => {
+            voices::play(s, animal, &name);
+            Ok(())
         }
+        Effect::BreedSound { animal, id } => voices::breed_sound_event(s, t, animal, &id),
         Effect::Xp {
             player,
             perk,
@@ -283,8 +271,16 @@ fn act(s: &Rc<JavaStatics>, t: &mut KahluaThread, effect: Effect) -> Result<(), 
             super::super::floor_blood::spill(s, at, kind);
             Ok(())
         }
-        // NOT PORTED: see the top of the file
-        Effect::StopSound { .. } | Effect::ThumpSound { .. } => Ok(()),
+        Effect::StopSound { animal, name } => {
+            voices::stop_by_name(s, animal, &name);
+            Ok(())
+        }
+        Effect::ThumpSound { animal, target } => voices::thump(s, animal, target),
+        Effect::StressedSound { animal } => voices::play_stressed_sound(s, animal),
+        Effect::VoiceWaits { animal, waits } => {
+            voices::put_down(s, animal, &waits);
+            Ok(())
+        }
     }
 }
 
@@ -588,6 +584,8 @@ fn step(s: &Rc<JavaStatics>, t: &mut KahluaThread, loading: bool) -> Result<(), 
         let r = store_hutches(s);
         super::failed(s, r);
     }
+    let r = voices::update(s, t);
+    super::failed(s, r);
     // IsoWorld.update's AnimalZones.updateVirtualAnimals
     let r = with_population(s, t, |p, cx| p.update_virtual_animals(cx));
     super::failed(s, r);

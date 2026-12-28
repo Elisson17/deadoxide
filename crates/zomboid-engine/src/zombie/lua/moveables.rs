@@ -1222,7 +1222,6 @@ fn object_method(class: &str, name: &str) -> Option<Imp> {
         ("IsoThumpable", "getThumpSound") => |s, _, cf, n| {
             want_args(n, true, 0)?;
             let u = receiver(cf)?;
-            // NOT PORTED: the sound of the door's sound prefix
             let v = on(s, map_object(&u)?, |_, o, _, t| {
                 let own = o.sprite.and_then(|r| {
                     let p = &t.sprites.sprite(r).properties;
@@ -1230,7 +1229,15 @@ fn object_method(class: &str, name: &str) -> Option<Imp> {
                 });
                 Ok(match (own, &o.kind) {
                     (Some(v), _) if !java::trim(v).is_empty() => v.to_string(),
-                    (_, ObjectKind::IsoThumpable(v)) => v.thump_sound.clone(),
+                    (_, ObjectKind::IsoThumpable(v)) => {
+                        let closed = v.closed_sprite.filter(|_| v.is_door);
+                        let prefix = closed.and_then(|r| {
+                            let p = &t.sprites.sprite(r).properties;
+                            p.get(&t.alias, "DoorSound")
+                        });
+                        super::object_state::door_thump_sound(prefix)
+                            .map_or_else(|| v.thump_sound.clone(), str::to_string)
+                    }
                     _ => "ZombieThumpGeneric".to_string(),
                 })
             })?;

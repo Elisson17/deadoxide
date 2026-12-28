@@ -30,7 +30,7 @@ use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, TableRef, Userdata};
 use crate::zombie::characters::animals::animal_data::AnimalEnv;
 use crate::zombie::characters::animals::iso_animal::IsoAnimal;
-use crate::zombie::characters::animals::live::ground::{Effect, ItemKey, Key, Who};
+use crate::zombie::characters::animals::live::ground::{ItemKey, Key, Who};
 use crate::zombie::characters::animals::live::interaction::Shears;
 use crate::zombie::characters::animals::live::LiveAnimal;
 use crate::zombie::core::math::pz_math;
@@ -1112,26 +1112,21 @@ fn actions(name: &str) -> Option<Imp> {
             Ok(0)
         },
         "playBreedSound" => |s, t, cf, n| {
-            // IsoAnimal.playBreedSound: the sound of the breed's list, null without one
             want_args(n, true, 1)?;
-            let (animal, id) = (key(cf)?, string_arg(cf, 1)?);
-            let name = on_animal(s, animal, |a| {
-                let sound = a.animal.data.breed.get_sound(id.as_deref());
-                sound.and_then(|s| s.sound_name.clone())
-            })?;
-            if let Some(name) = name {
-                on_all(s, |live| live.effects.push(Effect::Sound { animal, name }))?;
-                super::host::carry_out(s, t)?;
-            }
-            // the emitter's instance: nothing of the game's Lua asks about it
-            ret(cf, Object::Number(0.0))
+            let (animal, id) = (key(cf)?, string_arg(cf, 1)?.unwrap_or_default());
+            let instance = super::voices::play_breed_sound(s, t, animal, &id)?;
+            ret(cf, Object::Number(instance as f64))
         },
         _ => return None,
     })
 }
 
 /// The place of an IsoObject or character argument, as faceThisObject and DistTo take it
-pub(in crate::zombie::lua) fn place_of(s: &Rc<JavaStatics>, cf: &FrameRef, i: i32) -> Result<(f32, f32), Fail> {
+pub(in crate::zombie::lua) fn place_of(
+    s: &Rc<JavaStatics>,
+    cf: &FrameRef,
+    i: i32,
+) -> Result<(f32, f32), Fail> {
     let Object::Userdata(u) = cf.get(i) else {
         return Err(npe());
     };

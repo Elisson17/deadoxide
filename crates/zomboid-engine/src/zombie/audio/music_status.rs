@@ -30,6 +30,7 @@ pub struct ThreatFacts {
 /// The player's MusicIntensityEvents and MusicThreatStatuses, with the two configurations of the Lua files.
 #[derive(Clone, Debug)]
 pub struct MusicStatus {
+    pub wake: MusicWakeState,
     pub intensity_config: Vec<Rc<Event>>,
     pub threat_config: Vec<Rc<Status>>,
     events: Vec<IntensityEvent>,
@@ -42,6 +43,7 @@ pub struct MusicStatus {
 impl Default for MusicStatus {
     fn default() -> Self {
         MusicStatus {
+            wake: MusicWakeState::default(),
             intensity_config: Vec::new(),
             threat_config: Vec::new(),
             events: Vec::new(),
@@ -138,8 +140,8 @@ impl MusicStatus {
     }
 
     /// The values of the music parameters a living player decides: ParameterMusicIntensity, ParameterMusicThreat,
-    /// ParameterMusicZombiesTargeting and ParameterMusicZombiesVisible.
-    pub fn parameters(&self) -> [(&'static str, f32); 4] {
+    /// ParameterMusicZombiesTargeting, ParameterMusicZombiesVisible and ParameterMusicWakeState.
+    pub fn parameters(&self) -> [(&'static str, f32); 5] {
         let f = &self.facts;
         let targeting = f.targeting_distant_not_moving
             + f.targeting_nearby_not_moving
@@ -150,13 +152,78 @@ impl MusicStatus {
             ("MusicThreat", level(self.threat)),
             ("MusicZombiesTargeting", targeting.clamp(0, 50) as f32),
             ("MusicZombiesVisible", f.zombies_visible.clamp(0, 50) as f32),
+            ("MusicWakeState", self.wake.state as i32 as f32),
         ]
+    }
+}
+
+/// zombie.audio.parameters.ParameterMusicWakeState.State: the label is the discriminant.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WakeState {
+    #[default]
+    Awake,
+    Sleeping,
+    WakeNormal,
+    WakeNightmare,
+    WakeZombies,
+}
+
+/// zombie.audio.parameters.ParameterMusicWakeState with one player
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MusicWakeState {
+    /// `playerIndex != -1`
+    chosen: bool,
+    pub state: WakeState,
+}
+
+impl MusicWakeState {
+    /// calculateCurrentValue; `player`: whether the living player is asleep, None without one
+    pub fn calculate_current_value(&mut self, player: Option<bool>) {
+        self.choose_player(player);
+        if player == Some(true) && self.state == WakeState::Awake {
+            self.state = WakeState::Sleeping;
+        }
+    }
+
+    /// setState of the player
+    pub fn set_state(&mut self, player: Option<bool>, state: WakeState) {
+        self.choose_player(player);
+        if self.chosen {
+            self.state = state;
+        }
+    }
+
+    fn choose_player(&mut self, player: Option<bool>) {
+        if let Some(asleep) = player.filter(|_| !self.chosen) {
+            self.state = if asleep {
+                WakeState::Sleeping
+            } else {
+                WakeState::Awake
+            };
+        }
+        self.chosen = player.is_some();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_music_knows_how_the_player_woke_up() {
+        let mut w = MusicWakeState::default();
+        w.calculate_current_value(Some(false));
+        assert_eq!(w.state, WakeState::Awake);
+        w.calculate_current_value(Some(true));
+        assert_eq!(w.state, WakeState::Sleeping);
+        w.set_state(Some(true), WakeState::WakeNightmare);
+        w.calculate_current_value(Some(false));
+        assert_eq!(w.state, WakeState::WakeNightmare);
+        // dead, then another one
+        w.calculate_current_value(None);
+        w.calculate_current_value(Some(false));
+        assert_eq!(w.state, WakeState::Awake);
+    }
 
     #[test]
     fn a_door_calms_the_music_for_its_duration() {

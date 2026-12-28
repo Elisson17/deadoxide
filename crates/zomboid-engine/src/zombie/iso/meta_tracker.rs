@@ -1,9 +1,8 @@
 //! zombie.iso.MetaTracker (`metadata.bin`), with the two classes it loads: zombie.iso.Helicopter
 //! (the part a save keeps) and the alarm list of zombie.AmbientStreamManager (zombie.iso.Alarm).
 //!
-//! Not ported: the helicopter's and the alarms' update and sound code, and the single-player branch of
-//! `Helicopter.load` (`active && !GameServer.server && !GameClient.client` takes `IsoPlayer.players[0]` as the target
-//! and sets the move vector; it needs the player). What is proved is the dedicated-server run of the original.
+//! The rest of the helicopter, with the single-player branch of its `load`, is in `helicopter.rs`. What is proved here
+//! is the dedicated-server run of the original.
 use crate::java_nio::{ByteBuffer, ByteBufferWriter};
 
 /// zombie.iso.Helicopter.State
@@ -42,13 +41,14 @@ impl HelicopterState {
     }
 }
 
-/// zombie.iso.Helicopter, the saved fields.
+/// zombie.iso.Helicopter: the saved fields, and the `flight`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Helicopter {
     pub state: Option<HelicopterState>,
     pub active: bool,
     pub x: f32,
     pub y: f32,
+    pub flight: super::helicopter::Flight,
 }
 
 impl Helicopter {

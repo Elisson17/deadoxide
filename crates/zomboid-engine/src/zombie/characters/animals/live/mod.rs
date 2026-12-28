@@ -192,8 +192,6 @@ pub struct LiveAnimal {
     pub last_cell_saved_to: Option<(i32, i32)>,
     /// `getData().troughToCheck`
     pub trough_to_check: Option<Square>,
-    /// `forceNextIdleSound`
-    pub force_next_idle_sound: Option<&'static str>,
 }
 
 impl LiveAnimal {
@@ -273,7 +271,6 @@ impl LiveAnimal {
             should_follow_wall: false,
             last_cell_saved_to: None,
             trough_to_check: None,
-            force_next_idle_sound: None,
             animal,
         }
     }

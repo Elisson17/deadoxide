@@ -342,6 +342,16 @@ impl AudioSystem {
             })
     }
 
+    /// FMODParameterUtils.getClosestListenerDistanceSquared
+    pub fn closest_listener_distance_sq(&self, [x, y, z]: [f32; 3]) -> f32 {
+        let players = self.core.players[..self.core.num_players].iter().flatten();
+        let far = players.filter(|p| p.has_square && !p.deaf).map(|p| {
+            let (dx, dy, dz) = (p.x - x, p.y - y, p.z * 3.0 - z * 3.0);
+            dx * dx + dy * dy + dz * dz
+        });
+        far.fold(f32::MAX, f32::min)
+    }
+
     /// Rand.Next(min, max) for min < max
     fn rand_range(&self, min: i32, max: i32) -> i32 {
         (self.core.rand)(max - min) + min

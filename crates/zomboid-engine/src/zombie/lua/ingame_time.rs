@@ -5,8 +5,10 @@ use std::rc::Rc;
 
 use super::client_boot::MenuSession;
 use super::exposed_game_time::{with_climate, with_game_time};
+use super::exposed_player::IsoPlayerObject;
 use crate::zombie::game_states::game_loading_state::GameLoadingHost;
 use crate::zombie::game_time::{CorePoisonous, GameTime, GameTimeHost};
+use crate::zombie::iso::helicopter::{is_forest_zone, Quarry};
 use crate::zombie::iso::weather::climate_manager::{ClimateEnv, ClimateManager};
 
 /// A sound of `GameTime.update` that the world scene's AmbientStreamManager makes.
@@ -90,7 +92,7 @@ impl GameTimeHost for Clock<'_> {
         self.s.world_load.helicopter.active
     }
     fn helicopter_pick_random_target(&mut self) {
-        self.s.not_ported("iso.Helicopter.pickRandomTarget");
+        self.s.helicopter_pick_random_target();
     }
     fn players_step(&mut self, time: f32) {
         let Some(p) = &self.s.world_load.player0 else {
@@ -218,6 +220,83 @@ impl MenuSession {
     pub(super) fn all_players_dead(&self) -> bool {
         let p = self.world_load.player0.as_ref();
         p.is_none_or(|p| is_dead(p))
+    }
+
+    /// The player as the helicopter looks at them
+    pub(super) fn helicopter_quarry(&self, player: Option<&Rc<IsoPlayerObject>>) -> Option<Quarry> {
+        let p = player?;
+        let s = &self.lm.statics;
+        let at = p.current.borrow().as_ref().map(|q| (q.x, q.y, q.z));
+        let exterior = at.and_then(|at| super::exposed_player::square_is_outside(s, at).ok());
+        let forest = at.is_some_and(|at| {
+            let zone = super::live_zones::zone_type_of_square(s, at);
+            is_forest_zone(zone.as_deref())
+        });
+        let player = p.player.borrow();
+        let m = &player.character.moving;
+        Some(Quarry {
+            x: m.x,
+            y: m.y,
+            dead: is_dead(p),
+            deaf: super::sleep::has_trait(p, "base:deaf"),
+            exterior: exterior.unwrap_or(true),
+            visible: exterior == Some(true) && !forest,
+        })
+    }
+
+    /// zombie.iso.Helicopter.pickRandomTarget on IsoWorld.instance.helicopter
+    fn helicopter_pick_random_target(&mut self) {
+        let quarry = self.helicopter_quarry(self.world_load.player0.as_ref());
+        let client = self.lm.statics.state.client.borrow().clone();
+        if let Some(c) = client {
+            let mut rand = c.rand_standard.borrow_mut();
+            let h = &mut self.world_load.helicopter;
+            h.pick_random_target(quarry.as_ref(), &mut rand);
+        }
+    }
+
+    /// IsoWorld.instance.helicopter.update(), after what the debug menu asked
+    pub(super) fn helicopter_update(&mut self) {
+        match self.lm.statics.state.helicopter_request.take() {
+            Some(true) => self.helicopter_pick_random_target(),
+            Some(false) => self.world_load.helicopter.deactivate(),
+            None => {}
+        }
+        let quarry = self.helicopter_quarry(self.world_load.player0.as_ref());
+        let time = self.game_time();
+        let (asleep, fps) = (self.all_players_asleep(), self.frame_rate().0);
+        let multiplier = time.live_multiplier(asleep, fps);
+        let Some(client) = self.lm.statics.state.client.borrow().clone() else {
+            return;
+        };
+        let h = &mut self.world_load.helicopter;
+        let told = h.update(
+            quarry.as_ref(),
+            // GameTime.getTimeDeltaFromMultiplier, getThirtyFPSMultiplier
+            multiplier / 0.8 / time.multiplier_bias / 60.0,
+            multiplier / 1.6,
+            &mut client.rand_standard.borrow_mut(),
+        );
+        if let Some((x, y)) = told.world_sound {
+            let vehicles = &self.lm.statics.state.vehicles;
+            vehicles.add_world_sound([x, y, 0], 500, 500);
+        }
+        if let Some(audio) = self.lm.statics.state.audio.borrow().clone() {
+            let a = &mut *audio.system.borrow_mut();
+            let ambience = &mut *audio.ambience.borrow_mut();
+            let h = &self.world_load.helicopter;
+            if h.active {
+                let listeners = a.get_num_listeners();
+                let indoors = quarry.is_some_and(|p| !p.exterior);
+                let sound = &mut ambience.helicopter;
+                sound.update(&mut a.core, listeners, (h.x, h.y), indoors);
+            } else {
+                ambience.helicopter.stop(&mut a.core);
+            }
+            if told.overhead {
+                ambience.music.trigger("HelicopterOverhead");
+            }
+        }
     }
 
     /// GameTime.getMultiplier

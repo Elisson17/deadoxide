@@ -32,6 +32,8 @@ use crate::zombie::audio::object_ambient_emitters::{ObjectAmbientEmitters, TreeS
 use crate::zombie::audio::player_sounds::PlayerSounds;
 use crate::zombie::audio::sound_manager::{music_globals, SoundManager, SoundOptions};
 use crate::zombie::audio::zombie_sounds::ZombieSounds;
+use crate::zombie::iso::fish_splash::Splashes;
+use crate::zombie::iso::helicopter::HelicopterSound;
 use crate::zombie::lua::exposed_client::{MusicIntensityConfigObject, MusicThreatConfigObject};
 use crate::zombie::scripting::script_manager::ScriptManager;
 
@@ -66,6 +68,8 @@ pub struct Ambience {
     pub flies: FliesSound,
     pub music: MusicStatus,
     pub meta: MetaSounds,
+    pub helicopter: HelicopterSound,
+    pub splashes: Splashes,
     /// What the player hears this frame: the values of the global parameters and the facts they came from
     pub frame: Option<(Vec<(&'static str, f32)>, AmbientFacts)>,
 }
@@ -1025,6 +1029,10 @@ impl super::client_boot::MenuSession {
         {
             let statics = &self.lm.statics;
             let music = &mut h.ambience.borrow_mut().music;
+            let player = self.world_load.player0.as_ref();
+            let player = player.filter(|p| !super::ingame_time::is_dead(p));
+            let asleep = player.map(|p| p.player.borrow().character.asleep);
+            music.wake.calculate_current_value(asleep);
             let intensity = statics.singleton_if_made("zombie.audio.MusicIntensityConfig");
             if let Some(Object::Userdata(u)) = &intensity {
                 if let Some(c) = u.as_any().downcast_ref::<MusicIntensityConfigObject>() {
@@ -1078,12 +1086,25 @@ impl super::client_boot::MenuSession {
                 w.walls.stop(&mut a);
                 w.objects.reset(&mut a);
                 w.fires.reset(&mut a);
+                w.helicopter.stop(&mut a.core);
                 w.flies.reset(&mut a);
+                w.splashes = Splashes::default();
+                super::animals::voices::reset(&self.lm.statics, &mut a);
+                drop((a, w));
+                super::item_sounds::reset(&self.lm.statics);
+                self.lm.statics.state.fires.4.take();
                 h.emitters.borrow_mut().clear();
             }
             "iso.IsoWorld.update" => {
                 let now = self.lm.platform.current_time_millis.get();
                 h.system.borrow_mut().update_world_emitters(now);
+            }
+            "inventory.ItemSoundManager.update" => {
+                let player = self.world_load.player0.clone();
+                if let Err(e) = super::item_sounds::update(&self.lm.statics, player.as_ref()) {
+                    self.ingame_errors
+                        .insert(format!("ItemSoundManager.update: {e:?}"));
+                }
             }
             "audio.LoopedRangedWeaponSounds.update" => h
                 .player

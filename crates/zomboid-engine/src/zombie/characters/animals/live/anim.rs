@@ -134,7 +134,7 @@ impl AnimatorOwner for Owner<'_> {
             }
             (_, "setonfloor") => self.animal.on_floor = parse_boolean(parameter),
             (_, "isalmostup") => self.animal.on_floor = false,
-            // Footstep: IsoAnimal's steps are breed sounds; the others are for a person or a zombie
+            // Footstep: IsoAnimal's steps are breed sounds (`PlayBreedSound`); the others are for a person or a zombie
             _ => {}
         }
         self.context.report_event_for_state(layer_state_name, name);

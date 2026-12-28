@@ -19,6 +19,7 @@ pub mod ranch;
 pub mod story;
 pub mod tracks;
 pub mod trailer;
+pub mod voices;
 pub mod zones;
 
 use std::cell::{Cell, RefCell};
@@ -84,6 +85,7 @@ pub struct AnimalSession {
     pub dead_bodies: RefCell<HashMap<i32, Rc<MapObjectObject>>>,
     pub ranch: RefCell<Option<ranch::RanchDefs>>,
     pub host: host::HostState,
+    pub voices: RefCell<voices::AnimalVoices>,
 }
 
 /// Whether the square is there (`getCell().getGridSquare(...) != null`)

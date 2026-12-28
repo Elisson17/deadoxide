@@ -753,6 +753,16 @@ impl AdvancedAnimator {
             .map_or_else(String::new, |a| n.get_anim_name(a).to_string())
     }
 
+    /// Whether the root layer has a live node of one of these names (any case)
+    pub fn root_layer_has_node(&self, names: &[&str]) -> bool {
+        let Some(set) = self.anim_set.as_ref() else {
+            return false;
+        };
+        (self.root_layer().get_live_anim_nodes().iter())
+            .filter_map(|n| node_of(set, &n.source).ok())
+            .any(|n| names.iter().any(|v| java::equals_ignore_case(v, &n.name)))
+    }
+
     /// zombie.seating.SeatingManager.getAnimationTrackFraction: of the first playing main track of the root layer's nodes
     /// whose name starts with `start`; -1 without one
     pub fn node_track_fraction(&self, start: &str) -> f32 {

@@ -1,7 +1,7 @@
 //! zombie.iso.FishSchoolManager: where the fish are, the chum thrown in the water and the noise that scares them, with
 //! the save's `fishingData.bin`. What the original reads from other singletons comes in `FishingWorld`.
-//! NOT PORTED: generateSplashes (`update`'s drawing half: the port's chunks know no screen), the debug circles and the
-//! network's setFishingData / receiveFishingData.
+//! NOT PORTED: the debug circles and the network's setFishingData / receiveFishingData.
+use super::fish_splash::Water;
 use super::iso_meta_grid::{IsoMetaGrid, ZoneRef};
 use crate::gnu::trove::TLongHashMap;
 use crate::java;
@@ -249,6 +249,50 @@ impl FishSchoolManager {
             pz_math::try_parse_int(w.meta_grid.zones[z.0 as usize].name.as_deref(), 0)
         });
         default_number.wrapping_sub(caught)
+    }
+
+    /// Whether the number of a square makes it a shoal's, which only the seed changes (isFishPoint without its zones)
+    pub fn is_shoal(&self, x: i32, y: i32) -> bool {
+        procedure_random_float(x, y, self.seed) > 0.995
+    }
+
+    /// The water squares of a chunk in generateSplashes: where it calls generateSplashInRadius, and with what
+    /// radiusCoeff. `rand` is Rand.Next(int).
+    pub fn generate_splashes(
+        &mut self,
+        water: &Water,
+        w: &mut FishingWorld,
+        rand: &mut dyn FnMut(i32) -> i32,
+    ) -> Vec<((i32, i32), f32)> {
+        let mut out = Vec::new();
+        // without chum only the shoals draw
+        let squares = if self.chum_points.len() == 0 {
+            &water.shoals
+        } else {
+            &water.squares
+        };
+        for &(x, y) in squares {
+            let key = coords_to_hash(x, y);
+            if self.noise_fish_point_disabler.contains_key(key) {
+                continue;
+            }
+            // initNearbyNoFishZones leaves out only the zones no loaded square is in
+            let mut zones = self.no_fish_zones.iter();
+            let none = zones.any(|z| x >= z[0] && x <= z[2] && y >= z[1] && y <= z[3]);
+            if !none && self.is_shoal(x, y) {
+                let fish = self.get_number_of_fish_in_point(x, y, w);
+                if fish > 0 && rand((12 + (30 - fish) * 2).max(1)) == 0 {
+                    out.push(((x, y), self.get_fish_point_radius(x, y)));
+                }
+            }
+            if let Some(chum) = self.chum_points.get(key) {
+                let left = chum.max_force_time.wrapping_sub(w.minutes);
+                if rand(left.max(5) * 2 + 60) == 0 {
+                    out.push(((x, y), 0.3));
+                }
+            }
+        }
+        out
     }
 
     /// addSoundNoise

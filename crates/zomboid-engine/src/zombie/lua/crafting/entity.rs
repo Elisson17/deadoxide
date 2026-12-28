@@ -821,24 +821,36 @@ fn sprite_method(name: &str) -> Option<Imp> {
     })
 }
 
+/// zombie.entity.components.sounds.CraftBenchSounds.getSoundName; None too for an object without the component
+pub(in crate::zombie::lua) fn bench_sound(
+    s: &Js,
+    o: &MapObjectObject,
+    id: Option<&str>,
+    param: Option<&str>,
+) -> Result<Option<String>, Fail> {
+    let Some(i) = script_index(s, o)? else {
+        return Ok(None);
+    };
+    let same = |a: Option<&str>, b: Option<&str>| match (a, b) {
+        (Some(a), Some(b)) => java::equals_ignore_case(a, b),
+        (None, None) => true,
+        _ => false,
+    };
+    let all = scripts(s)?;
+    let mut sounds = all.entities[i].craft_bench_sounds.iter();
+    let found = sounds.find(|v| same(Some(&v.id), id) && same(v.param1.as_deref(), param));
+    Ok(found.map(|v| v.game_sound.to_string()))
+}
+
 fn sounds_method(name: &str) -> Option<Imp> {
     Some(match name {
         // CraftBenchSounds.getSoundName(id, param1)
         "getSoundName" => |s, _, cf, n| {
             want_args(n, true, 2)?;
             let (id, param) = (string_arg(cf, 1)?, string_arg(cf, 2)?);
-            let i = script_index(s, map_object(&me(cf)?.owner)?)?;
-            let all = scripts(s)?;
-            let sounds = i.map_or(&[][..], |i| &all.entities[i].craft_bench_sounds);
-            let same = |a: Option<&str>, b: Option<&str>| match (a, b) {
-                (Some(a), Some(b)) => java::equals_ignore_case(a, b),
-                (None, None) => true,
-                _ => false,
-            };
-            let found = sounds.iter().find(|v| {
-                same(Some(&v.id), id.as_deref()) && same(v.param1.as_deref(), param.as_deref())
-            });
-            ret_str(cf, found.map(|v| &*v.game_sound))
+            let owner = me(cf)?.owner.clone();
+            let sound = bench_sound(s, map_object(&owner)?, id.as_deref(), param.as_deref())?;
+            ret_str(cf, sound.as_deref())
         },
         _ => return None,
     })

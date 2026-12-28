@@ -85,6 +85,7 @@ fn gamesave(root: &Path, scratch: &str, from: &Path, script: &Path) -> Result<St
         state: Some(HelicopterState::Searching),
         x: 8303.5,
         y: -11689.25,
+        ..Default::default()
     };
     for (x, y, end_game_time) in [(8300, 11690, 12.5), (-5, i32::MAX, -1.0)] {
         l.alarms.push(Alarm {

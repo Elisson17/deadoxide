@@ -22,7 +22,7 @@ mod character;
 mod craft_logic_ui;
 mod data;
 pub(super) mod drying;
-mod entity;
+pub(super) mod entity;
 pub(super) mod item_ops;
 mod logic;
 pub(in crate::zombie::lua) mod manager;

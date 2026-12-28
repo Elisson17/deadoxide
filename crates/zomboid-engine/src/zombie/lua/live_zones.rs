@@ -187,6 +187,19 @@ pub(super) fn instance_method(class: &str, name: &str) -> Option<Imp> {
     }
 }
 
+/// `square.getZone().getType()`, None without a zone or a type
+pub(super) fn zone_type_of_square(
+    s: &Rc<JavaStatics>,
+    (x, y, z): (i32, i32, i32),
+) -> Option<String> {
+    let loaded = s.state.live_zones.loaded.get();
+    let zone = with_grid(s, |g, _| {
+        let r = g.get_zone_at(x, y, z, loaded);
+        Ok(r.and_then(|r| g.zones[r.0 as usize].type_.clone()))
+    });
+    zone.ok().flatten()
+}
+
 pub(super) fn global(name: &str) -> Option<Imp> {
     Some(match name {
         // zombie.Lua.LuaManager.GlobalObject.getZones: IsoMetaGrid.getZonesAt
@@ -195,6 +208,17 @@ pub(super) fn global(name: &str) -> Option<Imp> {
             let (x, y, z) = (int_arg(cf, 0)?, int_arg(cf, 1)?, int_arg(cf, 2)?);
             let zones = with_grid(s, |g, _| Ok(g.get_zones_at(x, y, z)))?;
             list(s, cf, zones)
+        },
+        // LuaManager.GlobalObject.testHelicopter: pickRandomTarget; endHelicopter: deactivate
+        "testHelicopter" => |s, _, _, n| {
+            want_args(n, false, 0)?;
+            s.state.helicopter_request.set(Some(true));
+            Ok(0)
+        },
+        "endHelicopter" => |s, _, _, n| {
+            want_args(n, false, 0)?;
+            s.state.helicopter_request.set(Some(false));
+            Ok(0)
         },
         _ => return None,
     })

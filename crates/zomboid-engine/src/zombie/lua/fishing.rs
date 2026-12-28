@@ -4,6 +4,7 @@
 use std::rc::Rc;
 
 use super::client_boot::MenuSession;
+use super::exposed_game_time::with_game_time;
 use super::exposed_map_zones::with_grid;
 use super::exposed_methods::{
     bool_arg, float_arg, int_arg, npe, ret, ret_bool, ret_float, ret_int, singleton, string_arg,
@@ -11,12 +12,14 @@ use super::exposed_methods::{
 };
 use super::exposed_player::{player_receiver, square_xyz, with_tables, IsoPlayerObject};
 use super::exposer::{class_named, Fail, Imp, JavaStatics};
+use super::sound_host::AudioHost;
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, Throwable, Userdata};
 use crate::zombie::inventory::item_picker_roll::script_str;
 use crate::zombie::iso::fish_school_manager::{FishSchoolManager, FishingWorld};
+use crate::zombie::iso::fish_splash::Water;
 use crate::zombie::iso::iso_grid_square::GetSquare;
 use crate::zombie::iso::iso_object::IsoObject;
 use crate::zombie::iso::sprite_details::iso_flag_type::IsoFlagType as F;
@@ -107,12 +110,128 @@ pub(super) fn world_sound(
     })
 }
 
-/// zombie.iso.FishSchoolManager.update. NOT PORTED: `generateSplashes` (the rings on the water over a shoal)
+/// zombie.iso.FishSchoolManager.update, then zombie.iso.FishSplashSoundManager.update
 pub(super) fn update(s: &Js, thread: &KahluaThread) -> Result<(), Fail> {
     with_fish(s, thread, |fish, w| {
         fish.update_fishing_data(w);
         Ok(())
-    })
+    })?;
+    // the splashes are only heard yet: none without sound
+    let Some(host) = s.state.audio.borrow().clone() else {
+        return Ok(());
+    };
+    let mut multiplier = 0.0;
+    with_game_time(s, |g| multiplier = g.get_multiplier());
+    host.ambience.borrow_mut().splashes.advance(multiplier);
+    generate_splashes(s, thread, &host)?;
+    let now = s.platform.current_time_millis.get();
+    let heard = {
+        let a = host.system.borrow();
+        let splashes = &mut host.ambience.borrow_mut().splashes;
+        splashes.sounds(now, |at| a.closest_listener_distance_sq(at))
+    };
+    for at in heard {
+        host.play_square("FishBreath", at);
+    }
+    Ok(())
+}
+
+/// zombie.iso.FishSchoolManager.generateSplashes. PLACEHOLDER: `isOnScreen`: the chunks within four of the player's
+fn generate_splashes(s: &Js, thread: &KahluaThread, host: &AudioHost) -> Result<(), Fail> {
+    let Some(p) = host.system.borrow().core.players[0] else {
+        return Ok(());
+    };
+    let (cx, cy) = ((p.x / 8.0).floor() as i32, (p.y / 8.0).floor() as i32);
+    let seed = s.state.fish.borrow().seed;
+    let chunks = s.state.vehicles.chunks.borrow().clone();
+    host.ambience.borrow_mut().splashes.keep(&chunks, seed);
+    let near = (cy - 4..=cy + 4).flat_map(|y| (cx - 4..=cx + 4).map(move |x| (x, y)));
+    let client = s.state.client.borrow().clone().ok_or_else(npe)?;
+    for chunk in near.filter(|c| chunks.contains(c)) {
+        let known = host.ambience.borrow().splashes.water.get(&chunk).cloned();
+        let water = match known {
+            Some(water) => water,
+            None => {
+                let squares: Vec<(i32, i32)> = with_tables(s, |g, _| {
+                    let all = (0..64).map(|i| (chunk.0 * 8 + i % 8, chunk.1 * 8 + i / 8));
+                    let water = |q: &(i32, i32)| {
+                        let square = g.get_grid_square(q.0, q.1, 0);
+                        square.is_some_and(|q| q.has(F::water))
+                    };
+                    Ok(all.filter(water).collect())
+                })?;
+                let fish = s.state.fish.borrow();
+                let shoals = squares.iter().filter(|q| fish.is_shoal(q.0, q.1));
+                let water = Water {
+                    shoals: shoals.copied().collect(),
+                    squares,
+                };
+                let known = &mut host.ambience.borrow_mut().splashes.water;
+                known.insert(chunk, water.clone());
+                water
+            }
+        };
+        if water.squares.is_empty() {
+            continue;
+        }
+        let at = with_fish(s, thread, |fish, w| {
+            let mut rand = |n| client.rand_standard.borrow_mut().next(n);
+            Ok(fish.generate_splashes(&water, w, &mut rand))
+        })?;
+        for ((x, y), coefficient) in at {
+            // generateSplashInRadius
+            let radius = 0.5f32 * coefficient + 1.0f32;
+            let (fx, fy) = (x as f32, y as f32);
+            let (sx, sy) = {
+                let mut r = client.rand_standard.borrow_mut();
+                let sx = r.next_float(fx - radius, fx + radius);
+                (sx, r.next_float(fy - radius, fy + radius))
+            };
+            let (dx, dy) = (sx - fx, sy - fy);
+            if f64::from(dx * dx + dy * dy).sqrt() > f64::from(radius) {
+                continue;
+            }
+            let at = (sx.floor() as i32, sy.floor() as i32, 0);
+            let wet = with_tables(s, |g, _| {
+                let q = g.get_grid_square(at.0, at.1, at.2);
+                Ok(q.is_some_and(|q| q.has(F::water)))
+            })?;
+            if wet {
+                let d = splash_place(s)?;
+                start_water_splash(s, at, false, d)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The draws of zombie.iso.IsoGridSquare.startWaterSplash(boolean)
+fn splash_place(s: &Js) -> Result<(f32, f32), Fail> {
+    let client = s.state.client.borrow().clone().ok_or_else(npe)?;
+    let mut r = client.rand_standard.borrow_mut();
+    let dx = r.next_float(0.0, 0.5) - 0.25f32;
+    Ok((dx, r.next_float(0.0, 0.5) - 0.25f32))
+}
+
+/// zombie.iso.IsoGridSquare.startWaterSplash(boolean, float, float)
+fn start_water_splash(s: &Js, at: At, big: bool, d: (f32, f32)) -> Result<(), Fail> {
+    let Some(host) = s.state.audio.borrow().clone() else {
+        return Ok(());
+    };
+    let splashes = &mut host.ambience.borrow_mut().splashes;
+    if !s.state.pick.borrow().seen.contains(&at) || splashes.squares.contains_key(&at) {
+        return Ok(());
+    }
+    let client = s.state.client.borrow().clone().ok_or_else(npe)?;
+    let mut r = client.rand_standard.borrow_mut();
+    if big {
+        let index = r.next(2);
+        splashes.start(at, d, 0.5, Some(index));
+    } else {
+        let size = r.next_float(0.25, 0.75);
+        splashes.start(at, d, size, None);
+    }
+    Ok(())
 }
 
 fn fish_method(name: &str) -> Option<Imp> {
@@ -393,19 +512,18 @@ fn square_method(name: &str) -> Option<Imp> {
             ret(cf, v.map_or(Object::Nil, |w| ud(Rc::new(w))))
         },
         // IsoGridSquare.startWaterSplash(boolean) and (boolean, float, float). NOT PORTED: the splash drawn on the
-        // water and its sound (FishSplashSoundManager); the draws of the first overload are made
+        // water
         "startWaterSplash" => |s, _, cf, n| {
             super::appliances::told(s, "IsoGridSquare.startWaterSplash: the drawn splash");
-            square_xyz(cf)?;
-            bool_arg(cf, 1)?;
-            if n == 2 {
-                let client = s.state.client.borrow().clone().ok_or_else(npe)?;
-                let mut rand = client.rand_standard.borrow_mut();
-                rand.next_float(0.0, 0.5);
-                rand.next_float(0.0, 0.5);
+            let at = square_xyz(cf)?;
+            let big = bool_arg(cf, 1)?;
+            let d = if n == 2 {
+                splash_place(s)?
             } else {
                 want_args(n, true, 3)?;
-            }
+                (float_arg(cf, 2)?, float_arg(cf, 3)?)
+            };
+            start_water_splash(s, at, big, d)?;
             Ok(0)
         },
         _ => return None,

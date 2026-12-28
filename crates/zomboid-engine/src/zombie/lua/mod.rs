@@ -100,6 +100,7 @@ pub mod item_menu;
 mod item_on_create;
 pub mod item_place;
 mod item_repair;
+mod item_sounds;
 mod item_state;
 mod item_swap;
 mod item_tooltip;

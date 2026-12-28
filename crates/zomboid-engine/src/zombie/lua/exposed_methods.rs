@@ -153,6 +153,8 @@ pub struct State {
     pub world_requests: RefCell<Vec<super::exposed_doors::WorldRequest>>,
     /// The stoves and the foods that change with the clock
     pub appliances: super::appliances::Appliances,
+    /// testHelicopter (true) or endHelicopter (false), until the next frame
+    pub helicopter_request: std::cell::Cell<Option<bool>>,
     pub traps: super::iso_trap::Traps,
     pub chargers: super::battery_charger::Chargers,
     pub attached_lists: super::wall_corner::AttachedLists,

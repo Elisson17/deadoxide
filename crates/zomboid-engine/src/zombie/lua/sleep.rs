@@ -2,7 +2,7 @@
 //! IsoPlayer.processWakingUp use them. The session has the clock, so falling asleep and waking up are decided here; the
 //! simulated player takes `SleepState` over and sleeps (`characters::live_body`), and may ask to be woken (`force_wake_up`).
 //!
-//! NOT PORTED: the wake states of the music (SoundManager.setMusicWakeState), sleeping in a vehicle, and sitting on furniture: its path always fails, and
+//! NOT PORTED: sleeping in a vehicle, and sitting on furniture: its path always fails, and
 //! the game's own Lua then sits the player on the ground beside the bed.
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -19,6 +19,7 @@ use crate::se::krka::kahlua::vm::object::{Object, Userdata};
 use crate::zombie::ai::sadistic_ai_director::sleeping_event::{
     self as event, FallAsleep, SleepingEventData,
 };
+use crate::zombie::audio::music_status::WakeState;
 use crate::zombie::characters::body_damage::body_part_type::NECK;
 use crate::zombie::characters::live_body::SleepState;
 use crate::zombie::iso::iso_grid_square::GetSquare;
@@ -134,7 +135,7 @@ impl MenuSession {
             &mut p.player.borrow_mut().character.stats,
             asleep_time,
         );
-        if woken.is_some() {
+        if let Some(why) = woken {
             // WorldSoundManager.addSound(chr, ..., 6, 1): the noise of the fright
             let at = {
                 let ip = p.player.borrow();
@@ -142,6 +143,10 @@ impl MenuSession {
                 [m.x, m.y, m.z].map(crate::zombie::core::math::pz_math::fastfloor)
             };
             self.lm.statics.state.vehicles.add_world_sound(at, 6, 1);
+            self.set_music_wake_state(match why {
+                event::Woken::Zombies => WakeState::WakeZombies,
+                event::Woken::Nightmare => WakeState::WakeNightmare,
+            });
             self.wake_up(&p);
         }
         let s = self.lm.statics.clone();
@@ -171,7 +176,15 @@ impl MenuSession {
         );
         if wakes {
             p.sleep.state.borrow_mut().force_wake_up = false;
+            self.set_music_wake_state(WakeState::WakeNormal);
             self.wake_up(&p);
+        }
+    }
+
+    /// zombie.SoundManager.setMusicWakeState of the one player, still asleep
+    fn set_music_wake_state(&self, state: WakeState) {
+        if let Some(h) = self.audio() {
+            (h.ambience.borrow_mut().music.wake).set_state(Some(true), state);
         }
     }
 

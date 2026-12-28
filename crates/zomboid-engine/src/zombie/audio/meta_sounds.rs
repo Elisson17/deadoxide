@@ -236,7 +236,7 @@ fn get_distance(dx: i32, dy: i32, sx: i32, sy: i32) -> i32 {
 
 impl MetaSounds {
     /// The part of zombie.GameTime.update before the clock moves: a random ambient, and the day's gunfire when the clock
-    /// passed its hour (`last_last_time_of_day`: the clock of the frame before). The helicopter is not ported.
+    /// passed its hour (`last_last_time_of_day`: the clock of the frame before). The helicopter is the session's.
     pub fn game_time_update<R: JavaRandom>(
         &mut self,
         a: &mut AudioSystem,
