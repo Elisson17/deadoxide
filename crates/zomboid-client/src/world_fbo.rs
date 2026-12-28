@@ -15,7 +15,6 @@ const VISIBLE_BYTES: u64 = 1536 * 1024 * 1024;
 const SCRATCH_BYTES: u64 = 32 * 1024 * 1024;
 /// `StaticRenderInfo.wind` in the bits of the mode from here on (world_fbo.wgsl `wind_offset`)
 const WIND_SHIFT: u32 = 16;
-const MAX_NEW_RASTERS: usize = 8;
 type GroupKey = (i32, i32, i32); // wx,wy,even level
                                  // Items: (0,wx,wy,z,0); translucent: (1,z,phase,wx,wy).
 type DynamicKey = (u8, i32, i32, i32, i32);
@@ -1331,11 +1330,11 @@ impl FboCache {
                 }
             }
         }
-        let mut budget = MAX_NEW_RASTERS;
+        // FBORenderCell.renderOneLevel: every dirty chunk on the screen is painted into its picture in this frame
         let mut plan = Vec::with_capacity(visible.len());
         let mut built = 0;
         for (group, key, count, rect, size, fits) in visible {
-            if !fits || (!self.pages.contains_key(&key) && budget == 0) {
+            if !fits {
                 plan.push((group, count, None, rect, size, fits));
                 continue;
             }
@@ -1352,10 +1351,6 @@ impl FboCache {
                 continue;
             };
             if page.dirty {
-                if budget == 0 {
-                    plan.push((group, count, None, rect, size, fits));
-                    continue;
-                }
                 let g = &self.groups[&group];
                 let mut pass = begin_pass(
                     enc,
@@ -1375,7 +1370,6 @@ impl FboCache {
                 drop(pass);
                 page.raster.generate_mips(enc, &self.mip_pipeline);
                 page.dirty = false;
-                budget -= 1;
                 built += 1;
             } else {
                 self.stats.hits += 1;

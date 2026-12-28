@@ -1042,7 +1042,7 @@ on 2026-11-27: the game starts with the ProjectZomboid64.json arguments, `-noste
   as far as this video uses them, keyframe and inter frames, no alpha, no grayscale, revision `i`). Not covered:
   other revisions (the old colour bundle under flag 0x8000, `BIKk`'s XOR 0xbb), alpha planes, widths that are not a
   multiple of 16 (the blit's tail), motion vectors that leave the frame (the port uses the plane width as the stride;
-  the SDK's buffer stride may be larger: UNKNOWN), the other menu videos, audio. Speed: 37 ms a frame on one core
+  the SDK's buffer stride may be larger: UNKNOWN), audio (three of the screens' videos: see "The videos of the screens"). Speed: 37 ms a frame on one core
   then; now about 6 ms decode + 11 ms RGBA (64-bit bit reader, tabled products).
 - The background (2026-11-27, port only): `zombie::game_states::main_screen_state` ports MainScreenState.render around
   UIManager.render (glBlendFunc(770, 771), the black screen quad, glBlendFunc(770, 770), renderBackground with its
@@ -5659,3 +5659,28 @@ Found with the hitch log (`Logs/hitches.txt`) on a copy of the Rosewood save; Ry
 
 The routes were not identical (the car crashes at different places) and the test car did not pass 37 km/h: top speed on the highway is UNKNOWN.
 Memory did not change: 2.1 GB resident, 4.8 GB private. The part of the loading before the World Streamer (the session's own load, about 4 s) did not change.
+
+## The drawn world while driving, and the videos of the screens (branch `feat/rest-windows`, 2026-12-28, 42.23, Windows)
+
+Same save, machine and window as the section above; hitch log, one run each unless noted. No frame of the original was timed.
+
+- **A hitch about every 2.4 s on the highway**: when the window of chunks entered a new cell (256 squares), all of its 361 chunks were published again although about
+  4 were new, so 190 to 231 chunk meshes and every cutaway wall were made again. The worker still works them all out, but only those that came out different,
+  or that a room of the new cell reaches, are published (`scene.rs` `stream_snapshot`, test `a_new_cell_publishes_only_the_chunks_it_changed`).
+- **Peaks of up to 51 ms handing the frame to the card in town**: at most 8 chunk pictures were painted a frame and the others in view went through a scratch texture,
+  in every frame until their turn. All dirty chunks in view are now painted in the frame, as `FBORenderCell.renderOneLevel` does.
+- The light's input takes 4 chunks a frame (was 12).
+
+| Measured | before | after |
+|---|---|---|
+| highway, up to 92 / 110 km/h: hitches while faster than 60 km/h | 7, about one every 2.4 s | 1 in 25 s (43 ms); not repeated at that speed: in the two later runs the car crashed early (0 hitches in each) |
+| town at (8104, 11600): "submit to the card", worst | 25 ms (51 ms in the player's own drive) | 10.4 and 7.6 ms |
+| town, hitches in about 33 s | 18 | 13 and 10 (the car took other ways) |
+
+Still there in town: the vehicle stories of a chunk that comes in (one block of 56-60 ms), the player and zombies (up to 27 ms) in the first seconds.
+
+**The videos of the screens**: `VideoTexture.RenderFrame` was a no-op for the Lua's `getVideo`, so the game mode, city and survival guide screens had a black hole. It now decodes, on a
+thread of its own and one frame ahead, reading each frame from the file. These files carry an audio track in front of each frame's picture, which the decoder now steps over.
+Compared with the game's own SDK (`binktown`, `binkmode`, `binkguide`: Muldraugh, Apocalypse and `sg_aiming`, every frame and two past the end): RGBA identical.
+Seen on the screen of the port: Apocalypse and Muldraugh; menu at 163-165 fps. NOT PORTED: the audio track (about 70-130 bytes a frame, which looks like silence; not decoded),
+`guide_combat_2.bk2` (Bink 2). The pacing is still a PLACEHOLDER (the header's fps on the host's clock), and the screens were not compared with the original's side by side.

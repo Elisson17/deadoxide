@@ -68,7 +68,7 @@ const ON_SCREEN_RADIUS: i32 = 2;
 /// is published within it.
 const FAR_WAIT_MS: i64 = 250;
 /// The chunks a frame of the live game may make the light's input of: a row of new chunks takes a few frames.
-const FED_PER_FRAME: usize = 12;
+const FED_PER_FRAME: usize = 4;
 /// The frame size FrameState wants (only the chunk-dirty test reads it).
 const OFFSCREEN: (i32, i32) = (1920, 1080);
 pub(crate) const TILE_SCALE: i32 = 2;
@@ -1315,7 +1315,10 @@ impl CutawayView {
             dirty_recalc_grid_stack: false,
         };
         let mut e = env!(frame, [Some(pstate), None, None, None]);
+        let part = zomboid_engine::perf::span("cutaway walls: original frame");
         p.cut.run_frame(&mut e, &on_screen);
+        drop(part);
+        let part = zomboid_engine::perf::span("cutaway walls: what hides");
 
         let mut next = CutawayFrame::default();
         let mut flagged_squares: Vec<Sq> = Vec::new();
@@ -1448,6 +1451,8 @@ impl CutawayView {
                 ));
             }
         }
+        drop(part);
+        let part = zomboid_engine::perf::span("cutaway walls: cut squares");
         for &i in &on_screen {
             let (zmin, zmax) = (
                 e.st.chunks[i].get_min_level(),
@@ -1493,6 +1498,8 @@ impl CutawayView {
             };
             wall_cutaways(&e, square, fz, vis, &mut next);
         }
+        drop(part);
+        let _part = zomboid_engine::perf::span("cutaway walls: fades");
         next.alphas = AlphaFrame {
             e: &e,
             cut: &p.cut,
@@ -1614,6 +1621,7 @@ fn prepare(
     walls: &mut WallCache,
     radius: i32,
 ) -> Prepared {
+    let part = zomboid_engine::perf::span("cutaway window: chunk copies");
     let mut kept: HashMap<(i32, i32), IsoChunk> = HashMap::new();
     if let Some(old) = old {
         let same: HashSet<_> = old.stamps.into_iter().filter(|s| s.1 != 0).collect();
@@ -1645,6 +1653,8 @@ fn prepare(
             }
         }
     }
+    drop(part);
+    let _part = zomboid_engine::perf::span("cutaway window: walls of the chunks");
     let mut cell = IsoCell::new(0, 0, &st);
     let mut handles = HashMap::new();
     {

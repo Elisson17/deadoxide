@@ -2123,6 +2123,17 @@ fn loot_matches_original() {
     let _ = std::fs::remove_dir_all(&scratch);
 }
 
+/// The videos of the screens, which carry an audio track: a town's, a game mode's and one of the survival guide
+#[test]
+fn screen_videos_match_original() {
+    check("binktown", &["media/videos/Muldraugh.bik", "443"]);
+    check("binkmode", &["media/videos/Apocalypse.bik", "693"]);
+    check(
+        "binkguide",
+        &["media/videos/survival_guide/sg_aiming.bik", "98"],
+    );
+}
+
 #[test]
 fn bink_matches_original() {
     // the menu video's 1800 frames, RGBA as BinkVideo::GetCurrentFrame hands VideoTexture (BinkProbe on libbink64.so)

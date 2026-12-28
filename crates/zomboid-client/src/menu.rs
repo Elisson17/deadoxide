@@ -166,6 +166,8 @@ struct App {
     last_tick_frame: std::time::Instant,
     /// The menu video frame last copied into the cache
     video_serial: u64,
+    /// The same of the screens' videos, by path
+    video_serials: std::collections::HashMap<String, u64>,
     /// The session's draw list last rasterized as the world's UI layer
     last_ui: Vec<zomboid_engine::zombie::core::textures::texture_draw::TextureDraw>,
     last_avatars: Vec<zomboid_engine::zombie::ui::ui_3d_model::MenuAvatar>,
@@ -269,6 +271,19 @@ impl App {
             self.cache.set_rgba(&u.path, &u.rgba, u.width, u.height);
             any = true;
         }
+        // VideoTexture.RenderFrame's glTexImage2D
+        let (cache, uploaded) = (&mut self.cache, &mut self.video_serials);
+        self.session.videos(|video, v| {
+            let path = &video.tex.borrow().data_path;
+            // the texture's own size: the rows a frame has under it (1920x658 of 1920x672) are not uploaded
+            let (w, h) = (video.width as usize, video.height as usize);
+            let fits = w == v.size.0 && h <= v.size.1;
+            if fits && v.serial != 0 && uploaded.get(path) != Some(&v.serial) {
+                cache.set_rgba(path, &v.rgba, w, h);
+                uploaded.insert(path.clone(), v.serial);
+                any = true;
+            }
+        });
         any
     }
 
@@ -1776,6 +1791,7 @@ pub fn run(
             last_tick_ms: -100,
             last_tick_frame: std::time::Instant::now(),
             video_serial: 0,
+            video_serials: Default::default(),
             last_ui: Vec::new(),
             key_events: Vec::new(),
             last_avatars: Vec::new(),

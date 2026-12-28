@@ -79,7 +79,7 @@ pub use native_transaction::NativePlayerUpdate;
 
 /// Instance layout matches the shader: rect (x,y,w,h in world px), uv (u0,v0,u1,v1), atlas layer.
 #[repr(C)]
-#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[derive(Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Instance {
     pub rect: [f32; 4],
     pub uv: [f32; 4],
@@ -1739,7 +1739,7 @@ pub struct StreamReport {
 /// One sprite of a chunk presentation level, as `present_chunk` stores it.
 type PlacedSprite = (Instance, (i32, i32, i32, i32), bool, SpriteDepthKind);
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub struct ChunkPresentation {
     /// Per level, the sprites of the squares in (y, x) order.
     levels: BTreeMap<i32, Vec<PlacedSprite>>,
@@ -1896,6 +1896,30 @@ fn room_index(state: &SceneState) -> HashMap<(i32, i32, i32), i32> {
         }
     }
     rooms
+}
+
+/// The chunks that the rooms of the meta-grid cells outside the cell bounds `old` reach or touch.
+fn chunks_of_new_rooms(state: &SceneState, old: (i32, i32, i32, i32)) -> HashSet<(i32, i32)> {
+    let (x0, y0, x1, y1) = state.bounds;
+    let grid = &state.world.meta_grid;
+    let mut chunks = HashSet::new();
+    for (cx, cy) in (y0..=y1).flat_map(|cy| (x0..=x1).map(move |cx| (cx, cy))) {
+        if (old.0..=old.2).contains(&cx) && (old.1..=old.3).contains(&cy) {
+            continue;
+        }
+        let rooms = grid.get_cell_data(cx, cy).into_iter();
+        for q in rooms
+            .flat_map(|cell| &cell.room_list)
+            .flat_map(|r| &grid.room(*r).rects)
+        {
+            for wy in (q.y - 1).div_euclid(8)..=(q.y + q.h).div_euclid(8) {
+                chunks.extend(
+                    ((q.x - 1).div_euclid(8)..=(q.x + q.w).div_euclid(8)).map(|wx| (wx, wy)),
+                );
+            }
+        }
+    }
+    chunks
 }
 
 /// A square's matrix change found while presenting a chunk: x, y, z, matrix, path, vision.
@@ -2554,10 +2578,23 @@ impl Scene {
         // A new meta-grid cell can introduce rooms extending into an old chunk.
         // Re-evaluate its room metadata on those rare window-boundary updates.
         let bounds_changed = cache.previous_bounds != Some(state.bounds);
+        let mut before = HashMap::new();
         if initial || bounds_changed {
+            if let (Some(old), false) = (cache.previous_bounds, initial) {
+                let entered = chunks_of_new_rooms(state, old);
+                let kept = keys.difference(&dirty).filter(|k| !entered.contains(k));
+                before.extend(kept.filter_map(|k| Some((*k, self.presentations.get(k)?.clone()))));
+            }
             dirty.extend(keys.iter().copied());
         }
         let matrix_updates = self.update_stream_presentations(&dirty, bounds_changed);
+        // of those evaluated only for the new cell, the ones that came out the same are not published again
+        for (key, old) in before {
+            if self.presentations.get(&key) == Some(&old) {
+                self.presentations.insert(key, old);
+                dirty.remove(&key);
+            }
+        }
         for key in &removed {
             cache.previous.remove(key);
             self.presentations.remove(key);
@@ -12740,6 +12777,29 @@ mod low_fence_tests {
             kept_files: HashSet::new(),
         });
         scene
+    }
+
+    #[test]
+    fn a_new_cell_publishes_only_the_chunks_it_changed() {
+        let mut worker = streaming_window_fixture(true);
+        let mut cache = StreamSnapshotCache::default();
+        let first = worker.stream_snapshot(&mut cache, StreamReport::default(), true);
+        let chunks = first.unwrap().presentations.len();
+        assert!(chunks > 0);
+        worker.state.as_mut().unwrap().bounds.2 += 1;
+        let next = worker.stream_snapshot(&mut cache, StreamReport::default(), false);
+        let next = next.unwrap();
+        assert!(next.rooms.is_some() && next.presentations.is_empty());
+        // the worker still holds every presentation, and one that did change is published
+        assert_eq!(worker.presentations.len(), chunks);
+        let key = *worker.presentations.keys().next().unwrap();
+        worker
+            .presentations
+            .insert(key, Arc::new(ChunkPresentation::default()));
+        worker.state.as_mut().unwrap().bounds.2 += 1;
+        let next = worker.stream_snapshot(&mut cache, StreamReport::default(), false);
+        let sent = next.unwrap().presentations;
+        assert_eq!(sent.iter().map(|(k, _)| *k).collect::<Vec<_>>(), [key]);
     }
 
     #[test]

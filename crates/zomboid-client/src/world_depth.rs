@@ -1356,6 +1356,7 @@ impl WorldDepth {
         dirty: &mut HashSet<ChunkKey>,
     ) -> Result<PlacementSync, String> {
         let atlas = &scene.atlas;
+        let part = zomboid_engine::perf::span("map to GPU: names");
         let timing = std::time::Instant::now();
         // The index only changes for updated/removed chunks, while its
         // first entry retains the same global painter fallback precedence.
@@ -1392,12 +1393,16 @@ impl WorldDepth {
                 ))
             })
             .collect::<Result<Vec<_>, String>>()?;
+        drop(part);
+        let part = zomboid_engine::perf::span("map to GPU: commit pages");
         let pages = self.gpu_pages.as_mut().ok_or("GPU pages disabled")?;
         // a cutaway refresh republishes the same resident pages (nothing staged): only the cut chunks' tiles are rebuilt
         if !self.cut_refresh {
             pages.commit_stage()?;
         }
         let commit_ms = timing.elapsed().as_secs_f64() * 1000.;
+        drop(part);
+        let part = zomboid_engine::perf::span("map to GPU: parent maps");
         let timing = std::time::Instant::now();
         self.page_binds.retain(|handle, _| pages.is_pinned(handle));
         let assigned = |name: &str| {
@@ -1517,6 +1522,8 @@ impl WorldDepth {
         self.parent_slots = next;
         self.parent_generation = generation;
         let parent_ms = timing.elapsed().as_secs_f64() * 1000.;
+        drop(part);
+        let _part = zomboid_engine::perf::span("map to GPU: placements");
         let timing = std::time::Instant::now();
         // Source page generations are immutable for already prepared
         // regions. Build bindings once per active page and retain sprite UVs
@@ -1701,6 +1708,7 @@ impl WorldDepth {
     ) -> Result<(), String> {
         let timing = std::time::Instant::now();
         self.scene_pending = false;
+        let part = zomboid_engine::perf::span("map to GPU: sort sprites");
         let chunks = scene.fbo_chunks_cached(&self.static_flags, &mut self.render_info_cache)?;
         let (hits, misses) = self.render_info_cache.last_counts();
         let (updated, removed) = self.render_info_cache.last_changed_chunks();
@@ -1735,6 +1743,7 @@ impl WorldDepth {
             dirty.extend(self.cut_dirty.iter().copied());
         }
         let classify_ms = timing.elapsed().as_secs_f64() * 1000.;
+        drop(part);
         // a cutaway or light refresh of an unchanged scene keeps every placement
         let sync = if self.cut_refresh && !scene_changed && self.placements_synced {
             PlacementSync::default()
@@ -1744,6 +1753,7 @@ impl WorldDepth {
             self.placements_synced = true;
             sync
         };
+        let part = zomboid_engine::perf::span("map to GPU: make tiles");
         let timing = std::time::Instant::now();
         // Only joined roof sprites are duplicated across chunk boundaries.
         // Invalidation is one hop: duplicates contain base sprite data,
@@ -1998,6 +2008,8 @@ impl WorldDepth {
                 .roof_joins
                 .extend(refs.iter().filter_map(|id| indices.get(id).copied()));
         }
+        drop(part);
+        let _part = zomboid_engine::perf::span("map to GPU: chunk buffers");
         let remap_ms = sync.remap_ms + timing.elapsed().as_secs_f64() * 1000.;
         let timing = std::time::Instant::now();
         let fbo = self

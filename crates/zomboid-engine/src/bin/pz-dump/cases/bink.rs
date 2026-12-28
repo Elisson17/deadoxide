@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
-/// The menu video decoded by the port (pairs with BinkProbe.java): per frame the RGBA buffer
+/// A video decoded by the port (pairs with BinkProbe.java): per frame the RGBA buffer
 /// `BinkVideo::GetCurrentFrame` hands VideoTexture, its size and FNV-1a 64 digest, and `isEndOfVideo` after the
 /// frame (true on the last one). The SDK tables come from the player's `bink2w64.dll or natives/libbink64.so`.
 pub fn bink(root: &Path, video: &str, frames: &str) -> Result<String, String> {
@@ -26,7 +26,7 @@ pub fn bink(root: &Path, video: &str, frames: &str) -> Result<String, String> {
         let pkt = b
             .get(p.offset as usize..(p.offset + p.len) as usize)
             .ok_or("bink: packet past the file")?;
-        v.decode_frame(pkt).map_err(|e| format!("frame {i}: {e}"))?;
+        v.decode_frame(f.video_packet(pkt)?).map_err(|e| format!("frame {i}: {e}"))?;
         let px = v.rgba();
         let h = px.iter().fold(0xcbf29ce484222325u64, |h, &x| {
             (h ^ x as u64).wrapping_mul(0x100000001b3)
@@ -39,7 +39,7 @@ pub fn bink(root: &Path, video: &str, frames: &str) -> Result<String, String> {
 
 pub fn route(a: &[String]) -> Option<Result<String, String>> {
     Some(match a.get(1).map(String::as_str) {
-        Some("bink") if a.len() == 5 => bink(Path::new(&a[2]), &a[3], &a[4]),
+        Some("bink" | "binktown" | "binkmode" | "binkguide") if a.len() == 5 => bink(Path::new(&a[2]), &a[3], &a[4]),
         _ => return None,
     })
 }

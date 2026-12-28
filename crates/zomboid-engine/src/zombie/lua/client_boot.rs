@@ -957,6 +957,15 @@ impl MenuSession {
             .as_ref()
             .map(|v| v.borrow())
     }
+
+    /// The videos of the screens (`getVideo`) that `RenderFrame` opened, each with its Lua object to `f`.
+    pub fn videos(&self, mut f: impl FnMut(&super::exposed_io::VideoTextureObject, &VideoTexture)) {
+        for v in self.lm.statics.state.video_textures.borrow().values() {
+            if let super::exposed_io::VideoPlayer::Open(player) = &*v.player.borrow() {
+                f(v, player);
+            }
+        }
+    }
 }
 
 /// GameWindow.init's three states, and the two a started game goes through.

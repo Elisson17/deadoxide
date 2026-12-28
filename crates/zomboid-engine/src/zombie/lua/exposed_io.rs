@@ -37,12 +37,24 @@ impl Userdata for ServerObject {
     }
 }
 
-/// zombie.core.textures.VideoTexture as a Lua value (no frame is decoded: the Bink player is not ported).
+/// zombie.core.textures.VideoTexture as a Lua value; its player opens at the first `RenderFrame`.
 pub struct VideoTextureObject {
     pub width: i32,
     pub height: i32,
     /// The Texture it is (VideoTexture extends Texture), as the UI draws it: see `video_texture`.
     pub tex: crate::zombie::core::textures::texture::TextureRef,
+    filename: String,
+    pub player: RefCell<VideoPlayer>,
+}
+
+/// The decoder behind a VideoTextureObject.
+#[derive(Default)]
+pub enum VideoPlayer {
+    #[default]
+    Closed,
+    Open(Box<crate::zombie::core::textures::video_texture::VideoTexture>),
+    /// Not a video the port's decoder reads
+    Failed,
 }
 
 /// zombie.core.textures.VideoTexture(String, int, int, boolean): `super(width, height, 0)` (Texture(TextureID,
@@ -226,7 +238,7 @@ pub fn global(name: &str) -> Option<Imp> {
     Some(match name {
         // LuaManager.GlobalObject.getVideo(filename, width, height): null for a relative path, else
         // VideoTexture.getOrCreate (`media/videos/<filename>`; one object per path, `successfullyLoaded`), kept in
-        // LuaManager.videoTextures. The Bink player is not ported: a file that exists counts as opened (measured in
+        // LuaManager.videoTextures. A file that exists counts as opened (measured in
         // luagame's state: `getVideo("Apocalypse.bik", 1920, 658)` gives `VideoTexture{ name:"null", w:1920, h:658 }`);
         // a missing one gives null (openVideo's -1, UNKNOWN: not measured).
         "getVideo" => |s, _, cf, n| {
@@ -246,10 +258,14 @@ pub fn global(name: &str) -> Option<Imp> {
             if !Path::new(&path).exists() {
                 return ret(cf, Object::Nil);
             }
+            let tex = video_texture(width, height);
+            tex.borrow_mut().data_path = path.clone();
             let v = Rc::new(VideoTextureObject {
                 width,
                 height,
-                tex: video_texture(width, height),
+                tex,
+                filename,
+                player: RefCell::default(),
             });
             s.state.video_textures.borrow_mut().insert(path, v.clone());
             ret(cf, ud(v))
@@ -572,12 +588,25 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         }),
         "zombie.core.textures.VideoTexture" => Some(match name {
             // VideoTexture.RenderFrame: the Bink natives decode the next frame and the upload is queued on the render
-            // context (RenderThread.queueInvokeOnRenderContext), so the main thread's TextureDraw list is unchanged.
-            // NOT PORTED for this Lua object: the decode itself (the menu video's decoder is
-            // core::textures::video_texture, which the screens' Lua does not reach).
-            "RenderFrame" => |_, _, cf, n| {
+            // context (RenderThread.queueInvokeOnRenderContext; here the host's, `MenuSession::videos`), so the main
+            // thread's TextureDraw list is unchanged.
+            "RenderFrame" => |s, _, cf, n| {
                 want_args(n, true, 0)?;
-                with_this!(cf, VideoTextureObject, _v, Ok(0))
+                with_this!(cf, VideoTextureObject, v, {
+                    let mut player = v.player.borrow_mut();
+                    if matches!(*player, VideoPlayer::Closed) {
+                        let root = s.loader.borrow().game_root().to_path_buf();
+                        *player =
+                            crate::zombie::core::textures::video_texture::VideoTexture::get_or_create(
+                                &root, &v.filename, v.width, v.height,
+                            )
+                            .map_or(VideoPlayer::Failed, |p| VideoPlayer::Open(Box::new(p)));
+                    }
+                    if let VideoPlayer::Open(p) = &mut *player {
+                        p.render_frame(s.platform.current_time_millis.get());
+                    }
+                    Ok(0)
+                })
             },
             _ => return None,
         }),

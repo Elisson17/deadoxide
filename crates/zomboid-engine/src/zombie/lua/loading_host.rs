@@ -480,6 +480,7 @@ impl GameLoadingHost for MenuSession {
     }
     fn release_all_video_textures(&mut self) -> Result<(), String> {
         self.main_screen_state.video_tex = None;
+        self.lm.statics.state.video_textures.borrow_mut().clear();
         Ok(())
     }
     fn chunk_map_filenames_clear(&mut self) {

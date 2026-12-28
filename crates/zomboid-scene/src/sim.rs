@@ -19,7 +19,7 @@ pub const WINDOW_N: u16 = 128;
 pub const WINDOW_W: u16 = 256;
 pub const HOPPABLE: u16 = 512;
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub struct Collision {
     flags: HashMap<(i32, i32, i32), u16>,
     /// zombie.iso.IsoGridSquare.collideMatrix of every loaded square, computed by the ported engine

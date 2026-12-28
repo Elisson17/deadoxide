@@ -82,6 +82,19 @@ impl BinkFile {
         }
         Ok(BinkFile { header, frames })
     }
+
+    /// The video part of a frame's packet: each audio track comes first, a u32 byte count and that many bytes.
+    pub fn video_packet<'a>(&self, packet: &'a [u8]) -> Result<&'a [u8], String> {
+        let mut rest = packet;
+        for _ in 0..self.header.audio_tracks {
+            let len = u32_at(rest, 0)? as usize;
+            rest = rest
+                .get(4..)
+                .and_then(|r| r.get(len..))
+                .ok_or("bink: audio runs past its packet")?;
+        }
+        Ok(rest)
+    }
 }
 
 #[cfg(test)]
