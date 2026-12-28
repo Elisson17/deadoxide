@@ -25,6 +25,7 @@ use zomboid_engine::zombie::iso::helicopter::is_forest_zone;
 use zomboid_engine::zombie::iso::objects::iso_dead_body::IsoDeadBody;
 use zomboid_engine::zombie::lua::vehicles::fences_bent::FenceFall;
 use zomboid_engine::zombie::lua::vehicles::story_host::StoryPeople;
+use zomboid_engine::zombie::update_scheduler_simulation_level::SimulationLevel;
 use zomboid_engine::{
     java::Random,
     zombie::{
@@ -144,6 +145,7 @@ const THUMP_SOURCES: u64 = 1 << 48;
 #[derive(Default)]
 pub(super) struct DesktopCombat {
     population: Option<population::DesktopPopulation>,
+    population_start: Option<population::StartingPopulation>,
     pub(super) world: Option<ZombieWorld>,
     /// The types of the blood an attack made the player spill, until `spill_blood`
     pub(super) player_blood: Vec<i32>,
@@ -461,6 +463,7 @@ impl DesktopPlayer {
                 .map_err(|e| e.to_string())?;
         let survivors =
             SurvivorFactory::from_main_creation_methods(&lua, &mut |k| tr.get_text(k, &[]))?;
+        crate::start_phase("zombies: translations and names");
         let mut groups = ActionGroups::default();
         let mut sets = AnimationSets::default();
         let anim_assets = ZombieAnimAssets {
@@ -472,6 +475,7 @@ impl DesktopPlayer {
             motion_scale: self.assets.motion_scale,
             rotation_scale: self.assets.rotation_scale,
         };
+        crate::start_phase("zombies: action groups and animation sets");
         let pos = self.collision.position();
         let mut outfit_rng = OutfitRng::default();
         outfit_rng.set_seed(seed(0x434f4d424154));
@@ -509,6 +513,7 @@ impl DesktopPlayer {
                 .collect(),
         );
         let damage_assets = original_zombie_damage_assets(root)?;
+        crate::start_phase("zombies: damage assets");
         let sandbox_bool = |name: &str| match sandbox.get(name) {
             Some(Value::Boolean(value)) => Ok(*value),
             _ => Err(format!("missing original sandbox boolean {name}")),
@@ -619,6 +624,7 @@ impl DesktopPlayer {
         save_dir: Option<&std::path::Path>,
     ) -> Result<(), String> {
         self.init_combat_world(scene)?;
+        crate::start_phase("zombies: their world");
         let st = scene.state.as_ref().ok_or("missing native scene")?;
         let days = (Self::inventory_clock(clock).get_world_age_hours() / 24.0).max(0.0) as i32;
         let world = self.combat.world.as_mut().ok_or("missing native world")?;
@@ -636,9 +642,11 @@ impl DesktopPlayer {
             false,
             &mut world.rand,
         )?);
+        crate::start_phase("zombies: climate");
         self.combat.paths = Some(crate::desktop_zombie_paths::ResidentZombiePaths::new(
             scene,
         )?);
+        crate::start_phase("zombies: path finder");
         // Independent java.lang.Math.random stream.
         self.combat.hearing_math = Some(Random::new(seed(0x48454152494e47)));
         let saved_outfits = save_dir
@@ -650,6 +658,7 @@ impl DesktopPlayer {
         let mut outfits=zomboid_engine::zombie::core::skinnedmodel::population::zombie_outfits::ZombieOutfits::load(&self.equipment_root,&st.world.scripts,saved_outfits.as_deref(),&mut world.rand)?;
         outfits.set_world_age_days(days as f32);
         self.combat.outfits = Some(outfits);
+        crate::start_phase("zombies: outfits");
         let no_black = matches!(
             self.assets.inventory_sandbox().get("NoBlackClothes"),
             Some(Value::Boolean(true))
@@ -2906,6 +2915,22 @@ impl DesktopPlayer {
             world.raining = c.rain > 0.0;
         }
         self.combat.sounds.update();
+        // MovingObjectUpdateSchedulerUpdateBucket.update: the zombies whose turn it is, and the frames they answer for
+        let tick = self.collision_tick;
+        let update_frames = |a: &IsoZombie, id: usize| {
+            let m = &a.character.moving;
+            // IsoGameCharacter.getMinimumSimulationLevel
+            let min = if a.is_dead() || a.is_ragdoll() || a.sp.landing.falling {
+                SimulationLevel::Full
+            } else {
+                SimulationLevel::minimum_of(a.current_state)
+            };
+            let distance = (m.x - pos.x).abs() + (m.y - pos.y).abs();
+            let levels = (m.z.floor() - pos.z.floor()).abs() as i32;
+            let level = crate::desktop_sight::simulation_level(id, min, distance, levels);
+            let every = level.frame_mod();
+            (id as u64 % every == tick % every).then_some(every as f32)
+        };
         let path_start = timer();
         if let Some(paths) = self.combat.paths.as_mut() {
             paths.service(scene, &mut self.combat.actors)?;
@@ -2936,7 +2961,10 @@ impl DesktopPlayer {
                 }) else {
                     continue;
                 };
-                if marker.population_inactive || self.combat.suspended.contains(&id) {
+                if marker.population_inactive
+                    || self.combat.suspended.contains(&id)
+                    || update_frames(a, id).is_none()
+                {
                     continue;
                 }
                 let in_forest = forest(a);
@@ -3041,6 +3069,11 @@ impl DesktopPlayer {
                 if thump_waiting && actor.current_state == Some(ZombieState::Thump) {
                     continue;
                 }
+                let Some(frames) = update_frames(actor, id) else {
+                    continue;
+                };
+                // GameTime.perObjectMultiplier
+                world.multiplier = time.multiplier * frames;
                 // Existing LOS is geometric, not the native LightingJNI couldSee
                 // buffer. Only use the explicitly bounded exterior-light proxy.
                 // Interior light, vehicles and stealth XP remain pending.
@@ -3109,7 +3142,7 @@ impl DesktopPlayer {
                         zombie_square_can_see: clear,
                         zombie_square_could_see: clear,
                         realworld_seconds: time.real_seconds,
-                        multiplier: time.multiplier,
+                        multiplier: world.multiplier,
                     };
                     let outcome = actor.spot_player(&mut world.rand, facts)?;
                     seen = outcome.seen;
@@ -3160,7 +3193,12 @@ impl DesktopPlayer {
                 let result = actor.tick_live_visual_sp_with_hearing(
                     world,
                     st,
-                    crate::desktop_sight::alpha(id),
+                    // IsoZombie.allowsInvisibleAnimationSkips: not one that already skips frames
+                    if frames > 1.0 {
+                        1.0
+                    } else {
+                        crate::desktop_sight::alpha(id)
+                    },
                     |actor, world, squares| {
                         use zomboid_engine::zombie::characters::iso_zombie::iso_zombie_sound::{
                             HearingFacts, SoundRoom,
@@ -3308,6 +3346,7 @@ impl DesktopPlayer {
                 0.0
             };
         }
+        world.multiplier = time.multiplier;
         self.combat.sim_profile.los_queries = los_queries.get();
         self.combat.sim_profile.los_hits = los_hits.get();
         let contacts_start = timer();

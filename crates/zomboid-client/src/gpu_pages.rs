@@ -3,7 +3,7 @@
 //! without requiring bindless GPU features.
 use crate::{
     texture_upload::{upload_rects, TextureRect},
-    tile_depth::{DepthAtlas, DepthPreset},
+    tile_depth::{DepthAtlas, DepthPreset, SharedDepthAtlas},
 };
 use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
@@ -19,8 +19,10 @@ use zomboid_content::atlas::{PackPageCatalog, PackSprite, PageId, SourcePage};
 pub const DEFAULT_GPU_PAGE_BUDGET: usize = 1536 * 1024 * 1024;
 /// Pages decoded ahead of their upload, about 21 MB each with their mipmaps; one is uploaded per frame.
 const IN_FLIGHT: usize = 4;
-/// Threads that decode source pages; the depth maps they share are behind one lock.
-const DECODERS: usize = 4;
+/// The same while the first scene loads: nothing is drawn with these pages yet, and every core may decode.
+const IN_FLIGHT_LOADING: usize = 12;
+/// Threads that decode source pages (`IN_FLIGHT` of them at work in play); the depth maps they share are behind one lock.
+const DECODERS: usize = 8;
 const UPLOADS_PER_POLL: usize = 1;
 static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
 
@@ -130,7 +132,7 @@ struct Done {
 
 fn decode_job(
     catalog: &PackPageCatalog,
-    depth: &std::sync::Mutex<DepthAtlas>,
+    depth: &SharedDepthAtlas,
     job: &Job,
 ) -> Result<Prepared, String> {
     let _t = zomboid_engine::perf::span("texture page decode");
@@ -140,7 +142,10 @@ fn decode_job(
     } else {
         None
     };
-    let mut depth = depth.lock().map_err(|_| "depth atlas lock poisoned")?;
+    for r in &job.depth {
+        depth.read_ahead(&r.name, r.preset)?;
+    }
+    let mut depth = depth.lock()?;
     let mut rectangles = Vec::with_capacity(job.depth.len());
     for r in &job.depth {
         let s = catalog
@@ -457,9 +462,9 @@ impl GpuPages {
         let catalog = Arc::new(PackPageCatalog::open_with_cache(root, &of_mods, shared)?);
         let depth = DepthAtlas::new(root)?;
         let depth_cache = Arc::new(std::sync::Mutex::new(depth.cache_stats()));
-        let depth = Arc::new(std::sync::Mutex::new(depth));
-        let (send, jobs) = mpsc::sync_channel::<Job>(IN_FLIGHT);
-        let (results, receive) = mpsc::sync_channel::<Done>(IN_FLIGHT);
+        let depth = Arc::new(SharedDepthAtlas::new(depth));
+        let (send, jobs) = mpsc::sync_channel::<Job>(IN_FLIGHT_LOADING);
+        let (results, receive) = mpsc::sync_channel::<Done>(IN_FLIGHT_LOADING);
         let jobs = Arc::new(std::sync::Mutex::new(jobs));
         for _ in 0..DECODERS {
             let (catalog, depth, jobs) = (catalog.clone(), depth.clone(), jobs.clone());
@@ -737,7 +742,12 @@ impl GpuPages {
             }
         }
         let stage = self.stage.as_mut().expect("stage");
-        while self.inflight.len() < IN_FLIGHT {
+        let limit = if self.active.is_empty() {
+            IN_FLIGHT_LOADING
+        } else {
+            IN_FLIGHT
+        };
+        while self.inflight.len() < limit {
             let Some(job) = stage.jobs.pop_front() else {
                 break;
             };
@@ -1238,7 +1248,7 @@ mod tests {
             },
         ];
         let r = request(&catalog, "test_0", depths.clone());
-        let loader = std::sync::Mutex::new(DepthAtlas::new(root.path()).unwrap());
+        let loader = SharedDepthAtlas::new(DepthAtlas::new(root.path()).unwrap());
         let result = decode_job(
             &catalog,
             &loader,

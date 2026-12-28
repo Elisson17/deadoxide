@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::time::Instant;
 use zomboid_engine::zombie::characters::player_runtime::LocalPlayer;
 use zomboid_engine::zombie::characters::stats::CharacterStat;
+use zomboid_engine::zombie::update_scheduler_simulation_level::{SeenByPlayer, SimulationLevel};
 use zomboid_scene::cutaway_view::LightMap;
 
 /// IsoGameCharacter.getDetectionRange, with nothing worn over the ears
@@ -45,6 +46,8 @@ pub struct Body {
     pub in_room: bool,
     /// IsoZombie.isFakeDead: always solid
     pub fake_dead: bool,
+    /// Within 100 pixels of the screen (IsoWorld.sceneCullZombies)
+    pub on_screen: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -53,12 +56,16 @@ struct Fade {
     target: f32,
     /// `isVisibleToPlayer`
     visible: bool,
+    /// Not `isSceneCulled`
+    in_scene: bool,
 }
 
 #[derive(Default)]
 struct Sight {
     fades: HashMap<usize, Fade>,
     last: Option<Instant>,
+    /// zombie.FPSTracking.lastFps
+    last_fps: [f32; 5],
 }
 
 thread_local! {
@@ -87,6 +94,29 @@ pub fn forget() {
 /// `getAlpha(playerIndex)`; 1 for one that was never looked at
 pub fn alpha(id: usize) -> f32 {
     SIGHT.with_borrow(|s| s.fades.get(&id).map_or(1.0, |f| f.alpha))
+}
+
+/// How often the zombie is updated: MovingObjectUpdateScheduler, at the rate the world steps (30 a second at most).
+pub fn simulation_level(
+    id: usize,
+    min: SimulationLevel,
+    distance: f32,
+    level_separation: i32,
+) -> SimulationLevel {
+    SIGHT.with_borrow(|s| {
+        if s.fades.is_empty() {
+            return SimulationLevel::Full;
+        }
+        let fps = s.last_fps.iter().sum::<f32>() / 5.0;
+        let fade = s.fades.get(&id).filter(|f| f.in_scene);
+        let seen = fade.map(|f| SeenByPlayer {
+            distance,
+            level_separation,
+            alpha: f.alpha,
+            target_alpha: f.target,
+        });
+        SimulationLevel::of_object(min, seen, fps.min(zomboid_scene::sim::TICK_HZ))
+    })
 }
 
 fn square([x, y, z]: [f32; 3]) -> (i32, i32, i32) {
@@ -171,6 +201,9 @@ impl Fade {
         if !self.visible {
             self.target = 0.0;
         }
+        // IsoWorld.sceneCullZombies. NOT PORTED: couldSeeHeadSquare, the 510 models at most
+        let could_see = (e.lights.get(&square(b.at))).is_some_and(|l| l.vis & 4 != 0);
+        self.in_scene = b.on_screen && !b.fake_dead && (self.alpha != 0.0 || could_see);
     }
 }
 
@@ -180,6 +213,8 @@ impl Sight {
         // a first frame shows at once what the original fades in behind its loading screen
         let first = self.last.is_none();
         let seconds = (self.last.replace(now)).map_or(1.0 / 60.0, |t| (now - t).as_secs_f64());
+        self.last_fps.rotate_left(1);
+        self.last_fps[4] = (1.0 / seconds.max(1e-3)) as f32;
         let multiplier = zomboid_engine::zombie::game_time::GameTime {
             fps_multiplier: ((60.0 * seconds) as f32).min(5.0),
             ..Default::default()
@@ -238,6 +273,7 @@ mod tests {
             at: [x, 0.5, 0.0],
             in_room: false,
             fake_dead: false,
+            on_screen: true,
         }
     }
 

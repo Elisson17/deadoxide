@@ -69,6 +69,31 @@ impl WorldGenRuntime {
             lua.load_dir_base(dir)
                 .map_err(|e| format!("WorldGen LoadDirBase({dir}): {e:?}"))?;
         }
+        let made = Self::from_lua(
+            &lua,
+            map_names,
+            params,
+            sandbox,
+            meta_bounds,
+            sprites,
+            alias,
+        );
+        lua.release();
+        made
+    }
+
+    /// `from_game` on a state that has the shared and the server Lua; it only reads it.
+    pub fn from_lua(
+        lua: &LuaManager,
+        map_names: &str,
+        params: WorldGenParams,
+        sandbox: &SandboxOptions,
+        meta_bounds: (i32, i32, i32, i32),
+        sprites: &IsoSpriteManager,
+        alias: &TilePropertyAliasMap,
+    ) -> Result<Self, String> {
+        let startup = lua.statics.state.client.borrow().clone();
+        let startup = startup.ok_or("WorldGen: the Lua state has no client startup")?;
         let table = KahluaTableImpl::rawget(&lua.env, &Object::str("worldgen"))
             .map_err(|e| format!("WorldGen table: {e:?}"))?;
         let Object::Table(table) = table else {
@@ -84,7 +109,6 @@ impl WorldGenRuntime {
         )?;
         let mut attachments = AttachmentsHandler::new();
         attachments.load_attachments(sprites, alias)?;
-        lua.release();
         Ok(Self {
             generator,
             biome_map,

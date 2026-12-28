@@ -19,14 +19,17 @@ use crate::scene::{
 };
 use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError};
 use std::thread;
 use zomboid_content::atlas::SharedDecodedPages;
 use zomboid_engine::zombie::characters::iso_zombie_thump::LiveThumpBatch;
 use zomboid_engine::zombie::game_time::GameTime;
+use zomboid_engine::zombie::inventory::item_picker_roll::tables::LootTables;
 use zomboid_engine::zombie::iso::iso_world::SharedWorldMetadata;
 use zomboid_engine::zombie::iso::streaming_window::ChunkWindow;
 use zomboid_engine::zombie::lua::exposed_doors::WorldRequest;
+use zomboid_engine::zombie::lua::lua_manager::LuaManager;
 use zomboid_engine::zombie::pathfind::collide_with_obstacles::CollidingVehicle;
 use zomboid_engine::zombie::sandbox_options::SandboxOptions;
 
@@ -971,28 +974,31 @@ struct Filler {
     /// `None` when the distribution tables could not be made: the containers stay away, the world still runs.
     loot: Option<NewChunkLoot>,
     /// What the tables are made of, until they are first needed: a continued game that looks into no corpse has none.
-    tables: Option<(PathBuf, NewWorld)>,
+    tables: Option<(PathBuf, NewWorld, Option<Rc<LuaManager>>)>,
     clock: GameTime,
 }
 
 impl Filler {
-    fn new(root: &std::path::Path, w: NewWorld) -> Self {
+    fn new(root: &std::path::Path, w: NewWorld, lua: Option<Rc<LuaManager>>) -> Self {
         Filler {
             loot: None,
             clock: w.clock.clone(),
-            tables: Some((root.to_path_buf(), w)),
+            tables: Some((root.to_path_buf(), w, lua)),
         }
     }
 
     fn load_tables(&mut self, scene: &Scene) {
-        let Some((root, w)) = self.tables.take() else {
+        let Some((root, w, lua)) = self.tables.take() else {
             return;
         };
         let started = std::time::Instant::now();
         let scripts = scene.state.as_ref().map(|s| s.world.scripts.clone());
-        self.loot = NewChunkLoot::load(&root, &w.cache_dir, w.sandbox, scripts)
-            .inspect_err(|e| log::error!("loot tables: {e:#}"))
-            .ok();
+        self.loot = match lua.and_then(Rc::into_inner) {
+            Some(lua) => NewChunkLoot::from_lua(&root, lua, w.sandbox),
+            None => NewChunkLoot::load(&root, &w.cache_dir, w.sandbox, scripts),
+        }
+        .inspect_err(|e| log::error!("loot tables: {e:#}"))
+        .ok();
         log::info!("loot tables in {:.2}s", started.elapsed().as_secs_f64());
     }
 
@@ -1070,9 +1076,25 @@ fn run_worker(
     // The original WorldStreamer keeps a persistent loader and RNG. Do not move the
     // Rc-backed WorldGenRuntime through a channel or reinitialize it per job.
     let started = std::time::Instant::now();
+    // one Lua state for WorldGen and the loot tables: each would run the whole shared and server Lua
+    let scripts = menu.as_ref().and_then(|m| m.scripts.clone());
+    let lua = new_world
+        .as_ref()
+        .filter(|_| persist_worldgen && scripts.is_some())
+        .and_then(|w| {
+            LootTables::lua_state(&root, &w.cache_dir, scripts)
+                .inspect_err(|e| log::error!("the Lua of the loot tables: {e}"))
+                .ok()
+        })
+        .map(Rc::new);
+    log::info!(
+        "load timing: shared and server Lua {:.2}s",
+        started.elapsed().as_secs_f64()
+    );
     let erosion = new_world.as_ref().map(|w| ErosionStart {
         sandbox: w.sandbox.clone(),
         clock: w.clock.clone(),
+        lua: lua.clone(),
     });
     let mut scene = match load_streaming_with_menu(
         &root,
@@ -1099,12 +1121,17 @@ fn run_worker(
         started.elapsed().as_secs_f32()
     );
     // a new world's containers are full in the first snapshot: the original loads its chunks before "click to start"
-    let mut filler = new_world.map(|w| Filler::new(&root, w));
+    let mut filler = new_world.map(|w| Filler::new(&root, w, lua));
+    let stage = std::time::Instant::now();
     if let Some(f) = filler.as_mut().filter(|_| persist_worldgen) {
         if f.fill(&mut scene, player) {
             f.save(&mut scene);
         }
     }
+    log::info!(
+        "load timing: containers filled and chunks saved {:.2}s",
+        stage.elapsed().as_secs_f64()
+    );
     // The two independently constructed initial atlases need not have the same
     // shelf-packing ties. Publish the worker's atlas before accepting its UVs.
     let mut cache = StreamSnapshotCache::default();

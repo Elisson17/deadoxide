@@ -3,9 +3,10 @@
 //!
 //! NOT PORTED: the reflections of the sky box (the `_noreflect` shaders are followed), the animation of the two models
 //! that are not static, the shadow's slope on stairs and ramps.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 use wgpu::util::DeviceExt;
@@ -103,6 +104,7 @@ struct Draw {
 
 pub struct VehicleRenderer {
     root: PathBuf,
+    files: Files,
     uniforms: wgpu::Buffer,
     uniform_bind: wgpu::BindGroup,
     uniform_layout: wgpu::BindGroupLayout,
@@ -384,6 +386,71 @@ fn pipeline(
     })
 }
 
+/// What a file of `media` became on its thread
+enum Loaded {
+    Mesh(Result<(Vec<Vertex>, Vec<u32>, Rows), String>),
+    Texture(Result<(Vec<u8>, u32, u32), String>),
+}
+
+/// Threads that read the models and textures of the vehicles before they are on the screen.
+struct Files {
+    orders: Sender<(bool, String)>,
+    done: Receiver<(String, Loaded)>,
+    /// Ordered and not here yet
+    pending: HashSet<String>,
+    /// The vehicles whose files were ordered
+    seen: HashSet<i16>,
+}
+
+const FILE_THREADS: usize = 2;
+/// Files sent to the card in a frame; a texture of 1024 pixels takes under a millisecond.
+const FILES_PER_FRAME: usize = 2;
+
+impl Files {
+    fn new(root: &Path) -> Self {
+        let (orders, jobs) = channel::<(bool, String)>();
+        let jobs = Arc::new(Mutex::new(jobs));
+        let (tx, done) = channel();
+        for _ in 0..FILE_THREADS {
+            let (root, jobs, tx) = (root.to_path_buf(), jobs.clone(), tx.clone());
+            std::thread::spawn(move || loop {
+                let job = jobs.lock().unwrap_or_else(PoisonError::into_inner).recv();
+                let Ok((mesh, name)) = job else { break };
+                let _t = zomboid_engine::perf::span("vehicle files load");
+                let loaded = if mesh {
+                    Loaded::Mesh(load_mesh(&root, &name))
+                } else {
+                    Loaded::Texture(read_texture(&root, &name))
+                };
+                if tx.send((name, loaded)).is_err() {
+                    break;
+                }
+            });
+        }
+        Files {
+            orders,
+            done,
+            pending: HashSet::new(),
+            seen: HashSet::new(),
+        }
+    }
+}
+
+/// Reads a texture of `media/textures`
+fn read_texture(root: &Path, name: &str) -> Result<(Vec<u8>, u32, u32), String> {
+    let path = match name.strip_prefix("media/") {
+        Some(_) => asset_path(root, name)?,
+        None => asset_path(root, &format!("media/textures/{name}.png"))?,
+    };
+    let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    zomboid_content::atlas::decode_png(&bytes)
+}
+
+/// BaseVehicle.getShadowTexture
+fn shadow_texture(v: &VehicleDraw) -> &str {
+    (v.skin.texture_shadow.as_deref()).unwrap_or("media/vehicleShadow.png")
+}
+
 impl VehicleRenderer {
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat, root: &Path) -> Self {
         let uniform_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -453,6 +520,7 @@ impl VehicleRenderer {
         let (uniforms, uniform_bind) = Self::uniform_buffer(device, &uniform_layout, 16);
         Self {
             root: root.into(),
+            files: Files::new(root),
             uniforms,
             uniform_bind,
             uniform_layout,
@@ -496,15 +564,23 @@ impl VehicleRenderer {
         (buffer, bind)
     }
 
-    /// The model's mesh, read on its first use. shortcut: read inside the frame, move it to a thread if it stutters.
+    /// The model's mesh, read now if no thread did
     fn mesh(&mut self, device: &wgpu::Device, name: &str) -> Option<Arc<Mesh>> {
         if let Some(m) = self.meshes.get(name) {
             return m.clone();
         }
-        let loaded = load_mesh(&self.root, name)
-            .inspect_err(|e| log::error!("vehicle mesh: {e}"))
-            .ok();
-        let mesh = loaded.map(|(vertices, indices, transform)| {
+        let loaded = load_mesh(&self.root, name);
+        self.keep_mesh(device, name, loaded)
+    }
+
+    fn keep_mesh(
+        &mut self,
+        device: &wgpu::Device,
+        name: &str,
+        loaded: Result<(Vec<Vertex>, Vec<u32>, Rows), String>,
+    ) -> Option<Arc<Mesh>> {
+        let loaded = loaded.inspect_err(|e| log::error!("vehicle mesh: {e}"));
+        let mesh = loaded.ok().map(|(vertices, indices, transform)| {
             let buffer = |contents: &[u8], usage| {
                 device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("vehicle mesh"),
@@ -523,26 +599,80 @@ impl VehicleRenderer {
         mesh
     }
 
-    /// Reads a texture of `media/textures` on its first use; whether there is one
+    /// The texture, read now if no thread did; whether there is one
     fn load_texture(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, name: &str) -> bool {
         if let Some(t) = self.textures.get(name) {
             return t.is_some();
         }
-        let read = || {
-            let path = match name.strip_prefix("media/") {
-                Some(_) => asset_path(&self.root, name)?,
-                None => asset_path(&self.root, &format!("media/textures/{name}.png"))?,
-            };
-            let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            zomboid_content::atlas::decode_png(&bytes)
-        };
-        let view = read()
+        let loaded = read_texture(&self.root, name);
+        self.keep_texture(device, queue, name, loaded)
+    }
+
+    fn keep_texture(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        name: &str,
+        loaded: Result<(Vec<u8>, u32, u32), String>,
+    ) -> bool {
+        let view = loaded
             .inspect_err(|e| log::error!("vehicle texture {name}: {e}"))
             .ok()
             .map(|(rgba, w, h)| upload(device, queue, &rgba, (w, h)));
         let found = view.is_some();
         self.textures.insert(name.into(), view);
         found
+    }
+
+    /// Takes the files that arrived, a few in a frame
+    fn take_files(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        for _ in 0..FILES_PER_FRAME {
+            let Ok((name, loaded)) = self.files.done.try_recv() else {
+                break;
+            };
+            self.files.pending.remove(&name);
+            match loaded {
+                Loaded::Mesh(m) if !self.meshes.contains_key(&name) => {
+                    self.keep_mesh(device, &name, m);
+                }
+                Loaded::Texture(t) if !self.textures.contains_key(&name) => {
+                    self.keep_texture(device, queue, &name, t);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Orders what is missing of the vehicle; whether all of it is here
+    fn ready(&mut self, v: &VehicleDraw) -> bool {
+        let mut names = vec![(false, shadow_texture(v).to_owned())];
+        for m in &v.models {
+            let Some(kind) = shader_kind(m.model.shader_name.as_deref()) else {
+                continue;
+            };
+            names.extend(m.model.mesh_name.clone().map(|n| (true, n)));
+            let key = textures(&v.skin, m.model.texture_name.as_ref(), kind);
+            names.extend(key.into_iter().flatten().map(|n| (false, n)));
+        }
+        let mut ready = true;
+        for (mesh, name) in names {
+            let here = if mesh {
+                self.meshes.contains_key(&name)
+            } else {
+                self.textures.contains_key(&name)
+            };
+            if here {
+                continue;
+            }
+            // (without its threads the file is read where it is drawn)
+            if self.files.pending.contains(&name)
+                || self.files.orders.send((mesh, name.clone())).is_ok()
+            {
+                self.files.pending.insert(name);
+                ready = false;
+            }
+        }
+        ready
     }
 
     fn bind(
@@ -672,6 +802,7 @@ impl VehicleRenderer {
         }
         .get_multiplier();
         self.frame += 1;
+        self.take_files(device, queue);
         let mut uniforms: Vec<u8> = Vec::new();
         let mut draws = Vec::new();
         let mut quads: Vec<ShadowVertex> = Vec::new();
@@ -683,14 +814,21 @@ impl VehicleRenderer {
                 (p[i] - view.camera_center[i]).abs() > size as f32 * 0.5 / view.zoom + 768.0
             };
             if out(0, view.viewport.0) || out(1, view.viewport.1) {
+                if self.files.seen.insert(v.id) {
+                    self.ready(v);
+                }
+                continue;
+            }
+            // neither the body nor its shadow before all of it is here; one that is shown already does not blink when a
+            // part of it changes. The first frame has no other to wait for.
+            let shown = self.alphas.contains_key(&v.id) || self.frame == 1;
+            if !shown && !self.ready(v) {
                 continue;
             }
             let Some(alpha) = self.alpha(v, &view, multiplier) else {
                 continue;
             };
-            let name = v.skin.texture_shadow.as_deref();
-            // BaseVehicle.getShadowTexture
-            let name = name.unwrap_or("media/vehicleShadow.png").to_owned();
+            let name = shadow_texture(v).to_owned();
             if let Some([a, b, c, d]) = Self::shadow(v, &view, alpha) {
                 if self.load_texture(device, queue, &name) {
                     let mut key = TextureKey::default();
@@ -737,6 +875,10 @@ impl VehicleRenderer {
         }
         let frame = self.frame;
         self.alphas.retain(|_, a| a.frame + 600 > frame);
+        if self.files.seen.len() > 2 * vehicles.len() {
+            let here: HashSet<i16> = vehicles.iter().map(|v| v.id).collect();
+            self.files.seen.retain(|id| here.contains(id));
+        }
         if draws.is_empty() && quads.is_empty() {
             return;
         }

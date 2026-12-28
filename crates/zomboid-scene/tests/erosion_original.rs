@@ -61,7 +61,11 @@ fn the_erosion_of_new_chunks_is_the_originals() {
         ..Default::default()
     };
     println!("{}-{}-{}", clock.year, clock.month, clock.day);
-    let start = ErosionStart { sandbox, clock };
+    let start = ErosionStart {
+        sandbox,
+        clock,
+        lua: None,
+    };
     let original =
         scene::load_streaming(&root, Some(&save), x, y, 4, false).expect("the original's chunks");
     let made = scene::load_streaming_with_menu(

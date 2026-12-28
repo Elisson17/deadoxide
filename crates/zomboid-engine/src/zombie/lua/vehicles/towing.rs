@@ -406,7 +406,9 @@ impl VehicleObject {
             for dx in -1..=1 {
                 let at = (wx + dx, wy + dy);
                 if cx.ground().is_some_and(|g| g.is_valid_chunk(at.0, at.1)) {
-                    if !loaded.contains(&at) {
+                    // IsoCell.getChunk has none outside the chunk map
+                    let outside = |m: [i32; 3]| !super::host::inside(m, at);
+                    if !loaded.contains(&at) || w.chunk_map.get().is_some_and(outside) {
                         return None;
                     }
                     out.push(at);

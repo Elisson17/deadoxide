@@ -5632,3 +5632,30 @@ Found ported and still not used: `SoundManager.playImpactSound`. Its caller, `Is
 Found and fixed on the way: a key lost its number when the game was saved. The session's item holds `keyId` twice (`InventoryItem.key_id`, `KeySave.key_id`); who makes a key
 sets the first, `save` wrote the second. `save_changed` now writes `getKeyId()`, as `Key.save` does, and a key no longer sets flag 256 (`InventoryItem.keyId` stays -1 in a
 Key). Checked: the 9 keys of a save of the original with a new number, and a car's key across a save and a load of the port. The key of the starting key ring had the same fault.
+
+## Highway, town and loading screen: what was slow (branch `feat/rest-windows`, 2026-12-28, 42.23, Windows)
+
+Found with the hitch log (`Logs/hitches.txt`) on a copy of the Rosewood save; Ryzen 7 5700X, window 2560x1440, no frame of the original was timed.
+
+- **The car that left only its shadow**: a vehicle whose chunk left the Bullet window before the scene let the chunk go fell through the ground and
+  was saved there. A neighbour chunk outside the window now counts as absent, and a stored vehicle gets the height clamp of `BaseVehicle.load`.
+  Covered by `tests/vehicle_drive.rs`; the body and the shadow of a vehicle are drawn together, once its files are read (two threads).
+- **Jerks at speed**: reading `vehicles.db` waited 26-29 ms for the lock of the thread that writes it, for every chunk. The rows are read once, at entry.
+- **Town**: `MovingObjectUpdateScheduler` was missing, so every zombie was updated in every frame. `update_scheduler_simulation_level.rs` follows
+  `UpdateSchedulerSimulationLevel` and `IsoZombie`'s minimum level by state: a zombie far away or out of sight is updated every 2, 4, 8 or 16 frames with
+  its time multiplied. NOT PORTED: the option `tieredZombieUpdates` (always on, its default), the order of the buckets and `numChasingZombies`.
+  No oracle case: the test values were worked out by hand from the Java.
+- **Loading**: WorldGen and the loot tables read one Lua state (the original has one; the port ran the whole shared and server Lua twice); the pages of the
+  atlas and the depth sheets are decoded on several threads; the source pages load beside the stages of the player; PZPopMan starts on its own thread.
+
+| Measured (one run each) | before | after |
+|---|---|---|
+| World Streamer's first snapshot | 8.8 s | 6.1 s |
+| from its start to the world ready behind the loading screen | about 19.5 s | about 13.4 s |
+| atlas / source pages left to wait for | 1.65 s / 3.45 s | 0.35 s / 1.4 s |
+| player and zombies per frame, ~400 zombies | 24-49 ms in slow frames | 3.3 ms mean |
+| town, ~400 zombies, 33 s: hitches in the world | 14 or more | 3 (90, 50 and 46 ms, all in its first second) |
+| road at (8109, 11330), 160 zombies | not measured | 59-60 fps, 4 hitches in the first second, none while driving |
+
+The routes were not identical (the car crashes at different places) and the test car did not pass 37 km/h: top speed on the highway is UNKNOWN.
+Memory did not change: 2.1 GB resident, 4.8 GB private. The part of the loading before the World Streamer (the session's own load, about 4 s) did not change.

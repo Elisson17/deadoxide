@@ -1,5 +1,6 @@
 //! The vehicles' part of a frame of the running game, for the host that has the scene: the chunks that came and went
 //! (zombie.vehicles.VehiclesDB2 for what they hold), the physics world, the driver and the vehicles' own update.
+use crate::perf;
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -37,7 +38,7 @@ use crate::zombie::scripting::model_script::ModelScript;
 use crate::zombie::vehicles::base_vehicle as saved;
 use crate::zombie::vehicles::spawned_vehicle::SpawnedVehicle;
 use crate::zombie::vehicles::vehicle_type::VehicleTypes;
-use crate::zombie::vehicles::vehicles_db2::SqlStore;
+use crate::zombie::vehicles::vehicles_db2::{SqlStore, VehicleBuffer};
 use crate::zombie::zomboid_file_system::ZomboidFileSystem;
 
 /// `IsoChunkLevel.physicsCheck` of a level, with what the library then asks for (`iso::chunk_physics`)
@@ -95,8 +96,10 @@ pub struct VehicleHost {
     shapes: HashMap<(i32, i32), Vec<ChunkShape>>,
     changed: HashSet<(i32, i32)>,
     window: Option<[i32; 3]>,
-    /// `vehicles.db` of the save, to read
-    db: Option<SqlStore>,
+    /// The rows `vehicles.db` had when the game was entered, by chunk, until their chunk comes. Afterwards only the
+    /// store's thread uses the file: a read here would wait for its writes (30 ms in a frame).
+    // shortcut: about 8 KB a vehicle; read them ahead on a thread if a save has tens of thousands
+    rows: HashMap<(i32, i32), Vec<VehicleBuffer>>,
     /// and to write
     store: VehicleStore,
     /// The game writes its save, the chunks too: the session's map can read them
@@ -127,7 +130,7 @@ fn chunk_of(x: f32, y: f32) -> (i32, i32) {
 }
 
 /// Whether a chunk map (lowest chunk, width) has the chunk
-fn inside([x, y, w]: [i32; 3], (wx, wy): (i32, i32)) -> bool {
+pub(super) fn inside([x, y, w]: [i32; 3], (wx, wy): (i32, i32)) -> bool {
     (x..x + w).contains(&wx) && (y..y + w).contains(&wy)
 }
 
@@ -142,8 +145,15 @@ impl VehicleHost {
         let mut log = Vec::new();
         let store = VehicleStore::new(save, writes, &mut log);
         let file = save.join("vehicles.db");
-        let db = file.exists().then(|| SqlStore::open(&file));
-        let db = db.and_then(|r| r.map_err(|e| eprintln!("vehicles: {e}")).ok());
+        let rows = if file.exists() {
+            SqlStore::open(&file).and_then(|db| db.load_all())
+        } else {
+            Ok(HashMap::new())
+        };
+        let rows = rows.unwrap_or_else(|e| {
+            eprintln!("vehicles: {e}");
+            HashMap::new()
+        });
         for line in log {
             eprintln!("vehicles: {line}");
         }
@@ -154,7 +164,7 @@ impl VehicleHost {
             changed: HashSet::new(),
             window: None,
             mesh_names: None,
-            db,
+            rows,
             store,
             writes,
             seated: false,
@@ -186,7 +196,9 @@ impl VehicleHost {
         let s = Rc::clone(&m.lm.statics);
         let player = m.world_load.player0.clone().map(|p| p as Chr);
         let wanted = s.state.vehicles.wanted_chunks.take();
+        let t = perf::span("vehicles: read chunk files");
         let brought = m.bring_chunks(wanted);
+        drop(t);
         let cx = &mut Cx {
             s: &s,
             t: &mut m.lm.thread,
@@ -213,6 +225,7 @@ impl VehicleHost {
                 log(cx, format!("VehicleType.init: {e:?}"));
             }
         }
+        let t = perf::span("vehicles: ground shapes");
         self.start_physics(cx, &f);
         for at in &f.unloaded {
             self.shapes.remove(at);
@@ -226,6 +239,11 @@ impl VehicleHost {
         if let Err(e) = self.chunk_map(f.window) {
             self.fail(cx, &e);
         }
+        cx.world()
+            .chunk_map
+            .set(self.window.filter(|_| self.has_physics()));
+        drop(t);
+        let t = perf::span("vehicles: chunks in and out");
         for at in f.unloaded {
             self.unload(cx, at);
         }
@@ -233,6 +251,8 @@ impl VehicleHost {
             cx.world().chunks.borrow_mut().insert(at);
             self.load(cx, at);
         }
+        drop(t);
+        let t = perf::span("vehicles: new vehicles");
         for (at, new) in f.spawned {
             for sv in new {
                 let name = sv.vehicle.script_name.clone();
@@ -243,13 +263,16 @@ impl VehicleHost {
                 }
             }
         }
+        drop(t);
         // a story reads and changes the session's squares: the newest chunk files first
         if self.writes {
             let chunks = f.stories.iter().flat_map(ReadyStory::chunks);
             cx.world().wanted_chunks.borrow_mut().extend(chunks);
         }
         self.stories.extend(f.stories);
+        let t = perf::span("vehicles: stories");
         self.run_stories(cx);
+        drop(t);
         super::keys::hide_keys(cx);
         for id in cx.world().deleted.take() {
             self.store.remove(id);
@@ -268,6 +291,7 @@ impl VehicleHost {
         crate::zombie::lua::exposed_game_time::with_game_time(cx.s, |g| {
             seconds = 0.016_666_668 * g.fps_multiplier;
         });
+        let t = perf::span("vehicles: physics");
         if let Physics::Running(sim) = &mut self.physics {
             if let Err(e) = sim.update(cx, seconds) {
                 self.fail(cx, &e);
@@ -275,6 +299,8 @@ impl VehicleHost {
         } else if matches!(self.physics, Physics::Failed) {
             cx.world().bullet.borrow_mut().clear();
         }
+        drop(t);
+        let _t = perf::span("vehicles: update");
         if let Some(p) = &player {
             if let Err(e) = self.player.update(cx, p, f.seat_clips) {
                 log(cx, format!("IsoPlayer.updateInternal2: {e:?}"));
@@ -491,6 +517,7 @@ impl VehicleHost {
 
     /// zombie.iso.IsoChunk.removeFromWorld and VehiclesDB2.unloadChunk
     fn unload(&mut self, cx: &mut Cx, at: (i32, i32)) {
+        let _t = perf::span("vehicles: chunk out");
         cx.world().chunks.borrow_mut().remove(&at);
         let mut all = cx.world().vehicles.borrow().clone();
         all.extend(cx.world().add_vehicles.borrow().iter().cloned());
@@ -529,16 +556,7 @@ impl VehicleHost {
     /// database (VehiclesDB2.WorldStreamerThread.vehicleLoaded, IsoChunk.addToWorld).
     fn load(&mut self, cx: &mut Cx, at: (i32, i32)) {
         if self.read.insert(at) {
-            let rows = self.db.as_ref().map(|db| db.load_chunk(at.0, at.1));
-            let rows = match rows {
-                Some(Ok(rows)) => rows,
-                Some(Err(e)) => {
-                    log(cx, format!("VehiclesDB2.loadChunk: {e}"));
-                    Vec::new()
-                }
-                None => Vec::new(),
-            };
-            for row in rows {
+            for row in self.rows.remove(&at).unwrap_or_default() {
                 // a vehicle in use elsewhere (isVehicleLoaded). NOT PORTED: VirtualVehicleManager, which runs those in
                 // the meta (`in_meta`) away from the player; here they wait like the others
                 if !self.taken.insert(row.id) {
@@ -567,8 +585,13 @@ impl VehicleHost {
         for v in back {
             self.keep_meta(cx, &v);
         }
-        for (id, data) in self.stored.remove(&at).unwrap_or_default() {
-            let made = VehicleObject::from_saved(cx, &data, true).and_then(|v| {
+        for (id, mut data) in self.stored.remove(&at).unwrap_or_default() {
+            data.saved_physics_z = saved::loaded_physics_z(data.saved_physics_z, data.moving.z);
+            let t = perf::span("vehicles: vehicle made from its save");
+            let v = VehicleObject::from_saved(cx, &data, true);
+            drop(t);
+            let _t = perf::span("vehicles: vehicle into the world");
+            let made = v.and_then(|v| {
                 v.sql_id.set(id);
                 v.chunk.set(Some(at));
                 v.add_to_world(cx, false)

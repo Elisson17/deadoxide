@@ -491,6 +491,47 @@ fn prepare_world_step(
             *p = None;
             Err(anyhow::anyhow!(e))
         };
+        // the renderer's thread, then the scene's source pages decoded on its page workers, polled once a frame (what
+        // `bind_scene`'s sync would wait for): beside the stages of the player, which do not need them
+        let page_mode = (app.real_player.is_some() || app.pending_player.is_some()) && app.fbo;
+        if page_mode && w.gfx_job.as_ref().is_some_and(|j| j.is_finished()) {
+            let made = w.gfx_job.take().map_or_else(
+                || Err("no world renderer thread".to_string()),
+                |job| {
+                    job.join()
+                        .map_err(|_| "world renderer thread panicked".to_string())?
+                },
+            );
+            match made.and_then(|g| {
+                let requests = match &g.world_depth {
+                    Some(d) => d.scene_page_requests(&app.scene)?,
+                    None => None,
+                };
+                Ok((g, requests))
+            }) {
+                Ok((g, requests)) => {
+                    w.gfx = Some(g);
+                    w.page_requests = requests;
+                }
+                Err(e) => return failed(&mut p, format!("world renderer initialization: {e}")),
+            }
+            start_phase("prepare: world renderer taken from its thread");
+            return Ok(false);
+        }
+        if let (Some(g), Some(requests)) = (w.gfx.as_mut(), w.page_requests.as_ref()) {
+            let ready = match g.world_depth.as_mut() {
+                Some(d) => d.poll_page_requests(&g.device, &g.queue, requests),
+                None => Ok(true),
+            };
+            match ready {
+                Ok(true) => {
+                    w.page_requests = None;
+                    start_phase("prepare: scene source pages decoded");
+                }
+                Ok(false) => {}
+                Err(e) => return failed(&mut p, format!("world renderer pages: {e}")),
+            }
+        }
         // the native player, a stage per frame, once its animations are parsed
         if let Some(pending) = &mut app.pending_player {
             if w.x_preparse.as_ref().is_some_and(|j| !j.is_finished()) {
@@ -505,63 +546,21 @@ fn prepare_world_step(
                     .map(|fs| desktop_player::PlayerFiles { fs, animation_set });
                 return Ok(false);
             }
+            // the population's library starts on its thread
+            let starting = pending.player.as_ref();
+            if starting.is_some_and(|p| p.population_starting()) {
+                return Ok(false);
+            }
             if let Err(e) = app.player_step() {
                 return failed(&mut p, e.to_string());
             }
             return Ok(false);
         }
+        if w.gfx_job.is_some() && page_mode || w.page_requests.is_some() {
+            return Ok(false);
+        }
         match w.parts.as_mut() {
             None => {
-                let page_mode = app.real_player.is_some() && app.fbo;
-                // the renderer's thread, then the scene's source pages decoded on its page worker, polled once a
-                // frame (what `bind_scene`'s sync would wait for)
-                if let Some(job) = w.gfx_job.take() {
-                    if !job.is_finished() {
-                        w.gfx_job = Some(job);
-                        return Ok(false);
-                    }
-                    if page_mode {
-                        let made = job
-                            .join()
-                            .map_err(|_| "world renderer thread panicked".to_string())
-                            .and_then(|g| g);
-                        match made.and_then(|g| {
-                            let requests = match &g.world_depth {
-                                Some(d) => d.scene_page_requests(&app.scene)?,
-                                None => None,
-                            };
-                            Ok((g, requests))
-                        }) {
-                            Ok((g, requests)) => {
-                                w.gfx = Some(g);
-                                w.page_requests = requests;
-                            }
-                            Err(e) => {
-                                return failed(
-                                    &mut p,
-                                    format!("world renderer initialization: {e}"),
-                                )
-                            }
-                        }
-                        start_phase("prepare: world renderer taken from its thread");
-                        return Ok(false);
-                    }
-                }
-                if let (Some(g), Some(requests)) = (w.gfx.as_mut(), w.page_requests.as_ref()) {
-                    let ready = match g.world_depth.as_mut() {
-                        Some(d) => d.poll_page_requests(&g.device, &g.queue, requests),
-                        None => Ok(true),
-                    };
-                    match ready {
-                        Ok(true) => {
-                            w.page_requests = None;
-                            start_phase("prepare: scene source pages decoded");
-                        }
-                        Ok(false) => return Ok(false),
-                        Err(e) => return failed(&mut p, format!("world renderer pages: {e}")),
-                    }
-                    return Ok(false);
-                }
                 let gfx = match w.gfx.take() {
                     Some(mut g) => g.bind_scene(&app.scene).map(|()| g),
                     None => Gfx::new(
@@ -651,6 +650,8 @@ struct PendingPlayer {
     files: Option<desktop_player::PlayerFiles>,
     /// made by the first stage
     player: Option<DesktopPlayer>,
+    /// the second stage is over: its zombies are left, once their library has started
+    combat_made: bool,
 }
 
 impl App {
@@ -781,18 +782,21 @@ impl App {
             self.pending_player = Some(pending);
             return Ok(());
         }
+        if pending.combat_made {
+            let Some(player) = pending.player.take() else {
+                return Ok(());
+            };
+            return self.finish_player(&pending.a, pending.food_demo, player);
+        }
         let PendingPlayer {
-            a,
             save_dir,
-            food_demo,
             diagnostic_zombies,
             no_zombies,
             no_save,
             player,
             ..
         } = &mut pending;
-        let (food_demo, diagnostic_zombies, no_zombies) =
-            (*food_demo, *diagnostic_zombies, *no_zombies);
+        let (diagnostic_zombies, no_zombies) = (*diagnostic_zombies, *no_zombies);
         let Some(mut player) = player.take() else {
             return Ok(());
         };
@@ -816,22 +820,36 @@ impl App {
             println!("zombies: {} native actors from SYNTHETIC diagnostic positions; not the original PZ distribution",world.zombies.iter().filter(|z|z.native_owned).count());
         } else if !no_zombies {
             // without its library the world is played without zombies, and its saved ones stay as they are
-            if let Err(e) = player.start_population(
-                scene,
-                &mut world.zombies,
-                world.clock.as_ref(),
-                save_dir.as_deref(),
-                *no_save,
-            ) {
+            if let Err(e) = player.start_population(scene, save_dir.as_deref(), *no_save) {
                 log::error!("zombies: the population did not start: {e}");
             }
         }
 
-        start_phase("combat init + live zombies + population");
+        start_phase("combat init + live zombies");
         println!(
             "combat: native reaction assets preloaded in {:.2}s",
             started.elapsed().as_secs_f64()
         );
+        pending.combat_made = true;
+        pending.player = Some(player);
+        self.pending_player = Some(pending);
+        Ok(())
+    }
+
+    /// The last stage of `player_step`: the zombies of the population, whose library started beside it.
+    fn finish_player(
+        &mut self,
+        a: &[String],
+        food_demo: bool,
+        mut player: DesktopPlayer,
+    ) -> anyhow::Result<()> {
+        let scene = &mut self.scene;
+        let world = &mut self.world;
+        let zombies = &mut world.zombies;
+        if let Err(e) = player.finish_population(scene, zombies, world.clock.as_ref()) {
+            log::error!("zombies: the population did not start: {e}");
+        }
+        start_phase("zombies of the population");
         if food_demo {
             player
                 .seed_food_demo(scene, world.clock.as_ref())
@@ -2041,6 +2059,8 @@ impl Gfx {
         player: &DesktopPlayer,
         animals: Option<&desktop_animals::AnimalRenderers>,
         sample: Option<&visual_interpolation::VisualSample>,
+        cam: Camera,
+        size: (u32, u32),
     ) {
         let map = self.cutaway.light_map();
         let Some(map) = map.filter(|_| self.lit && self.light.is_some()) else {
@@ -2074,6 +2094,7 @@ impl Gfx {
                 at,
                 in_room: square.is_some_and(|(_, room)| room.is_some()),
                 fake_dead,
+                on_screen: model_in_view(at, scene, i32::MAX, cam, size),
             }
         };
         let zombies = player.live_zombie_actors().map(|(id, a)| {
@@ -2243,7 +2264,7 @@ impl Gfx {
         }
         drop(t);
         let t = zomboid_engine::perf::span("draw: sight and model lights");
-        self.update_sight(scene, player, animals.as_deref(), sample);
+        self.update_sight(scene, player, animals.as_deref(), sample, cam, size);
         // ModelInstance.updateLights of the player's model, once per drawn frame (after the light map of this frame)
         let rendered_angle = sample.map_or_else(|| player.angle(), |s| s.angle);
         let drawn: Vec<_> = if zombie_renderers.is_some() {
@@ -5850,7 +5871,23 @@ impl ApplicationHandler for App {
                                 self.player_failed = true;
                             }
                             profile.player_combat_ms += frame_profile::ms(player_tick_start);
-                            profile.simulation.accumulate(player.sim_profile());
+                            let sim = player.sim_profile();
+                            for (name, ms) in [
+                                ("zombies: paths", sim.path_service_ms),
+                                ("zombies: sight of the player", sim.perception_ms),
+                                ("zombies: minds and animations", sim.zombie_update_ms),
+                                ("zombies: contacts", sim.contacts_ms),
+                                ("zombies: setup and groups", sim.combat_setup_ms),
+                                ("zombies: new ones made", sim.combat_actor_admission_ms),
+                                ("zombies: corpses, blood, doors", sim.combat_thump_ms),
+                                ("player: preparation", sim.player_preparation_ms),
+                                ("player: controller", sim.player_controller_ms),
+                                ("player: collision", sim.player_collision_ms),
+                                ("player: attacks", sim.player_attacks_ms),
+                            ] {
+                                zomboid_engine::perf::note(name, ms);
+                            }
+                            profile.simulation.accumulate(sim);
                             profile.path = player.path_profile();
                             if !was_attacking
                                 && (player.controller.melee_active()
@@ -10127,6 +10164,7 @@ fn run_main_with_character(
         no_save: sink.is_none() && !persist_worldgen,
         files: None,
         player: None,
+        combat_made: false,
     });
     let profile_frames = a
         .iter()

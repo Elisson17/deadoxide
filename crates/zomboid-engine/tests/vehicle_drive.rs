@@ -11,7 +11,7 @@ use zomboid_engine::zombie::lua::client_boot::MenuSession;
 use zomboid_engine::zombie::lua::vehicles::car_controller::DrivingKeys;
 use zomboid_engine::zombie::lua::vehicles::host::{ChunkShape, VehicleFrame, VehicleHost};
 use zomboid_engine::zombie::lua::vehicles::{
-    Ground, GroundSquare, HitObject, NearBuilding, SquareContainer,
+    Cx, Ground, GroundSquare, HitObject, NearBuilding, SquareContainer,
 };
 use zomboid_engine::zombie::scripting::script_manager::ScriptManager;
 use zomboid_engine::zombie::vehicles::spawned_vehicle::SpawnedVehicle;
@@ -162,7 +162,11 @@ fn a_car_is_entered_started_and_driven() {
         host.step(
             s,
             VehicleFrame {
-                window,
+                window: if first.window[2] == 0 {
+                    window
+                } else {
+                    first.window
+                },
                 bounds,
                 keys,
                 now_ms,
@@ -328,6 +332,26 @@ fn a_car_is_entered_started_and_driven() {
          assert(not d:getIsTurnedOn(), 'flat') d:setIsTurnedOn(true) assert(not d:getIsTurnedOn(), 'no power')",
     )
     .expect("a flat battery");
+
+    // the player's chunk map leaves an awake car behind before the scene has let go of its chunk: the library has no
+    // ground there any more, and the car must not fall
+    police.set_physics_active(
+        &Cx {
+            s: &statics,
+            t: &mut s.lm.thread,
+        },
+        true,
+    );
+    let height = police.jni_transform.get().origin.y;
+    for _ in 0..60 {
+        let away = VehicleFrame {
+            window: [window[0], window[1] + 9, 13],
+            ..Default::default()
+        };
+        step(&mut host, &mut s, away, none);
+    }
+    let fell = height - police.jni_transform.get().origin.y;
+    assert!(fell.abs() < 0.1, "it fell {fell}");
     // BaseVehicle.addKeyToGloveBox again and again: with and without a key ring, never a NullPointerException
     assert!(
         !world.log.borrow().iter().any(|l| l.contains("trySpawnKey")),

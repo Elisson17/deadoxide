@@ -427,6 +427,9 @@ pub struct VehicleWorld {
     pub now_ms: Cell<i64>,
     /// The chunks the world scene has loaded
     pub chunks: RefCell<BTreeSet<(i32, i32)>>,
+    /// The chunk map of the player as the physics library has it (lowest chunk, width); None: the library does not run.
+    /// It goes with the player at once, `chunks` when the scene gets its next snapshot.
+    pub chunk_map: Cell<Option<[i32; 3]>>,
     /// The chunks asked of the session's map (`MenuSession::bring_chunks`)
     pub wanted_chunks: RefCell<BTreeSet<(i32, i32)>>,
     /// The keys whose hiding place is chosen, until the session's map has its square

@@ -21,6 +21,13 @@ use zomboid_scene::{
     sim::{GameClock, Zombie},
 };
 
+/// A population whose library is starting on its own thread.
+pub(super) struct StartingPopulation {
+    bridge: std::thread::JoinHandle<Result<PopulationBridge, String>>,
+    protection: Option<PlayerSpawnProtection>,
+    removal: i32,
+}
+
 pub(super) struct DesktopPopulation {
     bridge: PopulationBridge,
     // revision, current ground-level bits, new-chunk flag for this residency
@@ -84,10 +91,34 @@ fn config(
 /// MapCollisionData.init uses the map folder priority and LotHeader's
 /// adjusted intensity lookup, NOT IsoMetaChunk.getZombieIntensity (which
 /// applies other random factors for the Java-side room population).
+/// The rows are read on every core and joined in their order.
 fn meta_inputs(meta: &IsoMetaGrid) -> (Vec<MetaCell>, Vec<MetaChunk>) {
+    let rows: Vec<i32> = (meta.min_y..=meta.max_y).collect();
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let part = rows.len().div_ceil(threads).max(1);
+    std::thread::scope(|s| {
+        let jobs: Vec<_> = rows
+            .chunks(part)
+            .map(|rows| s.spawn(move || meta_rows(meta, rows)))
+            .collect();
+        let (mut cells, mut chunks) = (Vec::new(), Vec::new());
+        for job in jobs {
+            match job.join() {
+                Ok((a, b)) => {
+                    cells.extend(a);
+                    chunks.extend(b);
+                }
+                Err(e) => std::panic::resume_unwind(e),
+            }
+        }
+        (cells, chunks)
+    })
+}
+
+fn meta_rows(meta: &IsoMetaGrid, rows: &[i32]) -> (Vec<MetaCell>, Vec<MetaChunk>) {
     let mut cells = Vec::new();
     let mut chunks = Vec::new();
-    for cy in meta.min_y..=meta.max_y {
+    for &cy in rows {
         for cx in meta.min_x..=meta.max_x {
             let filename = format!("chunkdata_{cx}_{cy}.bin");
             for map in &meta.map_files {
@@ -465,11 +496,10 @@ impl DesktopPopulation {
 impl DesktopPlayer {
     /// zombie.MapCollisionData.init, ZombiePopulationManager.init and MapCollisionData.startGame: the population of the
     /// world saved in `save_dir` (made anew where the save has none); `no_save` leaves that folder unwritten.
+    /// The library starts on its own thread; `finish_population` makes the zombies.
     pub(crate) fn start_population(
         &mut self,
-        scene: &mut Scene,
-        zombies: &mut Vec<Zombie>,
-        clock: Option<&GameClock>,
+        scene: &Scene,
         save_dir: Option<&std::path::Path>,
         no_save: bool,
     ) -> Result<(), String> {
@@ -499,7 +529,8 @@ impl DesktopPlayer {
             .outfits
             .as_ref()
             .ok_or("missing native outfit manager")?
-            .population_outfit_names();
+            .population_outfit_names()
+            .to_vec();
         let pos = self.collision.position();
         let protection = player_protection(
             st,
@@ -512,6 +543,7 @@ impl DesktopPlayer {
         let removal = sandbox
             .get_int("ZombieLore.PlayerSpawnZombieRemoval")
             .ok_or("missing PlayerSpawnZombieRemoval")?;
+        crate::start_phase("population: map read");
         println!(
             "PZPopMan: initializing {}x{} metagrid, {} collision files, {} chunk intensities",
             conf.width,
@@ -519,9 +551,43 @@ impl DesktopPlayer {
             cells.len(),
             chunks.len()
         );
-        let bridge =
-            PopulationBridge::start(&self.equipment_root, &conf, &cells, &chunks, outfits, &[])
-                .map_err(|e| e.to_string())?;
+        let root = self.equipment_root.clone();
+        let bridge = std::thread::Builder::new()
+            .name("population-start".into())
+            .spawn(move || {
+                let made = PopulationBridge::start(&root, &conf, &cells, &chunks, &outfits, &[]);
+                crate::start_phase("population: library started (its thread)");
+                made.map_err(|e| e.to_string())
+            })
+            .map_err(|e| e.to_string())?;
+        self.combat.population_start = Some(StartingPopulation {
+            bridge,
+            protection,
+            removal,
+        });
+        Ok(())
+    }
+
+    /// Whether `finish_population` would wait for the library.
+    pub(crate) fn population_starting(&self) -> bool {
+        let start = self.combat.population_start.as_ref();
+        start.is_some_and(|s| !s.bridge.is_finished())
+    }
+
+    /// The zombies `start_population`'s library gives; nothing without one.
+    pub(crate) fn finish_population(
+        &mut self,
+        scene: &mut Scene,
+        zombies: &mut Vec<Zombie>,
+        clock: Option<&GameClock>,
+    ) -> Result<(), String> {
+        let Some(start) = self.combat.population_start.take() else {
+            return Ok(());
+        };
+        let bridge = start
+            .bridge
+            .join()
+            .map_err(|_| "the population's thread panicked")??;
         let mut pop = DesktopPopulation {
             bridge,
             resident: HashMap::new(),
@@ -530,9 +596,9 @@ impl DesktopPlayer {
             area: None,
             ids: HashMap::new(),
             dead_slots: HashSet::new(),
-            protection,
+            protection: start.protection,
             protection_started: Instant::now(),
-            removal,
+            removal: start.removal,
             last_push: Instant::now(),
             deferred: Vec::new(),
             indoor: PopulationLifecycle::default(),
@@ -622,7 +688,8 @@ mod tests {
         let clock = p.fresh_world_clock()?;
         let mut zombies = Vec::new();
         p.init_live_zombies(&scene, &mut zombies, Some(&clock), None)?;
-        p.start_population(&mut scene, &mut zombies, Some(&clock), None, false)?;
+        p.start_population(&scene, None, false)?;
+        p.finish_population(&mut scene, &mut zombies, Some(&clock))?;
         for _ in 0..4 {
             std::thread::sleep(Duration::from_millis(110));
             p.update_population(&mut scene, &mut zombies, Some(&clock))?;
@@ -720,7 +787,8 @@ mod tests {
         let mut clock = p.fresh_world_clock()?;
         let mut zombies = Vec::new();
         p.init_live_zombies(&scene, &mut zombies, Some(&clock), None)?;
-        p.start_population(&mut scene, &mut zombies, Some(&clock), None, false)?;
+        p.start_population(&scene, None, false)?;
+        p.finish_population(&mut scene, &mut zombies, Some(&clock))?;
         let mut states: HashMap<String, usize> = HashMap::new();
         let (mut worst, mut died, mut most) = (Duration::ZERO, 0, 0);
         let (mut fallen, mut dressing) = (0, Duration::ZERO);

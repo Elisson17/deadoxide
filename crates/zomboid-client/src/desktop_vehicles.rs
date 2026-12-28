@@ -209,7 +209,9 @@ impl DesktopVehicles {
             VehicleHost::new(root, Path::new(&save), writes)
         });
         host.step(session, f);
+        let t = zomboid_engine::perf::span("vehicles: animals");
         session.tick_animals();
+        drop(t);
         // an answer that will not come any more is an empty one
         let ready = |r: &Option<Receiver<_>>| match r.as_ref().map(Receiver::try_recv) {
             Some(Ok(filled)) => Some(filled),

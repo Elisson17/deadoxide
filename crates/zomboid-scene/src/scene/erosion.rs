@@ -4,6 +4,7 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use zomboid_engine::zombie::core::tile_property_alias_map::TilePropertyAliasMap;
 use zomboid_engine::zombie::erosion::erosion_data::load_rands;
@@ -14,6 +15,7 @@ use zomboid_engine::zombie::iso::iso_world::IsoWorld;
 use zomboid_engine::zombie::iso::server_map::ServerMap;
 use zomboid_engine::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager;
 use zomboid_engine::zombie::iso::worldgen::world_gen_params::WorldGenParams;
+use zomboid_engine::zombie::lua::lua_manager::LuaManager;
 use zomboid_engine::zombie::sandbox_options::SandboxOptions;
 
 use super::{vfs, Scene};
@@ -22,6 +24,8 @@ use super::{vfs, Scene};
 pub struct ErosionStart {
     pub sandbox: SandboxOptions,
     pub clock: GameTime,
+    /// The state the world's loot tables are read from, for WorldGen to read before (None: it makes its own)
+    pub lua: Option<Rc<LuaManager>>,
 }
 
 pub(super) struct Erosion {

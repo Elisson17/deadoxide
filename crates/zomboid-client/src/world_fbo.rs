@@ -569,7 +569,8 @@ impl Geometry {
             if ground && picture.is_none() {
                 continue;
             }
-            let bind = bindings.get(page).ok_or("FBO source page not bound")?;
+            let bind = (bindings.get(page))
+                .ok_or_else(|| format!("FBO source page not bound: {page:?}"))?;
             pass.set_bind_group(0, bind, &[]);
             let end = range.end.min(count);
             if let Some((local, on_floor)) = picture {

@@ -6,6 +6,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::ops::Range;
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
 /// Decoded RGBA page residency, not compressed file size or atlas storage.
@@ -621,6 +622,10 @@ pub fn build_atlas_and_catalog_from_shared(
     ))
 }
 
+/// Threads that decode the pages the atlas copies from next, and how many pages they go ahead.
+const ATLAS_DECODERS: usize = 6;
+const PAGES_AHEAD: usize = 8;
+
 fn build_atlas_indexed(
     packs: &mut dyn Iterator<Item = Result<(String, PackFile), String>>,
     wanted: &HashSet<String>,
@@ -736,55 +741,91 @@ fn build_atlas_indexed(
     let mut sprites = HashMap::new();
     let mut by_page: Vec<_> = sel.into_iter().zip(place).collect();
     by_page.sort_by_key(|((source, _), _)| *source);
-    let mut current: Option<(usize, Arc<DecodedPage>)> = None;
-    for ((source, e), (ly, ax, ay)) in by_page {
-        let pixels = match source {
-            Some(i) => {
-                if current.as_ref().is_none_or(|(at, _)| *at != i) {
-                    let (file, png) = &sources[i];
-                    let (name, path, file) = &mut files[*file];
-                    let key = (path.as_ref()).map(|p| (p.clone(), png.start, png.end));
-                    let mut decode = || {
-                        let bytes = file.read(png.clone());
-                        DecodedPage::decode(&bytes.map_err(|e| format!("{name}: {e:?}"))?)
-                    };
-                    let page = if let (Some(cache), Some(key)) = (&shared, &key) {
-                        cache.get_or_decode_with(key, decode)?
-                    } else {
-                        Arc::new(decode()?)
-                    };
-                    if let Some(key) = key.filter(|_| shared.is_none()) {
-                        cache.insert(key, page.clone());
-                    }
-                    current = Some((i, page));
-                }
-                let (_, page) = current.as_ref().ok_or("no source page")?;
-                page.crop(&e)?
-            }
-            // solid blocks, not from the game
-            None if &*e.name == "__player" => [255u8, 40, 40, 255].repeat(8 * 8),
-            None => [40u8, 200, 60, 255].repeat(8 * 8),
-        };
-        for yy in 0..e.h as u32 {
-            let s = yy as usize * e.w as usize * 4;
-            let d = layer_px * ly as usize + (((ay + yy) * atlas_width + ax) * 4) as usize;
-            rgba[d..d + e.w as usize * 4].copy_from_slice(&pixels[s..s + e.w as usize * 4]);
+    // the page the loop below is at, for the threads that decode the next ones into the shared cache
+    let reached = AtomicUsize::new(0);
+    let next = AtomicUsize::new(0);
+    let ahead: Vec<PageKey> = match &shared {
+        // (the browser has no threads)
+        Some(_) if !cfg!(target_arch = "wasm32") => sources
+            .iter()
+            .map_while(|(file, png)| Some((files[*file].1.clone()?, png.start, png.end)))
+            .collect(),
+        _ => Vec::new(),
+    };
+    let decode_ahead = |cache: &SharedDecodedPages| loop {
+        let i = next.fetch_add(1, Ordering::Relaxed);
+        let Some(key) = ahead.get(i) else { return };
+        while i > reached.load(Ordering::Relaxed).saturating_add(PAGES_AHEAD) {
+            std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        sprites.insert(
-            e.name.to_string(),
-            Sprite {
-                layer: ly,
-                ax,
-                ay,
-                w: e.w,
-                h: e.h,
-                off_x: e.off_x,
-                off_y: e.off_y,
-                orig_w: e.orig_w,
-                orig_h: e.orig_h,
-            },
-        );
-    }
+        // an error comes again, and is reported, where the page is used
+        if i > reached.load(Ordering::Relaxed) {
+            let _ = cache.get_or_decode(key);
+        }
+    };
+    std::thread::scope(|threads| -> Result<(), String> {
+        if let Some(cache) = shared.as_ref().filter(|_| !ahead.is_empty()) {
+            for _ in 0..ATLAS_DECODERS {
+                threads.spawn(|| decode_ahead(cache));
+            }
+        }
+        let made = (|| {
+            let mut current: Option<(usize, Arc<DecodedPage>)> = None;
+            for ((source, e), (ly, ax, ay)) in by_page {
+                let pixels = match source {
+                    Some(i) => {
+                        if current.as_ref().is_none_or(|(at, _)| *at != i) {
+                            reached.store(i, Ordering::Relaxed);
+                            let (file, png) = &sources[i];
+                            let (name, path, file) = &mut files[*file];
+                            let key = (path.as_ref()).map(|p| (p.clone(), png.start, png.end));
+                            let mut decode = || {
+                                let bytes = file.read(png.clone());
+                                DecodedPage::decode(&bytes.map_err(|e| format!("{name}: {e:?}"))?)
+                            };
+                            let page = if let (Some(cache), Some(key)) = (&shared, &key) {
+                                cache.get_or_decode_with(key, decode)?
+                            } else {
+                                Arc::new(decode()?)
+                            };
+                            if let Some(key) = key.filter(|_| shared.is_none()) {
+                                cache.insert(key, page.clone());
+                            }
+                            current = Some((i, page));
+                        }
+                        let (_, page) = current.as_ref().ok_or("no source page")?;
+                        page.crop(&e)?
+                    }
+                    // solid blocks, not from the game
+                    None if &*e.name == "__player" => [255u8, 40, 40, 255].repeat(8 * 8),
+                    None => [40u8, 200, 60, 255].repeat(8 * 8),
+                };
+                for yy in 0..e.h as u32 {
+                    let s = yy as usize * e.w as usize * 4;
+                    let d = layer_px * ly as usize + (((ay + yy) * atlas_width + ax) * 4) as usize;
+                    rgba[d..d + e.w as usize * 4].copy_from_slice(&pixels[s..s + e.w as usize * 4]);
+                }
+                sprites.insert(
+                    e.name.to_string(),
+                    Sprite {
+                        layer: ly,
+                        ax,
+                        ay,
+                        w: e.w,
+                        h: e.h,
+                        off_x: e.off_x,
+                        off_y: e.off_y,
+                        orig_w: e.orig_w,
+                        orig_h: e.orig_h,
+                    },
+                );
+            }
+            Ok(())
+        })();
+        // lets the threads that wait run out
+        reached.store(usize::MAX, Ordering::Relaxed);
+        made
+    })?;
     let atlas = Atlas {
         rgba,
         width: atlas_width,

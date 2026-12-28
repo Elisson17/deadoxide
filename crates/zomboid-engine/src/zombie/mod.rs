@@ -43,6 +43,7 @@ pub mod system_disabler;
 pub mod text;
 pub mod tile_depth;
 pub mod ui;
+pub mod update_scheduler_simulation_level;
 pub mod util;
 pub mod vehicles;
 pub mod virtual_zombie_manager;

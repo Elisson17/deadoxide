@@ -962,6 +962,11 @@ impl WorldDepth {
             Repaint::Blood => self.ground_dirty = scene.chunks_with_blood().into_iter().collect(),
             Repaint::All => self.ground_dirty = self.chunk_usage.keys().copied().collect(),
         }
+        // a sheet that has just been read is bound by the next `sync_placements`, before a chunk is painted with it
+        let unbound = |(h, _): (&PageHandle, _)| !self.page_binds.contains_key(h);
+        if ground.texture().is_some_and(unbound) || ground.heights().is_some_and(unbound) {
+            self.placements_synced = false;
+        }
         for key in self
             .ground_dirty
             .drain(self.ground_dirty.len().saturating_sub(4)..)

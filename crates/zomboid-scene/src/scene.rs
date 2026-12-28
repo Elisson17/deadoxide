@@ -760,6 +760,7 @@ pub fn load_streaming_mirror(
 }
 
 /// zombie.iso.worldgen: the WorldGen runtime of a world (IsoChunk.LoadBrandNew's generator), made once per loader.
+#[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
 fn make_worldgen(
     root: &Path,
     params: &WorldGenParams,
@@ -768,18 +769,24 @@ fn make_worldgen(
     sprites: &zomboid_engine::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager,
     alias: &zomboid_engine::zombie::core::tile_property_alias_map::TilePropertyAliasMap,
     scripts: Arc<ScriptManager>,
+    lua: Option<&zomboid_engine::zombie::lua::lua_manager::LuaManager>,
 ) -> Result<WorldGenRuntime> {
     let stage = std::time::Instant::now();
-    let runtime = WorldGenRuntime::from_game(
-        root,
-        "Muldraugh, KY",
-        params.clone(),
-        sandbox,
-        bounds,
-        sprites,
-        alias,
-        Some(scripts),
-    )
+    let map = "Muldraugh, KY";
+    let params = params.clone();
+    let runtime = match lua {
+        Some(lua) => WorldGenRuntime::from_lua(lua, map, params, sandbox, bounds, sprites, alias),
+        None => WorldGenRuntime::from_game(
+            root,
+            map,
+            params,
+            sandbox,
+            bounds,
+            sprites,
+            alias,
+            Some(scripts),
+        ),
+    }
     .map_err(|e| anyhow!("initialising WorldGen: {e}"))?;
     log::info!(
         "load timing: WorldGen runtime {:.2}s",
@@ -1000,6 +1007,7 @@ fn load_region_from_save_internal(
             &world.sprites,
             &world.alias,
             world.scripts.clone(),
+            erosion.as_ref().and_then(|e| e.lua.as_deref()),
         )?)
     } else {
         None

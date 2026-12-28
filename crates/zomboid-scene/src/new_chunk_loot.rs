@@ -35,6 +35,7 @@ use zomboid_engine::zombie::iso::objects::iso_dead_body::IsoDeadBody;
 use zomboid_engine::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager;
 use zomboid_engine::zombie::iso::world_init::randomized_story_classes;
 use zomboid_engine::zombie::load_gridsquare_performance_workaround::LoadGridsquare;
+use zomboid_engine::zombie::lua::lua_manager::LuaManager;
 use zomboid_engine::zombie::sandbox_options::SandboxOptions;
 use zomboid_engine::zombie::scripting::script_manager::ScriptManager;
 
@@ -76,7 +77,13 @@ impl NewChunkLoot {
         sandbox: SandboxOptions,
         scripts: Option<Arc<ScriptManager>>,
     ) -> Result<Self> {
-        let mut tables = LootTables::load(root, cache_dir, scripts).map_err(|e| anyhow!(e))?;
+        let lua = LootTables::lua_state(root, cache_dir, scripts).map_err(|e| anyhow!(e))?;
+        Self::from_lua(root, lua, sandbox)
+    }
+
+    /// `load` on a state that already ran the Lua (`LootTables::lua_state`).
+    pub fn from_lua(root: &Path, lua: LuaManager, sandbox: SandboxOptions) -> Result<Self> {
+        let mut tables = LootTables::from_lua(root, lua).map_err(|e| anyhow!(e))?;
         tables.picker.init_sandbox_loot_settings(&sandbox);
         let mut stories = ChunkStories::default();
         for (list, classes) in randomized_story_classes() {

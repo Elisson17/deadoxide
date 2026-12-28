@@ -1,7 +1,7 @@
 //! zombie.vehicles.VehiclesDB2: the save's vehicle store (`vehicles.db`, one row per vehicle with its chunk, position
 //! and the bytes `BaseVehicle.save` wrote). `init` makes and repairs the file.
 #[cfg(not(target_arch = "wasm32"))]
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use super::base_vehicle::BaseVehicle;
 use crate::java_nio::ByteBuffer;
@@ -247,18 +247,31 @@ impl SqlStore {
     /// zombie.vehicles.VehiclesDB2.SQLStore.loadChunk (int, int, consumer): the rows of chunk (wx, wy) in the order
     /// SQLite returns them, keeping those whose first byte (serialise) is set and whose class id is a vehicle's.
     pub fn load_chunk(&self, wx: i32, wy: i32) -> Result<Vec<VehicleBuffer>, String> {
+        self.rows("wx=? AND wy=?", &[wx, wy])
+    }
+
+    /// `load_chunk` of every chunk
+    pub fn load_all(&self) -> Result<HashMap<(i32, i32), Vec<VehicleBuffer>>, String> {
+        let mut out: HashMap<_, Vec<_>> = HashMap::new();
+        for v in self.rows("1 ORDER BY id", &[])? {
+            out.entry((v.wx, v.wy)).or_default().push(v);
+        }
+        Ok(out)
+    }
+
+    fn rows(&self, which: &str, of: &[i32]) -> Result<Vec<VehicleBuffer>, String> {
         let mut st = self
             .conn
-            .prepare(
-                "SELECT id, x, y, data, worldversion, inMeta FROM vehicles WHERE wx=? AND wy=?",
-            )
+            .prepare(&format!(
+                "SELECT id, x, y, data, worldversion, inMeta, wx, wy FROM vehicles WHERE {which}"
+            ))
             .map_err(|e| e.to_string())?;
         let rows = st
-            .query_map([wx, wy], |r| {
+            .query_map(rusqlite::params_from_iter(of), |r| {
                 Ok(VehicleBuffer {
                     id: r.get(0)?,
-                    wx,
-                    wy,
+                    wx: r.get(6)?,
+                    wy: r.get(7)?,
                     // ResultSet.getFloat of a REAL column
                     x: r.get::<_, f64>(1)? as f32,
                     y: r.get::<_, f64>(2)? as f32,

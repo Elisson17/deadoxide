@@ -631,7 +631,7 @@ impl ZombieRenderers {
         // Own all Rc-based asset caches on the workers. Only original visual
         // inputs and fully composed CPU assets cross the channels.
         let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
-        let workers = (threads / 4).clamp(1, 3);
+        let workers = (threads * 3 / 8).clamp(1, 6);
         let (jobs, rx) = mpsc::channel::<(usize, VisualKey)>();
         let rx = Arc::new(Mutex::new(rx));
         let (tx, results) = mpsc::channel();

@@ -108,6 +108,12 @@ pub struct BaseVehicle {
     pub animals: Option<(i32, Vec<u8>)>,
 }
 
+/// BaseVehicle.load: the height of the physics on the level the vehicle is on
+pub fn loaded_physics_z(physics_z: f32, z: f32) -> f32 {
+    let level = pz_math::fastfloor(z) as f32;
+    pz_math::clamp(physics_z, level * 2.44949, (level + 0.995) * 2.44949)
+}
+
 impl BaseVehicle {
     /// zombie.vehicles.BaseVehicle.load (with IsoMovingObject.load first; not a debug save). The random key id and
     /// rust of the constructor are overwritten by the save. Animals in trailers are not ported.
@@ -118,8 +124,7 @@ impl BaseVehicle {
     ) -> Result<Self, String> {
         let moving = IsoMovingObject::load(b, world_version)?;
         let physics_z = b.get_float()?;
-        let level = pz_math::fastfloor(moving.z) as f32;
-        let saved_physics_z = pz_math::clamp(physics_z, level * 2.44949, (level + 0.995) * 2.44949);
+        let saved_physics_z = loaded_physics_z(physics_z, moving.z);
         let saved_rot = [
             b.get_float()?,
             b.get_float()?,

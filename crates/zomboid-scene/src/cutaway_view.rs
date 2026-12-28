@@ -975,6 +975,7 @@ impl CutawayView {
             self.stale_since = None;
         }
         if stale && !wait {
+            let _t = zomboid_engine::perf::span("cutaway: new window");
             self.prepared = Some(prepare(
                 scene,
                 center,
@@ -1008,6 +1009,7 @@ impl CutawayView {
         );
         let key = vis_key(&player, &args);
         let mut computed = false;
+        let t = zomboid_engine::perf::span("cutaway: light thread fed");
         if let Some(thread) = self.lighting_thread.as_mut() {
             // LightingThread: take the passes that finished, then hand the next one over when its inputs changed and the
             // thread is free, at most `lightingFps` a second (Display.sync)
@@ -1130,6 +1132,8 @@ impl CutawayView {
                 }
             }
         }
+        drop(t);
+        let t = zomboid_engine::perf::span("cutaway: shadow of the view");
         // `Drawer.calculateVisibilityPolygonNew`, redone when the position, the look, the cone or the walls changed
         {
             let look_angle = self.vision.as_ref().map_or_else(
@@ -1200,6 +1204,8 @@ impl CutawayView {
                 level: fz,
             };
         }
+        drop(t);
+        let _t = zomboid_engine::perf::span("cutaway: walls and roofs");
         let vis_source: &dyn VisFlags = match (&self.published, p.lighting.as_ref()) {
             (Some(published), _) if self.lighting_thread.is_some() => published.as_ref(),
             (_, Some((lstate, _))) if self.lighting_thread.is_none() => lstate,

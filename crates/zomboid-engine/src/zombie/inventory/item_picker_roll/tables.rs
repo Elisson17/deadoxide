@@ -45,10 +45,17 @@ impl LootTables {
         cache_dir: &str,
         scripts: Option<std::sync::Arc<crate::zombie::scripting::script_manager::ScriptManager>>,
     ) -> Result<LootTables, String> {
-        use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
-        use crate::se::krka::kahlua::vm::object::Object;
+        Self::from_lua(root, Self::lua_state(root, cache_dir, scripts)?)
+    }
+
+    /// The client's startup and LoadDirBase of shared and server: the part of `load` a WorldGenRuntime reads its
+    /// tables from too (the original has one Lua state for both).
+    pub fn lua_state(
+        root: &Path,
+        cache_dir: &str,
+        scripts: Option<std::sync::Arc<crate::zombie::scripting::script_manager::ScriptManager>>,
+    ) -> Result<crate::zombie::lua::lua_manager::LuaManager, String> {
         use crate::zombie::game_window::ClientStartup;
-        use crate::zombie::inventory::item_picker_java::ItemPickerJava;
         use crate::zombie::lua::lua_manager::LuaManager;
         use std::rc::Rc;
 
@@ -65,6 +72,18 @@ impl LootTables {
             lm.load_dir_base(dir)
                 .map_err(|e| format!("LoadDirBase {dir}: {e:?}"))?;
         }
+        Ok(lm)
+    }
+
+    /// `load` after `lua_state`; the state is over when this returns.
+    pub fn from_lua(
+        root: &Path,
+        mut lm: crate::zombie::lua::lua_manager::LuaManager,
+    ) -> Result<LootTables, String> {
+        use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
+        use crate::se::krka::kahlua::vm::object::Object;
+        use crate::zombie::inventory::item_picker_java::ItemPickerJava;
+
         for e in [
             "OnPreDistributionMerge",
             "OnDistributionMerge",

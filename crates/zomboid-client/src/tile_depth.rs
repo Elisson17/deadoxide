@@ -6,7 +6,7 @@ use crate::byte_cache::ByteCache;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
-    sync::{mpsc, Arc},
+    sync::{mpsc, Arc, Mutex, MutexGuard},
 };
 use zomboid_content::atlas::{decode_png, Sprite};
 
@@ -82,6 +82,85 @@ struct Sheet {
     pixels: Vec<[u8; 2]>,
     width: usize,
     height: usize,
+}
+
+/// Decoded sheets that stay for the next page (96 MiB at most): the pages of a tileset come one after another.
+const RESIDENT_SHEETS: usize = 8;
+
+fn read_sheet(directories: &[PathBuf], name: &str) -> Result<Option<Sheet>, String> {
+    // shortcut: a mod's sheet of a tileset the game also has hides the game's whole one (the original merges
+    // them tile by tile); merge when a mod needs it
+    let file = format!("DEPTH_{name}.png");
+    let mut places = directories.iter().map(|d| d.join(&file));
+    let path = places
+        .find(|p| p.is_file())
+        .unwrap_or_else(|| PathBuf::from(&file));
+    match std::fs::read(&path) {
+        Ok(bytes) => {
+            let (rgba, w, h) =
+                decode_png(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+            // Alpha distinguishes missing depth from a valid zero.
+            Ok(Some(Sheet {
+                pixels: rgba
+                    .as_chunks()
+                    .0
+                    .iter()
+                    .map(|[_, _, depth, alpha]| [*depth, *alpha])
+                    .collect(),
+                width: w as usize,
+                height: h as usize,
+            }))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+/// A `DepthAtlas` of several threads: a sheet is decoded outside its lock, once, whoever asks for it.
+pub struct SharedDepthAtlas {
+    atlas: Mutex<DepthAtlas>,
+    reading: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+}
+
+impl SharedDepthAtlas {
+    pub fn new(atlas: DepthAtlas) -> Self {
+        Self {
+            atlas: Mutex::new(atlas),
+            reading: Mutex::default(),
+        }
+    }
+
+    pub fn lock(&self) -> Result<MutexGuard<'_, DepthAtlas>, String> {
+        let atlas = self.atlas.lock();
+        atlas.map_err(|_| "depth atlas lock poisoned".into())
+    }
+
+    /// Decodes what `pixels` and `preset_pixels` need of this sprite.
+    pub fn read_ahead(&self, name: &str, preset: DepthPreset) -> Result<(), String> {
+        loop {
+            let Some(sheet) = self.lock()?.unread_sheet(name, preset)? else {
+                return Ok(());
+            };
+            let gate = {
+                let reading = self.reading.lock();
+                let mut reading = reading.map_err(|_| "depth sheet lock poisoned")?;
+                reading.entry(sheet.clone()).or_default().clone()
+            };
+            let _one = gate.lock().map_err(|_| "depth sheet lock poisoned")?;
+            let directories = {
+                let atlas = self.lock()?;
+                if atlas.sheets.contains_key(&sheet) {
+                    continue;
+                }
+                atlas.directories.clone()
+            };
+            let made = read_sheet(&directories, &sheet)?;
+            let mut atlas = self.lock()?;
+            atlas.keep_sheet(&sheet, made);
+            // its tile, before another sheet pushes this one out
+            atlas.unread_sheet(name, preset)?;
+        }
+    }
 }
 
 /// Lazy per-sheet decoding; cached R8 tiles and trimmed crops, including misses.
@@ -413,6 +492,49 @@ impl DepthAtlas {
         self.tile(sheet, index)
     }
 
+    fn keep_sheet(&mut self, name: &str, sheet: Option<Sheet>) {
+        if self.sheets.contains_key(name) {
+            return;
+        }
+        if let Some(s) = sheet.as_ref() {
+            self.sheet_bytes += s.pixels.capacity() * 2;
+        } else if self.sheets.len() >= 4096 {
+            if let Some(key) = self
+                .sheets
+                .iter()
+                .find(|(_, v)| v.is_none())
+                .map(|(k, _)| k.clone())
+            {
+                self.sheets.remove(&key);
+            }
+        }
+        self.sheets.insert(name.to_owned(), sheet);
+    }
+
+    /// The sheet `pixels` or, after it, `preset_pixels` would read from disk next for this sprite (None: neither reads).
+    fn unread_sheet(&mut self, name: &str, preset: DepthPreset) -> Result<Option<String>, String> {
+        let named = |name: &str| {
+            let (sheet, index) = name.rsplit_once('_')?;
+            Some((sheet.to_owned(), index.parse::<usize>().ok()?))
+        };
+        let assigned = self.assignments.get(name).and_then(|n| named(n));
+        let (sheet, index) = preset.source();
+        let places = [named(name), assigned, Some((sheet.to_owned(), index))];
+        for (sheet, index) in places.into_iter().flatten() {
+            if sheet.is_empty() || sheet.contains('/') || sheet.contains('\\') || index >= 512 {
+                continue;
+            }
+            let key = (sheet, index);
+            if self.tiles.get(&key).is_none() && !self.sheets.contains_key(&key.0) {
+                return Ok(Some(key.0));
+            }
+            if self.tile(&key.0, index)?.is_some() {
+                break;
+            }
+        }
+        Ok(None)
+    }
+
     fn tile(&mut self, name: &str, index: usize) -> Result<Option<Arc<[u8]>>, String> {
         // Names are tileset identifiers, never arbitrary file paths.
         if name.is_empty() || name.contains('/') || name.contains('\\') || index >= 512 {
@@ -423,47 +545,10 @@ impl DepthAtlas {
             return Ok(tile.clone());
         }
         if !self.sheets.contains_key(name) {
-            // shortcut: a mod's sheet of a tileset the game also has hides the game's whole one (the original merges
-            // them tile by tile); merge when a mod needs it
-            let file = format!("DEPTH_{name}.png");
-            let mut places = self.directories.iter().map(|d| d.join(&file));
-            let path = places
-                .find(|p| p.is_file())
-                .unwrap_or_else(|| PathBuf::from(&file));
-            let sheet = match std::fs::read(&path) {
-                Ok(bytes) => {
-                    let (rgba, w, h) =
-                        decode_png(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-                    // Alpha distinguishes missing depth from a valid zero.
-                    Some(Sheet {
-                        pixels: rgba
-                            .as_chunks()
-                            .0
-                            .iter()
-                            .map(|[_, _, depth, alpha]| [*depth, *alpha])
-                            .collect(),
-                        width: w as usize,
-                        height: h as usize,
-                    })
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-                Err(e) => return Err(format!("{}: {e}", path.display())),
-            };
-            if let Some(s) = sheet.as_ref() {
-                self.sheet_bytes += s.pixels.capacity() * 2;
-            } else if self.sheets.len() >= 4096 {
-                if let Some(key) = self
-                    .sheets
-                    .iter()
-                    .find(|(_, v)| v.is_none())
-                    .map(|(k, _)| k.clone())
-                {
-                    self.sheets.remove(&key);
-                }
-            }
-            self.sheets.insert(name.to_owned(), sheet);
+            let sheet = read_sheet(&self.directories, name)?;
+            self.keep_sheet(name, sheet);
         }
-        // Keep only three decoded sheets resident. Missing-sheet entries
+        // Keep only a few decoded sheets resident. Missing-sheet entries
         // are tiny and retained, and tile/crop bytes remain reusable across repacks.
         if self.sheets.get(name).is_some_and(Option::is_some) {
             self.sheet_order.retain(|s| s != name);
@@ -475,7 +560,7 @@ impl DepthAtlas {
             .and_then(Option::as_ref)
             .and_then(|s| extract(s, name, index))
             .map(Arc::<[u8]>::from);
-        while self.sheet_order.len() > 3 || self.sheet_bytes > 96 * 1024 * 1024 {
+        while self.sheet_order.len() > RESIDENT_SHEETS || self.sheet_bytes > 96 * 1024 * 1024 {
             let Some(old) = self.sheet_order.pop_front() else {
                 break;
             };
